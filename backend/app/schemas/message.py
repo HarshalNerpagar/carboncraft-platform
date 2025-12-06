@@ -1,0 +1,226 @@
+"""
+CarbonCraft AI System - Message Schemas
+
+Pydantic schemas for message data and WhatsApp webhook payloads.
+"""
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from app.models.message import MessageType, SenderType
+
+
+# ===========================================
+# Message Schemas
+# ===========================================
+
+
+class MessageBase(BaseModel):
+    """Base message schema with shared fields."""
+
+    content: str = Field(..., min_length=1, max_length=4096)
+    message_type: MessageType = Field(default=MessageType.TEXT)
+
+
+class MessageCreate(MessageBase):
+    """Schema for creating a new message."""
+
+    conversation_id: UUID
+    sender_type: SenderType
+    whatsapp_message_id: Optional[str] = None
+
+
+class MessageResponse(MessageBase):
+    """Schema for message API responses."""
+
+    id: UUID
+    conversation_id: UUID
+    sender_type: SenderType
+    whatsapp_message_id: Optional[str] = None
+    delivered_at: Optional[datetime] = None
+    read_at: Optional[datetime] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class MessageSummary(BaseModel):
+    """Minimal message info for lists."""
+
+    id: UUID
+    sender_type: SenderType
+    content: str = Field(max_length=100)
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ===========================================
+# WhatsApp Webhook Schemas
+# ===========================================
+
+
+class WhatsAppProfile(BaseModel):
+    """WhatsApp user profile."""
+
+    name: str
+
+
+class WhatsAppContact(BaseModel):
+    """WhatsApp contact information."""
+
+    profile: WhatsAppProfile
+    wa_id: str = Field(description="WhatsApp ID (phone number)")
+
+
+class WhatsAppTextMessage(BaseModel):
+    """WhatsApp text message content."""
+
+    body: str
+
+
+class WhatsAppImageMessage(BaseModel):
+    """WhatsApp image message content."""
+
+    id: str = Field(description="Media ID")
+    mime_type: str
+    sha256: str
+    caption: Optional[str] = None
+
+
+class WhatsAppAudioMessage(BaseModel):
+    """WhatsApp audio message content."""
+
+    id: str = Field(description="Media ID")
+    mime_type: str
+
+
+class WhatsAppDocumentMessage(BaseModel):
+    """WhatsApp document message content."""
+
+    id: str = Field(description="Media ID")
+    mime_type: str
+    filename: Optional[str] = None
+    caption: Optional[str] = None
+
+
+class WhatsAppVideoMessage(BaseModel):
+    """WhatsApp video message content."""
+
+    id: str = Field(description="Media ID")
+    mime_type: str
+    sha256: Optional[str] = None
+    caption: Optional[str] = None
+
+
+class WhatsAppMessage(BaseModel):
+    """Individual WhatsApp message from webhook."""
+
+    from_: str = Field(alias="from", description="Sender phone number")
+    id: str = Field(description="Message ID")
+    timestamp: str
+    type: str = Field(description="Message type: text, image, audio, etc.")
+    text: Optional[WhatsAppTextMessage] = None
+    image: Optional[WhatsAppImageMessage] = None
+    audio: Optional[WhatsAppAudioMessage] = None
+    video: Optional[WhatsAppVideoMessage] = None
+    document: Optional[WhatsAppDocumentMessage] = None
+
+    model_config = {"populate_by_name": True}
+
+
+class WhatsAppStatusUpdate(BaseModel):
+    """WhatsApp message status update."""
+
+    id: str = Field(description="Message ID")
+    status: str = Field(description="Status: sent, delivered, read, failed")
+    timestamp: str
+    recipient_id: str
+
+
+class WhatsAppMetadata(BaseModel):
+    """WhatsApp Business Account metadata."""
+
+    display_phone_number: str
+    phone_number_id: str
+
+
+class WhatsAppValue(BaseModel):
+    """WhatsApp webhook value containing messages or statuses."""
+
+    messaging_product: str = "whatsapp"
+    metadata: WhatsAppMetadata
+    contacts: Optional[List[WhatsAppContact]] = None
+    messages: Optional[List[WhatsAppMessage]] = None
+    statuses: Optional[List[WhatsAppStatusUpdate]] = None
+
+
+class WhatsAppChange(BaseModel):
+    """WhatsApp webhook change object."""
+
+    value: WhatsAppValue
+    field: str = "messages"
+
+
+class WhatsAppEntry(BaseModel):
+    """WhatsApp webhook entry."""
+
+    id: str = Field(description="WhatsApp Business Account ID")
+    changes: List[WhatsAppChange]
+
+
+class WhatsAppWebhookPayload(BaseModel):
+    """
+    Complete WhatsApp Cloud API webhook payload.
+
+    Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/components
+    """
+
+    object: str = "whatsapp_business_account"
+    entry: List[WhatsAppEntry]
+
+    def get_messages(self) -> List[WhatsAppMessage]:
+        """Extract all messages from the webhook payload."""
+        messages = []
+        for entry in self.entry:
+            for change in entry.changes:
+                if change.value.messages:
+                    messages.extend(change.value.messages)
+        return messages
+
+    def get_statuses(self) -> List[WhatsAppStatusUpdate]:
+        """Extract all status updates from the webhook payload."""
+        statuses = []
+        for entry in self.entry:
+            for change in entry.changes:
+                if change.value.statuses:
+                    statuses.extend(change.value.statuses)
+        return statuses
+
+    def get_contact_name(self, wa_id: str) -> Optional[str]:
+        """Get contact name by WhatsApp ID."""
+        for entry in self.entry:
+            for change in entry.changes:
+                if change.value.contacts:
+                    for contact in change.value.contacts:
+                        if contact.wa_id == wa_id:
+                            return contact.profile.name
+        return None
+
+
+# ===========================================
+# Webhook Verification
+# ===========================================
+
+
+class WebhookVerification(BaseModel):
+    """WhatsApp webhook verification query parameters."""
+
+    hub_mode: str = Field(alias="hub.mode")
+    hub_challenge: str = Field(alias="hub.challenge")
+    hub_verify_token: str = Field(alias="hub.verify_token")
+
+    model_config = {"populate_by_name": True}

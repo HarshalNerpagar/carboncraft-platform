@@ -1,0 +1,822 @@
+"""
+CarbonCraft AI System - WhatsApp Cloud API Client
+
+Handles sending messages via Meta's WhatsApp Cloud API.
+"""
+
+from typing import Any, Dict, List, Optional
+
+import httpx
+import structlog
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
+
+from app.core.config import settings
+
+logger = structlog.get_logger(__name__)
+
+# Meta WhatsApp Cloud API base URL
+WHATSAPP_API_BASE = "https://graph.facebook.com/v18.0"
+
+
+class WhatsAppAPIError(Exception):
+    """Custom exception for WhatsApp API errors."""
+
+    def __init__(self, message: str, error_code: Optional[int] = None, details: Optional[dict] = None):
+        self.message = message
+        self.error_code = error_code
+        self.details = details or {}
+        super().__init__(self.message)
+
+
+class WhatsAppClient:
+    """
+    Client for WhatsApp Cloud API.
+
+    Handles sending text messages, templates, images, and marking messages as read.
+    Includes retry logic with exponential backoff for transient failures.
+    """
+
+    def __init__(self):
+        """Initialize WhatsApp client with credentials from settings."""
+        self.access_token = settings.whatsapp_token
+        self.phone_number_id = settings.whatsapp_phone_number_id
+        self.base_url = f"{WHATSAPP_API_BASE}/{self.phone_number_id}"
+
+        if not self.access_token:
+            logger.warning("WhatsApp access token not configured")
+        if not self.phone_number_id:
+            logger.warning("WhatsApp phone number ID not configured")
+
+    def _get_headers(self) -> Dict[str, str]:
+        """Get authorization headers for API requests."""
+        return {
+            "Authorization": f"Bearer {self.access_token}",
+            "Content-Type": "application/json",
+        }
+
+    async def _handle_response(self, response: httpx.Response) -> Dict[str, Any]:
+        """
+        Handle API response and raise appropriate errors.
+
+        Args:
+            response: httpx Response object
+
+        Returns:
+            Parsed JSON response
+
+        Raises:
+            WhatsAppAPIError: If the API returns an error
+        """
+        try:
+            data = response.json()
+        except Exception:
+            data = {"raw_text": response.text}
+
+        if response.status_code >= 400:
+            error_info = data.get("error", {})
+            error_message = error_info.get("message", f"HTTP {response.status_code}")
+            error_code = error_info.get("code")
+
+            logger.error(
+                "WhatsApp API error",
+                status_code=response.status_code,
+                error_code=error_code,
+                error_message=error_message,
+                details=error_info,
+            )
+
+            raise WhatsAppAPIError(
+                message=error_message,
+                error_code=error_code,
+                details=error_info,
+            )
+
+        return data
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+        before_sleep=lambda retry_state: logger.warning(
+            "Retrying WhatsApp API call",
+            attempt=retry_state.attempt_number,
+        ),
+    )
+    async def send_text_message(
+        self,
+        to: str,
+        message: str,
+        preview_url: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Send a text message to a WhatsApp user.
+
+        Args:
+            to: Recipient phone number (with country code, no +)
+            message: Text message to send
+            preview_url: Whether to show URL previews
+
+        Returns:
+            API response with message ID
+
+        Raises:
+            WhatsAppAPIError: If sending fails
+        """
+        # Ensure phone number format (remove + if present)
+        to = to.lstrip("+")
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "text",
+            "text": {
+                "preview_url": preview_url,
+                "body": message,
+            },
+        }
+
+        logger.info(
+            "Sending WhatsApp text message",
+            to=to,
+            message_preview=message[:50] + "..." if len(message) > 50 else message,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+
+        message_id = result.get("messages", [{}])[0].get("id")
+        logger.info(
+            "WhatsApp message sent successfully",
+            to=to,
+            message_id=message_id,
+        )
+
+        return result
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def send_template_message(
+        self,
+        to: str,
+        template_name: str,
+        language_code: str = "en",
+        components: Optional[List[Dict]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send a template message to a WhatsApp user.
+
+        Template messages are pre-approved message formats required for
+        initiating conversations outside the 24-hour window.
+
+        Args:
+            to: Recipient phone number
+            template_name: Name of the approved template
+            language_code: Template language code
+            components: Template components (header, body, buttons)
+
+        Returns:
+            API response with message ID
+        """
+        to = to.lstrip("+")
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "template",
+            "template": {
+                "name": template_name,
+                "language": {"code": language_code},
+            },
+        }
+
+        if components:
+            payload["template"]["components"] = components
+
+        logger.info(
+            "Sending WhatsApp template message",
+            to=to,
+            template=template_name,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+
+        message_id = result.get("messages", [{}])[0].get("id")
+        logger.info(
+            "WhatsApp template message sent",
+            to=to,
+            template=template_name,
+            message_id=message_id,
+        )
+
+        return result
+
+    async def send_tracking_notification(
+        self,
+        to: str,
+        customer_name: str,
+        order_number: str,
+        tracking_number: str,
+        tracking_url: str = "https://shiprocket.co/tracking",
+    ) -> Dict[str, Any]:
+        """
+        Send order tracking notification using the 'tracking' template.
+
+        Template: tracking
+        Variables:
+        - {{1}}: Customer name
+        - {{2}}: Order number
+        - {{3}}: Tracking number
+        - Button URL: tracking_url/{{1}} (dynamic tracking link)
+
+        Args:
+            to: Customer phone number
+            customer_name: Customer's name for personalization
+            order_number: Order ID (e.g., #CC-2512-0001)
+            tracking_number: Courier tracking number
+            tracking_url: Base tracking URL (default: shiprocket)
+
+        Returns:
+            API response with message ID
+        """
+        # Build template components
+        components = [
+            {
+                "type": "body",
+                "parameters": [
+                    {"type": "text", "text": customer_name},
+                    {"type": "text", "text": order_number},
+                    {"type": "text", "text": tracking_number},
+                ]
+            },
+            {
+                "type": "button",
+                "sub_type": "url",
+                "index": "0",
+                "parameters": [
+                    {"type": "text", "text": tracking_number}
+                ]
+            }
+        ]
+
+        logger.info(
+            "Sending tracking notification",
+            to=to,
+            order_number=order_number,
+            tracking_number=tracking_number,
+        )
+
+        return await self.send_template_message(
+            to=to,
+            template_name="tracking",
+            language_code="en",  # Template is in English (US) but API uses "en"
+            components=components,
+        )
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def send_image(
+        self,
+        to: str,
+        image_url: str,
+        caption: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send an image message to a WhatsApp user.
+
+        Args:
+            to: Recipient phone number
+            image_url: Public URL of the image
+            caption: Optional image caption
+
+        Returns:
+            API response with message ID
+        """
+        to = to.lstrip("+")
+
+        image_payload: Dict[str, Any] = {"link": image_url}
+        if caption:
+            image_payload["caption"] = caption
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "image",
+            "image": image_payload,
+        }
+
+        logger.info(
+            "Sending WhatsApp image",
+            to=to,
+            image_url=image_url[:50] + "..." if len(image_url) > 50 else image_url,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+
+        message_id = result.get("messages", [{}])[0].get("id")
+        logger.info(
+            "WhatsApp image sent",
+            to=to,
+            message_id=message_id,
+        )
+
+        return result
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def send_document(
+        self,
+        to: str,
+        document_url: str,
+        filename: str,
+        caption: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send a document to a WhatsApp user.
+
+        Args:
+            to: Recipient phone number
+            document_url: Public URL of the document
+            filename: Display filename
+            caption: Optional document caption
+
+        Returns:
+            API response with message ID
+        """
+        to = to.lstrip("+")
+
+        document_payload: Dict[str, Any] = {
+            "link": document_url,
+            "filename": filename,
+        }
+        if caption:
+            document_payload["caption"] = caption
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "document",
+            "document": document_payload,
+        }
+
+        logger.info("Sending WhatsApp document", to=to, filename=filename)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+
+        message_id = result.get("messages", [{}])[0].get("id")
+        logger.info("WhatsApp document sent", to=to, message_id=message_id)
+
+        return result
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def send_reaction(
+        self,
+        to: str,
+        message_id: str,
+        emoji: str,
+    ) -> Dict[str, Any]:
+        """
+        Send a reaction emoji to a message.
+
+        Args:
+            to: Recipient phone number
+            message_id: The message ID to react to
+            emoji: The emoji to react with (e.g., "⏳", "👍", "✅")
+
+        Returns:
+            API response
+        """
+        to = to.lstrip("+")
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "reaction",
+            "reaction": {
+                "message_id": message_id,
+                "emoji": emoji,
+            },
+        }
+
+        logger.debug("Sending reaction", to=to, message_id=message_id, emoji=emoji)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+        logger.debug("Reaction sent", to=to, message_id=message_id)
+        return result
+
+    async def remove_reaction(
+        self,
+        to: str,
+        message_id: str,
+    ) -> Dict[str, Any]:
+        """
+        Remove a reaction from a message by sending empty emoji.
+
+        Args:
+            to: Recipient phone number
+            message_id: The message ID to remove reaction from
+
+        Returns:
+            API response
+        """
+        to = to.lstrip("+")
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "reaction",
+            "reaction": {
+                "message_id": message_id,
+                "emoji": "",  # Empty emoji removes the reaction
+            },
+        }
+
+        logger.debug("Removing reaction", to=to, message_id=message_id)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+        logger.debug("Reaction removed", to=to, message_id=message_id)
+        return result
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def mark_as_read(self, message_id: str) -> bool:
+        """
+        Mark a message as read.
+
+        Args:
+            message_id: WhatsApp message ID to mark as read
+
+        Returns:
+            True if successful
+        """
+        payload = {
+            "messaging_product": "whatsapp",
+            "status": "read",
+            "message_id": message_id,
+        }
+
+        logger.debug("Marking message as read", message_id=message_id)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        try:
+            await self._handle_response(response)
+            logger.debug("Message marked as read", message_id=message_id)
+            return True
+        except WhatsAppAPIError as e:
+            logger.warning(
+                "Failed to mark message as read",
+                message_id=message_id,
+                error=str(e),
+            )
+            return False
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def get_media_url(self, media_id: str) -> Optional[str]:
+        """
+        Get the download URL for a media file.
+
+        WhatsApp media URLs are temporary and expire after a certain time.
+        The URL must be fetched first, then the actual media can be downloaded.
+
+        Args:
+            media_id: WhatsApp media ID
+
+        Returns:
+            Media URL if successful, None otherwise
+        """
+        logger.info("Fetching media URL", media_id=media_id)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                f"{WHATSAPP_API_BASE}/{media_id}",
+                headers=self._get_headers(),
+            )
+
+        try:
+            data = await self._handle_response(response)
+            media_url = data.get("url")
+            logger.info("Media URL retrieved", media_id=media_id, url=media_url[:50] if media_url else None)
+            return media_url
+        except WhatsAppAPIError as e:
+            logger.error("Failed to get media URL", media_id=media_id, error=str(e))
+            return None
+
+    async def download_media(self, media_url: str) -> Optional[bytes]:
+        """
+        Download media from WhatsApp's CDN.
+
+        Args:
+            media_url: The media URL from get_media_url()
+
+        Returns:
+            Media bytes if successful, None otherwise
+        """
+        logger.info("Downloading media", url=media_url[:50] if media_url else None)
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(
+                media_url,
+                headers={"Authorization": f"Bearer {self.access_token}"},
+            )
+
+        if response.status_code == 200:
+            logger.info("Media downloaded", size=len(response.content))
+            return response.content
+        else:
+            logger.error("Failed to download media", status=response.status_code)
+            return None
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def upload_media(
+        self,
+        file_content: bytes,
+        mime_type: str,
+        filename: str,
+    ) -> Optional[str]:
+        """
+        Upload media to WhatsApp's servers.
+
+        Args:
+            file_content: The file content as bytes
+            mime_type: MIME type of the file (e.g., 'image/jpeg', 'application/pdf')
+            filename: Original filename
+
+        Returns:
+            Media ID if successful, None otherwise
+        """
+        logger.info("Uploading media to WhatsApp", filename=filename, mime_type=mime_type, size=len(file_content))
+
+        # Prepare multipart form data
+        files = {
+            'file': (filename, file_content, mime_type),
+        }
+        data = {
+            'messaging_product': 'whatsapp',
+            'type': mime_type,
+        }
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{self.base_url}/media",
+                headers={"Authorization": f"Bearer {self.access_token}"},
+                files=files,
+                data=data,
+            )
+
+            # Read response body once and store it
+            response_body = response.text
+
+            # Log raw response for debugging
+            logger.info(
+                "Media upload response",
+                status_code=response.status_code,
+                response_text=response_body[:500] if response_body else "empty",
+            )
+
+            try:
+                # Parse response
+                if response.status_code >= 400:
+                    try:
+                        error_data = response.json()
+                    except Exception:
+                        error_data = {"raw_text": response_body}
+
+                    error_info = error_data.get("error", {})
+                    error_message = error_info.get("message", f"HTTP {response.status_code}")
+                    error_code = error_info.get("code")
+
+                    logger.error(
+                        "WhatsApp media upload failed",
+                        status_code=response.status_code,
+                        error_code=error_code,
+                        error_message=error_message,
+                        response_body=response_body[:500] if response_body else "empty",
+                    )
+
+                    raise WhatsAppAPIError(
+                        message=error_message,
+                        error_code=error_code,
+                        details=error_info,
+                    )
+
+                # Success - parse JSON
+                try:
+                    result = response.json()
+                except Exception:
+                    logger.error("Failed to parse WhatsApp response as JSON", response_body=response_body)
+                    raise WhatsAppAPIError(message="Invalid JSON response from WhatsApp")
+
+                media_id = result.get("id")
+                logger.info("Media uploaded successfully", media_id=media_id)
+                return media_id
+
+            except WhatsAppAPIError:
+                raise
+            except Exception as e:
+                logger.error(
+                    "Unexpected error in media upload",
+                    error=str(e),
+                    response_body=response_body[:500] if response_body else "empty",
+                )
+                raise WhatsAppAPIError(message=f"Unexpected error: {str(e)}")
+
+    async def send_media_by_id(
+        self,
+        to: str,
+        media_id: str,
+        media_type: str,
+        caption: Optional[str] = None,
+        filename: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send a media message using a media ID (from upload_media).
+
+        Args:
+            to: Recipient phone number
+            media_id: WhatsApp media ID from upload
+            media_type: Type of media ('image', 'document', 'audio', 'video')
+            caption: Optional caption for the media
+            filename: Required for documents - display filename
+
+        Returns:
+            API response with message ID
+        """
+        to = to.lstrip("+")
+
+        media_payload: Dict[str, Any] = {"id": media_id}
+        if caption:
+            media_payload["caption"] = caption
+        if filename and media_type == "document":
+            media_payload["filename"] = filename
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": media_type,
+            media_type: media_payload,
+        }
+
+        logger.info(f"Sending WhatsApp {media_type}", to=to, media_id=media_id)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+
+        message_id = result.get("messages", [{}])[0].get("id")
+        logger.info(f"WhatsApp {media_type} sent", to=to, message_id=message_id)
+
+        return result
+
+    async def send_interactive_buttons(
+        self,
+        to: str,
+        body_text: str,
+        buttons: List[Dict[str, str]],
+        header_text: Optional[str] = None,
+        footer_text: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send an interactive message with buttons.
+
+        Args:
+            to: Recipient phone number
+            body_text: Main message body
+            buttons: List of buttons (max 3), each with 'id' and 'title'
+            header_text: Optional header text
+            footer_text: Optional footer text
+
+        Returns:
+            API response with message ID
+        """
+        to = to.lstrip("+")
+
+        interactive_payload: Dict[str, Any] = {
+            "type": "button",
+            "body": {"text": body_text},
+            "action": {
+                "buttons": [
+                    {"type": "reply", "reply": {"id": btn["id"], "title": btn["title"]}}
+                    for btn in buttons[:3]  # Max 3 buttons
+                ]
+            },
+        }
+
+        if header_text:
+            interactive_payload["header"] = {"type": "text", "text": header_text}
+        if footer_text:
+            interactive_payload["footer"] = {"text": footer_text}
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "interactive",
+            "interactive": interactive_payload,
+        }
+
+        logger.info("Sending WhatsApp interactive buttons", to=to)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        result = await self._handle_response(response)
+
+        message_id = result.get("messages", [{}])[0].get("id")
+        logger.info("WhatsApp interactive message sent", to=to, message_id=message_id)
+
+        return result
+
+
+# Singleton instance for easy import
+whatsapp_client = WhatsAppClient()

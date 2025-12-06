@@ -1,0 +1,148 @@
+# ===========================================
+# CarbonCraft - Git Ignore
+# ===========================================
+
+# ===========================================
+# Environment & Secrets (CRITICAL - NEVER COMMIT)
+# ===========================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+secrets/
+credentials/
+
+# ===========================================
+# Python
+# ===========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Virtual environments
+venv/
+ENV/
+env/
+.venv/
+
+# ===========================================
+# Node.js / JavaScript
+# ===========================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+*.tsbuildinfo
+.npm
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# ===========================================
+# Next.js
+# ===========================================
+.next/
+out/
+next-env.d.ts
+
+# ===========================================
+# Build outputs
+# ===========================================
+build/
+dist/
+*.local
+
+# ===========================================
+# IDE & Editors
+# ===========================================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ===========================================
+# Docker
+# ===========================================
+# Don't ignore docker-compose.yml but ignore override
+docker-compose.override.yml
+
+# ===========================================
+# Logs & Runtime
+# ===========================================
+logs/
+*.log
+*.pid
+*.seed
+*.pid.lock
+
+# ===========================================
+# Database
+# ===========================================
+*.sqlite3
+*.db
+
+# ===========================================
+# Uploads & User Data
+# ===========================================
+uploads/
+backups/
+*.backup
+*.dump
+
+# ===========================================
+# Testing & Coverage
+# ===========================================
+coverage/
+.nyc_output/
+test-results/
+
+# ===========================================
+# Misc
+# ===========================================
+.vercel
+.turbo
+*.pnp.*
+.pnp.js
+
+# ===========================================
+# Claude/AI
+# ===========================================
+.claude/

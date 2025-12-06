@@ -1,0 +1,643 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import * as api from '../services/api';
+import type { Customer, Order } from '../types';
+
+// Dashboard hooks
+export function useDashboardStats() {
+  return useQuery({
+    queryKey: ['dashboard', 'stats'],
+    queryFn: api.getDashboardStats,
+    refetchInterval: 30000, // Refetch every 30 seconds
+  });
+}
+
+export function useLeadDistribution() {
+  return useQuery({
+    queryKey: ['dashboard', 'leads', 'distribution'],
+    queryFn: api.getLeadDistribution,
+    refetchInterval: 60000, // Refetch every minute
+  });
+}
+
+export function useCardTypePerformance() {
+  return useQuery({
+    queryKey: ['dashboard', 'card-types', 'performance'],
+    queryFn: api.getCardTypePerformance,
+    refetchInterval: 60000, // Refetch every minute
+  });
+}
+
+export function useConversationMetrics(days = 7) {
+  return useQuery({
+    queryKey: ['dashboard', 'conversations', 'metrics', days],
+    queryFn: () => api.getConversationMetrics(days),
+    refetchInterval: 60000,
+  });
+}
+
+export function useRevenueTrend(months = 6) {
+  return useQuery({
+    queryKey: ['dashboard', 'revenue', 'trend', months],
+    queryFn: () => api.getRevenueTrend(months),
+    refetchInterval: 60000,
+  });
+}
+
+export function useLifecycleCounts() {
+  return useQuery({
+    queryKey: ['dashboard', 'lifecycle', 'counts'],
+    queryFn: api.getLifecycleCounts,
+    refetchInterval: 30000, // Refresh every 30 seconds
+  });
+}
+
+export function useOrderStats() {
+  return useQuery({
+    queryKey: ['dashboard', 'orders', 'stats'],
+    queryFn: api.getOrderStats,
+    refetchInterval: 30000, // Refresh every 30 seconds
+  });
+}
+
+// Conversations hooks
+export function useConversations(page = 1, status?: string) {
+  return useQuery({
+    queryKey: ['conversations', page, status],
+    queryFn: () => api.getConversations(page, status),
+    refetchInterval: 5000, // Poll every 5 seconds for new messages
+  });
+}
+
+export function useConversation(id: string) {
+  return useQuery({
+    queryKey: ['conversation', id],
+    queryFn: () => api.getConversation(id),
+    enabled: !!id,
+  });
+}
+
+export function useConversationMessages(conversationId: string, page = 1) {
+  return useQuery({
+    queryKey: ['conversation', conversationId, 'messages', page],
+    queryFn: () => api.getConversationMessages(conversationId, page),
+    enabled: !!conversationId,
+    refetchInterval: 3000, // Poll every 3 seconds for new messages
+  });
+}
+
+export function useSendMessage() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ conversationId, content }: { conversationId: string; content: string }) =>
+      api.sendMessage(conversationId, content),
+    onSuccess: (_, variables) => {
+      // Invalidate messages query to refetch
+      queryClient.invalidateQueries({
+        queryKey: ['conversation', variables.conversationId, 'messages'],
+      });
+      // Also invalidate conversations list to update last message
+      queryClient.invalidateQueries({
+        queryKey: ['conversations'],
+      });
+    },
+  });
+}
+
+export function useUploadFile() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ conversationId, file, caption }: { conversationId: string; file: File; caption?: string }) =>
+      api.uploadFile(conversationId, file, caption),
+    onSuccess: (_, variables) => {
+      // Invalidate messages query to refetch
+      queryClient.invalidateQueries({
+        queryKey: ['conversation', variables.conversationId, 'messages'],
+      });
+      // Also invalidate conversations list to update last message
+      queryClient.invalidateQueries({
+        queryKey: ['conversations'],
+      });
+    },
+  });
+}
+
+export function useUpdateConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, status }: { id: string; status: string }) =>
+      api.updateConversationStatus(id, status),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['conversation', variables.id],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['conversations'],
+      });
+    },
+  });
+}
+
+// Toggle AI Auto-Reply for a conversation
+export function useToggleConversationAI() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, aiEnabled }: { id: string; aiEnabled: boolean }) =>
+      api.toggleConversationAI(id, aiEnabled),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['conversation', variables.id],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['conversations'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['my-conversations'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['unassigned-conversations'],
+      });
+    },
+  });
+}
+
+// My conversations (assigned to current agent)
+export function useMyConversations(page = 1, status?: string) {
+  return useQuery({
+    queryKey: ['my-conversations', page, status],
+    queryFn: () => api.getMyConversations(page, status),
+    refetchInterval: 5000,
+  });
+}
+
+// Unassigned conversations
+export function useUnassignedConversations(page = 1) {
+  return useQuery({
+    queryKey: ['unassigned-conversations', page],
+    queryFn: () => api.getUnassignedConversations(page),
+    refetchInterval: 5000,
+  });
+}
+
+// Assign conversation
+export function useAssignConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ conversationId, agentId }: { conversationId: string; agentId: string }) =>
+      api.assignConversation(conversationId, agentId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+    },
+  });
+}
+
+// Unassign conversation
+export function useUnassignConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (conversationId: string) => api.unassignConversation(conversationId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+    },
+  });
+}
+
+// Transfer conversation
+export function useTransferConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ conversationId, toAgentId, note }: { conversationId: string; toAgentId: string; note?: string }) =>
+      api.transferConversation(conversationId, toAgentId, note),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+    },
+  });
+}
+
+// Get all agents
+export function useAgents() {
+  return useQuery({
+    queryKey: ['agents'],
+    queryFn: api.getAgents,
+    staleTime: 60000, // Cache for 1 minute
+  });
+}
+
+// Customers hooks
+export function useCustomers(page = 1, status?: string, search?: string) {
+  return useQuery({
+    queryKey: ['customers', page, status, search],
+    queryFn: () => api.getCustomers(page, status, search),
+  });
+}
+
+export function useCustomer(id: string) {
+  return useQuery({
+    queryKey: ['customer', id],
+    queryFn: () => api.getCustomer(id),
+    enabled: !!id,
+  });
+}
+
+export function useUpdateCustomer() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, updates }: { id: string; updates: Partial<Customer> }) =>
+      api.updateCustomer(id, updates),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['customer', variables.id],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['customers'],
+      });
+    },
+  });
+}
+
+// Orders hooks
+export function useOrders(page = 1, status?: string) {
+  return useQuery({
+    queryKey: ['orders', page, status],
+    queryFn: () => api.getOrders(page, status),
+  });
+}
+
+export function useOrder(id: string) {
+  return useQuery({
+    queryKey: ['order', id],
+    queryFn: () => api.getOrder(id),
+    enabled: !!id,
+  });
+}
+
+export function useUpdateOrder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, updates }: { id: string; updates: Partial<Order> }) =>
+      api.updateOrder(id, updates),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['order', variables.id],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['orders'],
+      });
+    },
+  });
+}
+
+// AI Suggestions hook
+export function useAISuggestions() {
+  return useMutation({
+    mutationFn: (conversationId: string) => api.getAISuggestions(conversationId),
+  });
+}
+
+// Agent Performance Stats hooks
+export function useAgentStats() {
+  return useQuery({
+    queryKey: ['agent', 'stats'],
+    queryFn: api.getAgentStats,
+    refetchInterval: 30000, // Refresh every 30 seconds
+  });
+}
+
+export function useAgentActivity(limit = 10) {
+  return useQuery({
+    queryKey: ['agent', 'activity', limit],
+    queryFn: () => api.getAgentActivity(limit),
+    refetchInterval: 30000,
+  });
+}
+
+export function useAgentPerformanceTrend(days = 7) {
+  return useQuery({
+    queryKey: ['agent', 'performance-trend', days],
+    queryFn: () => api.getAgentPerformanceTrend(days),
+    refetchInterval: 60000, // Refresh every minute
+  });
+}
+
+// Tags hooks
+export function useTagOptions() {
+  return useQuery({
+    queryKey: ['tags', 'options'],
+    queryFn: api.getTagOptions,
+    staleTime: 300000, // Cache for 5 minutes
+  });
+}
+
+export function useUpdateConversationTags() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ conversationId, tags }: { conversationId: string; tags: string[] }) =>
+      api.updateConversationTags(conversationId, tags),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['conversation', variables.conversationId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['conversations'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['my-conversations'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['unassigned-conversations'],
+      });
+    },
+  });
+}
+
+// Performance Tracking Hooks
+
+// Admin hooks
+export function useTeamOverview(startDate?: string, endDate?: string) {
+  return useQuery({
+    queryKey: ['performance', 'team-overview', startDate, endDate],
+    queryFn: () => api.getTeamOverview(startDate, endDate),
+    refetchInterval: 60000, // Refresh every minute
+  });
+}
+
+export function useAllAgentsPerformance(
+  startDate?: string,
+  endDate?: string,
+  sortBy = 'conversations',
+  order = 'desc'
+) {
+  return useQuery({
+    queryKey: ['performance', 'all-agents', startDate, endDate, sortBy, order],
+    queryFn: () => api.getAllAgentsPerformance(startDate, endDate, sortBy, order),
+    refetchInterval: 60000,
+  });
+}
+
+export function useAgentPerformance(
+  agentId: string,
+  startDate?: string,
+  endDate?: string
+) {
+  return useQuery({
+    queryKey: ['performance', 'agent', agentId, startDate, endDate],
+    queryFn: () => api.getAgentPerformanceById(agentId, startDate, endDate),
+    enabled: !!agentId,
+    refetchInterval: 60000,
+  });
+}
+
+export function useAgentTrend(agentId: string, days = 30) {
+  return useQuery({
+    queryKey: ['performance', 'agent-trend', agentId, days],
+    queryFn: () => api.getAgentTrendById(agentId, days),
+    enabled: !!agentId,
+    refetchInterval: 60000,
+  });
+}
+
+export function usePerformanceLeaderboard(
+  metric = 'conversations',
+  startDate?: string,
+  endDate?: string,
+  limit = 10
+) {
+  return useQuery({
+    queryKey: ['performance', 'leaderboard', metric, startDate, endDate, limit],
+    queryFn: () => api.getPerformanceLeaderboard(metric, startDate, endDate, limit),
+    refetchInterval: 60000,
+  });
+}
+
+export function usePerformanceTargets(agentId?: string) {
+  return useQuery({
+    queryKey: ['performance', 'targets', agentId],
+    queryFn: () => api.getPerformanceTargets(agentId),
+    staleTime: 300000, // Cache for 5 minutes
+  });
+}
+
+export function useSetPerformanceTargets() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: api.setPerformanceTargets,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['performance', 'targets'] });
+    },
+  });
+}
+
+// Agent self-service hooks
+export function useMyPerformance(startDate?: string, endDate?: string) {
+  return useQuery({
+    queryKey: ['performance', 'my-performance', startDate, endDate],
+    queryFn: () => api.getMyPerformance(startDate, endDate),
+    refetchInterval: 60000,
+  });
+}
+
+export function useMyTrend(days = 30) {
+  return useQuery({
+    queryKey: ['performance', 'my-trend', days],
+    queryFn: () => api.getMyTrend(days),
+    refetchInterval: 60000,
+  });
+}
+
+export function useMyTargets() {
+  return useQuery({
+    queryKey: ['performance', 'my-targets'],
+    queryFn: api.getMyTargets,
+    staleTime: 300000,
+  });
+}
+
+export function useMyRanking(metric = 'conversations', startDate?: string, endDate?: string) {
+  return useQuery({
+    queryKey: ['performance', 'my-ranking', metric, startDate, endDate],
+    queryFn: () => api.getMyRanking(metric, startDate, endDate),
+    refetchInterval: 60000,
+  });
+}
+
+// ================================
+// Products hooks
+// ================================
+
+export function useProducts(page = 1, activeOnly = true) {
+  return useQuery({
+    queryKey: ['products', page, activeOnly],
+    queryFn: () => api.getProducts(page, activeOnly),
+    staleTime: 60000, // Cache for 1 minute
+  });
+}
+
+export function useProduct(id: string) {
+  return useQuery({
+    queryKey: ['product', id],
+    queryFn: () => api.getProduct(id),
+    enabled: !!id,
+  });
+}
+
+export function useCreateProduct() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: api.createProduct,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+    },
+  });
+}
+
+export function useUpdateProduct() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, updates }: { id: string; updates: Partial<any> }) =>
+      api.updateProduct(id, updates),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['product', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+    },
+  });
+}
+
+// ================================
+// Enhanced Orders hooks
+// ================================
+
+export function useCreateOrder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: api.createOrder,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+    },
+  });
+}
+
+export function useUpdateOrderStatus() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, status, trackingNumber }: { id: string; status: string; trackingNumber?: string }) =>
+      api.updateOrderStatus(id, status, trackingNumber),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['order', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+    },
+  });
+}
+
+export function useOrderTimeline(orderId: string) {
+  return useQuery({
+    queryKey: ['order', orderId, 'timeline'],
+    queryFn: () => api.getOrderTimeline(orderId),
+    enabled: !!orderId,
+  });
+}
+
+export function useOrderAttachments(orderId: string) {
+  return useQuery({
+    queryKey: ['order', orderId, 'attachments'],
+    queryFn: () => api.getOrderAttachments(orderId),
+    enabled: !!orderId,
+  });
+}
+
+// ================================
+// Payments hooks
+// ================================
+
+export function useOrderPayments(orderId: string) {
+  return useQuery({
+    queryKey: ['order', orderId, 'payments'],
+    queryFn: () => api.getOrderPayments(orderId),
+    enabled: !!orderId,
+  });
+}
+
+export function useCreateRazorpayOrder() {
+  return useMutation({
+    mutationFn: ({ orderId, amount }: { orderId: string; amount: number }) =>
+      api.createRazorpayOrder(orderId, amount),
+  });
+}
+
+export function useVerifyPayment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ razorpayOrderId, razorpayPaymentId, razorpaySignature }: {
+      razorpayOrderId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    }) => api.verifyPayment(razorpayOrderId, razorpayPaymentId, razorpaySignature),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+}
+
+export function useRecordManualPayment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ orderId, amount, method, reference, notes }: {
+      orderId: string;
+      amount: number;
+      method: 'cod' | 'bank_transfer';
+      reference?: string;
+      notes?: string;
+    }) => api.recordManualPayment(orderId, amount, method, reference, notes),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['order', variables.orderId] });
+      queryClient.invalidateQueries({ queryKey: ['order', variables.orderId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+}
+
+// ================================
+// Files hooks
+// ================================
+
+export function useUploadOrderFile() {
+  return useMutation({
+    mutationFn: ({ file, orderId }: { file: File; orderId?: string }) =>
+      api.uploadOrderFile(file, orderId),
+  });
+}
+
+export function useLinkFilesToOrder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ orderId, attachmentIds }: { orderId: string; attachmentIds: string[] }) =>
+      api.linkFilesToOrder(orderId, attachmentIds),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['order', variables.orderId, 'attachments'] });
+    },
+  });
+}

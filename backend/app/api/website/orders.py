@@ -1,0 +1,456 @@
+"""
+CarbonCraft AI System - Website Order API
+
+Handles order creation from website checkout.
+Maintains Laravel API response format.
+Sends WhatsApp order confirmation notifications.
+"""
+
+import asyncio
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Optional, Union
+
+import razorpay
+import structlog
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.models.order import CardType, ServiceType
+from app.models.payment import PaymentType
+from app.schemas.order import OrderCreate
+from app.services.order_service import OrderService
+from app.services.payment_service import PaymentService
+from app.services.notification_service import notification_service
+
+logger = structlog.get_logger(__name__)
+
+router = APIRouter(prefix="/orders", tags=["website-orders"])
+
+
+# Request format matching Laravel/React frontend
+class ProductDetails(BaseModel):
+    """Product details from checkout form."""
+
+    name: str
+    price: float
+    id: Optional[Union[str, int]] = None
+    sku: Optional[str] = None
+
+
+class PaymentDetails(BaseModel):
+    """Payment details from checkout form."""
+
+    price: float
+    total: float
+    payNow: float
+    discount: Optional[float] = 0
+
+
+class WebsiteOrderCreate(BaseModel):
+    """Matches React frontend StreamlinedOrderForm payload."""
+
+    customerName: str = Field(..., max_length=100)
+    whatsappNumber: str = Field(..., max_length=20)
+    email: Optional[str] = Field(None, max_length=255)
+
+    service: str = Field(..., description="'diy' or 'full-service'")
+    selectedColor: Optional[str] = None
+    namePosition: Optional[str] = Field(default="front")
+    nameOnCard: Optional[str] = Field(None, max_length=100)
+
+    paymentOption: str = Field(..., description="'full-payment', 'installment', 'cod'")
+
+    razorpayPaymentId: Optional[str] = None
+    razorpayOrderId: Optional[str] = None
+    razorpaySignature: Optional[str] = None
+
+    product: ProductDetails
+    paymentDetails: PaymentDetails
+
+    requirements: Optional[str] = Field(None, max_length=2000)
+    needsPickup: bool = False
+
+    # Shipping (optional - some flows collect later)
+    shippingAddress: Optional[str] = None
+    shippingCity: Optional[str] = None
+    shippingState: Optional[str] = None
+    shippingPincode: Optional[str] = None
+
+
+class WebsiteOrderResponse(BaseModel):
+    """Matches Laravel OrderApiController response."""
+
+    success: bool = True
+    order_id: int  # Numeric ID for display
+    order_number: str  # CC-YYMM-NNNN format
+    message: str
+    delivery_date: str
+
+
+class OrderTrackRequest(BaseModel):
+    """Order tracking request."""
+
+    orderNumber: str
+    phone: str
+
+
+class OrderTrackResponse(BaseModel):
+    """Order tracking response."""
+
+    success: bool
+    order: Optional[dict] = None
+    message: Optional[str] = None
+
+
+class RazorpayOrderResponse(BaseModel):
+    """Razorpay order creation response."""
+
+    success: bool = True
+    razorpay_order_id: str
+    razorpay_key_id: str
+    amount: int  # Amount in paise
+    currency: str = "INR"
+
+
+def _map_card_type(product_name: str, selected_color: Optional[str]) -> CardType:
+    """Map product name or color to CardType enum."""
+    name_lower = (product_name or "").lower()
+    color_lower = (selected_color or "").lower()
+
+    if "gold" in name_lower and "rose" in name_lower:
+        return CardType.ROSE_GOLD
+    elif "rose" in color_lower:
+        return CardType.ROSE_GOLD
+    elif "gold" in name_lower or "gold" in color_lower:
+        return CardType.GOLD
+    elif "glossy" in name_lower or "glossy" in color_lower:
+        return CardType.GLOSSY
+    elif "matte" in name_lower or "black" in name_lower or "matte" in color_lower:
+        return CardType.MATTE_BLACK
+    elif "custom" in name_lower:
+        return CardType.CUSTOM
+    else:
+        return CardType.MATTE_BLACK  # Default
+
+
+async def _send_order_confirmation_notification(
+    phone: str,
+    customer_name: str,
+    order_number: str,
+    product_name: str,
+    amount: Decimal,
+    payment_type: str,
+    estimated_delivery: str,
+) -> None:
+    """
+    Background task to send WhatsApp order confirmation.
+
+    This runs asynchronously without blocking the order creation response.
+    """
+    try:
+        success = await notification_service.send_order_confirmation(
+            phone=phone,
+            customer_name=customer_name,
+            order_number=order_number,
+            product_name=product_name,
+            amount=amount,
+            payment_type=payment_type,
+            estimated_delivery=estimated_delivery,
+        )
+        if success:
+            logger.info(
+                "WhatsApp order confirmation sent",
+                order_number=order_number,
+                phone=phone[-4:] if len(phone) > 4 else "****",
+            )
+        else:
+            logger.warning(
+                "WhatsApp order confirmation returned false",
+                order_number=order_number,
+            )
+    except Exception as e:
+        logger.error(
+            "Failed to send WhatsApp order confirmation",
+            order_number=order_number,
+            error=str(e),
+        )
+
+
+@router.post("/create", response_model=WebsiteOrderResponse)
+async def create_website_order(
+    data: WebsiteOrderCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    POST /api/v1/orders/create
+    Create order from website checkout.
+    Same request/response format as Laravel for compatibility.
+    """
+    logger.info(
+        "Website order creation",
+        customer_name=data.customerName,
+        product=data.product.name,
+        payment_option=data.paymentOption,
+    )
+
+    # Map service type
+    service_type = ServiceType.DIY if data.service == "diy" else ServiceType.FULL_SERVICE
+
+    # Map payment option
+    payment_option = "advance"  # default
+    if data.paymentOption == "full-payment":
+        payment_option = "full"
+    elif data.paymentOption == "cod":
+        payment_option = "cod"
+
+    # Map card type
+    card_type = _map_card_type(data.product.name, data.selectedColor)
+
+    # Create order
+    order_service = OrderService(db)
+
+    order_data = OrderCreate(
+        customer_name=data.customerName,
+        customer_phone=data.whatsappNumber,
+        customer_email=data.email,
+        service_type=service_type,
+        card_type=card_type,
+        card_design=data.product.name,
+        customization_notes=data.requirements,
+        name_on_card=data.nameOnCard,
+        name_position=data.namePosition or "front",
+        shipping_name=data.customerName,
+        shipping_phone=data.whatsappNumber,
+        shipping_address=data.shippingAddress or "To be collected",
+        shipping_city=data.shippingCity or "To be collected",
+        shipping_state=data.shippingState or "To be collected",
+        shipping_pincode=data.shippingPincode or "000000",
+        subtotal=Decimal(str(data.paymentDetails.price)),
+        discount=Decimal(str(data.paymentDetails.discount or 0)),
+        payment_option=payment_option,
+        razorpay_payment_id=data.razorpayPaymentId,
+        razorpay_order_id=data.razorpayOrderId,
+        source="website",
+    )
+
+    try:
+        order = await order_service.create_order(order_data)
+
+        # Record payment if Razorpay details provided
+        if data.razorpayPaymentId and data.razorpayOrderId:
+            payment_service = PaymentService(db)
+
+            payment_type = PaymentType.FULL if payment_option == "full" else PaymentType.ADVANCE
+            amount = Decimal(str(data.paymentDetails.payNow))
+
+            try:
+                # Use record_website_payment which skips signature verification
+                # (signature was already verified by NextJS frontend)
+                await payment_service.record_website_payment(
+                    order_id=order.id,
+                    amount=amount,
+                    payment_type=payment_type,
+                    razorpay_payment_id=data.razorpayPaymentId,
+                    razorpay_order_id=data.razorpayOrderId,
+                )
+                logger.info(
+                    "Payment recorded for website order",
+                    order_id=str(order.id),
+                    amount=float(amount),
+                )
+            except Exception as e:
+                # Payment recording failed - still create order but log it
+                logger.warning(
+                    "Payment recording failed for website order",
+                    order_id=str(order.id),
+                    error=str(e),
+                )
+
+        # Calculate delivery date (5-7 working days)
+        delivery_date = date.today() + timedelta(days=7)
+
+        # Extract numeric order ID from order number (CC-YYMM-NNNN -> NNNN)
+        order_num_parts = order.order_number.split("-")
+        order_id_numeric = int(order_num_parts[-1]) if len(order_num_parts) >= 3 else 1
+
+        logger.info(
+            "Website order created successfully",
+            order_number=order.order_number,
+            order_id=str(order.id),
+        )
+
+        # Send WhatsApp order confirmation notification (in background)
+        # Using asyncio.create_task to run async notification without blocking response
+        asyncio.create_task(
+            _send_order_confirmation_notification(
+                phone=data.whatsappNumber,
+                customer_name=data.customerName,
+                order_number=order.order_number,
+                product_name=data.product.name,
+                amount=Decimal(str(data.paymentDetails.payNow)),
+                payment_type=payment_option,
+                estimated_delivery=delivery_date.strftime("%d %B %Y"),
+            )
+        )
+
+        return WebsiteOrderResponse(
+            success=True,
+            order_id=order_id_numeric,
+            order_number=order.order_number,
+            message="Order created successfully",
+            delivery_date=delivery_date.strftime("%Y-%m-%d"),
+        )
+
+    except Exception as e:
+        logger.error("Website order creation failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": str(e)},
+        )
+
+
+@router.post("/track", response_model=OrderTrackResponse)
+async def track_order(
+    data: OrderTrackRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    POST /api/v1/orders/track
+    Track order by order number and phone.
+    """
+    logger.info(
+        "Order tracking request",
+        order_number=data.orderNumber,
+        phone=data.phone[-4:] if len(data.phone) > 4 else "****",
+    )
+
+    order_service = OrderService(db)
+
+    order = await order_service.get_order_by_number(data.orderNumber.upper())
+
+    if not order:
+        return OrderTrackResponse(success=False, message="Order not found")
+
+    # Verify phone number matches (normalize and check last 10 digits)
+    order_phone = (order.shipping_phone or "").replace(" ", "").replace("-", "")
+    input_phone = data.phone.replace(" ", "").replace("-", "")
+
+    # Get last 10 digits for comparison
+    order_phone_last10 = order_phone[-10:] if len(order_phone) >= 10 else order_phone
+    input_phone_last10 = input_phone[-10:] if len(input_phone) >= 10 else input_phone
+
+    if order_phone_last10 != input_phone_last10:
+        return OrderTrackResponse(
+            success=False,
+            message="Phone number does not match order",
+        )
+
+    return OrderTrackResponse(
+        success=True,
+        order={
+            "order_number": order.order_number,
+            "status": order.status.value,
+            "status_display": order.status.value.replace("_", " ").title(),
+            "product": order.card_design,
+            "card_type": order.card_type.value if order.card_type else None,
+            "total": float(order.amount),
+            "payment_status": order.payment_status.value,
+            "tracking_number": order.tracking_number,
+            "courier": order.courier,
+            "estimated_delivery": order.estimated_delivery.isoformat()
+            if order.estimated_delivery
+            else None,
+            "created_at": order.created_at.isoformat(),
+            "confirmed_at": order.confirmed_at.isoformat() if order.confirmed_at else None,
+            "shipped_at": order.shipped_at.isoformat() if order.shipped_at else None,
+            "delivered_at": order.delivered_at.isoformat() if order.delivered_at else None,
+        },
+    )
+
+
+@router.post("/create-razorpay-order", response_model=RazorpayOrderResponse)
+async def create_razorpay_order_for_checkout(
+    amount: float = Query(..., gt=0, description="Amount in INR"),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Create Razorpay order for website checkout.
+    Called before payment to get razorpay_order_id.
+    """
+    logger.info("Creating Razorpay order for website", amount=amount)
+
+    if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"success": False, "message": "Payment gateway not configured"},
+        )
+
+    client = razorpay.Client(
+        auth=(settings.razorpay_key_id, settings.razorpay_key_secret)
+    )
+
+    amount_paise = int(amount * 100)
+
+    try:
+        razorpay_order = client.order.create(
+            {
+                "amount": amount_paise,
+                "currency": "INR",
+                "receipt": f"web_{int(datetime.now().timestamp())}",
+            }
+        )
+
+        logger.info(
+            "Razorpay order created",
+            razorpay_order_id=razorpay_order["id"],
+            amount=amount,
+        )
+
+        return RazorpayOrderResponse(
+            success=True,
+            razorpay_order_id=razorpay_order["id"],
+            razorpay_key_id=settings.razorpay_key_id,
+            amount=amount_paise,
+            currency="INR",
+        )
+
+    except Exception as e:
+        logger.error("Razorpay order creation failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"success": False, "message": f"Payment gateway error: {str(e)}"},
+        )
+
+
+@router.get("/status/{order_number}")
+async def get_order_status(
+    order_number: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    GET /api/v1/orders/status/{order_number}
+    Get order status by order number (public, no phone verification).
+    Returns minimal info for status display.
+    """
+    order_service = OrderService(db)
+    order = await order_service.get_order_by_number(order_number.upper())
+
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"success": False, "message": "Order not found"},
+        )
+
+    return {
+        "success": True,
+        "order_number": order.order_number,
+        "status": order.status.value,
+        "status_display": order.status.value.replace("_", " ").title(),
+        "payment_status": order.payment_status.value,
+        "tracking_number": order.tracking_number,
+        "courier": order.courier,
+    }

@@ -1,0 +1,516 @@
+"""
+CarbonCraft AI System - Order Management Service
+
+Handles all order-related business logic including creation, updates,
+status management, and statistics.
+"""
+
+import uuid
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.models.customer import Customer
+from app.models.order import Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
+from app.schemas.order import OrderCreate, OrderStats, OrderUpdate
+from app.services.lead_scoring_service import score_order_event
+
+
+class OrderService:
+    """Service for managing orders."""
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def generate_order_number(self) -> str:
+        """
+        Generate unique order number: CC-YYMM-NNNN
+        Example: CC-2512-0001 (December 2025, order 1)
+        """
+        now = datetime.utcnow()
+        prefix = f"CC-{now.strftime('%y%m')}-"
+
+        # Get latest order number for this month
+        result = await self.db.execute(
+            select(Order.order_number)
+            .where(Order.order_number.like(f"{prefix}%"))
+            .order_by(Order.order_number.desc())
+            .limit(1)
+        )
+        latest = result.scalar_one_or_none()
+
+        if latest:
+            last_num = int(latest.split("-")[-1])
+            new_num = last_num + 1
+        else:
+            new_num = 1
+
+        return f"{prefix}{new_num:04d}"
+
+    async def create_order(self, data: OrderCreate, agent_id: Optional[uuid.UUID] = None) -> Order:
+        """Create a new order."""
+
+        # Get or create customer
+        if data.customer_id:
+            customer_id = data.customer_id
+        else:
+            # Find existing customer by phone or create new
+            result = await self.db.execute(
+                select(Customer).where(Customer.phone == data.customer_phone)
+            )
+            customer = result.scalar_one_or_none()
+
+            if not customer:
+                customer = Customer(
+                    phone=data.customer_phone,
+                    name=data.customer_name,
+                    email=data.customer_email,
+                )
+                self.db.add(customer)
+                await self.db.flush()
+
+            customer_id = customer.id
+
+        # Calculate pricing - support both subtotal and unit_price * quantity
+        discount = data.discount_amount if data.discount_amount is not None else data.discount
+        if data.subtotal is not None:
+            subtotal = data.subtotal
+        elif data.unit_price is not None:
+            subtotal = data.unit_price * data.quantity
+        else:
+            # Default pricing based on card type
+            from app.schemas.order import get_card_price
+            base_price = get_card_price(data.card_type)
+            subtotal = base_price * data.quantity
+
+        total = subtotal - discount
+
+        # Determine advance and balance based on payment option or explicit advance_payment
+        if data.advance_payment is not None and data.advance_payment > 0:
+            # Dashboard provides explicit advance payment amount
+            advance_amount = data.advance_payment
+            advance_paid = data.advance_payment
+            balance_amount = total - advance_amount
+            if advance_paid >= total:
+                payment_status = PaymentStatus.FULLY_PAID
+            else:
+                payment_status = PaymentStatus.ADVANCE_PAID
+        elif data.payment_option == "full":
+            advance_amount = total
+            balance_amount = Decimal("0")
+            advance_paid = total if data.razorpay_payment_id else Decimal("0")
+            payment_status = PaymentStatus.FULLY_PAID if data.razorpay_payment_id else PaymentStatus.PENDING
+        elif data.payment_option == "cod":
+            advance_amount = Decimal("0")
+            balance_amount = total
+            advance_paid = Decimal("0")
+            payment_status = PaymentStatus.COD
+        else:  # advance
+            advance_amount = Decimal("1000")
+            balance_amount = total - advance_amount
+            if data.razorpay_payment_id:
+                advance_paid = advance_amount
+                payment_status = PaymentStatus.ADVANCE_PAID
+            else:
+                advance_paid = Decimal("0")
+                payment_status = PaymentStatus.PENDING
+
+        # Generate order number
+        order_number = await self.generate_order_number()
+
+        # Calculate estimated delivery (5-7 working days)
+        estimated_delivery = date.today() + timedelta(days=7)
+
+        # Map source string to enum
+        source_map = {
+            "website": OrderSource.WEBSITE,
+            "whatsapp": OrderSource.WHATSAPP,
+            "instagram": OrderSource.INSTAGRAM,
+            "dashboard": OrderSource.DASHBOARD,
+        }
+        source = source_map.get(data.source.lower(), OrderSource.DASHBOARD)
+
+        order = Order(
+            order_number=order_number,
+            customer_id=customer_id,
+            conversation_id=data.conversation_id,
+            agent_id=agent_id,
+            # Status
+            status=OrderStatus.CONFIRMED if data.razorpay_payment_id else OrderStatus.PENDING,
+            service_type=data.service_type,
+            payment_status=payment_status,
+            # Pricing
+            subtotal=subtotal,
+            discount=discount,
+            discount_code=data.discount_code if hasattr(data, "discount_code") else None,
+            amount=total,
+            advance_amount=advance_amount,
+            advance_paid=advance_paid,
+            balance_paid=Decimal("0"),
+            # Product/Design
+            product_id=data.product_id,
+            card_type=data.card_type,
+            card_design=data.card_design,
+            design_description=data.design_description,
+            customization_notes=data.customization_notes or data.special_instructions,
+            name_on_card=data.name_on_card,
+            name_position=data.name_position,
+            # Shipping
+            shipping_name=data.shipping_name,
+            shipping_phone=data.shipping_phone,
+            shipping_address=data.shipping_address,
+            shipping_city=data.shipping_city,
+            shipping_state=data.shipping_state,
+            shipping_pincode=data.shipping_pincode,
+            # Razorpay
+            razorpay_order_id=data.razorpay_order_id,
+            razorpay_payment_id=data.razorpay_payment_id,
+            # Other
+            estimated_delivery=estimated_delivery,
+            source=source,
+            confirmed_at=datetime.utcnow() if data.razorpay_payment_id else None,
+        )
+
+        self.db.add(order)
+        await self.db.commit()
+        await self.db.refresh(order)
+
+        # Load customer relationship
+        await self.db.execute(
+            select(Order)
+            .options(selectinload(Order.customer))
+            .where(Order.id == order.id)
+        )
+
+        # Update lead score for order creation
+        try:
+            await score_order_event(
+                db=self.db,
+                customer_id=customer_id,
+                event_type="order_created",
+                order_value=total,
+            )
+        except Exception:
+            pass  # Don't fail order creation if scoring fails
+
+        return order
+
+    async def get_order(self, order_id: uuid.UUID) -> Optional[Order]:
+        """Get order by ID with relationships."""
+        result = await self.db.execute(
+            select(Order)
+            .options(
+                selectinload(Order.customer),
+                selectinload(Order.payments),
+                selectinload(Order.attachments),
+            )
+            .where(Order.id == order_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_order_by_number(self, order_number: str) -> Optional[Order]:
+        """Get order by order number."""
+        result = await self.db.execute(
+            select(Order)
+            .options(selectinload(Order.customer))
+            .where(Order.order_number == order_number)
+        )
+        return result.scalar_one_or_none()
+
+    async def list_orders(
+        self,
+        page: int = 1,
+        per_page: int = 20,
+        status: Optional[OrderStatus] = None,
+        payment_status: Optional[PaymentStatus] = None,
+        customer_id: Optional[uuid.UUID] = None,
+        search: Optional[str] = None,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+        source: Optional[str] = None,
+    ) -> Tuple[List[Order], int]:
+        """List orders with filters and pagination."""
+
+        query = select(Order).options(selectinload(Order.customer))
+
+        # Apply filters
+        filters = []
+
+        if status:
+            filters.append(Order.status == status)
+
+        if payment_status:
+            filters.append(Order.payment_status == payment_status)
+
+        if customer_id:
+            filters.append(Order.customer_id == customer_id)
+
+        if source:
+            source_map = {
+                "website": OrderSource.WEBSITE,
+                "whatsapp": OrderSource.WHATSAPP,
+                "instagram": OrderSource.INSTAGRAM,
+                "dashboard": OrderSource.DASHBOARD,
+            }
+            if source.lower() in source_map:
+                filters.append(Order.source == source_map[source.lower()])
+
+        if date_from:
+            filters.append(Order.created_at >= datetime.combine(date_from, datetime.min.time()))
+
+        if date_to:
+            filters.append(Order.created_at <= datetime.combine(date_to, datetime.max.time()))
+
+        if search:
+            search_filter = or_(
+                Order.order_number.ilike(f"%{search}%"),
+                Order.shipping_name.ilike(f"%{search}%"),
+                Order.shipping_phone.ilike(f"%{search}%"),
+                Order.design_description.ilike(f"%{search}%"),
+            )
+            filters.append(search_filter)
+
+        if filters:
+            query = query.where(and_(*filters))
+
+        # Get total count
+        count_query = select(func.count()).select_from(Order)
+        if filters:
+            count_query = count_query.where(and_(*filters))
+        total_result = await self.db.execute(count_query)
+        total = total_result.scalar() or 0
+
+        # Apply pagination and ordering
+        query = query.order_by(Order.created_at.desc())
+        query = query.offset((page - 1) * per_page).limit(per_page)
+
+        result = await self.db.execute(query)
+        orders = result.scalars().all()
+
+        return list(orders), total
+
+    async def update_order(self, order_id: uuid.UUID, data: OrderUpdate) -> Order:
+        """Update order fields."""
+        order = await self.get_order(order_id)
+        if not order:
+            raise ValueError(f"Order {order_id} not found")
+
+        update_data = data.model_dump(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(order, field, value)
+
+        order.updated_at = datetime.utcnow()
+        await self.db.commit()
+        await self.db.refresh(order)
+
+        return order
+
+    async def update_status(
+        self,
+        order_id: uuid.UUID,
+        status: OrderStatus,
+        notes: Optional[str] = None,
+    ) -> Order:
+        """Update order status with timestamp tracking."""
+        order = await self.get_order(order_id)
+        if not order:
+            raise ValueError(f"Order {order_id} not found")
+
+        order.status = status
+        order.updated_at = datetime.utcnow()
+
+        # Update specific timestamps based on status
+        if status == OrderStatus.CONFIRMED:
+            order.confirmed_at = datetime.utcnow()
+        elif status == OrderStatus.IN_PRODUCTION:
+            order.production_started_at = datetime.utcnow()
+        elif status == OrderStatus.SHIPPED:
+            order.shipped_at = datetime.utcnow()
+        elif status == OrderStatus.DELIVERED:
+            order.delivered_at = datetime.utcnow()
+
+        if notes:
+            existing_notes = order.internal_notes or ""
+            timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M")
+            new_note = f"[{timestamp}] Status → {status.value}: {notes}"
+            order.internal_notes = f"{existing_notes}\n{new_note}".strip()
+
+        await self.db.commit()
+        await self.db.refresh(order)
+
+        return order
+
+    async def add_tracking(
+        self,
+        order_id: uuid.UUID,
+        tracking_number: str,
+        courier: str = "Delhivery",
+    ) -> Order:
+        """Add shipping tracking information."""
+        order = await self.get_order(order_id)
+        if not order:
+            raise ValueError(f"Order {order_id} not found")
+
+        order.tracking_number = tracking_number
+        order.courier = courier
+        order.status = OrderStatus.SHIPPED
+        order.shipped_at = datetime.utcnow()
+        order.updated_at = datetime.utcnow()
+
+        await self.db.commit()
+        await self.db.refresh(order)
+
+        return order
+
+    async def get_order_stats(self) -> OrderStats:
+        """Get order statistics for dashboard."""
+        today = date.today()
+        today_start = datetime.combine(today, datetime.min.time())
+        today_end = datetime.combine(today, datetime.max.time())
+
+        # Total orders
+        total_result = await self.db.execute(select(func.count(Order.id)))
+        total_orders = total_result.scalar() or 0
+
+        # Pending orders
+        pending_result = await self.db.execute(
+            select(func.count(Order.id)).where(
+                Order.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED])
+            )
+        )
+        pending_orders = pending_result.scalar() or 0
+
+        # In production
+        production_result = await self.db.execute(
+            select(func.count(Order.id)).where(
+                Order.status.in_(
+                    [
+                        OrderStatus.DESIGN_APPROVED,
+                        OrderStatus.IN_PRODUCTION,
+                        OrderStatus.QUALITY_CHECK,
+                    ]
+                )
+            )
+        )
+        in_production = production_result.scalar() or 0
+
+        # Shipped today
+        shipped_result = await self.db.execute(
+            select(func.count(Order.id)).where(
+                and_(Order.shipped_at >= today_start, Order.shipped_at <= today_end)
+            )
+        )
+        shipped_today = shipped_result.scalar() or 0
+
+        # Delivered today
+        delivered_result = await self.db.execute(
+            select(func.count(Order.id)).where(
+                and_(Order.delivered_at >= today_start, Order.delivered_at <= today_end)
+            )
+        )
+        delivered_today = delivered_result.scalar() or 0
+
+        # Total revenue (from paid orders)
+        total_revenue_result = await self.db.execute(
+            select(func.sum(Order.amount)).where(
+                Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
+            )
+        )
+        total_revenue = total_revenue_result.scalar() or Decimal("0")
+
+        # Today's revenue
+        today_revenue_result = await self.db.execute(
+            select(func.sum(Order.amount)).where(
+                and_(
+                    Order.created_at >= today_start,
+                    Order.created_at <= today_end,
+                    Order.payment_status.in_(
+                        [PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID]
+                    ),
+                )
+            )
+        )
+        today_revenue = today_revenue_result.scalar() or Decimal("0")
+
+        # Pending payments (balance due on advance-paid orders)
+        pending_payments_result = await self.db.execute(
+            select(func.sum(Order.amount - Order.advance_paid - Order.balance_paid)).where(
+                Order.payment_status == PaymentStatus.ADVANCE_PAID
+            )
+        )
+        pending_payments = pending_payments_result.scalar() or Decimal("0")
+
+        return OrderStats(
+            total_orders=total_orders,
+            pending_orders=pending_orders,
+            in_production=in_production,
+            shipped_today=shipped_today,
+            delivered_today=delivered_today,
+            total_revenue=total_revenue,
+            today_revenue=today_revenue,
+            pending_payments=pending_payments,
+            conversion_rate=0.0,  # Calculate from leads later
+        )
+
+    async def get_orders_for_customer(self, customer_id: uuid.UUID) -> List[Order]:
+        """Get all orders for a customer."""
+        result = await self.db.execute(
+            select(Order)
+            .options(selectinload(Order.customer))
+            .where(Order.customer_id == customer_id)
+            .order_by(Order.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_order_for_conversation(self, conversation_id: uuid.UUID) -> Optional[Order]:
+        """Get order linked to a conversation."""
+        result = await self.db.execute(
+            select(Order)
+            .options(selectinload(Order.customer))
+            .where(Order.conversation_id == conversation_id)
+            .order_by(Order.created_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def record_payment(
+        self,
+        order_id: uuid.UUID,
+        amount: Decimal,
+        payment_type: str,
+        razorpay_payment_id: Optional[str] = None,
+    ) -> Order:
+        """Record a payment for an order and update payment status."""
+        order = await self.get_order(order_id)
+        if not order:
+            raise ValueError(f"Order {order_id} not found")
+
+        if payment_type == "advance":
+            order.advance_paid = amount
+            if order.payment_status == PaymentStatus.PENDING:
+                order.payment_status = PaymentStatus.ADVANCE_PAID
+                order.status = OrderStatus.CONFIRMED
+                order.confirmed_at = datetime.utcnow()
+        elif payment_type == "balance":
+            order.balance_paid = amount
+            total_paid = order.advance_paid + order.balance_paid
+            if total_paid >= order.amount:
+                order.payment_status = PaymentStatus.FULLY_PAID
+        elif payment_type == "full":
+            order.advance_paid = amount
+            order.payment_status = PaymentStatus.FULLY_PAID
+            order.status = OrderStatus.CONFIRMED
+            order.confirmed_at = datetime.utcnow()
+
+        if razorpay_payment_id:
+            order.razorpay_payment_id = razorpay_payment_id
+
+        order.updated_at = datetime.utcnow()
+        await self.db.commit()
+        await self.db.refresh(order)
+
+        return order

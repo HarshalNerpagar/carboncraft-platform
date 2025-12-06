@@ -1,0 +1,235 @@
+"""
+CarbonCraft AI System - Conversation Model
+
+Tracks chat sessions between customers and AI/agents.
+"""
+
+import enum
+from datetime import datetime
+from typing import TYPE_CHECKING, List, Optional
+from uuid import UUID, uuid4
+
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, func
+from sqlalchemy.dialects.postgresql import ARRAY, UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+if TYPE_CHECKING:
+    from app.models.agent import Agent
+    from app.models.agent_performance import ConversationRating
+    from app.models.call import Call
+    from app.models.customer import Customer
+    from app.models.lead_score import LeadScoreHistory
+    from app.models.message import Message
+    from app.models.order import Order
+    from app.models.rolling_summary import RollingSummary
+
+
+class ConversationStatus(str, enum.Enum):
+    """
+    Status of a conversation.
+
+    Flow:
+    - NEW/UNREAD: Customer sent message, not yet seen by agent
+    - WAITING: Customer waiting for response (AI is OFF, needs agent attention)
+    - AI_HANDLING: AI is actively handling this conversation
+    - AGENT_HANDLING: Human agent is actively handling
+    - CLOSED: Conversation resolved/ended
+    - ESCALATED: AI escalated to human (complex query or customer requested)
+    """
+
+    UNREAD = "unread"           # New message, not seen by agent
+    WAITING = "waiting"          # Needs agent attention (AI off or escalated)
+    AI_HANDLING = "ai_handling"  # AI is handling this chat
+    ACTIVE = "active"            # Agent actively handling (legacy/compat)
+    CLOSED = "closed"            # Conversation resolved
+    ESCALATED = "escalated"      # AI escalated, needs human
+
+
+class ConversationChannel(str, enum.Enum):
+    """Communication channel for the conversation."""
+
+    WHATSAPP = "whatsapp"
+    INSTAGRAM = "instagram"
+
+
+class Conversation(Base):
+    """
+    Conversation model for tracking chat sessions.
+
+    Each conversation belongs to a customer and contains messages.
+    Can be handled by AI or escalated to human agents.
+    """
+
+    __tablename__ = "conversations"
+
+    # Primary Key
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+
+    # Foreign Key
+    customer_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("customers.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # Conversation Details
+    status: Mapped[ConversationStatus] = mapped_column(
+        Enum(ConversationStatus, values_callable=lambda x: [e.value for e in x]),
+        default=ConversationStatus.ACTIVE,
+        nullable=False,
+    )
+    channel: Mapped[ConversationChannel] = mapped_column(
+        Enum(ConversationChannel, values_callable=lambda x: [e.value for e in x]),
+        default=ConversationChannel.WHATSAPP,
+        nullable=False,
+    )
+
+    # Agent Assignment
+    assigned_to_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Currently assigned agent",
+    )
+    assigned_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When the conversation was assigned",
+    )
+    handled_by: Mapped[Optional[List[str]]] = mapped_column(
+        ARRAY(String),
+        nullable=True,
+        default=list,
+        comment="List of agent IDs who participated in this conversation",
+    )
+    ai_handled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+    )
+
+    # Tracking fields for agent monitoring
+    last_customer_message_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When customer last sent a message",
+    )
+    last_agent_reply_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When an agent (human) last replied",
+    )
+    last_ai_reply_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When AI last replied",
+    )
+    agent_last_viewed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When an agent last viewed this conversation",
+    )
+    needs_attention: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Flag if conversation needs human attention",
+    )
+    ai_confidence_low: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="AI flagged low confidence in handling",
+    )
+
+    # Conversation Tags (for Opus analysis)
+    tags: Mapped[Optional[List[str]]] = mapped_column(
+        ARRAY(String),
+        nullable=True,
+        default=list,
+        comment="Tags for conversation classification (converted, lost, objection_price, etc.)",
+    )
+
+    # Performance Tracking Fields
+    first_agent_response_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When an agent first responded to this conversation",
+    )
+    resolution_type: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+        comment="How conversation ended: resolved, transferred, escalated, abandoned",
+    )
+    handle_time_seconds: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="Total time in seconds from assignment to resolution",
+    )
+
+    # Timestamps
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    ended_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    # Relationships
+    customer: Mapped["Customer"] = relationship(
+        "Customer",
+        back_populates="conversations",
+    )
+    assigned_agent: Mapped[Optional["Agent"]] = relationship(
+        "Agent",
+        back_populates="assigned_conversations",
+        foreign_keys=[assigned_to_id],
+    )
+    messages: Mapped[List["Message"]] = relationship(
+        "Message",
+        back_populates="conversation",
+        lazy="selectin",
+        order_by="Message.created_at",
+    )
+    orders: Mapped[List["Order"]] = relationship(
+        "Order",
+        back_populates="conversation",
+        lazy="selectin",
+    )
+
+    # Rolling summary for smart context management
+    rolling_summary: Mapped[Optional["RollingSummary"]] = relationship(
+        "RollingSummary",
+        back_populates="conversation",
+        uselist=False,
+        lazy="selectin",
+    )
+
+    # Customer rating for this conversation
+    rating: Mapped[Optional["ConversationRating"]] = relationship(
+        "ConversationRating",
+        back_populates="conversation",
+        uselist=False,
+        lazy="selectin",
+    )
+
+    # Lead score events associated with this conversation
+    score_events: Mapped[List["LeadScoreHistory"]] = relationship(
+        "LeadScoreHistory",
+        back_populates="conversation",
+        lazy="selectin",
+    )
+
+    def __repr__(self) -> str:
+        return f"<Conversation(id={self.id}, status={self.status.value}, channel={self.channel.value})>"

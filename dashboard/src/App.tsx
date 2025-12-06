@@ -1,0 +1,70 @@
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AuthProvider } from './contexts/AuthContext';
+import ProtectedRoute from './components/ProtectedRoute';
+import Layout from './components/layout/Layout';
+import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
+import Inbox from './pages/Inbox';
+import Customers from './pages/Customers';
+import Orders from './pages/Orders';
+import Products from './pages/Products';
+import Payments from './pages/Payments';
+import Analytics from './pages/Analytics';
+import Settings from './pages/Settings';
+import Agents from './pages/Agents';
+import MyStats from './pages/MyStats';
+import Performance from './pages/Performance';
+import AgentPerformance from './pages/AgentPerformance';
+import Training from './pages/Training';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            {/* Public route */}
+            <Route path="/login" element={<Login />} />
+
+            {/* Routes accessible by all authenticated users */}
+            <Route element={<ProtectedRoute />}>
+              <Route element={<Layout />}>
+                <Route path="/inbox" element={<Inbox />} />
+                <Route path="/my-stats" element={<MyStats />} />
+              </Route>
+            </Route>
+
+            {/* Admin-only routes */}
+            <Route element={<ProtectedRoute requireAdmin />}>
+              <Route element={<Layout />}>
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/customers" element={<Customers />} />
+                <Route path="/orders" element={<Orders />} />
+                <Route path="/products" element={<Products />} />
+                <Route path="/payments" element={<Payments />} />
+                <Route path="/analytics" element={<Analytics />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/agents" element={<Agents />} />
+                <Route path="/performance" element={<Performance />} />
+                <Route path="/performance/:agentId" element={<AgentPerformance />} />
+                <Route path="/training" element={<Training />} />
+              </Route>
+            </Route>
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

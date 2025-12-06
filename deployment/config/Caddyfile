@@ -1,0 +1,178 @@
+# ===========================================
+# CarbonCraft Caddyfile - TEST Domains
+# ===========================================
+# Caddy automatically handles SSL via Let's Encrypt
+# Make sure DNS records point to this server first!
+
+# ===========================================
+# TEST DOMAINS (Deploy First)
+# ===========================================
+
+# API Backend (Test)
+api-test.carboncraft.in {
+    # Reverse proxy to FastAPI backend
+    reverse_proxy backend:8000
+
+    # Request logging
+    log {
+        output file /data/logs/api-test.log
+        format json
+    }
+
+    # Security headers
+    header {
+        # HSTS
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        # Prevent clickjacking
+        X-Frame-Options "SAMEORIGIN"
+        # Prevent MIME sniffing
+        X-Content-Type-Options "nosniff"
+        # XSS protection
+        X-XSS-Protection "1; mode=block"
+        # Referrer policy
+        Referrer-Policy "strict-origin-when-cross-origin"
+        # Remove server header
+        -Server
+    }
+
+    # Handle CORS preflight
+    @cors_preflight method OPTIONS
+    handle @cors_preflight {
+        header Access-Control-Allow-Origin "*"
+        header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+        header Access-Control-Allow-Headers "Content-Type, Authorization, X-API-Key"
+        header Access-Control-Max-Age "86400"
+        respond "" 204
+    }
+
+    # Increase timeouts for webhooks
+    reverse_proxy backend:8000 {
+        transport http {
+            read_timeout 60s
+            write_timeout 60s
+        }
+    }
+}
+
+# Dashboard (Test)
+dashboard-test.carboncraft.in {
+    # Reverse proxy to Vite React dashboard (nginx container)
+    reverse_proxy dashboard:80
+
+    log {
+        output file /data/logs/dashboard-test.log
+        format json
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Enable gzip
+    encode gzip
+}
+
+# Main Website (Test)
+test.carboncraft.in {
+    # Reverse proxy to NextJS website
+    reverse_proxy website:3000
+
+    log {
+        output file /data/logs/website-test.log
+        format json
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Enable gzip
+    encode gzip
+}
+
+# ===========================================
+# PRODUCTION DOMAINS (Uncomment after testing)
+# ===========================================
+
+# # API Backend (Production)
+# api.carboncraft.in {
+#     reverse_proxy backend:8000
+#
+#     log {
+#         output file /data/logs/api.log
+#         format json
+#     }
+#
+#     header {
+#         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+#         X-Frame-Options "SAMEORIGIN"
+#         X-Content-Type-Options "nosniff"
+#         X-XSS-Protection "1; mode=block"
+#         Referrer-Policy "strict-origin-when-cross-origin"
+#         -Server
+#     }
+#
+#     reverse_proxy backend:8000 {
+#         transport http {
+#             read_timeout 60s
+#             write_timeout 60s
+#         }
+#     }
+# }
+
+# # Dashboard (Production)
+# dashboard.carboncraft.in {
+#     reverse_proxy dashboard:80
+#
+#     log {
+#         output file /data/logs/dashboard.log
+#         format json
+#     }
+#
+#     header {
+#         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+#         X-Frame-Options "SAMEORIGIN"
+#         X-Content-Type-Options "nosniff"
+#         X-XSS-Protection "1; mode=block"
+#         Referrer-Policy "strict-origin-when-cross-origin"
+#         -Server
+#     }
+#
+#     encode gzip
+# }
+
+# # Main Website (Production)
+# carboncraft.in {
+#     reverse_proxy website:3000
+#
+#     log {
+#         output file /data/logs/website.log
+#         format json
+#     }
+#
+#     header {
+#         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+#         X-Frame-Options "SAMEORIGIN"
+#         X-Content-Type-Options "nosniff"
+#         X-XSS-Protection "1; mode=block"
+#         Referrer-Policy "strict-origin-when-cross-origin"
+#         -Server
+#     }
+#
+#     encode gzip
+# }
+
+# # WWW Redirect (Production)
+# www.carboncraft.in {
+#     redir https://carboncraft.in{uri} permanent
+# }

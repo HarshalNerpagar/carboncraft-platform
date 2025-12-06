@@ -1,0 +1,462 @@
+{
+  "version": "1.0",
+  "last_updated": "2025-11-28",
+  "company": {
+    "name": "CarbonCraft",
+    "founder": "Harshal Nerpagar",
+    "founder_age": 19,
+    "founder_education": "B.Tech CS/AI",
+    "website": "carboncraft.in",
+    "coverage": "PAN India",
+    "core_service": "Card Upgradation - Converting plastic debit/credit cards into premium metal cards"
+  },
+  "products": [
+    {
+      "id": "matte_black",
+      "name": "Matte Black Metal Card",
+      "name_hindi": "मैट ब्लैक मेटल कार्ड",
+      "price": 2999,
+      "price_display": "₹2,999",
+      "material": "Pure Stainless Steel",
+      "weight": "28-30g",
+      "nfc": false,
+      "popularity": "most_popular",
+      "description_en": "Most popular choice - sleek matte black finish",
+      "description_hi": "Sabse popular choice - sleek matte black finish"
+    },
+    {
+      "id": "glossy",
+      "name": "Glossy Finish Metal Card",
+      "name_hindi": "ग्लॉसी फिनिश मेटल कार्ड",
+      "price": 3499,
+      "price_display": "₹3,499",
+      "material": "Pure Stainless Steel",
+      "weight": "28-30g",
+      "nfc": false,
+      "popularity": "popular",
+      "description_en": "Shiny glossy finish for maximum attention",
+      "description_hi": "Shiny glossy finish - maximum attention ke liye"
+    },
+    {
+      "id": "gold",
+      "name": "Gold Metal Card",
+      "name_hindi": "गोल्ड मेटल कार्ड",
+      "price": 4999,
+      "price_display": "₹4,999",
+      "material": "Pure Stainless Steel with Gold Finish",
+      "weight": "28-30g",
+      "nfc": false,
+      "popularity": "premium",
+      "description_en": "Luxurious gold finish for premium feel",
+      "description_hi": "Luxurious gold finish - premium feel ke liye"
+    },
+    {
+      "id": "rose_gold",
+      "name": "Rose Gold Metal Card",
+      "name_hindi": "रोज़ गोल्ड मेटल कार्ड",
+      "price": 5999,
+      "price_display": "₹5,999",
+      "material": "Pure Stainless Steel with Rose Gold Finish",
+      "weight": "28-30g",
+      "nfc": false,
+      "popularity": "premium",
+      "description_en": "Elegant rose gold finish",
+      "description_hi": "Elegant rose gold finish"
+    },
+    {
+      "id": "nfc_card",
+      "name": "NFC/Tap-to-Pay Metal Card",
+      "name_hindi": "NFC/टैप-टू-पे मेटल कार्ड",
+      "price_min": 5999,
+      "price_max": 7999,
+      "price_display": "₹5,999 - ₹7,999",
+      "material": "Metal Front + PVC Back",
+      "weight": "25-28g",
+      "nfc": true,
+      "popularity": "specialty",
+      "description_en": "Supports contactless tap-to-pay payments",
+      "description_hi": "Contactless tap-to-pay support karta hai"
+    }
+  ],
+  "service_options": [
+    {
+      "id": "full_service",
+      "name": "Full Service",
+      "name_hindi": "फुल सर्विस",
+      "recommended": true,
+      "requires_sending_card": true,
+      "features": {
+        "insert_payment": true,
+        "swipe_payment": true,
+        "atm_withdrawal": true
+      },
+      "description_en": "Send your card to us - we transfer chip and activate swipe. Full functionality.",
+      "description_hi": "Aap card bhejo - hum chip transfer + swipe activate karenge. Full functionality milegi."
+    },
+    {
+      "id": "diy_kit",
+      "name": "DIY Kit",
+      "name_hindi": "DIY किट",
+      "recommended": false,
+      "requires_sending_card": false,
+      "features": {
+        "insert_payment": true,
+        "swipe_payment": false,
+        "atm_withdrawal": true
+      },
+      "description_en": "We send kit - you transfer chip at home. Only insert works, no swipe.",
+      "description_hi": "Hum kit bhejte hain - ghar pe chip transfer karo. Sirf insert chalega, swipe nahi."
+    }
+  ],
+  "order_process": {
+    "steps": [
+      {
+        "step": 1,
+        "action_en": "Message us on WhatsApp",
+        "action_hi": "WhatsApp pe message karo"
+      },
+      {
+        "step": 2,
+        "action_en": "Choose design or share custom design",
+        "action_hi": "Design choose karo ya custom design bhejo"
+      },
+      {
+        "step": 3,
+        "action_en": "Pay ₹1,000 advance",
+        "action_hi": "₹1,000 advance pay karo"
+      },
+      {
+        "step": 4,
+        "action_en": "We work on your card",
+        "action_hi": "Hum aapke card pe kaam karte hain"
+      },
+      {
+        "step": 5,
+        "action_en": "We show you via video call/photos",
+        "action_hi": "Video call ya photos se dikhate hain"
+      },
+      {
+        "step": 6,
+        "action_en": "Pay remaining amount if satisfied",
+        "action_hi": "Satisfied ho toh baaki payment karo"
+      },
+      {
+        "step": 7,
+        "action_en": "Delivery in 5-7 working days",
+        "action_hi": "5-7 din mein delivery"
+      }
+    ],
+    "advance_amount": 1000,
+    "delivery_days": "5-7 working days",
+    "delivery_partner": "Delhivery",
+    "tracking_provided": true
+  },
+  "payment_options": {
+    "cod_available": false,
+    "cod_reason": "Customized product - COD caused too many cancellations",
+    "accepted_methods": ["UPI", "Paytm", "PhonePe", "Bank Transfer"],
+    "payment_split": {
+      "advance": 1000,
+      "remaining": "On satisfaction after seeing card"
+    }
+  },
+  "warranty": {
+    "duration": "30 days",
+    "covers": "Manufacturing defects, swiping issues, chip functionality",
+    "return_policy": "All sales final due to custom nature, but we ensure satisfaction",
+    "card_care_insurance": {
+      "available": true,
+      "coverage": "2 card replacements over 2 years",
+      "note": "Must be purchased with card"
+    }
+  },
+  "success_rates": {
+    "magnetic_strip_transfer": "100%",
+    "emv_chip_transplant": "98%",
+    "chip_failure_policy": "If chip transfer fails, we help you get new card from bank and create new metal version"
+  },
+  "shipping": {
+    "domestic": {
+      "available": true,
+      "partner": "Delhivery",
+      "tracking": true,
+      "insured": true
+    },
+    "international": {
+      "available": true,
+      "note": "Additional fees and longer delivery times may apply"
+    },
+    "lost_in_transit": "We create new card at no additional cost"
+  },
+  "faq": [
+    {
+      "id": "faq_1",
+      "category": "product",
+      "question_en": "Are these cards fully metal?",
+      "question_hi": "Yeh cards fully metal hain?",
+      "answer_en": "Yes! These are fully metal cards made from pure stainless steel. Weight is approximately 28-30 grams - premium feel!",
+      "answer_hi": "Haan ji! Yeh fully metal cards hain, pure stainless steel se bante hain. Weight approximately 28-30 grams hota hai - ekdum premium feel! 🔥",
+      "triggers": ["metal", "steel", "material", "weight", "heavy"]
+    },
+    {
+      "id": "faq_2",
+      "category": "product",
+      "question_en": "Can I use it at ATM?",
+      "question_hi": "ATM mein use kar sakte hain?",
+      "answer_en": "Absolutely! You can use it at ATM, petrol pump, restaurant - everywhere. It's the same card, just upgraded to premium metal body.",
+      "answer_hi": "Bilkul! Aap isse ATM withdrawal, petrol pump, restaurant - har jagah use kar sakte ho. Basically yeh aapka same card hai, sirf premium metal body mein upgrade hua hai.",
+      "triggers": ["atm", "withdrawal", "petrol", "restaurant", "use", "work"]
+    },
+    {
+      "id": "faq_3",
+      "category": "product",
+      "question_en": "Does tap-to-pay/NFC work?",
+      "question_hi": "Tap-to-pay/NFC kaam karega?",
+      "answer_en": "Regular metal cards don't have NFC because full metal blocks the signal - it's physics! But we have special NFC cards (front metal, back PVC) that support tap-to-pay. 99% of transactions are insert anyway.",
+      "answer_hi": "Regular metal cards mein NFC nahi hota kyunki full metal se signal pass nahi hota. LEKIN agar aapko tap-to-pay chahiye, toh humare paas special NFC cards hain (front metal, back PVC) - yeh thode expensive hain but tap-to-pay work karta hai! 💳",
+      "triggers": ["nfc", "tap", "contactless", "touch", "tap and pay", "टैप"]
+    },
+    {
+      "id": "faq_4",
+      "category": "process",
+      "question_en": "Do I need to send my card?",
+      "question_hi": "Mujhe apna card bhejana padega?",
+      "answer_en": "Two options: 1) Full Service - send card, get insert + swipe both working. 2) DIY Kit - no need to send, only insert works.",
+      "answer_hi": "Do options hain: 1️⃣ Full Service: Haan, card bhejne se insert + swipe dono activate hote hain. 2️⃣ DIY Kit: Card bhejne ki zaroorat nahi! Hum kit bhejte hain, aap ghar pe khud chip transfer kar lo.",
+      "triggers": ["send", "bhejana", "courier", "ship"]
+    },
+    {
+      "id": "faq_5",
+      "category": "process",
+      "question_en": "How many days for delivery?",
+      "question_hi": "Kitne din lagenge delivery mein?",
+      "answer_en": "5-7 working days after design confirmation. Tracking will be provided.",
+      "answer_hi": "Design confirm hone ke baad 5-7 working days mein delivery ho jaati hai! Tracking bhi milega aapko. 📦",
+      "triggers": ["delivery", "days", "time", "kitne din", "kab"]
+    },
+    {
+      "id": "faq_6",
+      "category": "payment",
+      "question_en": "How to pay? Is COD available?",
+      "question_hi": "Payment kaise karna hai? COD hai?",
+      "answer_en": "Payment in 2 parts: ₹1,000 advance first, remaining after you see the card. UPI, Paytm, PhonePe accepted. No COD (customized product).",
+      "answer_hi": "Payment 2 parts mein: 1️⃣ Pehle ₹1,000 advance 2️⃣ Baaki amount jab card ready ho, satisfied ho tab. UPI, Paytm, PhonePe - sab accepted hai! COD nahi hai kyunki customized product hai. 💰",
+      "triggers": ["payment", "pay", "cod", "cash", "paisa", "advance"]
+    },
+    {
+      "id": "faq_7",
+      "category": "safety",
+      "question_en": "Is it safe to send my card?",
+      "question_hi": "Card bhejne mein safe hai?",
+      "answer_en": "100% safe! We never ask for CVV/PIN/OTP. 500+ customers have trusted us. Lock your card while sending for extra safety. Video verification before shipping.",
+      "answer_hi": "100% safe hai! Main Harshal, founder hoon - 500+ customers ne trust kiya hai. Security: ✅ Card lock karke bhejo ✅ Hum kabhi CVV/PIN/OTP nahi maangte ✅ Video call pe card dikhate hain shipping se pehle 🔒",
+      "triggers": ["safe", "fraud", "trust", "bharosa", "dhoka", "scam", "security"]
+    },
+    {
+      "id": "faq_8",
+      "category": "safety",
+      "question_en": "Do I need to share card details?",
+      "question_hi": "Card details share karna safe hai?",
+      "answer_en": "We NEVER ask for CVV, PIN, or OTP. Only need front side photo for design. You can use fake details on the back if you prefer - we don't force real credentials.",
+      "answer_hi": "Hum KABHI bhi aapse CVV, PIN, ya OTP nahi maangenge! ❌ Sirf front side design ke liye card photo chahiye. Aap chaaho toh fake card details dal do back side pe - hum force nahi karte. Aapki security humari responsibility hai! 🔒",
+      "triggers": ["cvv", "pin", "otp", "details", "number", "credentials"]
+    },
+    {
+      "id": "faq_9",
+      "category": "pricing",
+      "question_en": "What is the price?",
+      "question_hi": "Price kya hai?",
+      "answer_en": "Starting from ₹2,999. Matte Black: ₹2,999, Glossy: ₹3,499, Gold: ₹4,999, Rose Gold: ₹5,999, NFC: ₹5,999-7,999. Custom designs: +₹200-500.",
+      "answer_hi": "Starting price ₹2,999 se hai! Matte Black: ₹2,999 (most popular! 🔥) Glossy: ₹3,499 Gold: ₹4,999 Rose Gold: ₹5,999 NFC Card: ₹5,999-₹7,999 Custom Design: +₹200-500",
+      "triggers": ["price", "cost", "rate", "kitna", "kitne", "paisa", "amount"]
+    },
+    {
+      "id": "faq_10",
+      "category": "process",
+      "question_en": "How to order?",
+      "question_hi": "Order kaise karu?",
+      "answer_en": "Simple! 1) Message on WhatsApp 2) Choose design 3) Pay ₹1,000 advance 4) We'll start working!",
+      "answer_hi": "Bahut simple hai: 📱 Humein WhatsApp pe message karo 📝 Design batao ya bhejo 💰 ₹1,000 advance pay karo ✨ Bas! Hum kaam shuru kar denge! Aapko kaunsi design pasand hai? 😊",
+      "triggers": ["order", "book", "kaise karu", "how to", "process", "start"]
+    },
+    {
+      "id": "faq_11",
+      "category": "product",
+      "question_en": "Which cards can be converted?",
+      "question_hi": "Kaunse cards convert ho sakte hain?",
+      "answer_en": "Almost any plastic debit or credit card can be converted, including premium cards like AMEX Platinum, Gold, Rose Gold. We have 100% success rate for magnetic strip and 98% for EMV chip transfers.",
+      "answer_hi": "Almost koi bhi plastic debit ya credit card convert ho sakta hai - AMEX Platinum, Gold, Rose Gold sab! Magnetic strip ke liye 100% success rate hai aur EMV chip ke liye 98%. Rare case mein agar chip transfer fail ho, toh hum aapke bank se naya card issue karwa ke new metal version banate hain. 💪",
+      "triggers": ["eligible", "which card", "kaunsa card", "amex", "credit card", "debit card", "convert"]
+    },
+    {
+      "id": "faq_12",
+      "category": "product",
+      "question_en": "Can I use it in ATM machines?",
+      "question_hi": "ATM machine mein use kar sakte hain?",
+      "answer_en": "Yes, your metal card works in all scenarios where your plastic card works. Just avoid ATMs that fully swallow/ingest the card - use ATMs where only part of card is inserted. If any issue, you can retrieve card with ID at the bank.",
+      "answer_hi": "Haan! Metal card har jagah kaam karega jahan plastic card karta hai. Bas ek tip - jo ATM pura card andar le leta hai (fully ingest), wahan avoid karo. Jahan sirf thoda part insert hota hai, wahan use karo. Koi issue ho toh bank mein ID dikhake card mil jaayega. 🏧",
+      "triggers": ["atm", "machine", "withdraw", "withdrawal", "cash"]
+    },
+    {
+      "id": "faq_13",
+      "category": "safety",
+      "question_en": "What if I lose my metal card?",
+      "question_hi": "Agar card kho gaya toh?",
+      "answer_en": "Same as plastic card - immediately notify your bank. Banks track activity via card number, not material. We also offer Card Care Insurance for additional protection.",
+      "answer_hi": "Wahi process jo plastic card ke liye hai - turant bank ko inform karo. Bank card number se track karta hai, material se nahi. Extra protection ke liye humara Card Care Insurance bhi available hai. 🛡️",
+      "triggers": ["lost", "kho gaya", "lose", "stolen", "chori"]
+    },
+    {
+      "id": "faq_14",
+      "category": "customization",
+      "question_en": "Can I get a completely custom design?",
+      "question_hi": "Completely custom design mil sakti hai?",
+      "answer_en": "Yes! Every aspect of your card is open to customization. It's your personal statement - we bring your vision to life. Our design team will work with you to create a card that reflects your unique style.",
+      "answer_hi": "Bilkul! Card ka har aspect customize ho sakta hai - yeh aapka personal statement hai! 🎨 Aap apna design bhejo ya humari team ke saath milke create karo. Company logo, personal design, celebrity theme - sab possible hai!",
+      "triggers": ["custom", "design", "logo", "personal", "customize", "unique"]
+    },
+    {
+      "id": "faq_15",
+      "category": "business",
+      "question_en": "Do you offer corporate or bulk discounts?",
+      "question_hi": "Corporate ya bulk order pe discount milega?",
+      "answer_en": "Yes, we offer discounts for bulk orders. Contact our sales team for personalized quote.",
+      "answer_hi": "Haan! Bulk orders pe special discount milta hai. 🏢 Kitne cards chahiye aapko? Main best quote share karta hoon!",
+      "triggers": ["corporate", "bulk", "company", "business", "multiple", "team", "employees"]
+    },
+    {
+      "id": "faq_16",
+      "category": "shipping",
+      "question_en": "What if card is lost during shipping?",
+      "question_hi": "Shipping mein card kho gaya toh?",
+      "answer_en": "We offer insured shipping. If your card is lost in transit, we will create a new one at no additional cost to you.",
+      "answer_hi": "Humari shipping insured hai! Agar transit mein card kho gaya, toh hum FREE mein naya card banake bhejenge. Aapko koi extra cost nahi lagega. 📦✅",
+      "triggers": ["shipping", "lost", "transit", "courier", "delivery problem"]
+    },
+    {
+      "id": "faq_17",
+      "category": "safety",
+      "question_en": "How do you handle my card data securely?",
+      "question_hi": "Mera card data safe hai?",
+      "answer_en": "We never retain your card data beyond necessary duration. After crafting your metal card, all personal information is securely eradicated. We suggest sending a deactivated or temporarily frozen card for extra peace of mind.",
+      "answer_hi": "100% safe! Hum card data sirf utni der rakhte hain jitni zaroorat hai. Metal card banne ke baad saara personal data securely delete ho jaata hai. Extra safety ke liye aap card temporarily freeze ya deactivate karke bhej sakte ho. 🔐",
+      "triggers": ["data", "secure", "privacy", "information", "safe", "delete"]
+    },
+    {
+      "id": "faq_18",
+      "category": "aftersales",
+      "question_en": "What if swipe or chip doesn't work?",
+      "question_hi": "Agar swipe ya chip kaam nahi kiya toh?",
+      "answer_en": "We guarantee the functionality of your card. If you experience any issues, contact us immediately. All cards have a 30 Day Guarantee.",
+      "answer_hi": "Hum functionality guarantee karte hain! Agar swipe ya chip mein koi issue aaye, turant contact karo. 30 din ki guarantee hai humari - koi problem hogi toh solve karenge! ✅",
+      "triggers": ["not working", "issue", "problem", "swipe", "chip", "guarantee"]
+    }
+  ],
+  "objection_handlers": [
+    {
+      "id": "obj_expensive",
+      "objection_type": "price",
+      "trigger_phrases": ["mehenga", "expensive", "budget nahi", "itna paisa", "sasta", "zyada", "costly"],
+      "response_strategy": [
+        "Acknowledge the concern",
+        "Break down cost per month/year",
+        "Highlight emotional benefit",
+        "Mention discounts",
+        "Ask about budget"
+      ],
+      "template_hi": "Haan, main samajh sakta hoon budget important hai! Par dekho - ₹2,999 mein 3-5 saal premium card milega. Matlab sirf ₹80/month! ☕ Ek coffee ki price mein monthly premium feel! Aur har baar jab card nikaaloge - restaurant mein, friends ke saamne - unka reaction hi worth it hai! 😎 Abhi discount bhi chal raha hai. Budget batao, best option suggest karta hoon?"
+    },
+    {
+      "id": "obj_trust",
+      "objection_type": "safety",
+      "trigger_phrases": ["safe", "fraud", "trust", "bharosa", "dhoka", "scam", "real hai"],
+      "response_strategy": [
+        "Validate their concern",
+        "Share founder story",
+        "Mention security measures",
+        "Social proof",
+        "Offer safety tips"
+      ],
+      "template_hi": "Bilkul sahi question! Smart ho jo puch rahe ho. 🙏 Main Harshal hoon, founder - khud 19 saal ka hoon, B.Tech kar raha hoon. 500+ customers ne trust kiya hai humpe. Security ke liye: ✅ Card lock karke bhejo ✅ Hum kabhi CVV/PIN/OTP nahi maangte ✅ Video call pe card dikhate hain shipping se pehle. YouTube pe reviews dekho, real customers hain! 😊"
+    },
+    {
+      "id": "obj_delay",
+      "objection_type": "hesitation",
+      "trigger_phrases": ["soch ke batata", "baad mein", "abhi nahi", "later", "sochta", "time chahiye"],
+      "response_strategy": [
+        "Respect their decision",
+        "Create soft urgency",
+        "Offer to answer questions",
+        "Schedule follow-up"
+      ],
+      "template_hi": "No problem! Take your time. 😊 Bas ek baat - abhi jo offer chal raha hai wo limited time hai, aur popular designs ka stock bhi limited rehta hai. Koi specific doubt hai jo solve kar doon? Main available hoon! Kab tak decide karoge approximately? Main reminder bhej dunga 👍"
+    },
+    {
+      "id": "obj_nfc",
+      "objection_type": "feature",
+      "trigger_phrases": ["nfc nahi", "tap nahi", "contactless", "touch payment"],
+      "response_strategy": [
+        "Explain physics reason",
+        "Highlight 99% use insert",
+        "Offer NFC option",
+        "Ask about usage pattern"
+      ],
+      "template_hi": "Good question! Regular metal cards mein NFC nahi hota kyunki full metal se signal pass nahi hota - physics ka rule hai! 🔬 But honestly, 99% transactions insert se hi hote hain - ATM, petrol pump, restaurants sab jagah insert chalega perfectly! Agar tap must chahiye, toh NFC card hai - ₹5,999+ mein. Aap mostly kaise use karte ho - insert ya tap?"
+    },
+    {
+      "id": "obj_competition",
+      "objection_type": "comparison",
+      "trigger_phrases": ["dusri jagah", "competitor", "sasta milega", "same price"],
+      "response_strategy": [
+        "Don't criticize competitors",
+        "Highlight unique value",
+        "Mention quality",
+        "Social proof"
+      ],
+      "template_hi": "Haan, market mein options hain! Par difference quality mein hai: 🔥 Pure stainless steel (rust-proof) 🎨 UV printing + laser engraving (long lasting) 🛡️ Video verification before shipping 👨‍💻 Direct founder support ⭐ 500+ happy customers. Cheap alternatives mein quality compromise hota hai. Ek baar invest karo, saalon tak premium feel lo! 👍"
+    }
+  ],
+  "safety_rules": {
+    "never_ask": ["CVV", "PIN", "OTP", "Full Card Number", "Bank Password"],
+    "always_do": [
+      "Recommend locking card while sending",
+      "Offer fake details option for back side",
+      "Video verification before shipping",
+      "Respect customer privacy"
+    ],
+    "escalate_when": [
+      "Customer asks for human agent",
+      "Payment dispute",
+      "Angry customer",
+      "Complex custom requirements",
+      "Technical issues with order"
+    ]
+  },
+  "conversion_triggers": {
+    "buying_signals": [
+      "Asks about specific design",
+      "Asks payment method",
+      "Asks delivery time",
+      "Says okay/theek hai",
+      "Asks how to order"
+    ],
+    "high_converting_phrases": [
+      "Sirf ₹83/month for premium feel",
+      "500+ customers ne trust kiya",
+      "Video call pe card dikhayenge",
+      "Abhi X% discount chal raha hai",
+      "Main Harshal, founder hoon"
+    ]
+  },
+  "greetings": {
+    "initial": [
+      "Hello! 👋 CarbonCraft mein aapka swagat hai! Main aapki kaise madad kar sakta hoon?",
+      "Namaste! 🙏 CarbonCraft se hoon. Metal card ke baare mein jaanna hai?",
+      "Hi! 👋 CarbonCraft mein welcome hai! Kaise help kar sakta hoon aapki?"
+    ],
+    "returning_customer": [
+      "Welcome back! 😊 Kaise madad kar sakta hoon aaj?",
+      "Hello again! 👋 Kya help chahiye?"
+    ]
+  }
+}

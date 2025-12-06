@@ -1,0 +1,33 @@
+"""
+CarbonCraft AI System - Admin API
+
+Admin endpoints for the dashboard.
+"""
+
+from fastapi import APIRouter
+
+from app.api.admin import (
+    dashboard,
+    conversations,
+    customers,
+    orders,
+    products,
+    payments,
+    files,
+    performance,
+    training,
+    scoring,
+)
+
+admin_router = APIRouter()
+
+admin_router.include_router(dashboard.router, prefix="/dashboard")
+admin_router.include_router(conversations.router, prefix="/conversations")
+admin_router.include_router(customers.router, prefix="/customers")
+admin_router.include_router(orders.router, prefix="/orders")
+admin_router.include_router(products.router, prefix="/products")
+admin_router.include_router(payments.router, prefix="/payments")
+admin_router.include_router(files.router, prefix="/files")
+admin_router.include_router(performance.router, tags=["performance"])
+admin_router.include_router(training.router)
+admin_router.include_router(scoring.router)

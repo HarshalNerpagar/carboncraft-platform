@@ -1,0 +1,680 @@
+import axios from 'axios';
+import type {
+  Customer,
+  Conversation,
+  Message,
+  Order,
+  DashboardStats,
+  PaginatedResponse,
+  Product,
+  OrderCreate,
+  OrderUpdate,
+  Payment,
+} from '../types';
+
+// Admin API base URL (dashboard routes)
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/admin';
+
+const api = axios.create({
+  baseURL: API_BASE_URL,
+  // Enable sending cookies with cross-origin requests
+  // Required for HTTP-only cookie authentication
+  withCredentials: true,
+});
+
+// Add request interceptor to set Content-Type appropriately
+api.interceptors.request.use((config) => {
+  // Don't set Content-Type for FormData - let browser set it with boundary
+  if (config.data instanceof FormData) {
+    // Remove Content-Type so browser auto-sets multipart/form-data with boundary
+    delete config.headers['Content-Type'];
+  } else if (!config.headers['Content-Type']) {
+    // Default to JSON for non-FormData requests
+    config.headers['Content-Type'] = 'application/json';
+  }
+  return config;
+});
+
+// Dashboard
+export const getDashboardStats = async (): Promise<DashboardStats> => {
+  const { data } = await api.get('/dashboard/stats');
+  return data;
+};
+
+// Lead Distribution
+export const getLeadDistribution = async () => {
+  const { data } = await api.get('/dashboard/leads/distribution');
+  return data;
+};
+
+// Card Type Performance
+export const getCardTypePerformance = async () => {
+  const { data } = await api.get('/dashboard/card-types/performance');
+  return data;
+};
+
+// Conversation Metrics (for Analytics)
+export const getConversationMetrics = async (days = 7) => {
+  const { data } = await api.get(`/dashboard/conversations/metrics?days=${days}`);
+  return data;
+};
+
+// Revenue Trend
+export const getRevenueTrend = async (months = 6) => {
+  const { data } = await api.get(`/dashboard/revenue/trend?months=${months}`);
+  return data;
+};
+
+// Lifecycle Counts (for Inbox sidebar)
+export const getLifecycleCounts = async () => {
+  const { data } = await api.get('/dashboard/lifecycle/counts');
+  return data;
+};
+
+// Order Stats (for Orders page)
+export const getOrderStats = async () => {
+  const { data } = await api.get('/dashboard/orders/stats');
+  return data;
+};
+
+// Conversations
+export const getConversations = async (
+  page = 1,
+  status?: string
+): Promise<PaginatedResponse<Conversation>> => {
+  const params = new URLSearchParams({ page: String(page) });
+  if (status) params.append('status', status);
+  const { data } = await api.get(`/conversations?${params}`);
+  return data;
+};
+
+export const getConversation = async (id: string): Promise<Conversation> => {
+  const { data } = await api.get(`/conversations/${id}`);
+  return data;
+};
+
+export const getConversationMessages = async (
+  conversationId: string,
+  page = 1
+): Promise<PaginatedResponse<Message>> => {
+  const { data } = await api.get(`/conversations/${conversationId}/messages?page=${page}`);
+  return data;
+};
+
+export const sendMessage = async (
+  conversationId: string,
+  content: string
+): Promise<Message> => {
+  const { data } = await api.post(`/conversations/${conversationId}/messages`, { content });
+  return data;
+};
+
+export const uploadFile = async (
+  conversationId: string,
+  file: File,
+  caption?: string
+): Promise<Message> => {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (caption) {
+    formData.append('caption', caption);
+  }
+
+  console.log('uploadFile called:', {
+    conversationId,
+    fileName: file.name,
+    fileType: file.type,
+    fileSize: file.size,
+    formDataEntries: Array.from(formData.entries()).map(([k, v]) =>
+      [k, v instanceof File ? `File: ${v.name}` : v]
+    ),
+  });
+
+  // Note: Do NOT set Content-Type header manually for FormData
+  // Axios will automatically set it with the correct boundary
+  const { data } = await api.post(`/conversations/${conversationId}/upload`, formData);
+  console.log('uploadFile response:', data);
+  return data;
+};
+
+export const updateConversationStatus = async (
+  id: string,
+  status: string
+): Promise<Conversation> => {
+  const { data } = await api.patch(`/conversations/${id}`, { status });
+  return data;
+};
+
+// Toggle AI Auto-Reply for a conversation
+export const toggleConversationAI = async (
+  id: string,
+  aiEnabled: boolean
+): Promise<Conversation> => {
+  const { data } = await api.patch(`/conversations/${id}`, { ai_enabled: aiEnabled });
+  return data;
+};
+
+// My Conversations (assigned to current agent)
+export const getMyConversations = async (
+  page = 1,
+  status?: string
+): Promise<PaginatedResponse<Conversation>> => {
+  const params = new URLSearchParams({ page: String(page) });
+  if (status) params.append('status', status);
+  const { data } = await api.get(`/conversations/agent/my-conversations?${params}`);
+  return data;
+};
+
+// Unassigned Conversations
+export const getUnassignedConversations = async (
+  page = 1
+): Promise<PaginatedResponse<Conversation>> => {
+  const params = new URLSearchParams({ page: String(page) });
+  const { data } = await api.get(`/conversations/agent/unassigned?${params}`);
+  return data;
+};
+
+// Assign conversation to agent
+export const assignConversation = async (
+  conversationId: string,
+  agentId: string
+): Promise<any> => {
+  const { data } = await api.post(`/conversations/${conversationId}/assign`, { agent_id: agentId });
+  return data;
+};
+
+// Unassign conversation (return to pool)
+export const unassignConversation = async (
+  conversationId: string
+): Promise<any> => {
+  const { data } = await api.post(`/conversations/${conversationId}/unassign`);
+  return data;
+};
+
+// Transfer conversation to another agent
+export const transferConversation = async (
+  conversationId: string,
+  toAgentId: string,
+  note?: string
+): Promise<any> => {
+  const { data } = await api.post(`/conversations/${conversationId}/transfer`, {
+    to_agent_id: toAgentId,
+    note,
+  });
+  return data;
+};
+
+// Get all agents (for assignment dropdown)
+export const getAgents = async (): Promise<any> => {
+  const { data } = await api.get('/auth/agents');
+  return data;
+};
+
+// Customers
+export const getCustomers = async (
+  page = 1,
+  status?: string,
+  search?: string
+): Promise<PaginatedResponse<Customer>> => {
+  const params = new URLSearchParams({ page: String(page) });
+  if (status) params.append('lead_status', status);
+  if (search) params.append('search', search);
+  const { data } = await api.get(`/customers?${params}`);
+  return data;
+};
+
+export const getCustomer = async (id: string): Promise<Customer> => {
+  const { data } = await api.get(`/customers/${id}`);
+  return data;
+};
+
+export const updateCustomer = async (
+  id: string,
+  updates: Partial<Customer>
+): Promise<Customer> => {
+  const { data } = await api.patch(`/customers/${id}`, updates);
+  return data;
+};
+
+// Orders
+export const getOrders = async (
+  page = 1,
+  status?: string
+): Promise<PaginatedResponse<Order>> => {
+  const params = new URLSearchParams({ page: String(page) });
+  if (status) params.append('status', status);
+  const { data } = await api.get(`/orders?${params}`);
+  // Transform backend response (orders, per_page) to frontend format (items, page_size)
+  return {
+    items: data.orders || [],
+    total: data.total || 0,
+    page: data.page || 1,
+    page_size: data.per_page || 20,
+    total_pages: data.total_pages || 1,
+  };
+};
+
+export const getOrder = async (id: string): Promise<Order> => {
+  const { data } = await api.get(`/orders/${id}`);
+  return data;
+};
+
+export const updateOrder = async (
+  id: string,
+  updates: Partial<Order>
+): Promise<Order> => {
+  const { data } = await api.patch(`/orders/${id}`, updates);
+  return data;
+};
+
+// AI Suggestions
+export interface AISuggestionsResponse {
+  suggestions: string[];
+  conversation_id: string;
+}
+
+export const getAISuggestions = async (
+  conversationId: string
+): Promise<AISuggestionsResponse> => {
+  const { data } = await api.post(`/conversations/${conversationId}/ai-suggest`);
+  return data;
+};
+
+// Agent Performance Stats
+export interface AgentPerformanceStats {
+  conversations_today: number;
+  conversations_this_week: number;
+  conversations_this_month: number;
+  messages_sent_today: number;
+  messages_sent_this_week: number;
+  avg_response_time_minutes: number;
+  active_conversations: number;
+  resolved_today: number;
+  resolved_this_week: number;
+  customer_satisfaction: number;
+  ai_handoffs: number;
+}
+
+export interface AgentActivityItem {
+  type: string;
+  description: string;
+  timestamp: string;
+  conversation_id?: string;
+  customer_name?: string;
+}
+
+export interface DailyPerformance {
+  date: string;
+  conversations: number;
+  messages_sent: number;
+  avg_response_time: number;
+}
+
+export const getAgentStats = async (): Promise<AgentPerformanceStats> => {
+  const { data } = await api.get('/dashboard/agent/stats');
+  return data;
+};
+
+export const getAgentActivity = async (limit = 10): Promise<{ activities: AgentActivityItem[] }> => {
+  const { data } = await api.get(`/dashboard/agent/activity?limit=${limit}`);
+  return data;
+};
+
+export const getAgentPerformanceTrend = async (days = 7): Promise<DailyPerformance[]> => {
+  const { data } = await api.get(`/dashboard/agent/performance-trend?days=${days}`);
+  return data;
+};
+
+// Tags
+export interface TagOptionsResponse {
+  tags: string[];
+}
+
+export const getTagOptions = async (): Promise<TagOptionsResponse> => {
+  const { data } = await api.get('/conversations/tags/options');
+  return data;
+};
+
+export const updateConversationTags = async (
+  conversationId: string,
+  tags: string[]
+): Promise<Conversation> => {
+  const { data } = await api.put(`/conversations/${conversationId}/tags`, { tags });
+  return data;
+};
+
+// Performance Tracking API
+
+export interface TeamOverview {
+  period: { start_date: string; end_date: string };
+  team_size: number;
+  total_conversations: number;
+  total_resolved: number;
+  total_messages: number;
+  resolution_rate: number;
+  avg_response_time_seconds: number;
+  avg_response_time_formatted: string;
+  avg_satisfaction: number;
+  total_ratings: number;
+  top_performer: { id: string; name: string; conversations: number } | null;
+}
+
+export interface AgentPerformanceData {
+  agent_id: string;
+  agent?: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    is_online: boolean;
+    avatar_url: string | null;
+    performance_tier: string;
+  };
+  period: { start_date: string; end_date: string };
+  conversations_handled: number;
+  conversations_resolved: number;
+  active_conversations: number;
+  messages_sent: number;
+  avg_response_time_seconds: number;
+  avg_response_time_formatted: string;
+  avg_first_response_time_seconds: number;
+  avg_first_response_time_formatted: string;
+  resolution_rate: number;
+  avg_satisfaction: number;
+  total_ratings: number;
+  ai_handoffs_taken: number;
+  targets: PerformanceTargets;
+  target_achievement: {
+    conversations: number;
+    messages: number;
+    response_time: number;
+    resolution_rate: number;
+    satisfaction: number;
+  };
+  rank?: number;
+}
+
+export interface PerformanceTargets {
+  daily_conversations_target: number;
+  daily_messages_target: number;
+  daily_resolutions_target: number;
+  target_first_response_seconds: number;
+  target_avg_response_seconds: number;
+  target_resolution_rate: number;
+  target_satisfaction: number;
+  daily_conversions_target: number;
+}
+
+export interface AgentTrendData {
+  date: string;
+  conversations: number;
+  messages_sent: number;
+  resolved: number;
+}
+
+export interface RankingData {
+  rank: number;
+  total_agents: number;
+  metric: string;
+  my_metrics: {
+    conversations_handled: number;
+    messages_sent: number;
+    resolution_rate: number;
+    avg_satisfaction: number;
+    avg_response_time_formatted: string;
+  };
+  percentile: number;
+}
+
+// Admin Performance Endpoints
+export const getTeamOverview = async (
+  startDate?: string,
+  endDate?: string
+): Promise<TeamOverview> => {
+  const params = new URLSearchParams();
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  const { data } = await api.get(`/performance/overview?${params}`);
+  return data;
+};
+
+export const getAllAgentsPerformance = async (
+  startDate?: string,
+  endDate?: string,
+  sortBy = 'conversations',
+  order = 'desc'
+): Promise<AgentPerformanceData[]> => {
+  const params = new URLSearchParams();
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  params.append('sort_by', sortBy);
+  params.append('order', order);
+  const { data } = await api.get(`/performance/agents?${params}`);
+  return data;
+};
+
+export const getAgentPerformanceById = async (
+  agentId: string,
+  startDate?: string,
+  endDate?: string
+): Promise<AgentPerformanceData> => {
+  const params = new URLSearchParams();
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  const { data } = await api.get(`/performance/agents/${agentId}?${params}`);
+  return data;
+};
+
+export const getAgentTrendById = async (
+  agentId: string,
+  days = 30
+): Promise<AgentTrendData[]> => {
+  const { data } = await api.get(`/performance/agents/${agentId}/trend?days=${days}`);
+  return data;
+};
+
+export const getPerformanceLeaderboard = async (
+  metric = 'conversations',
+  startDate?: string,
+  endDate?: string,
+  limit = 10
+): Promise<AgentPerformanceData[]> => {
+  const params = new URLSearchParams();
+  params.append('metric', metric);
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  params.append('limit', String(limit));
+  const { data } = await api.get(`/performance/leaderboard?${params}`);
+  return data;
+};
+
+export const getPerformanceTargets = async (
+  agentId?: string
+): Promise<PerformanceTargets> => {
+  const params = agentId ? `?agent_id=${agentId}` : '';
+  const { data } = await api.get(`/performance/targets${params}`);
+  return data;
+};
+
+export const setPerformanceTargets = async (
+  targets: Partial<PerformanceTargets> & { agent_id?: string }
+): Promise<{ message: string; target_id: string }> => {
+  const { data } = await api.post('/performance/targets', targets);
+  return data;
+};
+
+// Agent Self-Service Performance Endpoints
+export const getMyPerformance = async (
+  startDate?: string,
+  endDate?: string
+): Promise<AgentPerformanceData> => {
+  const params = new URLSearchParams();
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  const { data } = await api.get(`/performance/my-performance?${params}`);
+  return data;
+};
+
+export const getMyTrend = async (days = 30): Promise<AgentTrendData[]> => {
+  const { data } = await api.get(`/performance/my-trend?days=${days}`);
+  return data;
+};
+
+export const getMyTargets = async (): Promise<PerformanceTargets> => {
+  const { data } = await api.get('/performance/my-targets');
+  return data;
+};
+
+export const getMyRanking = async (
+  metric = 'conversations',
+  startDate?: string,
+  endDate?: string
+): Promise<RankingData> => {
+  const params = new URLSearchParams();
+  params.append('metric', metric);
+  if (startDate) params.append('start_date', startDate);
+  if (endDate) params.append('end_date', endDate);
+  const { data } = await api.get(`/performance/my-ranking?${params}`);
+  return data;
+};
+
+// ================================
+// Products API
+// ================================
+
+export const getProducts = async (
+  page = 1,
+  activeOnly = true
+): Promise<PaginatedResponse<Product>> => {
+  const params = new URLSearchParams({ page: String(page) });
+  if (activeOnly) params.append('active_only', 'true');
+  const { data } = await api.get(`/products?${params}`);
+  return data;
+};
+
+export const getProduct = async (id: string): Promise<Product> => {
+  const { data } = await api.get(`/products/${id}`);
+  return data;
+};
+
+export const createProduct = async (product: Omit<Product, 'id' | 'created_at' | 'updated_at'>): Promise<Product> => {
+  const { data } = await api.post('/products', product);
+  return data;
+};
+
+export const updateProduct = async (
+  id: string,
+  updates: Partial<Product>
+): Promise<Product> => {
+  const { data } = await api.patch(`/products/${id}`, updates);
+  return data;
+};
+
+// ================================
+// Enhanced Orders API
+// ================================
+
+export const createOrder = async (order: OrderCreate): Promise<Order> => {
+  const { data } = await api.post('/orders', order);
+  return data;
+};
+
+export const updateOrderStatus = async (
+  id: string,
+  status: string,
+  trackingNumber?: string
+): Promise<Order> => {
+  const payload: { status: string; tracking_number?: string } = { status };
+  if (trackingNumber) payload.tracking_number = trackingNumber;
+  const { data } = await api.patch(`/orders/${id}/status`, payload);
+  return data;
+};
+
+export const getOrderTimeline = async (id: string): Promise<any[]> => {
+  const { data } = await api.get(`/orders/${id}/timeline`);
+  return data;
+};
+
+export const getOrderAttachments = async (id: string): Promise<any[]> => {
+  const { data } = await api.get(`/orders/${id}/attachments`);
+  return data;
+};
+
+// ================================
+// Payments API
+// ================================
+
+export const getOrderPayments = async (orderId: string): Promise<Payment[]> => {
+  const { data } = await api.get(`/payments/order/${orderId}`);
+  return data;
+};
+
+export const createRazorpayOrder = async (
+  orderId: string,
+  amount: number
+): Promise<{ razorpay_order_id: string; amount: number; currency: string }> => {
+  const { data } = await api.post('/payments/create-razorpay-order', {
+    order_id: orderId,
+    amount,
+  });
+  return data;
+};
+
+export const verifyPayment = async (
+  razorpayOrderId: string,
+  razorpayPaymentId: string,
+  razorpaySignature: string
+): Promise<Payment> => {
+  const { data } = await api.post('/payments/verify', {
+    razorpay_order_id: razorpayOrderId,
+    razorpay_payment_id: razorpayPaymentId,
+    razorpay_signature: razorpaySignature,
+  });
+  return data;
+};
+
+export const recordManualPayment = async (
+  orderId: string,
+  amount: number,
+  method: 'cod' | 'bank_transfer',
+  reference?: string,
+  notes?: string
+): Promise<Payment> => {
+  const endpoint = method === 'cod' ? '/payments/cod' : '/payments/bank-transfer';
+  const { data } = await api.post(endpoint, {
+    order_id: orderId,
+    amount,
+    reference,
+    notes,
+  });
+  return data;
+};
+
+// ================================
+// Files API
+// ================================
+
+export const uploadOrderFile = async (
+  file: File,
+  orderId?: string
+): Promise<{ id: string; file_url: string; file_name: string }> => {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (orderId) formData.append('order_id', orderId);
+
+  const { data } = await api.post('/files/upload', formData);
+  return data;
+};
+
+export const linkFilesToOrder = async (
+  orderId: string,
+  attachmentIds: string[]
+): Promise<{ linked_count: number }> => {
+  const { data } = await api.post('/files/link-to-order', {
+    order_id: orderId,
+    attachment_ids: attachmentIds,
+  });
+  return data;
+};
+
+export default api;

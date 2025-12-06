@@ -1,0 +1,456 @@
+"""
+CarbonCraft AI System - Orders API Endpoints
+
+Full order management API for the admin dashboard.
+"""
+
+from datetime import date
+from typing import List, Optional
+from uuid import UUID
+
+import structlog
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.models.order import OrderStatus, PaymentStatus
+from app.schemas.order import (
+    CustomerBasic,
+    OrderCreate,
+    OrderListResponse,
+    OrderResponse,
+    OrderStats,
+    OrderStatusUpdate,
+    OrderTrackingUpdate,
+    OrderUpdate,
+)
+from app.services.order_service import OrderService
+
+logger = structlog.get_logger(__name__)
+
+router = APIRouter(tags=["Orders"])
+
+
+def _order_to_response(order) -> OrderResponse:
+    """Convert Order model to OrderResponse schema."""
+    # Derive card_design from card_type if not explicitly set
+    card_design = order.card_design or order.card_type.value
+
+    return OrderResponse(
+        id=order.id,
+        order_number=order.order_number,
+        status=order.status,
+        service_type=order.service_type,
+        payment_status=order.payment_status,
+        customer=CustomerBasic(
+            id=order.customer.id,
+            name=order.customer.name,
+            phone=order.customer.phone,
+            email=order.customer.email,
+        ),
+        customer_id=order.customer_id,
+        card_type=order.card_type,
+        card_design=card_design,
+        design_description=order.design_description,
+        customization_notes=order.customization_notes,
+        name_on_card=order.name_on_card,
+        name_position=order.name_position,
+        subtotal=order.subtotal,
+        discount=order.discount,
+        amount=order.amount,
+        advance_amount=order.advance_amount,
+        advance_paid=order.advance_paid,
+        balance_paid=order.balance_paid,
+        shipping_name=order.shipping_name,
+        shipping_phone=order.shipping_phone,
+        shipping_address=order.shipping_address,
+        shipping_city=order.shipping_city,
+        shipping_state=order.shipping_state,
+        shipping_pincode=order.shipping_pincode,
+        tracking_number=order.tracking_number,
+        courier=order.courier,
+        estimated_delivery=order.estimated_delivery,
+        razorpay_order_id=order.razorpay_order_id,
+        razorpay_payment_id=order.razorpay_payment_id,
+        created_at=order.created_at,
+        updated_at=order.updated_at,
+        confirmed_at=order.confirmed_at,
+        shipped_at=order.shipped_at,
+        delivered_at=order.delivered_at,
+        source=order.source,
+        conversation_id=order.conversation_id,
+        agent_id=order.agent_id,
+        is_priority=order.is_priority,
+    )
+
+
+@router.get("", response_model=OrderListResponse)
+async def list_orders(
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=20, ge=1, le=100),
+    status: Optional[OrderStatus] = Query(default=None),
+    payment_status: Optional[PaymentStatus] = Query(default=None),
+    search: Optional[str] = Query(default=None, description="Search by order number, name, phone"),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    source: Optional[str] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get paginated list of orders with filters.
+
+    - **page**: Page number (1-indexed)
+    - **per_page**: Number of items per page (max 100)
+    - **status**: Filter by order status
+    - **payment_status**: Filter by payment status
+    - **search**: Search by order number, customer name, or phone
+    - **date_from**: Filter orders from this date
+    - **date_to**: Filter orders until this date
+    - **source**: Filter by source (website, whatsapp, instagram, dashboard)
+    """
+    service = OrderService(db)
+    orders, total = await service.list_orders(
+        page=page,
+        per_page=per_page,
+        status=status,
+        payment_status=payment_status,
+        search=search,
+        date_from=date_from,
+        date_to=date_to,
+        source=source,
+    )
+
+    total_pages = (total + per_page - 1) // per_page if total > 0 else 1
+
+    return OrderListResponse(
+        orders=[_order_to_response(o) for o in orders],
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=total_pages,
+    )
+
+
+@router.get("/stats", response_model=OrderStats)
+async def get_order_stats(db: AsyncSession = Depends(get_db)):
+    """Get order statistics for dashboard."""
+    service = OrderService(db)
+    return await service.get_order_stats()
+
+
+@router.get("/{order_id}", response_model=OrderResponse)
+async def get_order(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Get a specific order by ID."""
+    service = OrderService(db)
+    order = await service.get_order(order_id)
+
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    return _order_to_response(order)
+
+
+@router.get("/number/{order_number}", response_model=OrderResponse)
+async def get_order_by_number(
+    order_number: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Get order by order number (e.g., CC-2512-0001)."""
+    service = OrderService(db)
+    order = await service.get_order_by_number(order_number)
+
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    return _order_to_response(order)
+
+
+@router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
+async def create_order(
+    data: OrderCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Create a new order.
+
+    Either provide `customer_id` for existing customer, or provide
+    `customer_name` and `customer_phone` to create/lookup customer.
+    """
+    logger.info(
+        "Creating order",
+        card_design=data.card_design,
+        service_type=data.service_type,
+        source=data.source,
+    )
+
+    service = OrderService(db)
+
+    try:
+        order = await service.create_order(data)
+        return _order_to_response(order)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+
+@router.patch("/{order_id}", response_model=OrderResponse)
+async def update_order(
+    order_id: UUID,
+    data: OrderUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """Update order fields."""
+    logger.info(
+        "Updating order",
+        order_id=str(order_id),
+        updates=data.model_dump(exclude_unset=True),
+    )
+
+    service = OrderService(db)
+
+    try:
+        order = await service.update_order(order_id, data)
+        return _order_to_response(order)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+@router.patch("/{order_id}/status", response_model=OrderResponse)
+async def update_order_status(
+    order_id: UUID,
+    data: OrderStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update order status.
+
+    Also sets appropriate timestamps (confirmed_at, shipped_at, etc.)
+    When status is 'shipped' and tracking_number is provided, sends WhatsApp notification.
+    """
+    from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppAPIError
+
+    logger.info(
+        "Updating order status",
+        order_id=str(order_id),
+        new_status=data.status.value,
+        tracking_number=data.tracking_number,
+    )
+
+    service = OrderService(db)
+
+    try:
+        # If shipping with tracking number, use the add_tracking method
+        if data.status.value == "shipped" and data.tracking_number:
+            order = await service.add_tracking(
+                order_id=order_id,
+                tracking_number=data.tracking_number,
+                courier="Delhivery",  # Default courier
+            )
+
+            # Send WhatsApp tracking notification to customer
+            try:
+                whatsapp = WhatsAppClient()
+                customer_phone = order.customer.phone
+                customer_name = order.customer.name or "Customer"
+
+                try:
+                    # Try to send template message first
+                    await whatsapp.send_tracking_notification(
+                        to=customer_phone,
+                        customer_name=customer_name,
+                        order_number=order.order_number,
+                        tracking_number=data.tracking_number,
+                    )
+                    logger.info(
+                        "Tracking template notification sent successfully",
+                        order_id=str(order_id),
+                        customer_phone=customer_phone,
+                    )
+                except WhatsAppAPIError as template_error:
+                    # If template fails (not approved yet), send regular text message
+                    if template_error.error_code == 132001:
+                        logger.warning(
+                            "Template not approved, sending text message instead",
+                            order_id=str(order_id),
+                        )
+                        tracking_message = (
+                            f"Hi {customer_name}, great news! Your order {order.order_number} has shipped.\n\n"
+                            f"Tracking #: {data.tracking_number}\n\n"
+                            f"Track here: https://shiprocket.co/tracking/{data.tracking_number}\n\n"
+                            "We will provide updates until delivery. 🚚"
+                        )
+                        await whatsapp.send_text_message(
+                            to=customer_phone,
+                            message=tracking_message,
+                        )
+                        logger.info(
+                            "Tracking text notification sent successfully",
+                            order_id=str(order_id),
+                            customer_phone=customer_phone,
+                        )
+                    else:
+                        raise  # Re-raise if it's a different error
+
+            except WhatsAppAPIError as e:
+                logger.error(
+                    "Failed to send tracking notification",
+                    order_id=str(order_id),
+                    error=e.message,
+                    error_code=e.error_code,
+                )
+            except Exception as e:
+                logger.error(
+                    "Unexpected error sending tracking notification",
+                    order_id=str(order_id),
+                    error=str(e),
+                )
+        else:
+            # Regular status update
+            order = await service.update_status(
+                order_id=order_id,
+                status=data.status,
+                notes=data.notes,
+            )
+
+        return _order_to_response(order)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+@router.patch("/{order_id}/tracking", response_model=OrderResponse)
+async def add_order_tracking(
+    order_id: UUID,
+    data: OrderTrackingUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Add tracking information and mark order as shipped.
+
+    Also sends WhatsApp tracking notification to the customer using
+    the 'tracking' template with order details and tracking link.
+    """
+    from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppAPIError
+
+    logger.info(
+        "Adding tracking to order",
+        order_id=str(order_id),
+        tracking_number=data.tracking_number,
+        courier=data.courier,
+    )
+
+    service = OrderService(db)
+
+    try:
+        order = await service.add_tracking(
+            order_id=order_id,
+            tracking_number=data.tracking_number,
+            courier=data.courier,
+        )
+
+        # Send WhatsApp tracking notification to customer
+        try:
+            whatsapp = WhatsAppClient()
+            customer_phone = order.customer.phone
+            customer_name = order.customer.name or "Customer"
+
+            try:
+                # Try to send template message first
+                await whatsapp.send_tracking_notification(
+                    to=customer_phone,
+                    customer_name=customer_name,
+                    order_number=order.order_number,
+                    tracking_number=data.tracking_number,
+                )
+                logger.info(
+                    "Tracking template notification sent successfully",
+                    order_id=str(order_id),
+                    customer_phone=customer_phone,
+                )
+            except WhatsAppAPIError as template_error:
+                # If template fails (not approved yet), send regular text message
+                if template_error.error_code == 132001:
+                    logger.warning(
+                        "Template not approved, sending text message instead",
+                        order_id=str(order_id),
+                    )
+                    tracking_message = (
+                        f"Hi {customer_name}, great news! Your order {order.order_number} has shipped.\n\n"
+                        f"Tracking #: {data.tracking_number}\n\n"
+                        f"Track here: https://shiprocket.co/tracking/{data.tracking_number}\n\n"
+                        "We will provide updates until delivery. 🚚"
+                    )
+                    await whatsapp.send_text_message(
+                        to=customer_phone,
+                        message=tracking_message,
+                    )
+                    logger.info(
+                        "Tracking text notification sent successfully",
+                        order_id=str(order_id),
+                        customer_phone=customer_phone,
+                    )
+                else:
+                    raise  # Re-raise if it's a different error
+
+        except WhatsAppAPIError as e:
+            # Log error but don't fail the request - tracking was still added
+            logger.error(
+                "Failed to send tracking notification",
+                order_id=str(order_id),
+                error=e.message,
+                error_code=e.error_code,
+            )
+        except Exception as e:
+            logger.error(
+                "Unexpected error sending tracking notification",
+                order_id=str(order_id),
+                error=str(e),
+            )
+
+        return _order_to_response(order)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+@router.get("/customer/{customer_id}", response_model=List[OrderResponse])
+async def get_customer_orders(
+    customer_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Get all orders for a specific customer."""
+    service = OrderService(db)
+    orders = await service.get_orders_for_customer(customer_id)
+    return [_order_to_response(o) for o in orders]
+
+
+@router.get("/conversation/{conversation_id}", response_model=Optional[OrderResponse])
+async def get_conversation_order(
+    conversation_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Get order linked to a conversation (if any)."""
+    service = OrderService(db)
+    order = await service.get_order_for_conversation(conversation_id)
+
+    if order:
+        return _order_to_response(order)
+    return None

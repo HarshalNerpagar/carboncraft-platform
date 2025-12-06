@@ -1,0 +1,398 @@
+"""
+CarbonCraft AI System - Order Model
+
+Tracks customer orders for metal cards.
+Extended with full CRM functionality for unified dashboard.
+"""
+
+import enum
+from datetime import date, datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING, List, Optional
+from uuid import UUID, uuid4
+
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+if TYPE_CHECKING:
+    from app.models.agent import Agent
+    from app.models.conversation import Conversation
+    from app.models.customer import Customer
+    from app.models.order_attachment import OrderAttachment
+    from app.models.order_item import OrderItem
+    from app.models.payment import Payment
+    from app.models.product import Product
+
+
+class OrderStatus(str, enum.Enum):
+    """Order fulfillment status - extended for full workflow."""
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    ADVANCE_RECEIVED = "advance_received"
+    DESIGN_PENDING = "design_pending"
+    DESIGN_APPROVED = "design_approved"
+    IN_PRODUCTION = "in_production"
+    QUALITY_CHECK = "quality_check"
+    READY_TO_SHIP = "ready_to_ship"
+    SHIPPED = "shipped"
+    DELIVERED = "delivered"
+    CANCELLED = "cancelled"
+    REFUNDED = "refunded"
+
+
+class CardType(str, enum.Enum):
+    """Available metal card types."""
+
+    # Original types from CarbonCraft
+    MATTE_BLACK = "matte_black"
+    GLOSSY = "glossy"
+    GOLD = "gold"
+    ROSE_GOLD = "rose_gold"
+    CUSTOM = "custom"
+
+    # Extended types
+    AMERICAN_EXPRESS = "american_express"
+    WEBSITE_DESIGN = "website_design"
+    CUSTOM_DESIGN = "custom_design"
+
+
+class ServiceType(str, enum.Enum):
+    """Service type for order."""
+
+    DIY = "diy"  # Customer transfers chip themselves
+    FULL_SERVICE = "full_service"  # CarbonCraft handles everything
+
+
+class PaymentStatus(str, enum.Enum):
+    """Payment status for order."""
+
+    PENDING = "pending"
+    ADVANCE_PAID = "advance_paid"
+    FULLY_PAID = "fully_paid"
+    COD = "cod"  # Cash on delivery
+    REFUNDED = "refunded"
+
+
+class OrderSource(str, enum.Enum):
+    """Source of order creation."""
+
+    WEBSITE = "website"
+    WHATSAPP = "whatsapp"
+    INSTAGRAM = "instagram"
+    DASHBOARD = "dashboard"  # Created manually by agent
+
+
+class Order(Base):
+    """
+    Order model for tracking metal card orders.
+
+    Links to customer and originating conversation.
+    Tracks pricing, status, shipping, and full CRM details.
+    """
+
+    __tablename__ = "orders"
+
+    # Primary Key
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+
+    # Order Number (human-readable, unique)
+    order_number: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        unique=True,
+        index=True,
+        nullable=True,
+        comment="Human-readable order number: CC-YYMM-NNNN",
+    )
+
+    # Foreign Keys
+    customer_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("customers.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    conversation_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    agent_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="Agent who created/handled the order",
+    )
+    product_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("products.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="Primary product for this order",
+    )
+
+    # Order Details
+    card_type: Mapped[CardType] = mapped_column(
+        Enum(CardType, values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+    )
+    service_type: Mapped[ServiceType] = mapped_column(
+        Enum(ServiceType, values_callable=lambda x: [e.value for e in x]),
+        default=ServiceType.DIY,
+        nullable=False,
+    )
+    card_design: Mapped[Optional[str]] = mapped_column(
+        String(200),
+        nullable=True,
+        comment="Product/design name (e.g., 'Matte Black Metal Card')",
+    )
+    design_description: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Custom design details if applicable",
+    )
+    customization_notes: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Special customization requests",
+    )
+    name_on_card: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        comment="Name to be engraved on the card",
+    )
+    name_position: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        default="front",
+        nullable=True,
+        comment="Position of name: front, back",
+    )
+
+    # Status
+    status: Mapped[OrderStatus] = mapped_column(
+        Enum(OrderStatus, values_callable=lambda x: [e.value for e in x]),
+        default=OrderStatus.PENDING,
+        nullable=False,
+    )
+    payment_status: Mapped[PaymentStatus] = mapped_column(
+        Enum(PaymentStatus, values_callable=lambda x: [e.value for e in x]),
+        default=PaymentStatus.PENDING,
+        nullable=False,
+    )
+
+    # Pricing (in INR)
+    subtotal: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        comment="Subtotal before discount",
+    )
+    discount: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        default=Decimal("0.00"),
+        nullable=False,
+        comment="Discount amount",
+    )
+    discount_code: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+        comment="Applied discount/coupon code",
+    )
+    amount: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        nullable=False,
+        comment="Total order amount in INR (after discount)",
+    )
+    advance_amount: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        default=Decimal("1000.00"),
+        nullable=False,
+        comment="Required advance payment",
+    )
+    advance_paid: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        default=Decimal("0.00"),
+        nullable=False,
+        comment="Advance payment received",
+    )
+    balance_paid: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        default=Decimal("0.00"),
+        nullable=False,
+        comment="Balance payment received",
+    )
+
+    # Shipping Details
+    shipping_name: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        comment="Recipient name for shipping",
+    )
+    shipping_phone: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        nullable=True,
+        comment="Contact phone for shipping",
+    )
+    shipping_address: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Full shipping address",
+    )
+    shipping_city: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    shipping_state: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    shipping_pincode: Mapped[Optional[str]] = mapped_column(
+        String(10),
+        nullable=True,
+    )
+    tracking_number: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        comment="Courier tracking number",
+    )
+    courier: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        default="Delhivery",
+        nullable=True,
+        comment="Courier service provider",
+    )
+    estimated_delivery: Mapped[Optional[date]] = mapped_column(
+        Date,
+        nullable=True,
+        comment="Estimated delivery date",
+    )
+
+    # Razorpay Integration
+    razorpay_order_id: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        index=True,
+        comment="Razorpay order ID",
+    )
+    razorpay_payment_id: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        comment="Razorpay payment ID for advance",
+    )
+
+    # Source Tracking
+    source: Mapped[OrderSource] = mapped_column(
+        Enum(OrderSource, values_callable=lambda x: [e.value for e in x]),
+        default=OrderSource.WEBSITE,
+        nullable=False,
+        comment="Where the order originated",
+    )
+
+    # Internal Notes
+    internal_notes: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Internal notes for agents",
+    )
+
+    # Priority flag
+    is_priority: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Flag for priority orders",
+    )
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When order was confirmed",
+    )
+    production_started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When production started",
+    )
+    shipped_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When order was shipped",
+    )
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When order was delivered",
+    )
+
+    # Relationships
+    customer: Mapped["Customer"] = relationship(
+        "Customer",
+        back_populates="orders",
+    )
+    conversation: Mapped[Optional["Conversation"]] = relationship(
+        "Conversation",
+        back_populates="orders",
+    )
+    agent: Mapped[Optional["Agent"]] = relationship(
+        "Agent",
+        back_populates="orders",
+    )
+    product: Mapped[Optional["Product"]] = relationship(
+        "Product",
+        back_populates="orders",
+    )
+    payments: Mapped[List["Payment"]] = relationship(
+        "Payment",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    items: Mapped[List["OrderItem"]] = relationship(
+        "OrderItem",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    attachments: Mapped[List["OrderAttachment"]] = relationship(
+        "OrderAttachment",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    @property
+    def balance_due(self) -> Decimal:
+        """Calculate remaining balance."""
+        return self.amount - self.advance_paid - self.balance_paid
+
+    @property
+    def is_fully_paid(self) -> bool:
+        """Check if order is fully paid."""
+        return self.balance_due <= Decimal("0.00")
+
+    @property
+    def total_paid(self) -> Decimal:
+        """Calculate total amount paid."""
+        return self.advance_paid + self.balance_paid
+
+    def __repr__(self) -> str:
+        order_num = self.order_number or str(self.id)[:8]
+        return f"<Order({order_num}, card={self.card_type.value}, status={self.status.value})>"

@@ -1,0 +1,123 @@
+"""
+CarbonCraft AI System - Message Model
+
+Stores individual messages within conversations.
+"""
+
+import enum
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
+from uuid import UUID, uuid4
+
+from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+if TYPE_CHECKING:
+    from app.models.conversation import Conversation
+
+
+class SenderType(str, enum.Enum):
+    """Type of message sender."""
+
+    CUSTOMER = "customer"
+    AI = "ai"
+    AGENT = "agent"
+
+
+class MessageType(str, enum.Enum):
+    """Type of message content."""
+
+    TEXT = "text"
+    IMAGE = "image"
+    AUDIO = "audio"
+    VIDEO = "video"
+    DOCUMENT = "document"
+    STICKER = "sticker"
+    LOCATION = "location"
+
+
+class Message(Base):
+    """
+    Message model for storing chat messages.
+
+    Each message belongs to a conversation and tracks
+    delivery status and metadata.
+    """
+
+    __tablename__ = "messages"
+
+    # Primary Key
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+
+    # Foreign Key
+    conversation_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # Message Details
+    sender_type: Mapped[SenderType] = mapped_column(
+        Enum(SenderType, values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+    )
+    content: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    message_type: Mapped[MessageType] = mapped_column(
+        Enum(MessageType, values_callable=lambda x: [e.value for e in x]),
+        default=MessageType.TEXT,
+        nullable=False,
+    )
+
+    # WhatsApp Integration
+    whatsapp_message_id: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        index=True,
+        comment="Message ID from WhatsApp API",
+    )
+
+    # Media URL (for images, documents, etc.)
+    media_url: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="URL for media content (images, documents, etc.)",
+    )
+
+    # Delivery Status Timestamps
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    read_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
+
+    # Relationships
+    conversation: Mapped["Conversation"] = relationship(
+        "Conversation",
+        back_populates="messages",
+    )
+
+    def __repr__(self) -> str:
+        content_preview = self.content[:30] + "..." if len(self.content) > 30 else self.content
+        return f"<Message(id={self.id}, sender={self.sender_type.value}, content='{content_preview}')>"

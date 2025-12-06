@@ -1,0 +1,1532 @@
+"""
+CarbonCraft AI System - Conversations API Endpoints
+
+Endpoints for managing conversations in the admin dashboard.
+"""
+
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+from uuid import UUID, uuid4
+
+import structlog
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from pydantic import BaseModel
+from sqlalchemy import func, select, or_
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+
+# Directory for storing uploaded files
+UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
+UPLOADS_DIR.mkdir(exist_ok=True)
+from app.models import Agent, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus
+from app.integrations.whatsapp_client import whatsapp_client, WhatsAppAPIError
+from app.services.whatsapp_service import WhatsAppService
+from app.services.memory_service import memory_service
+from app.api.deps import get_current_agent, require_agent_or_admin
+
+logger = structlog.get_logger(__name__)
+
+router = APIRouter(tags=["Conversations"])
+whatsapp_service = WhatsAppService()
+
+
+class PaginatedResponse(BaseModel):
+    """Paginated response wrapper."""
+    items: list
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class ConversationWithCustomer(BaseModel):
+    """Conversation with customer details."""
+    id: str
+    customer_id: str
+    customer: dict
+    status: str
+    channel: str
+    ai_enabled: bool
+    message_count: int
+    last_message: Optional[str]
+    last_message_at: Optional[str]
+    created_at: str
+    updated_at: str
+
+
+@router.get("", response_model=PaginatedResponse)
+async def get_conversations(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    status: Optional[str] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get paginated list of conversations.
+
+    Args:
+        page: Page number (1-indexed)
+        page_size: Number of items per page
+        status: Filter by conversation status (active, waiting, resolved, archived)
+    """
+    # Build base query with customer relationship
+    query = select(Conversation).options(selectinload(Conversation.customer))
+
+    # Apply status filter if provided
+    if status:
+        try:
+            status_enum = ConversationStatus(status)
+            query = query.where(Conversation.status == status_enum)
+        except ValueError:
+            pass  # Ignore invalid status values
+
+    # Order by most recent activity first (last customer message or started_at as fallback)
+    query = query.order_by(
+        func.coalesce(Conversation.last_customer_message_at, Conversation.started_at).desc()
+    )
+
+    # Get total count
+    count_query = select(func.count()).select_from(Conversation)
+    if status:
+        try:
+            status_enum = ConversationStatus(status)
+            count_query = count_query.where(Conversation.status == status_enum)
+        except ValueError:
+            pass
+
+    total_result = await db.execute(count_query)
+    total = total_result.scalar() or 0
+
+    # Apply pagination
+    offset = (page - 1) * page_size
+    query = query.offset(offset).limit(page_size)
+
+    # Execute query
+    result = await db.execute(query)
+    conversations = result.scalars().all()
+
+    # Format response
+    items = []
+    for conv in conversations:
+        # Get message count for this conversation
+        msg_count_query = select(func.count()).select_from(Message).where(
+            Message.conversation_id == conv.id
+        )
+        msg_count_result = await db.execute(msg_count_query)
+        message_count = msg_count_result.scalar() or 0
+
+        # Get last message
+        last_msg_query = select(Message).where(
+            Message.conversation_id == conv.id
+        ).order_by(Message.created_at.desc()).limit(1)
+        last_msg_result = await db.execute(last_msg_query)
+        last_message = last_msg_result.scalar_one_or_none()
+
+        # Map status to frontend expected values
+        status_map = {
+            "active": "active",
+            "closed": "resolved",
+            "escalated": "waiting",
+            "unread": "unread",
+            "waiting": "waiting",
+            "ai_handling": "ai_handling",
+        }
+
+        items.append({
+            "id": str(conv.id),
+            "customer_id": str(conv.customer_id),
+            "customer": {
+                "id": str(conv.customer.id),
+                "name": conv.customer.name or f"+{conv.customer.phone}",
+                "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
+                "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
+                "lead_score": conv.customer.lead_score or 0,
+            },
+            "status": status_map.get(conv.status.value, conv.status.value),
+            "channel": conv.channel.value,
+            "ai_enabled": conv.ai_handled,
+            "tags": conv.tags or [],
+            "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,
+            "assigned_at": conv.assigned_at.isoformat() if conv.assigned_at else None,
+            "message_count": message_count,
+            "last_message": last_message.content if last_message else None,
+            "last_message_at": last_message.created_at.isoformat() if last_message else None,
+            "created_at": conv.started_at.isoformat(),
+            "updated_at": conv.started_at.isoformat(),
+            # New tracking fields
+            "last_customer_message_at": conv.last_customer_message_at.isoformat() if conv.last_customer_message_at else None,
+            "last_agent_reply_at": conv.last_agent_reply_at.isoformat() if conv.last_agent_reply_at else None,
+            "last_ai_reply_at": conv.last_ai_reply_at.isoformat() if conv.last_ai_reply_at else None,
+            "needs_attention": conv.needs_attention,
+            "ai_confidence_low": conv.ai_confidence_low,
+        })
+
+    return PaginatedResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=(total + page_size - 1) // page_size if total > 0 else 1,
+    )
+
+
+@router.get("/{conversation_id}")
+async def get_conversation(
+    conversation_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get a specific conversation by ID.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Get message count
+    msg_count_query = select(func.count()).select_from(Message).where(
+        Message.conversation_id == conv.id
+    )
+    msg_count_result = await db.execute(msg_count_query)
+    message_count = msg_count_result.scalar() or 0
+
+    # Get last message
+    last_msg_query = select(Message).where(
+        Message.conversation_id == conv.id
+    ).order_by(Message.created_at.desc()).limit(1)
+    last_msg_result = await db.execute(last_msg_query)
+    last_message = last_msg_result.scalar_one_or_none()
+
+    status_map = {
+        "active": "active",
+        "closed": "resolved",
+        "escalated": "waiting",
+    }
+
+    return {
+        "id": str(conv.id),
+        "customer_id": str(conv.customer_id),
+        "customer": {
+            "id": str(conv.customer.id),
+            "name": conv.customer.name or f"+{conv.customer.phone}",
+            "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
+            "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
+            "lead_score": conv.customer.lead_score or 0,
+        },
+        "status": status_map.get(conv.status.value, conv.status.value),
+        "channel": conv.channel.value,
+        "ai_enabled": conv.ai_handled,
+        "tags": conv.tags or [],
+        "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,
+        "assigned_at": conv.assigned_at.isoformat() if conv.assigned_at else None,
+        "message_count": message_count,
+        "last_message": last_message.content if last_message else None,
+        "last_message_at": last_message.created_at.isoformat() if last_message else None,
+        "created_at": conv.started_at.isoformat(),
+        "updated_at": conv.started_at.isoformat(),
+    }
+
+
+@router.get("/{conversation_id}/messages", response_model=PaginatedResponse)
+async def get_conversation_messages(
+    conversation_id: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=500, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get messages for a specific conversation.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get total count
+    count_query = select(func.count()).select_from(Message).where(
+        Message.conversation_id == conv_uuid
+    )
+    total_result = await db.execute(count_query)
+    total = total_result.scalar() or 0
+
+    # Get messages with pagination (oldest first for chat display)
+    offset = (page - 1) * page_size
+    query = select(Message).where(
+        Message.conversation_id == conv_uuid
+    ).order_by(Message.created_at.asc()).offset(offset).limit(page_size)
+
+    result = await db.execute(query)
+    messages = result.scalars().all()
+
+    # Format messages for frontend
+    items = []
+    for msg in messages:
+        # Map sender_type to direction
+        direction = "inbound" if msg.sender_type == SenderType.CUSTOMER else "outbound"
+        is_ai_generated = msg.sender_type == SenderType.AI
+
+        items.append({
+            "id": str(msg.id),
+            "conversation_id": str(msg.conversation_id),
+            "direction": direction,
+            "message_type": msg.message_type.value,
+            "content": msg.content,
+            "media_url": msg.media_url,
+            "is_ai_generated": is_ai_generated,
+            "created_at": msg.created_at.isoformat(),
+        })
+
+    return PaginatedResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=(total + page_size - 1) // page_size if total > 0 else 1,
+    )
+
+
+class SendMessageRequest(BaseModel):
+    """Request body for sending a message."""
+    content: str
+
+
+@router.post("/{conversation_id}/messages")
+async def send_message(
+    conversation_id: str,
+    request: SendMessageRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Send a message in a conversation (from admin/human agent).
+    This sends the message via WhatsApp and saves it to the database.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get conversation with customer
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    logger.info(
+        "Sending message from admin",
+        conversation_id=conversation_id,
+        customer_phone=conv.customer.phone,
+        content=request.content[:50],
+    )
+
+    # Send message via WhatsApp
+    try:
+        # Format phone number with country code
+        phone = conv.customer.phone
+        if not phone.startswith("91"):
+            phone = f"91{phone}"
+
+        wa_response = await whatsapp_client.send_text_message(
+            to=phone,
+            message=request.content,
+        )
+        whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
+    except Exception as e:
+        logger.error(
+            "Failed to send WhatsApp message",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to send message: {str(e)}",
+        )
+
+    # Update conversation tracking - agent is now handling
+    conv.last_agent_reply_at = datetime.now(timezone.utc)
+    conv.status = ConversationStatus.ACTIVE  # Agent is actively handling
+    conv.needs_attention = False  # Agent has responded
+
+    # Save message to database
+    message = await whatsapp_service.save_message(
+        db=db,
+        conversation_id=conv_uuid,
+        content=request.content,
+        sender_type=SenderType.AGENT,
+        message_type=MessageType.TEXT,
+        whatsapp_message_id=whatsapp_message_id,
+    )
+
+    await db.commit()
+
+    return {
+        "id": str(message.id),
+        "conversation_id": str(message.conversation_id),
+        "direction": "outbound",
+        "message_type": message.message_type.value,
+        "content": message.content,
+        "is_ai_generated": False,
+        "created_at": message.created_at.isoformat(),
+    }
+
+
+# Supported file types and their mappings
+SUPPORTED_MEDIA_TYPES = {
+    # Images
+    "image/jpeg": "image",
+    "image/png": "image",
+    "image/webp": "image",
+    # Documents
+    "application/pdf": "document",
+    "application/msword": "document",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "document",
+    "application/vnd.ms-excel": "document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "document",
+    "text/plain": "document",
+    # Audio
+    "audio/mpeg": "audio",
+    "audio/ogg": "audio",
+    "audio/opus": "audio",
+    "audio/aac": "audio",
+    # Video
+    "video/mp4": "video",
+    "video/3gpp": "video",
+}
+
+MAX_FILE_SIZE = 16 * 1024 * 1024  # 16MB limit for WhatsApp
+
+
+@router.post("/{conversation_id}/upload")
+async def upload_and_send_file(
+    conversation_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    caption: Optional[str] = Form(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Upload a file and send it via WhatsApp.
+
+    Supports images, documents, audio, and video files.
+    Max file size: 16MB (WhatsApp limit)
+    """
+    # Comprehensive logging for debugging
+    logger.info(
+        "Upload request received",
+        conversation_id=conversation_id,
+        content_type=request.headers.get("content-type"),
+        content_length=request.headers.get("content-length"),
+        file_filename=file.filename if file else "NO FILE",
+        file_content_type=file.content_type if file else "NO FILE",
+        file_size=file.size if file and hasattr(file, 'size') else "UNKNOWN",
+    )
+
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        logger.error("Invalid conversation ID format", conversation_id=conversation_id)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get conversation with customer
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Validate file type
+    content_type = file.content_type or "application/octet-stream"
+    if content_type not in SUPPORTED_MEDIA_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type: {content_type}. Supported types: images, PDFs, documents, audio, video",
+        )
+
+    media_type = SUPPORTED_MEDIA_TYPES[content_type]
+
+    # Read file content
+    file_content = await file.read()
+
+    # Check file size
+    if len(file_content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File too large. Maximum size is {MAX_FILE_SIZE // (1024*1024)}MB",
+        )
+
+    filename = file.filename or "file"
+
+    logger.info(
+        "Uploading file for conversation",
+        conversation_id=conversation_id,
+        filename=filename,
+        content_type=content_type,
+        media_type=media_type,
+        size=len(file_content),
+        file_content_preview=file_content[:20] if file_content else "EMPTY",
+    )
+
+    # Verify file content is not empty
+    if not file_content or len(file_content) == 0:
+        logger.error("File content is empty!")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File content is empty",
+        )
+
+    # Upload to WhatsApp
+    try:
+        logger.info("Starting WhatsApp media upload...", size=len(file_content))
+        media_id = await whatsapp_client.upload_media(
+            file_content=file_content,
+            mime_type=content_type,
+            filename=filename,
+        )
+        logger.info("WhatsApp upload completed", media_id=media_id)
+
+        if not media_id:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to upload file to WhatsApp",
+            )
+
+        logger.info("File uploaded to WhatsApp", media_id=media_id)
+
+        # Send via WhatsApp
+        phone = conv.customer.phone
+        if not phone.startswith("91"):
+            phone = f"91{phone}"
+
+        wa_response = await whatsapp_client.send_media_by_id(
+            to=phone,
+            media_id=media_id,
+            media_type=media_type,
+            caption=caption,
+            filename=filename if media_type == "document" else None,
+        )
+        whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
+
+        logger.info(
+            "File sent via WhatsApp",
+            whatsapp_message_id=whatsapp_message_id,
+            media_type=media_type,
+        )
+
+    except HTTPException:
+        raise
+    except WhatsAppAPIError as e:
+        logger.error(
+            "WhatsApp API error during file upload",
+            error=str(e),
+            error_code=e.error_code,
+            details=e.details,
+            conversation_id=conversation_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"WhatsApp API error: {str(e)}",
+        )
+    except Exception as e:
+        logger.error(
+            "Failed to upload/send file via WhatsApp",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to send file: {str(e)}",
+        )
+
+    # Determine message type for database
+    db_message_type = {
+        "image": MessageType.IMAGE,
+        "document": MessageType.DOCUMENT,
+        "audio": MessageType.AUDIO,
+        "video": MessageType.VIDEO,
+    }.get(media_type, MessageType.DOCUMENT)
+
+    # Save file locally for display in chat
+    # Generate unique filename to avoid collisions
+    file_ext = os.path.splitext(filename)[1] or ".bin"
+    unique_filename = f"{uuid4().hex}{file_ext}"
+    local_file_path = UPLOADS_DIR / unique_filename
+
+    with open(local_file_path, "wb") as f:
+        f.write(file_content)
+
+    # Use "local:" prefix to indicate locally stored file
+    local_media_url = f"local:{unique_filename}"
+
+    logger.info(
+        "File saved locally",
+        local_path=str(local_file_path),
+        media_url=local_media_url,
+    )
+
+    # Save message to database with media_url
+    content = caption or f"[{media_type.upper()}] {filename}"
+    message = await whatsapp_service.save_message(
+        db=db,
+        conversation_id=conv_uuid,
+        content=content,
+        sender_type=SenderType.AGENT,
+        message_type=db_message_type,
+        whatsapp_message_id=whatsapp_message_id,
+        media_url=local_media_url,
+    )
+
+    return {
+        "id": str(message.id),
+        "conversation_id": str(message.conversation_id),
+        "direction": "outbound",
+        "message_type": message.message_type.value,
+        "content": message.content,
+        "media_url": local_media_url,
+        "media_type": media_type,
+        "filename": filename,
+        "is_ai_generated": False,
+        "created_at": message.created_at.isoformat(),
+    }
+
+
+class UpdateConversationRequest(BaseModel):
+    """Request body for updating conversation."""
+    status: Optional[str] = None
+    ai_enabled: Optional[bool] = None
+
+
+@router.patch("/{conversation_id}")
+async def update_conversation(
+    conversation_id: str,
+    request: UpdateConversationRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update conversation status or AI settings.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    logger.info(
+        "Updating conversation",
+        conversation_id=conversation_id,
+        updates=request.model_dump(exclude_none=True),
+    )
+
+    # Track if conversation is being closed
+    is_closing = False
+    old_status = conv.status
+
+    # Update status
+    if request.status:
+        status_map = {
+            "active": ConversationStatus.ACTIVE,
+            "waiting": ConversationStatus.ESCALATED,
+            "resolved": ConversationStatus.CLOSED,
+        }
+        if request.status in status_map:
+            new_status = status_map[request.status]
+            # Check if we're closing the conversation
+            if new_status == ConversationStatus.CLOSED and old_status != ConversationStatus.CLOSED:
+                is_closing = True
+            conv.status = new_status
+
+    # Update AI handling
+    if request.ai_enabled is not None:
+        conv.ai_handled = request.ai_enabled
+
+    await db.commit()
+    await db.refresh(conv)
+
+    # Auto-summarize when conversation is closed
+    if is_closing:
+        logger.info(
+            "Conversation closed, generating summary",
+            conversation_id=conversation_id,
+        )
+        try:
+            await memory_service.summarize_conversation(db, conv.id)
+        except Exception as e:
+            logger.error("Failed to summarize conversation", error=str(e))
+
+    # Get message count
+    msg_count_query = select(func.count()).select_from(Message).where(
+        Message.conversation_id == conv.id
+    )
+    msg_count_result = await db.execute(msg_count_query)
+    message_count = msg_count_result.scalar() or 0
+
+    # Get last message
+    last_msg_query = select(Message).where(
+        Message.conversation_id == conv.id
+    ).order_by(Message.created_at.desc()).limit(1)
+    last_msg_result = await db.execute(last_msg_query)
+    last_message = last_msg_result.scalar_one_or_none()
+
+    status_map_reverse = {
+        "active": "active",
+        "closed": "resolved",
+        "escalated": "waiting",
+    }
+
+    return {
+        "id": str(conv.id),
+        "customer_id": str(conv.customer_id),
+        "customer": {
+            "id": str(conv.customer.id),
+            "name": conv.customer.name or f"+{conv.customer.phone}",
+            "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
+            "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
+            "lead_score": conv.customer.lead_score or 0,
+        },
+        "status": status_map_reverse.get(conv.status.value, conv.status.value),
+        "channel": conv.channel.value,
+        "ai_enabled": conv.ai_handled,
+        "tags": conv.tags or [],
+        "message_count": message_count,
+        "last_message": last_message.content if last_message else None,
+        "last_message_at": last_message.created_at.isoformat() if last_message else None,
+        "created_at": conv.started_at.isoformat(),
+        "updated_at": conv.started_at.isoformat(),
+    }
+
+
+@router.get("/media/{message_id}")
+async def get_media(
+    message_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Proxy endpoint to fetch media content.
+    Handles both WhatsApp media URLs and locally stored files.
+    """
+    from fastapi.responses import Response
+    import mimetypes
+
+    try:
+        msg_uuid = UUID(message_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid message ID format",
+        )
+
+    # Get message
+    query = select(Message).where(Message.id == msg_uuid)
+    result = await db.execute(query)
+    msg = result.scalar_one_or_none()
+
+    if not msg:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Message not found",
+        )
+
+    if not msg.media_url:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Message has no media",
+        )
+
+    # Check if this is a locally stored file
+    if msg.media_url.startswith("local:"):
+        local_filename = msg.media_url[6:]  # Remove "local:" prefix
+        local_file_path = UPLOADS_DIR / local_filename
+
+        if not local_file_path.exists():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Local file not found",
+            )
+
+        with open(local_file_path, "rb") as f:
+            media_bytes = f.read()
+
+        # Determine content type from file extension
+        content_type, _ = mimetypes.guess_type(local_filename)
+        if not content_type:
+            content_type_map = {
+                "image": "image/jpeg",
+                "audio": "audio/ogg",
+                "video": "video/mp4",
+                "document": "application/octet-stream",
+            }
+            content_type = content_type_map.get(msg.message_type.value, "application/octet-stream")
+
+        return Response(
+            content=media_bytes,
+            media_type=content_type,
+            headers={
+                "Cache-Control": "public, max-age=3600",
+            }
+        )
+
+    # Download media from WhatsApp
+    media_bytes = await whatsapp_client.download_media(msg.media_url)
+
+    if not media_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to download media from WhatsApp",
+        )
+
+    # Determine content type based on message type
+    content_type_map = {
+        "image": "image/jpeg",
+        "audio": "audio/ogg",
+        "video": "video/mp4",
+        "document": "application/octet-stream",
+    }
+    content_type = content_type_map.get(msg.message_type.value, "application/octet-stream")
+
+    return Response(
+        content=media_bytes,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "public, max-age=3600",
+        }
+    )
+
+
+# ===========================================
+# Conversation Assignment Endpoints
+# ===========================================
+
+
+class AssignConversationRequest(BaseModel):
+    """Request body for assigning a conversation."""
+    agent_id: str
+
+
+@router.post("/{conversation_id}/assign")
+async def assign_conversation(
+    conversation_id: str,
+    request: AssignConversationRequest,
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Assign a conversation to an agent.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+        agent_uuid = UUID(request.agent_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid ID format",
+        )
+
+    # Get conversation
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Verify agent exists and is active
+    agent_query = select(Agent).where(Agent.id == agent_uuid)
+    agent_result = await db.execute(agent_query)
+    target_agent = agent_result.scalar_one_or_none()
+
+    if not target_agent:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Agent not found",
+        )
+
+    if not target_agent.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot assign to inactive agent",
+        )
+
+    # Update conversation assignment
+    conv.assigned_to_id = agent_uuid
+    conv.assigned_at = datetime.utcnow()
+    conv.ai_handled = False
+
+    # Track agent in handled_by if not already there
+    if conv.handled_by is None:
+        conv.handled_by = []
+    if str(agent_uuid) not in conv.handled_by:
+        conv.handled_by = conv.handled_by + [str(agent_uuid)]
+
+    await db.commit()
+    await db.refresh(conv)
+
+    logger.info(
+        "Conversation assigned",
+        conversation_id=conversation_id,
+        agent_id=str(agent_uuid),
+        assigned_by=str(current_agent.id),
+    )
+
+    return {
+        "message": "Conversation assigned successfully",
+        "conversation_id": str(conv.id),
+        "assigned_to": str(target_agent.id),
+        "assigned_to_name": target_agent.name,
+        "assigned_at": conv.assigned_at.isoformat(),
+    }
+
+
+@router.post("/{conversation_id}/unassign")
+async def unassign_conversation(
+    conversation_id: str,
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Unassign a conversation (return to unassigned pool).
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get conversation
+    query = select(Conversation).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    conv.assigned_to_id = None
+    conv.assigned_at = None
+    conv.ai_handled = True  # Return to AI handling
+
+    # Set status to ACTIVE so it appears in the unassigned pool
+    # (The unassigned filter only shows ACTIVE, WAITING, AI_HANDLING, UNREAD)
+    if conv.status == ConversationStatus.CLOSED:
+        conv.status = ConversationStatus.ACTIVE
+
+    await db.commit()
+
+    logger.info(
+        "Conversation unassigned",
+        conversation_id=conversation_id,
+        unassigned_by=str(current_agent.id),
+    )
+
+    return {
+        "message": "Conversation unassigned successfully",
+        "conversation_id": str(conv.id),
+    }
+
+
+class TransferConversationRequest(BaseModel):
+    """Request body for transferring a conversation."""
+    to_agent_id: str
+    note: Optional[str] = None
+
+
+class UpdateTagsRequest(BaseModel):
+    """Request body for updating conversation tags."""
+    tags: List[str]
+
+
+@router.post("/{conversation_id}/transfer")
+async def transfer_conversation(
+    conversation_id: str,
+    request: TransferConversationRequest,
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Transfer a conversation from one agent to another.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+        to_agent_uuid = UUID(request.to_agent_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid ID format",
+        )
+
+    # Get conversation
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Verify target agent exists and is active
+    agent_query = select(Agent).where(Agent.id == to_agent_uuid)
+    agent_result = await db.execute(agent_query)
+    target_agent = agent_result.scalar_one_or_none()
+
+    if not target_agent:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target agent not found",
+        )
+
+    if not target_agent.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot transfer to inactive agent",
+        )
+
+    previous_agent_id = conv.assigned_to_id
+
+    # Update assignment
+    conv.assigned_to_id = to_agent_uuid
+    conv.assigned_at = datetime.utcnow()
+
+    # Track in handled_by
+    if conv.handled_by is None:
+        conv.handled_by = []
+    if str(to_agent_uuid) not in conv.handled_by:
+        conv.handled_by = conv.handled_by + [str(to_agent_uuid)]
+
+    await db.commit()
+    await db.refresh(conv)
+
+    logger.info(
+        "Conversation transferred",
+        conversation_id=conversation_id,
+        from_agent_id=str(previous_agent_id) if previous_agent_id else None,
+        to_agent_id=str(to_agent_uuid),
+        transferred_by=str(current_agent.id),
+        note=request.note,
+    )
+
+    return {
+        "message": "Conversation transferred successfully",
+        "conversation_id": str(conv.id),
+        "previous_agent_id": str(previous_agent_id) if previous_agent_id else None,
+        "assigned_to": str(target_agent.id),
+        "assigned_to_name": target_agent.name,
+        "assigned_at": conv.assigned_at.isoformat(),
+    }
+
+
+# ===========================================
+# Conversation Tagging Endpoints
+# ===========================================
+
+
+# Predefined tag options for consistent tagging
+CONVERSATION_TAG_OPTIONS = [
+    "converted",
+    "lost",
+    "hot_lead",
+    "cold_lead",
+    "follow_up",
+    "objection_price",
+    "objection_trust",
+    "objection_nfc",
+    "needs_escalation",
+    "bulk_order",
+    "custom_design",
+    "returning_customer",
+    "vip",
+]
+
+
+@router.get("/tags/options")
+async def get_tag_options():
+    """
+    Get available tag options for conversations.
+    """
+    return {
+        "tags": CONVERSATION_TAG_OPTIONS,
+    }
+
+
+@router.put("/{conversation_id}/tags")
+async def update_conversation_tags(
+    conversation_id: str,
+    request: UpdateTagsRequest,
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update tags for a conversation.
+    Agents can tag conversations for analysis (converted, lost, objection_price, etc.)
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get conversation
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Validate tags
+    invalid_tags = [t for t in request.tags if t not in CONVERSATION_TAG_OPTIONS]
+    if invalid_tags:
+        logger.warning(
+            "Invalid tags provided",
+            invalid_tags=invalid_tags,
+            valid_tags=CONVERSATION_TAG_OPTIONS,
+        )
+        # Allow custom tags but log warning
+
+    # Update tags
+    conv.tags = request.tags
+    await db.commit()
+    await db.refresh(conv)
+
+    logger.info(
+        "Conversation tags updated",
+        conversation_id=conversation_id,
+        tags=request.tags,
+        updated_by=str(current_agent.id),
+    )
+
+    return {
+        "message": "Tags updated successfully",
+        "conversation_id": str(conv.id),
+        "tags": conv.tags,
+    }
+
+
+@router.post("/{conversation_id}/tags/add")
+async def add_conversation_tag(
+    conversation_id: str,
+    tag: str = Query(..., description="Tag to add"),
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Add a single tag to a conversation.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get conversation
+    query = select(Conversation).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Initialize tags if None
+    if conv.tags is None:
+        conv.tags = []
+
+    # Add tag if not already present
+    if tag not in conv.tags:
+        conv.tags = conv.tags + [tag]
+        await db.commit()
+        await db.refresh(conv)
+
+    logger.info(
+        "Tag added to conversation",
+        conversation_id=conversation_id,
+        tag=tag,
+        updated_by=str(current_agent.id),
+    )
+
+    return {
+        "message": "Tag added successfully",
+        "conversation_id": str(conv.id),
+        "tags": conv.tags,
+    }
+
+
+@router.delete("/{conversation_id}/tags/{tag}")
+async def remove_conversation_tag(
+    conversation_id: str,
+    tag: str,
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Remove a single tag from a conversation.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get conversation
+    query = select(Conversation).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Remove tag if present
+    if conv.tags and tag in conv.tags:
+        conv.tags = [t for t in conv.tags if t != tag]
+        await db.commit()
+        await db.refresh(conv)
+
+    logger.info(
+        "Tag removed from conversation",
+        conversation_id=conversation_id,
+        tag=tag,
+        updated_by=str(current_agent.id),
+    )
+
+    return {
+        "message": "Tag removed successfully",
+        "conversation_id": str(conv.id),
+        "tags": conv.tags or [],
+    }
+
+
+# ===========================================
+# Agent Dashboard Views
+# ===========================================
+
+
+@router.get("/agent/my-conversations")
+async def get_my_conversations(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    current_agent: Agent = Depends(get_current_agent),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get conversations assigned to the current agent.
+    """
+    # Build query for agent's conversations
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.assigned_to_id == current_agent.id)
+
+    # Apply status filter
+    if status_filter:
+        try:
+            status_enum = ConversationStatus(status_filter)
+            query = query.where(Conversation.status == status_enum)
+        except ValueError:
+            pass
+
+    # Order by most recent activity first
+    query = query.order_by(
+        func.coalesce(Conversation.last_customer_message_at, Conversation.started_at).desc()
+    )
+
+    # Get total count
+    count_query = select(func.count()).select_from(Conversation).where(
+        Conversation.assigned_to_id == current_agent.id
+    )
+    if status_filter:
+        try:
+            status_enum = ConversationStatus(status_filter)
+            count_query = count_query.where(Conversation.status == status_enum)
+        except ValueError:
+            pass
+
+    total_result = await db.execute(count_query)
+    total = total_result.scalar() or 0
+
+    # Apply pagination
+    offset = (page - 1) * page_size
+    query = query.offset(offset).limit(page_size)
+
+    result = await db.execute(query)
+    conversations = result.scalars().all()
+
+    items = await _format_conversations(db, conversations)
+
+    return PaginatedResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=(total + page_size - 1) // page_size if total > 0 else 1,
+    )
+
+
+@router.get("/agent/unassigned")
+async def get_unassigned_conversations(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    current_agent: Agent = Depends(get_current_agent),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get unassigned conversations (available for pickup).
+    Returns all conversations where assigned_to_id is NULL, excluding only CLOSED status.
+    """
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(
+        Conversation.assigned_to_id.is_(None),
+        Conversation.status != ConversationStatus.CLOSED,
+    ).order_by(
+        func.coalesce(Conversation.last_customer_message_at, Conversation.started_at).desc()
+    )
+
+    # Get total count
+    count_query = select(func.count()).select_from(Conversation).where(
+        Conversation.assigned_to_id.is_(None),
+        Conversation.status != ConversationStatus.CLOSED,
+    )
+    total_result = await db.execute(count_query)
+    total = total_result.scalar() or 0
+
+    # Apply pagination
+    offset = (page - 1) * page_size
+    query = query.offset(offset).limit(page_size)
+
+    result = await db.execute(query)
+    conversations = result.scalars().all()
+
+    items = await _format_conversations(db, conversations)
+
+    return PaginatedResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=(total + page_size - 1) // page_size if total > 0 else 1,
+    )
+
+
+# ===========================================
+# AI Suggestions Endpoint
+# ===========================================
+
+
+class AISuggestionsResponse(BaseModel):
+    """Response for AI suggestions endpoint."""
+    suggestions: List[str]
+    conversation_id: str
+
+
+@router.post("/{conversation_id}/ai-suggest")
+async def get_ai_suggestions(
+    conversation_id: str,
+    current_agent: Agent = Depends(get_current_agent),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get AI-generated reply suggestions for a conversation.
+
+    Returns 3 contextually appropriate reply options that the agent
+    can choose from or use as inspiration.
+    """
+    from app.services.ai_service import ai_service
+
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Get conversation with customer
+    query = select(Conversation).options(
+        selectinload(Conversation.customer)
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    logger.info(
+        "Generating AI suggestions",
+        conversation_id=conversation_id,
+        agent_id=str(current_agent.id),
+        customer_id=str(conv.customer_id),
+    )
+
+    try:
+        suggestions = await ai_service.generate_reply_suggestions(
+            db=db,
+            conversation_id=conv_uuid,
+            customer_id=conv.customer_id,
+            customer_name=conv.customer.name,
+            num_suggestions=3,
+        )
+
+        return AISuggestionsResponse(
+            suggestions=suggestions,
+            conversation_id=str(conv_uuid),
+        )
+
+    except Exception as e:
+        logger.error(
+            "Failed to generate AI suggestions",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
+        # Return fallback suggestions on error
+        return AISuggestionsResponse(
+            suggestions=[
+                "How can I help you today? 😊",
+                "Kya jaanna chahte ho metal cards ke baare mein?",
+                "Feel free to ask any questions!",
+            ],
+            conversation_id=str(conv_uuid),
+        )
+
+
+async def _format_conversations(db: AsyncSession, conversations) -> list:
+    """Helper to format conversations for API response."""
+    items = []
+    for conv in conversations:
+        # Get message count
+        msg_count_query = select(func.count()).select_from(Message).where(
+            Message.conversation_id == conv.id
+        )
+        msg_count_result = await db.execute(msg_count_query)
+        message_count = msg_count_result.scalar() or 0
+
+        # Get last message
+        last_msg_query = select(Message).where(
+            Message.conversation_id == conv.id
+        ).order_by(Message.created_at.desc()).limit(1)
+        last_msg_result = await db.execute(last_msg_query)
+        last_message = last_msg_result.scalar_one_or_none()
+
+        # Map new statuses to frontend-friendly values
+        status_map = {
+            "active": "active",
+            "closed": "resolved",
+            "escalated": "waiting",
+            "unread": "unread",
+            "waiting": "waiting",
+            "ai_handling": "ai_handling",
+        }
+
+        items.append({
+            "id": str(conv.id),
+            "customer_id": str(conv.customer_id),
+            "customer": {
+                "id": str(conv.customer.id),
+                "name": conv.customer.name or f"+{conv.customer.phone}",
+                "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
+                "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
+                "lead_score": conv.customer.lead_score or 0,
+            },
+            "status": status_map.get(conv.status.value, conv.status.value),
+            "channel": conv.channel.value,
+            "ai_enabled": conv.ai_handled,
+            "tags": conv.tags or [],
+            "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,
+            "assigned_at": conv.assigned_at.isoformat() if conv.assigned_at else None,
+            "message_count": message_count,
+            "last_message": last_message.content if last_message else None,
+            "last_message_at": last_message.created_at.isoformat() if last_message else None,
+            "created_at": conv.started_at.isoformat(),
+            "updated_at": conv.started_at.isoformat(),
+            # New tracking fields
+            "last_customer_message_at": conv.last_customer_message_at.isoformat() if conv.last_customer_message_at else None,
+            "last_agent_reply_at": conv.last_agent_reply_at.isoformat() if conv.last_agent_reply_at else None,
+            "last_ai_reply_at": conv.last_ai_reply_at.isoformat() if conv.last_ai_reply_at else None,
+            "needs_attention": conv.needs_attention,
+            "ai_confidence_low": conv.ai_confidence_low,
+        })
+
+    return items
