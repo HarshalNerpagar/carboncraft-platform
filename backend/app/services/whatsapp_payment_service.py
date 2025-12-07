@@ -860,6 +860,120 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
             "total_pages": (total + per_page - 1) // per_page if total > 0 else 1,
         }
 
+    async def send_payment_for_order(
+        self,
+        order_id: uuid.UUID,
+        amount: float,
+        product_type: str = "matte_black_metal",
+        expiry_minutes: int = 1440,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send WhatsApp payment request for an existing order.
+
+        This is used after order creation to send payment link to customer.
+
+        Args:
+            order_id: Existing order UUID
+            amount: Payment amount in INR
+            product_type: Product type key from catalog
+            expiry_minutes: Payment link expiry (default 24 hours)
+            description: Optional payment description
+
+        Returns:
+            Payment request details
+        """
+        from sqlalchemy.orm import selectinload
+
+        # Get order with customer
+        result = await self.db.execute(
+            select(Order)
+            .where(Order.id == order_id)
+            .options(selectinload(Order.customer))
+        )
+        order = result.scalar_one_or_none()
+
+        if not order:
+            raise WhatsAppPaymentError(f"Order {order_id} not found")
+
+        if not order.customer:
+            raise WhatsAppPaymentError("Order has no customer")
+
+        customer = order.customer
+
+        # Validate product type
+        product = PRODUCT_CATALOG.get(product_type)
+        if not product:
+            product = PRODUCT_CATALOG["matte_black_metal"]
+
+        # Generate reference ID
+        reference_id = generate_reference_id()
+
+        # Create payment record
+        payment = Payment(
+            order_id=order.id,
+            amount=Decimal(str(amount)),
+            payment_type=PaymentType.ADVANCE,
+            status=TransactionStatus.PENDING,
+            method=PaymentMethod.UPI,
+            bank_reference=reference_id,
+            notes=f"WhatsApp Razorpay payment for order {order.order_number}",
+        )
+        self.db.add(payment)
+
+        # Build WhatsApp payment message
+        payload = self._build_order_details_payload(
+            customer_phone=customer.phone,
+            customer_name=customer.name or "Customer",
+            amount=Decimal(str(amount)),
+            product_key=product_type,
+            reference_id=reference_id,
+            expiry_minutes=expiry_minutes,
+            description=description or order.design_description,
+        )
+
+        # Send via WhatsApp
+        try:
+            result = await self._send_whatsapp_message(payload)
+            whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+
+            await self.db.commit()
+
+            logger.info(
+                "WhatsApp payment request sent for order",
+                order_id=str(order.id),
+                order_number=order.order_number,
+                reference_id=reference_id,
+                amount=amount,
+                whatsapp_message_id=whatsapp_message_id,
+            )
+
+            return {
+                "success": True,
+                "order_id": str(order.id),
+                "order_number": order.order_number,
+                "reference_id": reference_id,
+                "whatsapp_message_id": whatsapp_message_id,
+                "amount": amount,
+                "payment_id": str(payment.id),
+            }
+
+        except Exception as e:
+            # Mark payment as failed but don't rollback - order exists
+            payment.status = TransactionStatus.FAILED
+            payment.error_description = str(e)
+            await self.db.commit()
+
+            logger.error(
+                "Failed to send WhatsApp payment for order",
+                order_id=str(order.id),
+                error=str(e),
+            )
+            raise WhatsAppPaymentError(
+                message=f"Failed to send WhatsApp payment: {str(e)}",
+                error_code=500,
+            )
+
 
 # Export product catalog for frontend
 def get_product_catalog() -> Dict[str, Any]:

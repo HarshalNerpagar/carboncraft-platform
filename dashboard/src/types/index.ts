@@ -124,6 +124,7 @@ export interface OrderCreate {
   shipping_address?: string;
   design_description?: string;
   special_instructions?: string;
+  send_whatsapp_payment?: boolean;
 }
 
 export interface OrderUpdate {

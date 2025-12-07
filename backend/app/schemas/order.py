@@ -107,6 +107,12 @@ class OrderCreate(BaseModel):
     # Special instructions (from dashboard)
     special_instructions: Optional[str] = Field(None, max_length=2000)
 
+    # WhatsApp Payment Request (send payment link via WhatsApp after order creation)
+    send_whatsapp_payment: bool = Field(
+        default=False,
+        description="Send WhatsApp payment request to customer after order creation"
+    )
+
 
 class OrderUpdate(BaseModel):
     """Schema for updating order information."""

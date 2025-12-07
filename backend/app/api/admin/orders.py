@@ -184,18 +184,86 @@ async def create_order(
 
     Either provide `customer_id` for existing customer, or provide
     `customer_name` and `customer_phone` to create/lookup customer.
+
+    If `send_whatsapp_payment` is True, sends a WhatsApp payment request
+    to the customer with Razorpay payment link (24 hour expiry).
     """
+    from app.services.whatsapp_payment_service import WhatsAppPaymentService, WhatsAppPaymentError
+
     logger.info(
         "Creating order",
         card_design=data.card_design,
         service_type=data.service_type,
         source=data.source,
+        send_whatsapp_payment=data.send_whatsapp_payment,
     )
 
     service = OrderService(db)
 
     try:
         order = await service.create_order(data)
+
+        # Send WhatsApp payment request if requested
+        if data.send_whatsapp_payment and order.customer:
+            try:
+                # Calculate payment amount (balance due)
+                advance_paid = float(order.advance_paid or 0)
+                total_amount = float(order.amount or 0)
+                payment_amount = total_amount - advance_paid
+
+                if payment_amount > 0:
+                    whatsapp_service = WhatsAppPaymentService(db)
+
+                    # Map card_type to product_type for WhatsApp payment
+                    product_type_map = {
+                        "matte_black": "matte_black_metal",
+                        "glossy": "glossy_metal",
+                        "gold": "gold_metal",
+                        "rose_gold": "rose_gold_metal",
+                        "custom": "custom_design",
+                    }
+                    product_type = product_type_map.get(
+                        order.card_type.value if order.card_type else "matte_black",
+                        "matte_black_metal"
+                    )
+
+                    # Send WhatsApp payment request with 24 hour expiry (max)
+                    await whatsapp_service.send_payment_for_order(
+                        order_id=order.id,
+                        amount=payment_amount,
+                        product_type=product_type,
+                        expiry_minutes=1440,  # 24 hours (maximum)
+                    )
+
+                    logger.info(
+                        "WhatsApp payment request sent",
+                        order_id=str(order.id),
+                        order_number=order.order_number,
+                        amount=payment_amount,
+                    )
+                else:
+                    logger.info(
+                        "Skipping WhatsApp payment - no balance due",
+                        order_id=str(order.id),
+                        advance_paid=advance_paid,
+                        total_amount=total_amount,
+                    )
+
+            except WhatsAppPaymentError as e:
+                # Log error but don't fail the order creation
+                logger.error(
+                    "Failed to send WhatsApp payment request",
+                    order_id=str(order.id),
+                    error=e.message,
+                    error_code=e.error_code,
+                )
+            except Exception as e:
+                logger.error(
+                    "Unexpected error sending WhatsApp payment",
+                    order_id=str(order.id),
+                    error=str(e),
+                )
+
         return _order_to_response(order)
     except ValueError as e:
         raise HTTPException(

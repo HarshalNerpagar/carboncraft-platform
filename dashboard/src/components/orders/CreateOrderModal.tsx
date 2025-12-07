@@ -4,12 +4,12 @@ import {
   Search,
   User,
   Package,
-  CreditCard,
   MapPin,
   ChevronRight,
   ChevronLeft,
   Loader2,
   Check,
+  MessageCircle,
 } from 'lucide-react';
 import clsx from 'clsx';
 import type { Customer, CardType, ServiceType, OrderCreate } from '../../types';
@@ -62,6 +62,7 @@ export default function CreateOrderModal({
     shippingAddress: '',
     designDescription: '',
     specialInstructions: '',
+    sendWhatsAppPayment: true, // Send WhatsApp payment by default
   });
 
   const { data: customersData, isLoading: customersLoading } = useCustomers(1, undefined, customerSearch);
@@ -83,6 +84,7 @@ export default function CreateOrderModal({
         shippingAddress: '',
         designDescription: '',
         specialInstructions: '',
+        sendWhatsAppPayment: true,
       });
 
       // If we have a preselected customer, skip to product step
@@ -123,6 +125,7 @@ export default function CreateOrderModal({
       shipping_address: formData.shippingAddress || undefined,
       design_description: formData.designDescription || undefined,
       special_instructions: formData.specialInstructions || undefined,
+      send_whatsapp_payment: formData.sendWhatsAppPayment && balanceAmount > 0,
     };
 
     try {
@@ -553,23 +556,53 @@ export default function CreateOrderModal({
               </Card>
 
               {/* Payment Summary */}
-              {formData.advancePayment && parseFloat(formData.advancePayment) > 0 && (
-                <Card className="!p-4">
-                  <h4 className="font-medium text-gray-900 mb-3">Payment</h4>
-                  <div className="space-y-2 text-sm">
+              <Card className="!p-4">
+                <h4 className="font-medium text-gray-900 mb-3">Payment</h4>
+                <div className="space-y-2 text-sm">
+                  {formData.advancePayment && parseFloat(formData.advancePayment) > 0 && (
                     <div className="flex justify-between text-green-600">
                       <span>Advance Received</span>
                       <span>₹{parseFloat(formData.advancePayment).toLocaleString()}</span>
                     </div>
-                    <div className="flex justify-between font-medium">
-                      <span className="text-gray-900">Balance Due</span>
-                      <span className="text-orange-600">
-                        ₹{balanceAmount.toLocaleString()}
-                      </span>
-                    </div>
+                  )}
+                  <div className="flex justify-between font-medium">
+                    <span className="text-gray-900">Balance Due</span>
+                    <span className={balanceAmount > 0 ? 'text-orange-600' : 'text-green-600'}>
+                      ₹{balanceAmount.toLocaleString()}
+                    </span>
                   </div>
-                </Card>
-              )}
+
+                  {/* WhatsApp Payment Option */}
+                  {balanceAmount > 0 && (
+                    <div className="pt-3 mt-3 border-t border-gray-200">
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={formData.sendWhatsAppPayment}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              sendWhatsAppPayment: e.target.checked,
+                            }))
+                          }
+                          className="mt-1 w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                        />
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2">
+                            <MessageCircle className="w-4 h-4 text-green-600" />
+                            <span className="font-medium text-gray-900">
+                              Send WhatsApp Payment Request
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-500 mt-1">
+                            Customer will receive a payment link via WhatsApp (24 hour expiry)
+                          </p>
+                        </div>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </Card>
 
               {/* Shipping Address */}
               {formData.shippingAddress && (
