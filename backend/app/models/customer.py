@@ -40,6 +40,7 @@ class CustomerSource(str, enum.Enum):
     WHATSAPP = "whatsapp"
     INSTAGRAM = "instagram"
     WEBSITE = "website"
+    DASHBOARD = "dashboard"
 
 
 class Customer(Base):

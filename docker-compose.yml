@@ -157,20 +157,37 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${WEBSITE_API_URL:-https://api-test.carboncraft.in}
         NEXT_PUBLIC_SITE_URL: ${WEBSITE_URL:-https://test.carboncraft.in}
+        NEXT_PUBLIC_RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
     container_name: carboncraft_website
     restart: unless-stopped
     depends_on:
       - backend
     environment:
       NODE_ENV: production
+      # API URLs - backend is accessible via internal Docker network
+      API_BASE_URL: http://backend:8000/api/v1
       BACKEND_API_URL: http://backend:8000
+      # Website API Key for authenticating with backend
+      WEBSITE_API_KEY: ${WEBSITE_API_KEY}
+      LARAVEL_API_KEY: ${WEBSITE_API_KEY}
+      # Razorpay credentials
       NEXT_PUBLIC_RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+    volumes:
+      # Persist Next.js image optimization cache across container restarts
+      - nextjs_cache:/app/.next/cache/images
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000/"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+        reservations:
+          memory: 512M
     networks:
       - carboncraft_network
 
@@ -210,6 +227,8 @@ volumes:
     name: carboncraft_caddy_data
   caddy_config:
     name: carboncraft_caddy_config
+  nextjs_cache:
+    name: carboncraft_nextjs_cache
 
 # ===========================================
 # Networks

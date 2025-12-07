@@ -65,6 +65,7 @@ import {
   useTagOptions,
   useUpdateConversationTags,
 } from '../hooks/useApi';
+import { getMediaUrl } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import TransferModal from '../components/TransferModal';
 import CreateOrderModal from '../components/orders/CreateOrderModal';
@@ -946,10 +947,10 @@ Kya jaanna chahte ho? 😊`;
                       {msg.message_type === 'image' && msg.media_url ? (
                         <div className="p-1.5">
                           <img
-                            src={`http://localhost:8000/admin/conversations/media/${msg.id}`}
+                            src={getMediaUrl(msg.id)}
                             alt="Image"
                             className="w-56 h-auto max-h-72 object-cover rounded-xl cursor-pointer hover:opacity-90 transition-opacity shadow-sm"
-                            onClick={() => window.open(`http://localhost:8000/admin/conversations/media/${msg.id}`, '_blank')}
+                            onClick={() => window.open(getMediaUrl(msg.id), '_blank')}
                             loading="lazy"
                           />
                           {/* Only show caption if it's a real caption, not the auto-generated filename */}
@@ -963,7 +964,7 @@ Kya jaanna chahte ho? 😊`;
                       ) : msg.message_type === 'video' && msg.media_url ? (
                         <div className="p-1">
                           <video
-                            src={`http://localhost:8000/admin/conversations/media/${msg.id}`}
+                            src={getMediaUrl(msg.id)}
                             controls
                             className="w-64 max-h-72 rounded-lg"
                             preload="metadata"
@@ -977,7 +978,7 @@ Kya jaanna chahte ho? 😊`;
                       ) : msg.message_type === 'audio' && msg.media_url ? (
                         <div className="p-2">
                           <audio
-                            src={`http://localhost:8000/admin/conversations/media/${msg.id}`}
+                            src={getMediaUrl(msg.id)}
                             controls
                             className="w-48"
                             preload="metadata"

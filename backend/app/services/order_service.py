@@ -34,20 +34,14 @@ class OrderService:
         now = datetime.utcnow()
         prefix = f"CC-{now.strftime('%y%m')}-"
 
-        # Get latest order number for this month
+        # Count orders for this month to determine next sequential number
+        # This handles both legacy hex-based and new integer-based order numbers
         result = await self.db.execute(
-            select(Order.order_number)
+            select(func.count(Order.id))
             .where(Order.order_number.like(f"{prefix}%"))
-            .order_by(Order.order_number.desc())
-            .limit(1)
         )
-        latest = result.scalar_one_or_none()
-
-        if latest:
-            last_num = int(latest.split("-")[-1])
-            new_num = last_num + 1
-        else:
-            new_num = 1
+        order_count = result.scalar_one() or 0
+        new_num = order_count + 1
 
         return f"{prefix}{new_num:04d}"
 

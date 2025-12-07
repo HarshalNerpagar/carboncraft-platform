@@ -17,6 +17,7 @@ import MyStats from './pages/MyStats';
 import Performance from './pages/Performance';
 import AgentPerformance from './pages/AgentPerformance';
 import Training from './pages/Training';
+import WhatsAppPayments from './pages/WhatsAppPayments';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -58,6 +59,7 @@ function App() {
                 <Route path="/performance" element={<Performance />} />
                 <Route path="/performance/:agentId" element={<AgentPerformance />} />
                 <Route path="/training" element={<Training />} />
+                <Route path="/whatsapp-payments" element={<WhatsAppPayments />} />
               </Route>
             </Route>
           </Routes>

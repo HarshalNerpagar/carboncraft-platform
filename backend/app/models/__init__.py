@@ -7,6 +7,7 @@ Export all models for easy importing throughout the application.
 from app.models.agent import Agent, AgentRole
 from app.models.agent_performance import AgentPerformanceSnapshot, AgentTarget, ConversationRating
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
+from app.models.conversation_lock import ConversationLock, LockType
 from app.models.conversation_summary import ConversationSummary
 from app.models.customer import Customer, CustomerSource, LeadStatus
 from app.models.lead_score import LeadScoreAlert, LeadScoreHistory, ScoreEventType, ScoringPattern
@@ -45,6 +46,9 @@ __all__ = [
     "Conversation",
     "ConversationStatus",
     "ConversationChannel",
+    # Conversation Lock
+    "ConversationLock",
+    "LockType",
     # Conversation Summary (Memory - on close)
     "ConversationSummary",
     # Rolling Summary (Smart Context - progressive)

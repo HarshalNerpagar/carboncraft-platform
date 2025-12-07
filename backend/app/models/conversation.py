@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from app.models.agent import Agent
     from app.models.agent_performance import ConversationRating
     from app.models.call import Call
+    from app.models.conversation_lock import ConversationLock
     from app.models.customer import Customer
     from app.models.lead_score import LeadScoreHistory
     from app.models.message import Message
@@ -228,6 +229,14 @@ class Conversation(Base):
     score_events: Mapped[List["LeadScoreHistory"]] = relationship(
         "LeadScoreHistory",
         back_populates="conversation",
+        lazy="selectin",
+    )
+
+    # Conversation lock for preventing concurrent agent access
+    lock: Mapped[Optional["ConversationLock"]] = relationship(
+        "ConversationLock",
+        back_populates="conversation",
+        uselist=False,
         lazy="selectin",
     )
 

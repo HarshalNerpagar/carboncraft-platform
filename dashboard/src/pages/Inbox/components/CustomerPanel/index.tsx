@@ -1,0 +1,97 @@
+/**
+ * CarbonCraft Inbox - Customer Panel
+ *
+ * Right sidebar showing customer details:
+ * - Customer info (name, phone, lead status/score)
+ * - Tags management
+ * - Quick actions
+ * - AI settings
+ */
+
+import { memo } from 'react';
+import { useInbox } from '../../contexts/InboxContext';
+import type { Conversation } from '../../types';
+import CustomerInfo from './CustomerInfo';
+import TagsManager from './TagsManager';
+import QuickActions from './QuickActions';
+import AISettings from './AISettings';
+
+interface CustomerPanelProps {
+  onCreateOrder: () => void;
+}
+
+function CustomerPanel({ onCreateOrder }: CustomerPanelProps) {
+  const { selectedConversation } = useInbox();
+
+  if (!selectedConversation) {
+    return null;
+  }
+
+  return (
+    <CustomerPanelContent
+      conversation={selectedConversation}
+      onCreateOrder={onCreateOrder}
+    />
+  );
+}
+
+// Separate content component for better memoization
+interface CustomerPanelContentProps {
+  conversation: Conversation;
+  onCreateOrder: () => void;
+}
+
+const CustomerPanelContent = memo(function CustomerPanelContent({
+  conversation,
+  onCreateOrder,
+}: CustomerPanelContentProps) {
+  return (
+    <div className="w-72 border-l border-gray-200 bg-white p-4 overflow-y-auto">
+      <h3 className="font-semibold text-gray-900 mb-4">Customer Details</h3>
+
+      <div className="space-y-4">
+        {/* Customer Info */}
+        <CustomerInfo customer={conversation.customer} />
+
+        <hr className="border-gray-200" />
+
+        {/* Tags Section */}
+        <TagsManager
+          conversationId={conversation.id}
+          tags={conversation.tags || []}
+        />
+
+        <hr className="border-gray-200" />
+
+        {/* Message Count */}
+        <div>
+          <label className="text-xs text-gray-500 uppercase tracking-wide">Message Count</label>
+          <p className="text-sm text-gray-900 mt-1">{conversation.message_count || 0} messages</p>
+        </div>
+
+        {/* Channel */}
+        <div>
+          <label className="text-xs text-gray-500 uppercase tracking-wide">Channel</label>
+          <p className="text-sm text-gray-900 mt-1 capitalize">
+            {conversation.channel || 'whatsapp'}
+          </p>
+        </div>
+
+        <hr className="border-gray-200" />
+
+        {/* Quick Actions */}
+        <QuickActions conversation={conversation} onCreateOrder={onCreateOrder} />
+
+        <hr className="border-gray-200" />
+
+        {/* AI Settings */}
+        <AISettings
+          conversationId={conversation.id}
+          aiEnabled={conversation.ai_enabled}
+        />
+      </div>
+    </div>
+  );
+});
+
+export default memo(CustomerPanel);

@@ -28,6 +28,8 @@ from app.services.ai_service import ai_service
 from app.services.summary_service import summary_service
 from app.services.customer_profile_service import customer_profile_service
 from app.services.lead_scoring_service import LeadScoringService
+from app.services.whatsapp_payment_service import WhatsAppPaymentService
+from app.services.deduplication_service import deduplication_service
 
 # Directory for storing uploaded/downloaded files
 # Path: backend/uploads/ (same as conversations.py uses)
@@ -122,6 +124,16 @@ async def receive_webhook(
         logger.info("=== PROCESSING STATUS UPDATES ===")
         for s in statuses:
             logger.info("Status update", message_id=s.id, status=s.status)
+
+            # Check for payment status updates
+            if s.payment:
+                logger.info("=== PAYMENT STATUS UPDATE DETECTED ===")
+                # Convert pydantic model to dict for processing
+                payment_dict = s.payment.model_dump()
+                background_tasks.add_task(
+                    process_payment_status_update,
+                    payment_dict,
+                )
 
     return {"status": "ok"}
 
@@ -235,6 +247,27 @@ async def process_incoming_messages(
                            conversation_id=str(conversation.id),
                            ai_enabled=ai_enabled)
 
+                # === DEDUPLICATION CHECK ===
+                # Check if this message is a duplicate before processing
+                dedup_result = await deduplication_service.check_duplicate(
+                    db=db,
+                    whatsapp_message_id=message.id,
+                    conversation_id=conversation.id,
+                    content=content,
+                    sender_type=SenderType.CUSTOMER.value,
+                )
+
+                if dedup_result.is_duplicate:
+                    logger.info(
+                        "Duplicate message detected, skipping",
+                        whatsapp_message_id=message.id,
+                        reason=dedup_result.reason,
+                        duplicate_type=dedup_result.duplicate_type,
+                        existing_message_id=str(dedup_result.existing_message_id) if dedup_result.existing_message_id else None,
+                    )
+                    # Skip this message but continue processing others
+                    continue
+
                 # === UPDATE CONVERSATION TRACKING FIELDS ===
                 now = datetime.now(timezone.utc)
                 conversation.last_customer_message_at = now
@@ -263,6 +296,15 @@ async def process_incoming_messages(
                     media_url=media_url,
                 )
                 logger.info("Incoming message saved", message_id=str(incoming_msg.id))
+
+                # Register message in deduplication cache for fast future lookups
+                await deduplication_service.register_message(
+                    whatsapp_message_id=message.id,
+                    message_id=incoming_msg.id,
+                    conversation_id=conversation.id,
+                    content=content,
+                    sender_type=SenderType.CUSTOMER.value,
+                )
 
                 # === LEAD SCORING ===
                 # Process message for lead score updates
@@ -396,6 +438,76 @@ async def process_incoming_messages(
             )
 
 
+async def process_payment_status_update(payment_data: dict) -> None:
+    """
+    Process payment status update from WhatsApp UPI payments.
+
+    This is called when we receive a payment status update webhook
+    for an order_details payment message.
+    """
+    try:
+        logger.info(
+            "Processing payment status update",
+            payment_data=json.dumps(payment_data, indent=2)[:500],
+        )
+
+        reference_id = payment_data.get("reference_id")
+        transaction = payment_data.get("transaction", {})
+        amount_data = payment_data.get("amount", {})
+
+        if not reference_id:
+            logger.warning("Payment update missing reference_id")
+            return
+
+        transaction_id = transaction.get("id", "")
+        transaction_status = transaction.get("status", "unknown")
+        amount_paise = amount_data.get("value", 0)
+
+        # Map WhatsApp status to our status
+        status_map = {
+            "success": "success",
+            "SUCCESS": "success",
+            "completed": "success",
+            "COMPLETED": "success",
+            "failed": "failed",
+            "FAILED": "failed",
+            "declined": "failed",
+            "DECLINED": "failed",
+        }
+
+        status = status_map.get(transaction_status, "failed")
+
+        logger.info(
+            "Payment status parsed",
+            reference_id=reference_id,
+            transaction_id=transaction_id,
+            status=status,
+            amount_paise=amount_paise,
+        )
+
+        # Process the payment update
+        async with async_session_maker() as db:
+            payment_service = WhatsAppPaymentService(db)
+            result = await payment_service.process_payment_webhook(
+                reference_id=reference_id,
+                transaction_id=transaction_id,
+                status=status,
+                amount_paise=amount_paise,
+            )
+
+            logger.info(
+                "Payment webhook processed",
+                result=result,
+            )
+
+    except Exception as e:
+        logger.error(
+            "Failed to process payment status update",
+            error=str(e),
+            traceback=traceback.format_exc(),
+        )
+
+
 async def _update_summary_background(conversation_id, customer_id) -> None:
     """
     Background task to update rolling summary and customer profile.
@@ -432,49 +544,8 @@ async def _update_summary_background(conversation_id, customer_id) -> None:
         )
 
 
-@router.post("/test", status_code=status.HTTP_200_OK)
-async def test_ai_response(phone: str = "918149804558", message: str = "Test message") -> dict:
-    """
-    Test endpoint to test AI responses and optionally send via WhatsApp.
-
-    Usage: POST /api/v1/webhooks/whatsapp/test?phone=918149804558&message=Hello
-
-    Note: This endpoint is disabled in production for security.
-    """
-    # Disable test endpoint in production
-    if settings.is_production:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Endpoint not found",
-        )
-
-    logger.info("=== TEST ENDPOINT CALLED ===", phone=phone, message=message)
-
-    whatsapp = WhatsAppClient()
-
-    try:
-        # Generate AI response
-        logger.info("Generating AI response...")
-        ai_response = await ai_service.generate_response(
-            user_message=message,
-            customer_name="Test User",
-        )
-        logger.info("AI response generated", response=ai_response)
-
-        # Send via WhatsApp
-        result = await whatsapp.send_text_message(to=phone, message=ai_response)
-        logger.info("Test message sent", result=result)
-
-        return {
-            "status": "ok",
-            "user_message": message,
-            "ai_response": ai_response,
-            "whatsapp_result": result
-        }
-    except WhatsAppAPIError as e:
-        logger.error("WhatsApp API Error", error=e.message)
-        return {"status": "error", "error": e.message, "details": e.details}
-    except Exception as e:
-        logger.error("Error", error=str(e))
-        import traceback
-        return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}
+# ===========================================
+# Test endpoints have been moved to app/api/dev/testing.py
+# They are ONLY loaded in development environment.
+# See main.py for conditional router inclusion.
+# ===========================================

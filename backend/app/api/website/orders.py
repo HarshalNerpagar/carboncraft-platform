@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import get_db, async_session_maker
 from app.models.order import CardType, ServiceType
 from app.models.payment import PaymentType
 from app.schemas.order import OrderCreate
@@ -150,28 +150,32 @@ async def _send_order_confirmation_notification(
     Background task to send WhatsApp order confirmation.
 
     This runs asynchronously without blocking the order creation response.
+    Also saves the message to the inbox for visibility in the dashboard.
     """
     try:
-        success = await notification_service.send_order_confirmation(
-            phone=phone,
-            customer_name=customer_name,
-            order_number=order_number,
-            product_name=product_name,
-            amount=amount,
-            payment_type=payment_type,
-            estimated_delivery=estimated_delivery,
-        )
-        if success:
-            logger.info(
-                "WhatsApp order confirmation sent",
+        # Create a new db session for the background task
+        async with async_session_maker() as db:
+            success = await notification_service.send_order_confirmation(
+                phone=phone,
+                customer_name=customer_name,
                 order_number=order_number,
-                phone=phone[-4:] if len(phone) > 4 else "****",
+                product_name=product_name,
+                amount=amount,
+                payment_type=payment_type,
+                estimated_delivery=estimated_delivery,
+                db=db,  # Pass db session to save message to inbox
             )
-        else:
-            logger.warning(
-                "WhatsApp order confirmation returned false",
-                order_number=order_number,
-            )
+            if success:
+                logger.info(
+                    "WhatsApp order confirmation sent and saved to inbox",
+                    order_number=order_number,
+                    phone=phone[-4:] if len(phone) > 4 else "****",
+                )
+            else:
+                logger.warning(
+                    "WhatsApp order confirmation returned false",
+                    order_number=order_number,
+                )
     except Exception as e:
         logger.error(
             "Failed to send WhatsApp order confirmation",

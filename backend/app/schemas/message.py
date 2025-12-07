@@ -132,6 +132,32 @@ class WhatsAppMessage(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class WhatsAppPaymentTransaction(BaseModel):
+    """WhatsApp payment transaction details."""
+
+    id: Optional[str] = Field(None, description="UPI Transaction ID")
+    type: Optional[str] = Field(None, description="Payment type (upi)")
+    status: Optional[str] = Field(None, description="Transaction status")
+    created_timestamp: Optional[str] = None
+    updated_timestamp: Optional[str] = None
+
+
+class WhatsAppPaymentAmount(BaseModel):
+    """WhatsApp payment amount."""
+
+    value: int = Field(description="Amount in paise")
+    offset: int = Field(default=100, description="Currency offset")
+
+
+class WhatsAppPaymentInfo(BaseModel):
+    """WhatsApp payment information in status update."""
+
+    reference_id: str = Field(description="Payment reference ID")
+    amount: Optional[WhatsAppPaymentAmount] = None
+    currency: Optional[str] = "INR"
+    transaction: Optional[WhatsAppPaymentTransaction] = None
+
+
 class WhatsAppStatusUpdate(BaseModel):
     """WhatsApp message status update."""
 
@@ -139,6 +165,10 @@ class WhatsAppStatusUpdate(BaseModel):
     status: str = Field(description="Status: sent, delivered, read, failed")
     timestamp: str
     recipient_id: str
+    payment: Optional[WhatsAppPaymentInfo] = Field(
+        None,
+        description="Payment information for order_details messages"
+    )
 
 
 class WhatsAppMetadata(BaseModel):

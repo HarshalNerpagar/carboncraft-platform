@@ -1,0 +1,878 @@
+"""
+CarbonCraft AI System - WhatsApp UPI Payment Service
+
+Handles sending payment requests via WhatsApp Cloud API using UPI Intent.
+"""
+
+import uuid
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any, Dict, Optional
+
+import httpx
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+from app.core.config import settings
+from app.models.customer import Customer, CustomerSource
+from app.models.order import CardType, Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
+from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
+from app.services.order_service import OrderService
+
+logger = structlog.get_logger(__name__)
+
+# Meta WhatsApp Cloud API
+WHATSAPP_API_BASE = "https://graph.facebook.com/v21.0"
+
+
+class WhatsAppPaymentError(Exception):
+    """Custom exception for WhatsApp payment errors."""
+
+    def __init__(self, message: str, error_code: Optional[int] = None, details: Optional[dict] = None):
+        self.message = message
+        self.error_code = error_code
+        self.details = details or {}
+        super().__init__(self.message)
+
+
+# Product type mapping
+PRODUCT_CATALOG = {
+    "matte_black_metal": {
+        "id": "MATTE_BLACK_001",
+        "name": "Matte Black Metal Card",
+        "base_price": 2999,
+        "card_type": CardType.MATTE_BLACK,
+    },
+    "glossy_metal": {
+        "id": "GLOSSY_001",
+        "name": "Glossy Finish Metal Card",
+        "base_price": 2999,
+        "card_type": CardType.GLOSSY,
+    },
+    "gold_metal": {
+        "id": "GOLD_001",
+        "name": "Gold Metal Card",
+        "base_price": 4999,
+        "card_type": CardType.GOLD,
+    },
+    "rose_gold_metal": {
+        "id": "ROSE_GOLD_001",
+        "name": "Rose Gold Metal Card",
+        "base_price": 4999,
+        "card_type": CardType.ROSE_GOLD,
+    },
+    "custom_design": {
+        "id": "CUSTOM_001",
+        "name": "Custom Design Card",
+        "base_price": 3999,
+        "card_type": CardType.CUSTOM,
+    },
+}
+
+EXPIRY_OPTIONS = [
+    {"value": 30, "label": "30 Minutes"},
+    {"value": 60, "label": "1 Hour"},
+    {"value": 120, "label": "2 Hours"},
+    {"value": 1440, "label": "24 Hours"},
+]
+
+
+def generate_reference_id() -> str:
+    """Generate unique reference ID for payment tracking."""
+    timestamp = int(datetime.utcnow().timestamp() * 1000)
+    random_part = uuid.uuid4().hex[:8].upper()
+    return f"CC-REF-{timestamp}-{random_part}"
+
+
+def amount_to_paise(amount: Decimal) -> int:
+    """Convert amount to paise (smallest currency unit)."""
+    return int(amount * 100)
+
+
+def format_phone_number(phone: str) -> str:
+    """Format phone number for WhatsApp API (without + prefix)."""
+    cleaned = "".join(filter(str.isdigit, phone))
+    if len(cleaned) == 10:
+        return f"91{cleaned}"
+    return cleaned
+
+
+def get_expiry_timestamp(minutes: int) -> str:
+    """Get Unix timestamp for expiry time.
+
+    WhatsApp requires expiration to be at least 300 seconds (5 minutes) from now.
+    We add a small buffer to account for processing time.
+    """
+    import time
+    # Use time.time() for accurate Unix timestamp
+    # Ensure minimum 6 minutes even if user requests less
+    effective_minutes = max(minutes, 6)
+    expiry_seconds = int(time.time()) + (effective_minutes * 60)
+    return str(expiry_seconds)
+
+
+class WhatsAppPaymentService:
+    """Service for managing WhatsApp UPI payments."""
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+        self.access_token = settings.whatsapp_token
+        self.phone_number_id = settings.whatsapp_phone_number_id
+        self.payment_config_name = settings.whatsapp_payment_config_name
+        self.base_url = f"{WHATSAPP_API_BASE}/{self.phone_number_id}"
+
+    def _get_headers(self) -> Dict[str, str]:
+        """Get authorization headers for API requests."""
+        return {
+            "Authorization": f"Bearer {self.access_token}",
+            "Content-Type": "application/json",
+        }
+
+    async def _handle_response(self, response: httpx.Response) -> Dict[str, Any]:
+        """Handle API response and raise appropriate errors."""
+        try:
+            data = response.json()
+        except Exception:
+            data = {"raw_text": response.text}
+
+        if response.status_code >= 400:
+            error_info = data.get("error", {})
+            error_message = error_info.get("message", f"HTTP {response.status_code}")
+            error_code = error_info.get("code")
+
+            logger.error(
+                "WhatsApp Payment API error",
+                status_code=response.status_code,
+                error_code=error_code,
+                error_message=error_message,
+                details=error_info,
+            )
+
+            raise WhatsAppPaymentError(
+                message=error_message,
+                error_code=error_code,
+                details=error_info,
+            )
+
+        return data
+
+    def _build_order_details_payload(
+        self,
+        customer_phone: str,
+        customer_name: str,
+        amount: Decimal,
+        product_key: str,
+        reference_id: str,
+        expiry_minutes: int,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Build the order_details interactive message payload for UPI Intent."""
+        product = PRODUCT_CATALOG.get(product_key, PRODUCT_CATALOG["matte_black_metal"])
+        amount_paise = amount_to_paise(amount)
+        expiry_timestamp = get_expiry_timestamp(expiry_minutes)
+        formatted_phone = format_phone_number(customer_phone)
+
+        body_text = f"""🎉 Your CarbonCraft Premium Metal Card Order
+
+Thank you for choosing CarbonCraft, {customer_name}!
+
+Product: {product['name']}
+Amount: ₹{amount:,.0f}
+
+{description or ''}
+
+Please click "Review and Pay" to complete your order.""".strip()
+
+        # Build interactive content
+        interactive_content: Dict[str, Any] = {
+            "type": "order_details",
+            "body": {"text": body_text},
+            "footer": {"text": "CarbonCraft - Premium Metal Cards | Free Delivery"},
+        }
+
+        # Only include image header if a valid, externally accessible URL is configured
+        # Note: CarbonCraft website blocks external requests (403), so we skip image for now
+        # To enable image: set WHATSAPP_PAYMENT_IMAGE_URL to a publicly accessible URL
+        # (e.g., hosted on S3, Cloudinary, or any CDN that doesn't block Meta servers)
+        image_url = settings.whatsapp_payment_image_url
+        if image_url and "carboncraft.in" not in image_url:
+            interactive_content["header"] = {
+                "type": "image",
+                "image": {"link": image_url},
+            }
+
+        return {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": formatted_phone,
+            "type": "interactive",
+            "interactive": {
+                **interactive_content,
+                "action": {
+                    "name": "review_and_pay",
+                    "parameters": {
+                        "reference_id": reference_id,
+                        "type": "digital-goods",
+                        "payment_type": "upi",
+                        "payment_configuration": self.payment_config_name,
+                        "currency": "INR",
+                        "total_amount": {
+                            "value": amount_paise,
+                            "offset": 100,
+                        },
+                        "order": {
+                            "status": "pending",
+                            "expiration": {
+                                "timestamp": expiry_timestamp,
+                                "description": f"Payment link expires in {expiry_minutes} minutes",
+                            },
+                            "items": [
+                                {
+                                    "retailer_id": product["id"],
+                                    "name": product["name"],
+                                    "amount": {
+                                        "value": amount_paise,
+                                        "offset": 100,
+                                    },
+                                    "quantity": 1,
+                                    "country_of_origin": "IN",
+                                    "importer_name": "CarbonCraft India",
+                                }
+                            ],
+                            "subtotal": {
+                                "value": amount_paise,
+                                "offset": 100,
+                            },
+                            "tax": {
+                                "value": 0,
+                                "offset": 100,
+                                "description": "Inclusive of all taxes",
+                            },
+                            "shipping": {
+                                "value": 0,
+                                "offset": 100,
+                                "description": "Free Delivery via Delhivery",
+                            },
+                            "discount": {
+                                "value": 0,
+                                "offset": 100,
+                                "description": "No discount",
+                                "discount_program_name": "standard",
+                            },
+                        },
+                    },
+                },
+            },
+        }
+
+    def _build_order_status_payload(
+        self,
+        customer_phone: str,
+        reference_id: str,
+        status: str,
+        message: str,
+    ) -> Dict[str, Any]:
+        """Build the order_status interactive message payload."""
+        formatted_phone = format_phone_number(customer_phone)
+
+        return {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": formatted_phone,
+            "type": "interactive",
+            "interactive": {
+                "type": "order_status",
+                "body": {"text": message},
+                "action": {
+                    "name": "review_order",
+                    "parameters": {
+                        "reference_id": reference_id,
+                        "order": {
+                            "status": status,
+                            "description": message[:120],
+                        },
+                    },
+                },
+            },
+        }
+
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def _send_whatsapp_message(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Send message via WhatsApp Cloud API."""
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+        return await self._handle_response(response)
+
+    async def _get_or_create_customer(
+        self,
+        phone: str,
+        name: Optional[str] = None,
+    ) -> Customer:
+        """Get existing customer or create new one."""
+        formatted_phone = format_phone_number(phone)
+
+        result = await self.db.execute(
+            select(Customer).where(Customer.phone == formatted_phone)
+        )
+        customer = result.scalar_one_or_none()
+
+        if not customer:
+            customer = Customer(
+                phone=formatted_phone,
+                name=name or "Customer",
+                source=CustomerSource.DASHBOARD,
+            )
+            self.db.add(customer)
+            await self.db.flush()
+
+        return customer
+
+    async def create_payment_order(
+        self,
+        customer_phone: str,
+        customer_name: str,
+        amount: Decimal,
+        product_type: str,
+        description: Optional[str] = None,
+        expiry_minutes: int = 60,
+        agent_id: Optional[uuid.UUID] = None,
+    ) -> Dict[str, Any]:
+        """
+        Create a payment order and send WhatsApp payment message.
+
+        Args:
+            customer_phone: Customer's phone number
+            customer_name: Customer's name
+            amount: Order amount in INR
+            product_type: Product type key from PRODUCT_CATALOG
+            description: Optional order description
+            expiry_minutes: Payment link expiry time in minutes
+            agent_id: Optional agent UUID who created the order
+
+        Returns:
+            Order details including reference_id, whatsapp_message_id, etc.
+        """
+        # Validate product type
+        if product_type not in PRODUCT_CATALOG:
+            raise ValueError(f"Invalid product type: {product_type}")
+
+        product = PRODUCT_CATALOG[product_type]
+
+        # Validate amount (minimum ₹1 for testing)
+        if amount < 1 or amount > 10000:
+            raise ValueError("Amount must be between ₹1 and ₹10,000")
+
+        # Generate IDs
+        reference_id = generate_reference_id()
+        order_service = OrderService(self.db)
+        order_number = await order_service.generate_order_number()
+
+        # Get or create customer
+        customer = await self._get_or_create_customer(customer_phone, customer_name)
+
+        # Update customer name if provided
+        if customer_name and customer.name != customer_name:
+            customer.name = customer_name
+
+        # Calculate expiry
+        expires_at = datetime.utcnow() + timedelta(minutes=expiry_minutes)
+
+        # Create order
+        order = Order(
+            order_number=order_number,
+            customer_id=customer.id,
+            card_type=product["card_type"],
+            card_design=product["name"],
+            service_type=ServiceType.DIY,
+            design_description=description,
+            amount=amount,
+            subtotal=amount,
+            advance_amount=amount,  # Full payment expected
+            status=OrderStatus.PENDING,
+            payment_status=PaymentStatus.PENDING,
+            source=OrderSource.DASHBOARD,
+            agent_id=agent_id,
+        )
+
+        self.db.add(order)
+        await self.db.flush()
+
+        # Create pending payment record
+        payment = Payment(
+            order_id=order.id,
+            amount=amount,
+            payment_type=PaymentType.FULL,
+            status=TransactionStatus.PENDING,
+            method=PaymentMethod.UPI,
+            bank_reference=reference_id,
+            notes=f"WhatsApp UPI payment, expires {expires_at.isoformat()}",
+        )
+
+        self.db.add(payment)
+
+        # Build and send WhatsApp payment message
+        payload = self._build_order_details_payload(
+            customer_phone=customer_phone,
+            customer_name=customer_name,
+            amount=amount,
+            product_key=product_type,
+            reference_id=reference_id,
+            expiry_minutes=expiry_minutes,
+            description=description,
+        )
+
+        try:
+            result = await self._send_whatsapp_message(payload)
+            whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+
+            logger.info(
+                "WhatsApp payment message sent",
+                order_id=str(order.id),
+                order_number=order_number,
+                reference_id=reference_id,
+                whatsapp_message_id=whatsapp_message_id,
+                amount=float(amount),
+                customer_phone=customer_phone,
+            )
+        except WhatsAppPaymentError as e:
+            logger.error(
+                "Failed to send WhatsApp payment message",
+                order_id=str(order.id),
+                error=e.message,
+                error_code=e.error_code,
+            )
+            # Still save the order but mark the payment as failed
+            payment.status = TransactionStatus.FAILED
+            payment.error_code = str(e.error_code)
+            payment.error_description = e.message
+            await self.db.commit()
+
+            raise WhatsAppPaymentError(
+                message=f"Failed to send payment message: {e.message}",
+                error_code=e.error_code,
+                details=e.details,
+            )
+
+        await self.db.commit()
+
+        return {
+            "success": True,
+            "order_id": str(order.id),
+            "order_number": order_number,
+            "reference_id": reference_id,
+            "whatsapp_message_id": whatsapp_message_id,
+            "status": "pending",
+            "amount": float(amount),
+            "currency": "INR",
+            "product": product["name"],
+            "customer_phone": format_phone_number(customer_phone),
+            "customer_name": customer_name,
+            "expires_at": expires_at.isoformat(),
+            "payment_id": str(payment.id),
+        }
+
+    async def resend_payment_message(
+        self,
+        order_id: uuid.UUID,
+        expiry_minutes: int = 60,
+    ) -> Dict[str, Any]:
+        """
+        Resend payment message for a pending order.
+
+        Args:
+            order_id: Order UUID
+            expiry_minutes: New expiry time in minutes
+
+        Returns:
+            Updated order details
+        """
+        result = await self.db.execute(
+            select(Order)
+            .where(Order.id == order_id)
+            .options()
+        )
+        order = result.scalar_one_or_none()
+
+        if not order:
+            raise ValueError(f"Order {order_id} not found")
+
+        if order.payment_status != PaymentStatus.PENDING:
+            raise ValueError("Can only resend for pending payments")
+
+        # Get customer
+        result = await self.db.execute(
+            select(Customer).where(Customer.id == order.customer_id)
+        )
+        customer = result.scalar_one_or_none()
+
+        if not customer:
+            raise ValueError("Customer not found")
+
+        # Get payment record
+        result = await self.db.execute(
+            select(Payment)
+            .where(Payment.order_id == order_id)
+            .order_by(Payment.created_at.desc())
+        )
+        payment = result.scalars().first()
+
+        # Generate new reference ID
+        reference_id = generate_reference_id()
+
+        # Determine product key from card type
+        product_key = "matte_black_metal"
+        for key, product in PRODUCT_CATALOG.items():
+            if product["card_type"] == order.card_type:
+                product_key = key
+                break
+
+        # Build and send new payment message
+        payload = self._build_order_details_payload(
+            customer_phone=customer.phone,
+            customer_name=customer.name or "Customer",
+            amount=order.amount,
+            product_key=product_key,
+            reference_id=reference_id,
+            expiry_minutes=expiry_minutes,
+            description=order.design_description,
+        )
+
+        result = await self._send_whatsapp_message(payload)
+        whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+
+        # Update payment record
+        if payment:
+            payment.bank_reference = reference_id
+            payment.notes = f"Resent: WhatsApp UPI payment, expires {(datetime.utcnow() + timedelta(minutes=expiry_minutes)).isoformat()}"
+
+        await self.db.commit()
+
+        logger.info(
+            "Payment message resent",
+            order_id=str(order.id),
+            reference_id=reference_id,
+            whatsapp_message_id=whatsapp_message_id,
+        )
+
+        return {
+            "success": True,
+            "order_id": str(order.id),
+            "order_number": order.order_number,
+            "reference_id": reference_id,
+            "whatsapp_message_id": whatsapp_message_id,
+            "status": "pending",
+        }
+
+    async def cancel_payment_order(
+        self,
+        order_id: uuid.UUID,
+        reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Cancel a pending payment order.
+
+        Args:
+            order_id: Order UUID
+            reason: Optional cancellation reason
+
+        Returns:
+            Updated order details
+        """
+        result = await self.db.execute(
+            select(Order).where(Order.id == order_id)
+        )
+        order = result.scalar_one_or_none()
+
+        if not order:
+            raise ValueError(f"Order {order_id} not found")
+
+        if order.payment_status not in [PaymentStatus.PENDING]:
+            raise ValueError("Can only cancel pending orders")
+
+        # Get customer
+        result = await self.db.execute(
+            select(Customer).where(Customer.id == order.customer_id)
+        )
+        customer = result.scalar_one_or_none()
+
+        # Get payment to find reference_id
+        result = await self.db.execute(
+            select(Payment)
+            .where(Payment.order_id == order_id)
+            .order_by(Payment.created_at.desc())
+        )
+        payment = result.scalars().first()
+
+        # Update order status
+        order.status = OrderStatus.CANCELLED
+        order.payment_status = PaymentStatus.PENDING  # Keep as pending, not paid
+        order.internal_notes = f"Cancelled: {reason or 'No reason provided'}"
+
+        # Update payment status
+        if payment:
+            payment.status = TransactionStatus.FAILED
+            payment.error_description = f"Cancelled: {reason or 'No reason provided'}"
+
+            # Send cancellation status update via WhatsApp
+            if customer and payment.bank_reference:
+                try:
+                    cancel_message = f"""❌ Order Cancelled
+
+Your CarbonCraft order {order.order_number} has been cancelled.
+
+{f'Reason: {reason}' if reason else ''}
+
+If you have any questions, please contact us. We're here to help!"""
+
+                    status_payload = self._build_order_status_payload(
+                        customer_phone=customer.phone,
+                        reference_id=payment.bank_reference,
+                        status="canceled",
+                        message=cancel_message,
+                    )
+                    await self._send_whatsapp_message(status_payload)
+                except Exception as e:
+                    logger.warning(
+                        "Failed to send cancellation notification",
+                        order_id=str(order_id),
+                        error=str(e),
+                    )
+
+        await self.db.commit()
+
+        logger.info(
+            "Order cancelled",
+            order_id=str(order.id),
+            order_number=order.order_number,
+            reason=reason,
+        )
+
+        return {
+            "success": True,
+            "order_id": str(order.id),
+            "order_number": order.order_number,
+            "status": "cancelled",
+        }
+
+    async def process_payment_webhook(
+        self,
+        reference_id: str,
+        transaction_id: str,
+        status: str,
+        amount_paise: int,
+    ) -> Dict[str, Any]:
+        """
+        Process payment status update from WhatsApp webhook.
+
+        Args:
+            reference_id: Payment reference ID
+            transaction_id: UPI transaction ID
+            status: Payment status (success, failed)
+            amount_paise: Amount in paise
+
+        Returns:
+            Processing result
+        """
+        # Find payment by reference_id
+        result = await self.db.execute(
+            select(Payment).where(Payment.bank_reference == reference_id)
+        )
+        payment = result.scalar_one_or_none()
+
+        if not payment:
+            logger.warning(
+                "Payment not found for reference_id",
+                reference_id=reference_id,
+            )
+            return {"success": False, "error": "Payment not found"}
+
+        # Get order
+        result = await self.db.execute(
+            select(Order).where(Order.id == payment.order_id)
+        )
+        order = result.scalar_one_or_none()
+
+        if not order:
+            return {"success": False, "error": "Order not found"}
+
+        # Get customer for notification
+        result = await self.db.execute(
+            select(Customer).where(Customer.id == order.customer_id)
+        )
+        customer = result.scalar_one_or_none()
+
+        amount = Decimal(amount_paise) / 100
+
+        if status == "success":
+            payment.status = TransactionStatus.SUCCESS
+            payment.upi_id = transaction_id
+            payment.verified_at = datetime.utcnow()
+            payment.gateway_response = {
+                "transaction_id": transaction_id,
+                "amount_paise": amount_paise,
+                "status": status,
+            }
+
+            order.payment_status = PaymentStatus.FULLY_PAID
+            order.status = OrderStatus.CONFIRMED
+            order.advance_paid = amount
+            order.confirmed_at = datetime.utcnow()
+
+            # Send success notification
+            if customer:
+                try:
+                    success_message = f"""✅ Payment Received!
+
+Your CarbonCraft order is confirmed.
+
+Order ID: {order.order_number}
+Amount: ₹{amount:,.0f}
+
+Our team will contact you shortly for design confirmation. Thank you for choosing CarbonCraft!"""
+
+                    status_payload = self._build_order_status_payload(
+                        customer_phone=customer.phone,
+                        reference_id=reference_id,
+                        status="completed",
+                        message=success_message,
+                    )
+                    await self._send_whatsapp_message(status_payload)
+                except Exception as e:
+                    logger.warning(
+                        "Failed to send payment success notification",
+                        order_id=str(order.id),
+                        error=str(e),
+                    )
+
+            logger.info(
+                "Payment successful",
+                order_id=str(order.id),
+                reference_id=reference_id,
+                transaction_id=transaction_id,
+                amount=float(amount),
+            )
+
+        else:
+            payment.status = TransactionStatus.FAILED
+            payment.error_code = status
+            payment.error_description = f"Payment failed: {status}"
+            payment.gateway_response = {
+                "transaction_id": transaction_id,
+                "amount_paise": amount_paise,
+                "status": status,
+            }
+
+            logger.warning(
+                "Payment failed",
+                order_id=str(order.id),
+                reference_id=reference_id,
+                status=status,
+            )
+
+        await self.db.commit()
+
+        return {
+            "success": True,
+            "order_id": str(order.id),
+            "order_number": order.order_number,
+            "payment_status": payment.status.value,
+            "order_status": order.status.value,
+        }
+
+    async def get_payment_orders(
+        self,
+        page: int = 1,
+        per_page: int = 20,
+        status: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Get list of payment orders.
+
+        Args:
+            page: Page number (1-indexed)
+            per_page: Items per page
+            status: Filter by payment status
+
+        Returns:
+            Paginated list of orders
+        """
+        from sqlalchemy import func
+        from sqlalchemy.orm import selectinload
+
+        query = (
+            select(Order)
+            .options(selectinload(Order.customer), selectinload(Order.payments))
+            .where(Order.source == OrderSource.DASHBOARD)
+            .order_by(Order.created_at.desc())
+        )
+
+        if status:
+            status_map = {
+                "pending": PaymentStatus.PENDING,
+                "paid": PaymentStatus.FULLY_PAID,
+                "advance_paid": PaymentStatus.ADVANCE_PAID,
+            }
+            if status in status_map:
+                query = query.where(Order.payment_status == status_map[status])
+
+        # Count total
+        count_query = select(func.count()).select_from(
+            query.subquery()
+        )
+        total_result = await self.db.execute(count_query)
+        total = total_result.scalar() or 0
+
+        # Apply pagination
+        query = query.offset((page - 1) * per_page).limit(per_page)
+        result = await self.db.execute(query)
+        orders = result.scalars().all()
+
+        return {
+            "orders": [
+                {
+                    "id": str(o.id),
+                    "order_number": o.order_number,
+                    "customer_name": o.customer.name if o.customer else "Unknown",
+                    "customer_phone": o.customer.phone if o.customer else "",
+                    "amount": float(o.amount),
+                    "product": o.card_design,
+                    "status": o.status.value,
+                    "payment_status": o.payment_status.value,
+                    "created_at": o.created_at.isoformat(),
+                    "reference_id": o.payments[0].bank_reference if o.payments else None,
+                }
+                for o in orders
+            ],
+            "total": total,
+            "page": page,
+            "per_page": per_page,
+            "total_pages": (total + per_page - 1) // per_page if total > 0 else 1,
+        }
+
+
+# Export product catalog for frontend
+def get_product_catalog() -> Dict[str, Any]:
+    """Get product catalog for frontend."""
+    return {
+        "products": [
+            {
+                "key": key,
+                "id": product["id"],
+                "name": product["name"],
+                "base_price": product["base_price"],
+            }
+            for key, product in PRODUCT_CATALOG.items()
+        ],
+        "expiry_options": EXPIRY_OPTIONS,
+    }

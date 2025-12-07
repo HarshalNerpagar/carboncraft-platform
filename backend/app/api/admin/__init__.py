@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from app.api.admin import (
     dashboard,
     conversations,
+    conversation_locks,
     customers,
     orders,
     products,
@@ -17,12 +18,15 @@ from app.api.admin import (
     performance,
     training,
     scoring,
+    whatsapp_payments,
+    analytics,
 )
 
 admin_router = APIRouter()
 
 admin_router.include_router(dashboard.router, prefix="/dashboard")
 admin_router.include_router(conversations.router, prefix="/conversations")
+admin_router.include_router(conversation_locks.router, prefix="/conversations")
 admin_router.include_router(customers.router, prefix="/customers")
 admin_router.include_router(orders.router, prefix="/orders")
 admin_router.include_router(products.router, prefix="/products")
@@ -31,3 +35,5 @@ admin_router.include_router(files.router, prefix="/files")
 admin_router.include_router(performance.router, tags=["performance"])
 admin_router.include_router(training.router)
 admin_router.include_router(scoring.router)
+admin_router.include_router(whatsapp_payments.router)
+admin_router.include_router(analytics.router)

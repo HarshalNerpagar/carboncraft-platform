@@ -13,9 +13,10 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import func, select, or_
+from sqlalchemy import func, select, or_, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from enum import Enum
 
 from app.core.database import get_db
 
@@ -26,12 +27,94 @@ from app.models import Agent, Conversation, Customer, Message, SenderType, Messa
 from app.integrations.whatsapp_client import whatsapp_client, WhatsAppAPIError
 from app.services.whatsapp_service import WhatsAppService
 from app.services.memory_service import memory_service
+from app.services.media_security_service import (
+    get_media_security_service,
+    MediaAccessError,
+    MediaTokenExpiredError,
+    MediaTokenInvalidError,
+    MediaAccessDeniedError,
+    MediaNotFoundError,
+)
 from app.api.deps import get_current_agent, require_agent_or_admin
 
 logger = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["Conversations"])
 whatsapp_service = WhatsAppService()
+
+
+# ===========================================
+# Server-Side Filtering Architecture (P1-1)
+# ===========================================
+
+class ConversationSortField(str, Enum):
+    """Available fields for sorting conversations."""
+    LAST_ACTIVITY = "last_activity"
+    CREATED_AT = "created_at"
+    LEAD_SCORE = "lead_score"
+    MESSAGE_COUNT = "message_count"
+    CUSTOMER_NAME = "customer_name"
+    WAITING_TIME = "waiting_time"
+
+
+class SortOrder(str, Enum):
+    """Sort order direction."""
+    ASC = "asc"
+    DESC = "desc"
+
+
+class ConversationFilterRequest(BaseModel):
+    """Comprehensive filter request for conversations."""
+    # Status filters (multiple allowed)
+    statuses: Optional[List[str]] = None
+
+    # Channel filters
+    channels: Optional[List[str]] = None
+
+    # Assignment filters
+    assigned_to_me: Optional[bool] = None
+    assigned_to_agent_id: Optional[str] = None
+    unassigned_only: Optional[bool] = None
+
+    # AI handling filters
+    ai_enabled: Optional[bool] = None
+    needs_attention: Optional[bool] = None
+    ai_confidence_low: Optional[bool] = None
+
+    # Tag filters (any match)
+    tags: Optional[List[str]] = None
+    tags_match_all: bool = False  # If True, must match ALL tags
+
+    # Lead score range
+    lead_score_min: Optional[int] = None
+    lead_score_max: Optional[int] = None
+
+    # Customer search
+    customer_search: Optional[str] = None  # Search name/phone
+
+    # Date range filters
+    created_after: Optional[datetime] = None
+    created_before: Optional[datetime] = None
+    last_activity_after: Optional[datetime] = None
+    last_activity_before: Optional[datetime] = None
+
+    # Message content search (expensive, use sparingly)
+    message_search: Optional[str] = None
+
+    # Sorting
+    sort_by: ConversationSortField = ConversationSortField.LAST_ACTIVITY
+    sort_order: SortOrder = SortOrder.DESC
+
+
+class ConversationFilterResponse(BaseModel):
+    """Response with filter metadata."""
+    items: list
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+    filters_applied: dict
+    available_filters: dict
 
 
 class PaginatedResponse(BaseModel):
@@ -172,6 +255,396 @@ async def get_conversations(
         page_size=page_size,
         total_pages=(total + page_size - 1) // page_size if total > 0 else 1,
     )
+
+
+# ===========================================
+# Advanced Server-Side Filtering (P1-1)
+# ===========================================
+
+
+@router.post("/filter", response_model=ConversationFilterResponse)
+async def filter_conversations(
+    filters: ConversationFilterRequest,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Advanced filtering endpoint for conversations.
+
+    Supports comprehensive filtering including:
+    - Multiple statuses, channels, tags
+    - Agent assignment filters
+    - AI handling and attention flags
+    - Lead score ranges
+    - Customer name/phone search
+    - Date range filters
+    - Full-text message search (use sparingly)
+    - Flexible sorting options
+
+    This is the preferred endpoint for complex filtering scenarios.
+    """
+    # Build base query with joins
+    query = (
+        select(Conversation)
+        .options(selectinload(Conversation.customer))
+        .join(Customer, Conversation.customer_id == Customer.id)
+    )
+
+    # Track applied filters for response metadata
+    filters_applied = {}
+
+    # Status filter (multiple values)
+    if filters.statuses:
+        valid_statuses = []
+        for s in filters.statuses:
+            try:
+                valid_statuses.append(ConversationStatus(s))
+            except ValueError:
+                pass  # Ignore invalid values
+        if valid_statuses:
+            query = query.where(Conversation.status.in_(valid_statuses))
+            filters_applied["statuses"] = [s.value for s in valid_statuses]
+
+    # Channel filter
+    if filters.channels:
+        from app.models import ConversationChannel
+        valid_channels = []
+        for c in filters.channels:
+            try:
+                valid_channels.append(ConversationChannel(c))
+            except ValueError:
+                pass
+        if valid_channels:
+            query = query.where(Conversation.channel.in_(valid_channels))
+            filters_applied["channels"] = [c.value for c in valid_channels]
+
+    # Assignment filters
+    if filters.assigned_to_me:
+        query = query.where(Conversation.assigned_to_id == current_agent.id)
+        filters_applied["assigned_to_me"] = True
+    elif filters.unassigned_only:
+        query = query.where(Conversation.assigned_to_id.is_(None))
+        filters_applied["unassigned_only"] = True
+    elif filters.assigned_to_agent_id:
+        try:
+            agent_uuid = UUID(filters.assigned_to_agent_id)
+            query = query.where(Conversation.assigned_to_id == agent_uuid)
+            filters_applied["assigned_to_agent_id"] = filters.assigned_to_agent_id
+        except ValueError:
+            pass
+
+    # AI handling filters
+    if filters.ai_enabled is not None:
+        query = query.where(Conversation.ai_handled == filters.ai_enabled)
+        filters_applied["ai_enabled"] = filters.ai_enabled
+
+    if filters.needs_attention is not None:
+        query = query.where(Conversation.needs_attention == filters.needs_attention)
+        filters_applied["needs_attention"] = filters.needs_attention
+
+    if filters.ai_confidence_low is not None:
+        query = query.where(Conversation.ai_confidence_low == filters.ai_confidence_low)
+        filters_applied["ai_confidence_low"] = filters.ai_confidence_low
+
+    # Tag filters
+    if filters.tags:
+        if filters.tags_match_all:
+            # Must contain ALL tags
+            for tag in filters.tags:
+                query = query.where(Conversation.tags.contains([tag]))
+            filters_applied["tags"] = filters.tags
+            filters_applied["tags_match_all"] = True
+        else:
+            # Match ANY tag
+            query = query.where(Conversation.tags.overlap(filters.tags))
+            filters_applied["tags"] = filters.tags
+
+    # Lead score range (via Customer join)
+    if filters.lead_score_min is not None:
+        query = query.where(Customer.lead_score >= filters.lead_score_min)
+        filters_applied["lead_score_min"] = filters.lead_score_min
+
+    if filters.lead_score_max is not None:
+        query = query.where(Customer.lead_score <= filters.lead_score_max)
+        filters_applied["lead_score_max"] = filters.lead_score_max
+
+    # Customer search (name or phone)
+    if filters.customer_search:
+        search_term = f"%{filters.customer_search}%"
+        query = query.where(
+            or_(
+                Customer.name.ilike(search_term),
+                Customer.phone.ilike(search_term),
+            )
+        )
+        filters_applied["customer_search"] = filters.customer_search
+
+    # Date range filters
+    if filters.created_after:
+        query = query.where(Conversation.started_at >= filters.created_after)
+        filters_applied["created_after"] = filters.created_after.isoformat()
+
+    if filters.created_before:
+        query = query.where(Conversation.started_at <= filters.created_before)
+        filters_applied["created_before"] = filters.created_before.isoformat()
+
+    if filters.last_activity_after:
+        query = query.where(
+            func.coalesce(
+                Conversation.last_customer_message_at,
+                Conversation.started_at
+            ) >= filters.last_activity_after
+        )
+        filters_applied["last_activity_after"] = filters.last_activity_after.isoformat()
+
+    if filters.last_activity_before:
+        query = query.where(
+            func.coalesce(
+                Conversation.last_customer_message_at,
+                Conversation.started_at
+            ) <= filters.last_activity_before
+        )
+        filters_applied["last_activity_before"] = filters.last_activity_before.isoformat()
+
+    # Message content search (expensive operation)
+    if filters.message_search:
+        # Subquery for conversations with matching messages
+        message_subquery = (
+            select(Message.conversation_id)
+            .where(Message.content.ilike(f"%{filters.message_search}%"))
+            .distinct()
+        )
+        query = query.where(Conversation.id.in_(message_subquery))
+        filters_applied["message_search"] = filters.message_search
+
+    # Apply sorting
+    sort_column = None
+    if filters.sort_by == ConversationSortField.LAST_ACTIVITY:
+        sort_column = func.coalesce(Conversation.last_customer_message_at, Conversation.started_at)
+    elif filters.sort_by == ConversationSortField.CREATED_AT:
+        sort_column = Conversation.started_at
+    elif filters.sort_by == ConversationSortField.LEAD_SCORE:
+        sort_column = Customer.lead_score
+    elif filters.sort_by == ConversationSortField.CUSTOMER_NAME:
+        sort_column = Customer.name
+    elif filters.sort_by == ConversationSortField.WAITING_TIME:
+        # Time since last customer message
+        sort_column = func.coalesce(Conversation.last_customer_message_at, Conversation.started_at)
+    else:
+        sort_column = func.coalesce(Conversation.last_customer_message_at, Conversation.started_at)
+
+    if filters.sort_order == SortOrder.ASC:
+        query = query.order_by(sort_column.asc().nullslast())
+    else:
+        query = query.order_by(sort_column.desc().nullsfirst())
+
+    filters_applied["sort_by"] = filters.sort_by.value
+    filters_applied["sort_order"] = filters.sort_order.value
+
+    # Get total count (with same filters but no pagination)
+    count_query = (
+        select(func.count(Conversation.id))
+        .select_from(Conversation)
+        .join(Customer, Conversation.customer_id == Customer.id)
+    )
+
+    # Re-apply all the same filters for count
+    if filters.statuses:
+        valid_statuses = [ConversationStatus(s) for s in filters.statuses if s in [e.value for e in ConversationStatus]]
+        if valid_statuses:
+            count_query = count_query.where(Conversation.status.in_(valid_statuses))
+    if filters.channels:
+        from app.models import ConversationChannel
+        valid_channels = [ConversationChannel(c) for c in filters.channels if c in [e.value for e in ConversationChannel]]
+        if valid_channels:
+            count_query = count_query.where(Conversation.channel.in_(valid_channels))
+    if filters.assigned_to_me:
+        count_query = count_query.where(Conversation.assigned_to_id == current_agent.id)
+    elif filters.unassigned_only:
+        count_query = count_query.where(Conversation.assigned_to_id.is_(None))
+    elif filters.assigned_to_agent_id:
+        try:
+            agent_uuid = UUID(filters.assigned_to_agent_id)
+            count_query = count_query.where(Conversation.assigned_to_id == agent_uuid)
+        except ValueError:
+            pass
+    if filters.ai_enabled is not None:
+        count_query = count_query.where(Conversation.ai_handled == filters.ai_enabled)
+    if filters.needs_attention is not None:
+        count_query = count_query.where(Conversation.needs_attention == filters.needs_attention)
+    if filters.ai_confidence_low is not None:
+        count_query = count_query.where(Conversation.ai_confidence_low == filters.ai_confidence_low)
+    if filters.tags:
+        if filters.tags_match_all:
+            for tag in filters.tags:
+                count_query = count_query.where(Conversation.tags.contains([tag]))
+        else:
+            count_query = count_query.where(Conversation.tags.overlap(filters.tags))
+    if filters.lead_score_min is not None:
+        count_query = count_query.where(Customer.lead_score >= filters.lead_score_min)
+    if filters.lead_score_max is not None:
+        count_query = count_query.where(Customer.lead_score <= filters.lead_score_max)
+    if filters.customer_search:
+        search_term = f"%{filters.customer_search}%"
+        count_query = count_query.where(
+            or_(Customer.name.ilike(search_term), Customer.phone.ilike(search_term))
+        )
+    if filters.created_after:
+        count_query = count_query.where(Conversation.started_at >= filters.created_after)
+    if filters.created_before:
+        count_query = count_query.where(Conversation.started_at <= filters.created_before)
+    if filters.last_activity_after:
+        count_query = count_query.where(
+            func.coalesce(Conversation.last_customer_message_at, Conversation.started_at) >= filters.last_activity_after
+        )
+    if filters.last_activity_before:
+        count_query = count_query.where(
+            func.coalesce(Conversation.last_customer_message_at, Conversation.started_at) <= filters.last_activity_before
+        )
+    if filters.message_search:
+        message_subquery = (
+            select(Message.conversation_id)
+            .where(Message.content.ilike(f"%{filters.message_search}%"))
+            .distinct()
+        )
+        count_query = count_query.where(Conversation.id.in_(message_subquery))
+
+    total_result = await db.execute(count_query)
+    total = total_result.scalar() or 0
+
+    # Apply pagination
+    offset = (page - 1) * page_size
+    query = query.offset(offset).limit(page_size)
+
+    # Execute query
+    result = await db.execute(query)
+    conversations = result.scalars().all()
+
+    # Format response using existing helper
+    items = await _format_conversations(db, conversations)
+
+    # Build available filters metadata
+    available_filters = {
+        "statuses": [s.value for s in ConversationStatus],
+        "channels": ["whatsapp", "instagram"],
+        "tags": CONVERSATION_TAG_OPTIONS,
+        "sort_fields": [f.value for f in ConversationSortField],
+        "sort_orders": [o.value for o in SortOrder],
+    }
+
+    logger.info(
+        "Filtered conversations",
+        filters_applied=filters_applied,
+        total_results=total,
+        page=page,
+        agent_id=str(current_agent.id),
+    )
+
+    return ConversationFilterResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=(total + page_size - 1) // page_size if total > 0 else 1,
+        filters_applied=filters_applied,
+        available_filters=available_filters,
+    )
+
+
+@router.get("/filter/counts")
+async def get_filter_counts(
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get counts for quick filter options.
+
+    Returns counts for common filter scenarios like:
+    - By status
+    - Unassigned
+    - My conversations
+    - Needs attention
+    - By channel
+
+    These counts help display badge counts in the UI.
+    """
+    # Get counts by status
+    status_counts = {}
+    for status_enum in ConversationStatus:
+        count_result = await db.execute(
+            select(func.count()).select_from(Conversation).where(
+                Conversation.status == status_enum
+            )
+        )
+        status_counts[status_enum.value] = count_result.scalar() or 0
+
+    # Unassigned count (excluding closed)
+    unassigned_result = await db.execute(
+        select(func.count()).select_from(Conversation).where(
+            Conversation.assigned_to_id.is_(None),
+            Conversation.status != ConversationStatus.CLOSED,
+        )
+    )
+    unassigned_count = unassigned_result.scalar() or 0
+
+    # My conversations count
+    my_conversations_result = await db.execute(
+        select(func.count()).select_from(Conversation).where(
+            Conversation.assigned_to_id == current_agent.id,
+            Conversation.status != ConversationStatus.CLOSED,
+        )
+    )
+    my_conversations_count = my_conversations_result.scalar() or 0
+
+    # Needs attention count
+    needs_attention_result = await db.execute(
+        select(func.count()).select_from(Conversation).where(
+            Conversation.needs_attention == True,
+            Conversation.status != ConversationStatus.CLOSED,
+        )
+    )
+    needs_attention_count = needs_attention_result.scalar() or 0
+
+    # AI confidence low count
+    ai_low_confidence_result = await db.execute(
+        select(func.count()).select_from(Conversation).where(
+            Conversation.ai_confidence_low == True,
+            Conversation.status != ConversationStatus.CLOSED,
+        )
+    )
+    ai_low_confidence_count = ai_low_confidence_result.scalar() or 0
+
+    # Channel counts
+    from app.models import ConversationChannel
+    channel_counts = {}
+    for channel_enum in ConversationChannel:
+        count_result = await db.execute(
+            select(func.count()).select_from(Conversation).where(
+                Conversation.channel == channel_enum,
+                Conversation.status != ConversationStatus.CLOSED,
+            )
+        )
+        channel_counts[channel_enum.value] = count_result.scalar() or 0
+
+    # Total active conversations
+    total_active_result = await db.execute(
+        select(func.count()).select_from(Conversation).where(
+            Conversation.status != ConversationStatus.CLOSED
+        )
+    )
+    total_active = total_active_result.scalar() or 0
+
+    return {
+        "total_active": total_active,
+        "by_status": status_counts,
+        "unassigned": unassigned_count,
+        "my_conversations": my_conversations_count,
+        "needs_attention": needs_attention_count,
+        "ai_low_confidence": ai_low_confidence_count,
+        "by_channel": channel_counts,
+    }
 
 
 @router.get("/{conversation_id}")
@@ -749,14 +1222,83 @@ async def update_conversation(
     }
 
 
-@router.get("/media/{message_id}")
-async def get_media(
-    message_id: str,
+# ===========================================
+# Secure Media Access Endpoints
+# ===========================================
+
+
+@router.get("/{conversation_id}/media-urls")
+async def get_conversation_media_urls(
+    conversation_id: str,
+    expires_in: int = Query(default=3600, ge=60, le=86400, description="Token lifetime in seconds"),
+    current_agent: Agent = Depends(require_agent_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Proxy endpoint to fetch media content.
-    Handles both WhatsApp media URLs and locally stored files.
+    Get signed URLs for all media in a conversation.
+
+    This batch operation generates time-limited, signed URLs for all media
+    messages in a conversation. URLs include authentication tokens and
+    expire after the specified time.
+
+    Security: Tokens are tied to the requesting agent and cannot be shared.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Verify conversation exists
+    conv_result = await db.execute(
+        select(Conversation).where(Conversation.id == conv_uuid)
+    )
+    conversation = conv_result.scalar_one_or_none()
+
+    if not conversation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Generate signed URLs
+    media_service = get_media_security_service()
+    urls = await media_service.generate_conversation_media_urls(
+        db=db,
+        conversation_id=conv_uuid,
+        agent_id=current_agent.id,
+        expires_in_seconds=expires_in,
+    )
+
+    return {
+        "conversation_id": str(conversation_id),
+        "urls": urls,
+        "expires_in_seconds": expires_in,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get("/media/{message_id}")
+async def get_media(
+    message_id: str,
+    token: Optional[str] = Query(default=None, description="Signed access token"),
+    current_agent: Agent = Depends(require_agent_or_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Fetch media content with secure token validation.
+
+    This endpoint requires a signed token for access. Tokens are generated
+    via the /{conversation_id}/media-urls endpoint and include:
+    - Time-limited expiration
+    - Agent-specific authorization
+    - Cryptographic signature
+
+    For backwards compatibility, if no token is provided, basic agent
+    authentication is still required (but this is deprecated and will
+    be removed in a future version).
     """
     from fastapi.responses import Response
     import mimetypes
@@ -769,26 +1311,77 @@ async def get_media(
             detail="Invalid message ID format",
         )
 
-    # Get message
-    query = select(Message).where(Message.id == msg_uuid)
-    result = await db.execute(query)
-    msg = result.scalar_one_or_none()
+    media_service = get_media_security_service()
 
-    if not msg:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Message not found",
+    # If token provided, validate it
+    if token:
+        try:
+            grant = await media_service.validate_access(
+                db=db,
+                token=token,
+                requesting_agent_id=current_agent.id,
+            )
+
+            # Token validated, grant.media_url contains the media reference
+            media_url = grant.media_url
+
+            logger.info(
+                "Secure media access granted",
+                message_id=str(msg_uuid),
+                agent_id=str(current_agent.id),
+            )
+
+        except MediaTokenExpiredError:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Media access token has expired. Please refresh the conversation.",
+            )
+        except MediaTokenInvalidError as e:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Invalid media access token: {str(e)}",
+            )
+        except MediaAccessDeniedError as e:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access denied: {str(e)}",
+            )
+        except MediaNotFoundError as e:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(e),
+            )
+    else:
+        # Backwards compatibility: allow access with just agent auth
+        # This path is DEPRECATED and should be removed in production
+        logger.warning(
+            "Media accessed without token (deprecated)",
+            message_id=str(msg_uuid),
+            agent_id=str(current_agent.id),
         )
 
-    if not msg.media_url:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Message has no media",
-        )
+        # Get message directly
+        query = select(Message).where(Message.id == msg_uuid)
+        result = await db.execute(query)
+        msg = result.scalar_one_or_none()
 
-    # Check if this is a locally stored file
-    if msg.media_url.startswith("local:"):
-        local_filename = msg.media_url[6:]  # Remove "local:" prefix
+        if not msg:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Message not found",
+            )
+
+        if not msg.media_url:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Message has no media",
+            )
+
+        media_url = msg.media_url
+
+    # Now serve the media based on media_url
+    if media_url.startswith("local:"):
+        local_filename = media_url[6:]  # Remove "local:" prefix
         local_file_path = UPLOADS_DIR / local_filename
 
         if not local_file_path.exists():
@@ -803,24 +1396,35 @@ async def get_media(
         # Determine content type from file extension
         content_type, _ = mimetypes.guess_type(local_filename)
         if not content_type:
+            # Get message type for fallback
+            query = select(Message).where(Message.id == msg_uuid)
+            result = await db.execute(query)
+            msg = result.scalar_one_or_none()
+
             content_type_map = {
                 "image": "image/jpeg",
                 "audio": "audio/ogg",
                 "video": "video/mp4",
                 "document": "application/octet-stream",
             }
-            content_type = content_type_map.get(msg.message_type.value, "application/octet-stream")
+            content_type = content_type_map.get(
+                msg.message_type.value if msg else "document",
+                "application/octet-stream"
+            )
 
         return Response(
             content=media_bytes,
             media_type=content_type,
             headers={
-                "Cache-Control": "public, max-age=3600",
+                # Shorter cache for secure URLs
+                "Cache-Control": "private, max-age=300",
+                # Security headers
+                "X-Content-Type-Options": "nosniff",
             }
         )
 
-    # Download media from WhatsApp
-    media_bytes = await whatsapp_client.download_media(msg.media_url)
+    # Download media from WhatsApp (for non-local URLs)
+    media_bytes = await whatsapp_client.download_media(media_url)
 
     if not media_bytes:
         raise HTTPException(
@@ -829,19 +1433,27 @@ async def get_media(
         )
 
     # Determine content type based on message type
+    query = select(Message).where(Message.id == msg_uuid)
+    result = await db.execute(query)
+    msg = result.scalar_one_or_none()
+
     content_type_map = {
         "image": "image/jpeg",
         "audio": "audio/ogg",
         "video": "video/mp4",
         "document": "application/octet-stream",
     }
-    content_type = content_type_map.get(msg.message_type.value, "application/octet-stream")
+    content_type = content_type_map.get(
+        msg.message_type.value if msg else "document",
+        "application/octet-stream"
+    )
 
     return Response(
         content=media_bytes,
         media_type=content_type,
         headers={
-            "Cache-Control": "public, max-age=3600",
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
         }
     )
 

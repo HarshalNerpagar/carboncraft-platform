@@ -108,16 +108,33 @@ class WhatsAppService:
         Returns:
             Customer model instance
         """
-        # Clean phone number (remove + and country code handling)
-        cleaned_phone = phone.lstrip("+")
-        if cleaned_phone.startswith("91") and len(cleaned_phone) > 10:
-            cleaned_phone = cleaned_phone[2:]  # Remove India country code
+        # Normalize phone number to consistent 10-digit Indian format
+        normalized_phone = self._normalize_indian_phone(phone)
 
-        # Try to find existing customer
+        # Try to find existing customer with normalized phone
         result = await db.execute(
-            select(Customer).where(Customer.phone == cleaned_phone)
+            select(Customer).where(Customer.phone == normalized_phone)
         )
         customer = result.scalar_one_or_none()
+
+        # If not found, also try searching with alternative formats
+        # This handles legacy data that may have been stored differently
+        if not customer:
+            # Try with 91 prefix
+            result = await db.execute(
+                select(Customer).where(Customer.phone == f"91{normalized_phone}")
+            )
+            customer = result.scalar_one_or_none()
+
+            # If found with wrong format, update to normalized format
+            if customer:
+                logger.info(
+                    "Found customer with legacy phone format, normalizing",
+                    old_phone=customer.phone,
+                    new_phone=normalized_phone,
+                )
+                customer.phone = normalized_phone
+                await db.commit()
 
         if customer:
             # Update name if provided and not already set
@@ -131,9 +148,9 @@ class WhatsAppService:
                 )
             return customer
 
-        # Create new customer
+        # Create new customer with normalized phone
         customer = Customer(
-            phone=cleaned_phone,
+            phone=normalized_phone,
             name=name,
             source=CustomerSource.WHATSAPP,
         )
@@ -144,11 +161,48 @@ class WhatsAppService:
         logger.info(
             "Created new customer",
             customer_id=str(customer.id),
-            phone=cleaned_phone,
+            phone=normalized_phone,
             name=name,
         )
 
         return customer
+
+    def _normalize_indian_phone(self, phone: str) -> str:
+        """
+        Normalize phone number to consistent 10-digit Indian format.
+
+        Handles various input formats:
+        - +918149804558 -> 8149804558
+        - 918149804558 -> 8149804558
+        - 08149804558 -> 8149804558
+        - 8149804558 -> 8149804558
+        - +91 8149804558 -> 8149804558
+
+        Args:
+            phone: Raw phone number in any format
+
+        Returns:
+            10-digit phone number without country code
+        """
+        # Remove all non-digit characters
+        digits = ''.join(c for c in phone if c.isdigit())
+
+        # Handle various formats
+        if len(digits) == 12 and digits.startswith('91'):
+            # 918149804558 -> 8149804558
+            return digits[2:]
+        elif len(digits) == 11 and digits.startswith('0'):
+            # 08149804558 -> 8149804558
+            return digits[1:]
+        elif len(digits) == 10:
+            # Already correct format
+            return digits
+        elif len(digits) > 10:
+            # Take last 10 digits as fallback
+            return digits[-10:]
+        else:
+            # Return as-is for shorter numbers
+            return digits
 
     async def get_or_create_conversation(
         self,

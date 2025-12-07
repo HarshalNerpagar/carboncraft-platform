@@ -13,6 +13,7 @@ import {
   Trophy,
   Brain,
   Wallet,
+  Send,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../../contexts/AuthContext';
@@ -24,6 +25,7 @@ const adminNavItems = [
   { icon: Users, label: 'Customers', path: '/customers' },
   { icon: ShoppingBag, label: 'Orders', path: '/orders' },
   { icon: Wallet, label: 'Payments', path: '/payments' },
+  { icon: Send, label: 'WhatsApp Pay', path: '/whatsapp-payments' },
   { icon: Trophy, label: 'Performance', path: '/performance' },
   { icon: Brain, label: 'AI Training', path: '/training' },
   { icon: BarChart3, label: 'Analytics', path: '/analytics' },

@@ -3,9 +3,13 @@ CarbonCraft AI System - FastAPI Application Entry Point
 
 Main application module that initializes FastAPI with all middleware,
 routers, and lifecycle management.
+
+IMPORTANT: Configuration is validated at startup. The application will
+FAIL TO START if required environment variables are not set.
 """
 
 import logging
+import sys
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -16,8 +20,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.core.config import settings
-from app.core.security import RequestSizeLimitMiddleware, RateLimitMiddleware
+from app.core.config import settings, ConfigurationError
+from app.core.security import RequestSizeLimitMiddleware
+from app.middleware.rate_limiting import RateLimitMiddleware
+
 
 # ===========================================
 # Logging Configuration
@@ -51,6 +57,52 @@ def setup_logging() -> None:
 # Initialize logging
 setup_logging()
 logger = structlog.get_logger(__name__)
+
+
+# ===========================================
+# Startup Configuration Validation
+# ===========================================
+def validate_startup_configuration() -> None:
+    """
+    Validate configuration at startup and log summary.
+
+    This is called before the application starts serving requests
+    to ensure all required configuration is present and valid.
+    """
+    logger.info(
+        "Configuration validated successfully",
+        **settings.get_redacted_summary()
+    )
+
+    # Log warnings for missing optional but recommended config
+    warnings = []
+
+    if not settings.sarvam_api_key and not settings.effective_claude_api_key:
+        if settings.is_development:
+            warnings.append("No AI API keys configured - AI features will use fallback responses")
+
+    if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        if settings.is_production:
+            warnings.append("Razorpay not configured - online payments disabled")
+
+    if not settings.website_api_key:
+        warnings.append("Website API key not configured - website integration disabled")
+
+    for warning in warnings:
+        logger.warning(f"Configuration warning: {warning}")
+
+
+# Validate configuration immediately at import time
+# This ensures the application fails fast if configuration is invalid
+try:
+    validate_startup_configuration()
+except ConfigurationError as e:
+    print(f"\n{'='*60}", file=sys.stderr)
+    print("CONFIGURATION ERROR - APPLICATION CANNOT START", file=sys.stderr)
+    print(f"{'='*60}", file=sys.stderr)
+    print(str(e), file=sys.stderr)
+    print(f"{'='*60}\n", file=sys.stderr)
+    sys.exit(1)
 
 
 # ===========================================
@@ -215,6 +267,28 @@ app.include_router(api_router)
 from app.api.website import website_router
 app.include_router(website_router)
 
+# WebSocket routes for real-time communication
+from app.websocket.routes import router as websocket_router
+app.include_router(websocket_router)
+
+
+# ===========================================
+# Development-Only Routes (NEVER in production)
+# ===========================================
+if settings.is_development:
+    logger.info("Loading development-only routes")
+    try:
+        from app.api.dev import dev_router
+        app.include_router(dev_router)
+        logger.info("Development routes loaded: /dev/*")
+    except ImportError as e:
+        logger.warning(f"Could not load dev routes: {e}")
+else:
+    logger.info(
+        "Skipping development routes",
+        environment=settings.environment,
+    )
+
 
 # ===========================================
 # Root Endpoint
@@ -226,4 +300,5 @@ async def root() -> dict:
         "message": "Welcome to CarbonCraft API",
         "docs": "/api/docs" if settings.debug else "Disabled in production",
         "health": "/health",
+        "environment": settings.environment,
     }

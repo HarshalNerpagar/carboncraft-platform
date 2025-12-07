@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { AxiosError } from 'axios';
 import type {
   Customer,
   Conversation,
@@ -11,18 +11,26 @@ import type {
   OrderUpdate,
   Payment,
 } from '../types';
+import { apiUrl, isDevelopment } from '../config';
 
-// Admin API base URL (dashboard routes)
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/admin';
+// ===========================================
+// API Client Configuration
+// ===========================================
+// IMPORTANT: No fallback URL. Configuration must be explicitly set.
+// See frontend/src/config.ts for validation logic.
 
 const api = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: apiUrl,
   // Enable sending cookies with cross-origin requests
   // Required for HTTP-only cookie authentication
   withCredentials: true,
+  // Reasonable timeout to prevent hanging requests
+  timeout: 30000,
 });
 
-// Add request interceptor to set Content-Type appropriately
+// ===========================================
+// Request Interceptor
+// ===========================================
 api.interceptors.request.use((config) => {
   // Don't set Content-Type for FormData - let browser set it with boundary
   if (config.data instanceof FormData) {
@@ -34,6 +42,76 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// ===========================================
+// Response Interceptor - Error Handling
+// ===========================================
+api.interceptors.response.use(
+  (response) => {
+    // Track rate limit headers if present
+    const remaining = response.headers['x-ratelimit-remaining'];
+    if (remaining && parseInt(remaining, 10) < 10) {
+      if (isDevelopment) {
+        console.warn(`[API] Approaching rate limit. Remaining: ${remaining}`);
+      }
+    }
+    return response;
+  },
+  async (error: AxiosError) => {
+    // Handle specific error cases
+    if (error.response) {
+      const { status, data } = error.response;
+
+      switch (status) {
+        case 401:
+          // Unauthorized - redirect to login
+          if (isDevelopment) {
+            console.error('[API] Unauthorized - session may have expired');
+          }
+          // Could dispatch a logout action or redirect here
+          break;
+
+        case 403:
+          // Forbidden - user doesn't have permission
+          if (isDevelopment) {
+            console.error('[API] Forbidden - insufficient permissions');
+          }
+          break;
+
+        case 429:
+          // Rate limited
+          const retryAfter = error.response.headers['retry-after'];
+          if (isDevelopment) {
+            console.warn(`[API] Rate limited. Retry after: ${retryAfter || 60}s`);
+          }
+          // Could implement automatic retry with backoff here
+          break;
+
+        case 500:
+        case 502:
+        case 503:
+        case 504:
+          // Server errors
+          if (isDevelopment) {
+            console.error(`[API] Server error (${status}):`, data);
+          }
+          break;
+
+        default:
+          if (isDevelopment) {
+            console.error(`[API] Error (${status}):`, data);
+          }
+      }
+    } else if (error.request) {
+      // Request was made but no response received (network error)
+      if (isDevelopment) {
+        console.error('[API] Network error - no response received');
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);
 
 // Dashboard
 export const getDashboardStats = async (): Promise<DashboardStats> => {
@@ -99,6 +177,53 @@ export const getConversationMessages = async (
 ): Promise<PaginatedResponse<Message>> => {
   const { data } = await api.get(`/conversations/${conversationId}/messages?page=${page}`);
   return data;
+};
+
+// ===========================================
+// Secure Media URLs
+// ===========================================
+
+export interface ConversationMediaUrls {
+  conversation_id: string;
+  urls: Record<string, string>;
+  expires_in_seconds: number;
+  generated_at: string;
+}
+
+/**
+ * Get signed URLs for all media in a conversation.
+ * These URLs include time-limited tokens for secure access.
+ */
+export const getConversationMediaUrls = async (
+  conversationId: string,
+  expiresIn = 3600
+): Promise<ConversationMediaUrls> => {
+  const { data } = await api.get(
+    `/conversations/${conversationId}/media-urls?expires_in=${expiresIn}`
+  );
+  return data;
+};
+
+/**
+ * Get the URL for a specific media message.
+ * Uses the signed URL if available in the mediaUrls map.
+ */
+export const getMediaUrl = (
+  messageId: string,
+  mediaUrls?: Record<string, string>
+): string => {
+  // If we have a signed URL, use it
+  if (mediaUrls && mediaUrls[messageId]) {
+    // Ensure the URL is absolute
+    const signedUrl = mediaUrls[messageId];
+    if (signedUrl.startsWith('/')) {
+      return `${apiUrl.replace('/admin', '')}${signedUrl}`;
+    }
+    return signedUrl;
+  }
+
+  // Fallback to the legacy URL pattern (deprecated)
+  return `${apiUrl}/conversations/media/${messageId}`;
 };
 
 export const sendMessage = async (
@@ -673,6 +798,166 @@ export const linkFilesToOrder = async (
   const { data } = await api.post('/files/link-to-order', {
     order_id: orderId,
     attachment_ids: attachmentIds,
+  });
+  return data;
+};
+
+// ================================
+// WhatsApp Payment API
+// ================================
+
+export interface WhatsAppPaymentProduct {
+  key: string;
+  id: string;
+  name: string;
+  base_price: number;
+}
+
+export interface WhatsAppPaymentCatalog {
+  products: WhatsAppPaymentProduct[];
+  expiry_options: Array<{ value: number; label: string }>;
+}
+
+export interface CreateWhatsAppPaymentRequest {
+  customer_phone: string;
+  customer_name: string;
+  amount: number;
+  product_type: string;
+  description?: string;
+  expiry_minutes?: number;
+}
+
+export interface WhatsAppPaymentOrder {
+  id: string;
+  order_number: string;
+  customer_name: string;
+  customer_phone: string;
+  amount: number;
+  product: string;
+  status: string;
+  payment_status: string;
+  created_at: string;
+  reference_id?: string;
+}
+
+export interface WhatsAppPaymentOrderResponse {
+  success: boolean;
+  order_id: string;
+  order_number: string;
+  reference_id: string;
+  whatsapp_message_id?: string;
+  status: string;
+  amount?: number;
+  currency?: string;
+  product?: string;
+  customer_phone?: string;
+  customer_name?: string;
+  expires_at?: string;
+  payment_id?: string;
+}
+
+export interface WhatsAppPaymentOrderListResponse {
+  orders: WhatsAppPaymentOrder[];
+  total: number;
+  page: number;
+  per_page: number;
+  total_pages: number;
+}
+
+export const getWhatsAppPaymentCatalog = async (): Promise<WhatsAppPaymentCatalog> => {
+  const { data } = await api.get('/whatsapp-payments/catalog');
+  return data;
+};
+
+export const getWhatsAppPaymentOrders = async (
+  page = 1,
+  status?: string
+): Promise<WhatsAppPaymentOrderListResponse> => {
+  const params = new URLSearchParams({ page: String(page) });
+  if (status) params.append('status', status);
+  const { data } = await api.get(`/whatsapp-payments?${params}`);
+  return data;
+};
+
+export const createWhatsAppPaymentOrder = async (
+  request: CreateWhatsAppPaymentRequest
+): Promise<WhatsAppPaymentOrderResponse> => {
+  const { data } = await api.post('/whatsapp-payments/create', request);
+  return data;
+};
+
+export const resendWhatsAppPayment = async (
+  orderId: string,
+  expiryMinutes = 60
+): Promise<WhatsAppPaymentOrderResponse> => {
+  const { data } = await api.post(`/whatsapp-payments/${orderId}/resend`, {
+    expiry_minutes: expiryMinutes,
+  });
+  return data;
+};
+
+export const cancelWhatsAppPaymentOrder = async (
+  orderId: string,
+  reason?: string
+): Promise<WhatsAppPaymentOrderResponse> => {
+  const { data } = await api.post(`/whatsapp-payments/${orderId}/cancel`, {
+    reason,
+  });
+  return data;
+};
+
+// ================================
+// Real-Time Analytics
+// ================================
+
+export interface InboxMetrics {
+  total_active: number;
+  unread_count: number;
+  ai_handling: number;
+  human_handling: number;
+  avg_response_time_seconds: number;
+  messages_today: number;
+  conversations_today: number;
+  ai_resolution_rate: number;
+}
+
+export interface HourlyVolume {
+  hour: string;
+  count: number;
+}
+
+export interface AgentPerformanceMetrics {
+  agent_id: string;
+  agent_name: string;
+  conversations_handled: number;
+  messages_sent: number;
+  avg_response_time_seconds: number;
+  resolution_rate: number;
+}
+
+export const getInboxMetrics = async (
+  timeRangeHours = 24
+): Promise<InboxMetrics> => {
+  const { data } = await api.get('/analytics/inbox-metrics', {
+    params: { time_range_hours: timeRangeHours },
+  });
+  return data;
+};
+
+export const getHourlyVolume = async (
+  hours = 24
+): Promise<HourlyVolume[]> => {
+  const { data } = await api.get('/analytics/hourly-volume', {
+    params: { hours },
+  });
+  return data;
+};
+
+export const getInboxAgentsAnalytics = async (
+  timeRangeHours = 24
+): Promise<AgentPerformanceMetrics[]> => {
+  const { data } = await api.get('/analytics/agent-performance', {
+    params: { time_range_hours: timeRangeHours },
   });
   return data;
 };

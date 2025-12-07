@@ -4,13 +4,19 @@ CarbonCraft AI System - Notification Service
 Handles sending WhatsApp notifications for order events.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
+from uuid import UUID
 
 import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppAPIError
+from app.models.customer import Customer
+from app.models.conversation import Conversation, ConversationStatus, ConversationChannel
+from app.models.message import Message, MessageType, SenderType
 
 logger = structlog.get_logger(__name__)
 
@@ -30,6 +36,105 @@ class NotificationService:
         """Initialize with WhatsApp client."""
         self.whatsapp = WhatsAppClient()
 
+    async def _save_outbound_message(
+        self,
+        db: AsyncSession,
+        phone: str,
+        content: str,
+        whatsapp_message_id: Optional[str] = None,
+    ) -> Optional[Message]:
+        """
+        Save an outbound notification message to the database.
+
+        This ensures notification messages appear in the conversation inbox.
+
+        Args:
+            db: Database session
+            phone: Customer phone number
+            content: Message content
+            whatsapp_message_id: WhatsApp message ID from send response
+
+        Returns:
+            Message if saved, None if customer/conversation not found
+        """
+        try:
+            # Normalize phone number (remove + and spaces)
+            clean_phone = phone.replace("+", "").replace(" ", "").replace("-", "")
+            # Also try without country code
+            phone_without_code = clean_phone[-10:] if len(clean_phone) > 10 else clean_phone
+
+            # Find customer by phone (get most recent if multiple exist)
+            result = await db.execute(
+                select(Customer).where(
+                    (Customer.phone == clean_phone) |
+                    (Customer.phone == phone_without_code) |
+                    (Customer.phone == f"91{phone_without_code}")
+                ).order_by(Customer.created_at.desc()).limit(1)
+            )
+            customer = result.scalar_one_or_none()
+
+            if not customer:
+                logger.warning(
+                    "Customer not found for notification message",
+                    phone=phone[-4:],
+                )
+                return None
+
+            # Find or create conversation
+            conv_result = await db.execute(
+                select(Conversation).where(
+                    Conversation.customer_id == customer.id,
+                    Conversation.channel == ConversationChannel.WHATSAPP,
+                ).order_by(Conversation.started_at.desc()).limit(1)
+            )
+            conversation = conv_result.scalar_one_or_none()
+
+            if not conversation:
+                # Create new conversation
+                conversation = Conversation(
+                    customer_id=customer.id,
+                    channel=ConversationChannel.WHATSAPP,
+                    status=ConversationStatus.ACTIVE,
+                    ai_handled=True,
+                    started_at=datetime.now(timezone.utc),
+                )
+                db.add(conversation)
+                await db.flush()
+                logger.info(
+                    "Created new conversation for notification",
+                    customer_id=str(customer.id),
+                )
+
+            # Save the message
+            message = Message(
+                conversation_id=conversation.id,
+                content=content,
+                sender_type=SenderType.AGENT,  # System notifications as agent
+                message_type=MessageType.TEXT,
+                whatsapp_message_id=whatsapp_message_id,
+            )
+            db.add(message)
+
+            # Update conversation timestamps
+            conversation.last_agent_reply_at = datetime.now(timezone.utc)
+
+            await db.commit()
+
+            logger.info(
+                "Saved notification message to inbox",
+                message_id=str(message.id),
+                conversation_id=str(conversation.id),
+            )
+            return message
+
+        except Exception as e:
+            logger.error(
+                "Failed to save notification message",
+                phone=phone[-4:],
+                error=str(e),
+            )
+            return None
+
     async def send_order_confirmation(
         self,
         phone: str,
@@ -39,6 +144,7 @@ class NotificationService:
         amount: Decimal,
         payment_type: str,  # "full", "advance", "cod"
         estimated_delivery: Optional[str] = None,
+        db: Optional[AsyncSession] = None,
     ) -> bool:
         """
         Send order confirmation message to customer via WhatsApp.
@@ -51,6 +157,7 @@ class NotificationService:
             amount: Amount paid now
             payment_type: Type of payment (full/advance/cod)
             estimated_delivery: Estimated delivery date string
+            db: Optional database session to save message to inbox
 
         Returns:
             True if message sent successfully, False otherwise
@@ -90,15 +197,35 @@ Questions? Just reply to this message!
 
 _CarbonCraft - Premium Metal Cards_ ✨"""
 
+        # Template message content for inbox display
+        template_content = f"""🎉 Order Confirmed!
+
+Hi {customer_name}!
+
+Thank you for your purchase! Your order number is #{order_number}.
+
+We will let you know when your order ships.
+
+[Template: order_confirm]"""
+
         try:
             # Try sending template message first (for messages outside 24-hour window)
             try:
-                await self._send_order_confirmation_template(
+                result = await self._send_order_confirmation_template(
                     phone=phone,
                     customer_name=customer_name,
                     order_number=order_number,
                     amount=amount,
                 )
+                # Save template message to inbox if db session provided
+                if db:
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                    await self._save_outbound_message(
+                        db=db,
+                        phone=phone,
+                        content=template_content,
+                        whatsapp_message_id=whatsapp_msg_id,
+                    )
                 logger.info(
                     "Order confirmation template sent",
                     order_number=order_number,
@@ -120,11 +247,21 @@ _CarbonCraft - Premium Metal Cards_ ✨"""
                     )
 
             # Send as regular text message (works if customer messaged within 24 hours)
-            await self.whatsapp.send_text_message(
+            result = await self.whatsapp.send_text_message(
                 to=phone,
                 message=message,
                 preview_url=True,
             )
+
+            # Save message to inbox if db session provided
+            if db:
+                whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                await self._save_outbound_message(
+                    db=db,
+                    phone=phone,
+                    content=message,
+                    whatsapp_message_id=whatsapp_msg_id,
+                )
 
             logger.info(
                 "Order confirmation message sent",
@@ -160,13 +297,13 @@ _CarbonCraft - Premium Metal Cards_ ✨"""
         """
         Send order confirmation using WhatsApp template.
 
-        Template name: order_confirmation
+        Template name: order_confirm
         Variables:
-        - {{1}}: Customer name
-        - {{2}}: Order number
-        - {{3}}: Amount paid
+        - {{1}}: Customer name (e.g., "Harshal")
+        - {{2}}: Order number (e.g., "12345")
+        - {{3}}: Additional info or amount
 
-        Button: Track Order (dynamic URL)
+        Button: View order details (dynamic URL)
         """
         components = [
             {
@@ -189,8 +326,8 @@ _CarbonCraft - Premium Metal Cards_ ✨"""
 
         return await self.whatsapp.send_template_message(
             to=phone,
-            template_name="order_confirmation",
-            language_code="en",
+            template_name="order_confirm",
+            language_code="en_US",
             components=components,
         )
 

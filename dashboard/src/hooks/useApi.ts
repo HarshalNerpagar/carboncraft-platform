@@ -85,6 +85,22 @@ export function useConversationMessages(conversationId: string, page = 1) {
   });
 }
 
+/**
+ * Hook for fetching secure media URLs for a conversation.
+ * URLs are time-limited and agent-specific.
+ */
+export function useConversationMediaUrls(conversationId: string, expiresIn = 3600) {
+  return useQuery({
+    queryKey: ['conversation', conversationId, 'media-urls'],
+    queryFn: () => api.getConversationMediaUrls(conversationId, expiresIn),
+    enabled: !!conversationId,
+    // Refresh before expiry (refresh at 80% of expiry time)
+    staleTime: Math.floor(expiresIn * 0.8 * 1000),
+    // Refetch when URLs are about to expire
+    refetchInterval: Math.floor(expiresIn * 0.8 * 1000),
+  });
+}
+
 export function useSendMessage() {
   const queryClient = useQueryClient();
 
@@ -639,5 +655,94 @@ export function useLinkFilesToOrder() {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['order', variables.orderId, 'attachments'] });
     },
+  });
+}
+
+// ================================
+// WhatsApp Payment hooks
+// ================================
+
+export function useWhatsAppPaymentCatalog() {
+  return useQuery({
+    queryKey: ['whatsapp-payments', 'catalog'],
+    queryFn: api.getWhatsAppPaymentCatalog,
+    staleTime: 300000, // Cache for 5 minutes
+  });
+}
+
+export function useWhatsAppPaymentOrders(page = 1, status?: string) {
+  return useQuery({
+    queryKey: ['whatsapp-payments', 'orders', page, status],
+    queryFn: () => api.getWhatsAppPaymentOrders(page, status),
+    refetchInterval: 10000, // Poll every 10 seconds for status updates
+  });
+}
+
+export function useCreateWhatsAppPaymentOrder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: api.createWhatsAppPaymentOrder,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-payments', 'orders'] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+    },
+  });
+}
+
+export function useResendWhatsAppPayment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ orderId, expiryMinutes }: { orderId: string; expiryMinutes?: number }) =>
+      api.resendWhatsAppPayment(orderId, expiryMinutes),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-payments', 'orders'] });
+    },
+  });
+}
+
+export function useCancelWhatsAppPaymentOrder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ orderId, reason }: { orderId: string; reason?: string }) =>
+      api.cancelWhatsAppPaymentOrder(orderId, reason),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-payments', 'orders'] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+}
+
+// ================================
+// Real-Time Analytics Hooks
+// ================================
+
+export function useInboxMetrics(timeRangeHours = 24) {
+  return useQuery({
+    queryKey: ['analytics', 'inbox-metrics', timeRangeHours],
+    queryFn: () => api.getInboxMetrics(timeRangeHours),
+    refetchInterval: 30000, // Refresh every 30 seconds
+    staleTime: 10000, // Consider stale after 10 seconds
+  });
+}
+
+export function useHourlyVolume(hours = 24) {
+  return useQuery({
+    queryKey: ['analytics', 'hourly-volume', hours],
+    queryFn: () => api.getHourlyVolume(hours),
+    refetchInterval: 60000, // Refresh every minute
+    staleTime: 30000,
+  });
+}
+
+export function useInboxAgentsAnalytics(timeRangeHours = 24) {
+  return useQuery({
+    queryKey: ['analytics', 'inbox-agents', timeRangeHours],
+    queryFn: () => api.getInboxAgentsAnalytics(timeRangeHours),
+    refetchInterval: 60000, // Refresh every minute
+    staleTime: 30000,
   });
 }

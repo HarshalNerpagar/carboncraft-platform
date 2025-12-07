@@ -7,6 +7,9 @@
 # Global options - disable automatic HTTPS since Cloudflare handles it
 {
     auto_https off
+    servers {
+        protocols h1 h2 h2c
+    }
 }
 
 # ===========================================
@@ -17,17 +20,75 @@
 :80 {
     @api-test host api-test.carboncraft.in
     handle @api-test {
-        reverse_proxy backend:8000
+        reverse_proxy backend:8000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
     }
 
     @dashboard-test host dashboard-test.carboncraft.in
     handle @dashboard-test {
-        reverse_proxy dashboard:80
+        reverse_proxy dashboard:80 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
     }
 
     @website-test host test.carboncraft.in
     handle @website-test {
-        reverse_proxy website:3000
+        # Enable compression with zstd (best) and gzip fallback
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        # NextJS hashed static assets - cache forever (immutable)
+        @nextjs_static path /_next/static/*
+        header @nextjs_static Cache-Control "public, max-age=31536000, immutable"
+
+        # Images - immutable caching for 1 year
+        @images path /images/* /_next/image/*
+        header @images Cache-Control "public, max-age=31536000, immutable"
+
+        # Fonts - immutable caching
+        @fonts path /fonts/*
+        header @fonts Cache-Control "public, max-age=31536000, immutable"
+
+        # HTML pages - revalidate on each request
+        @html {
+            not path /_next/*
+            not path /api/*
+            not path /images/*
+            not path /fonts/*
+        }
+        header @html Cache-Control "public, max-age=0, must-revalidate"
+
+        # API routes - no caching
+        @api path /api/*
+        header @api Cache-Control "no-store, no-cache, must-revalidate"
+
+        reverse_proxy website:3000 {
+            # Health check - uses dedicated lightweight health endpoint
+            health_uri /api/health
+            health_interval 30s
+            health_timeout 5s
+            health_status 200
+
+            # Streaming support for React Server Components
+            flush_interval -1
+
+            # Connection pooling
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+            }
+
+            # Forward headers
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
     }
 
     # Production domains (uncomment when ready)
@@ -48,15 +109,13 @@
 
     # Security headers (applied to all)
     header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
         X-Frame-Options "SAMEORIGIN"
         X-Content-Type-Options "nosniff"
         X-XSS-Protection "1; mode=block"
         Referrer-Policy "strict-origin-when-cross-origin"
         -Server
     }
-
-    # Enable compression
-    encode gzip
 
     # Fallback - return 404 for unknown hosts
     handle {

@@ -30,6 +30,36 @@ from app.services.scoring_patterns import seed_scoring_patterns
 # Notification Service (WhatsApp order confirmations)
 from app.services.notification_service import NotificationService, notification_service
 
+# WhatsApp UPI Payment Service
+from app.services.whatsapp_payment_service import (
+    WhatsAppPaymentService,
+    WhatsAppPaymentError,
+    get_product_catalog,
+)
+
+# Conversation Lock Service
+from app.services.conversation_lock_service import (
+    conversation_lock_service,
+    ConversationLockService,
+    LockError,
+    LockAcquisitionError,
+    LockNotFoundError,
+    LockOwnershipError,
+)
+
+# Media Security Service
+from app.services.media_security_service import (
+    get_media_security_service,
+    MediaSecurityService,
+)
+
+# Message Deduplication Service
+from app.services.deduplication_service import (
+    deduplication_service,
+    MessageDeduplicationService,
+    DeduplicationResult,
+)
+
 __all__ = [
     # Core services
     "ai_service",
@@ -61,4 +91,22 @@ __all__ = [
     # Notification Service
     "NotificationService",
     "notification_service",
+    # WhatsApp UPI Payment Service
+    "WhatsAppPaymentService",
+    "WhatsAppPaymentError",
+    "get_product_catalog",
+    # Conversation Lock Service
+    "conversation_lock_service",
+    "ConversationLockService",
+    "LockError",
+    "LockAcquisitionError",
+    "LockNotFoundError",
+    "LockOwnershipError",
+    # Media Security Service
+    "get_media_security_service",
+    "MediaSecurityService",
+    # Message Deduplication Service
+    "deduplication_service",
+    "MessageDeduplicationService",
+    "DeduplicationResult",
 ]
