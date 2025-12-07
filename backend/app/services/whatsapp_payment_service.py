@@ -215,7 +215,7 @@ Please click "Review and Pay" to complete your order.""".strip()
                     "parameters": {
                         "reference_id": reference_id,
                         "type": "digital-goods",
-                        "payment_type": "razorpay",
+                        "payment_type": "payment_gateway:razorpay",
                         "payment_configuration": self.payment_config_name,
                         "currency": "INR",
                         "total_amount": {

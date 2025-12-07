@@ -1,0 +1,5 @@
+# Switch to that user
+su - deploy
+
+# Now run Claude Code
+claude --dangerously-skip-permissions
