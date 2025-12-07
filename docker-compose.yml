@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # ===========================================
   # PostgreSQL Database
@@ -207,9 +205,19 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - backend
-      - dashboard
-      - website
+      backend:
+        condition: service_healthy
+      dashboard:
+        condition: service_healthy
+      website:
+        condition: service_healthy
+    # Health check for Caddy itself
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
     networks:
       - carboncraft_network
 

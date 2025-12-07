@@ -21,6 +21,17 @@
     @api-test host api-test.carboncraft.in
     handle @api-test {
         reverse_proxy backend:8000 {
+            # Passive health checks - mark unhealthy after failures, auto-recover
+            lb_try_duration 30s
+            lb_try_interval 1s
+            fail_duration 30s
+
+            # Connection settings
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+            }
+
             header_up X-Real-IP {remote_host}
             header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto {scheme}
@@ -30,6 +41,17 @@
     @dashboard-test host dashboard-test.carboncraft.in
     handle @dashboard-test {
         reverse_proxy dashboard:80 {
+            # Passive health checks
+            lb_try_duration 30s
+            lb_try_interval 1s
+            fail_duration 30s
+
+            # Connection settings
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+            }
+
             header_up X-Real-IP {remote_host}
             header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto {scheme}
@@ -69,11 +91,13 @@
         header @api Cache-Control "no-store, no-cache, must-revalidate"
 
         reverse_proxy website:3000 {
-            # Health check - uses dedicated lightweight health endpoint
-            health_uri /api/health
-            health_interval 30s
-            health_timeout 5s
-            health_status 200
+            # REMOVED aggressive active health checks that caused "no upstreams available"
+            # Using passive health checks instead - more resilient for single upstream
+
+            # Passive health checks - retry on failure, auto-recover after 30s
+            lb_try_duration 30s
+            lb_try_interval 1s
+            fail_duration 30s
 
             # Streaming support for React Server Components
             flush_interval -1
@@ -82,6 +106,8 @@
             transport http {
                 keepalive 2m
                 keepalive_idle_conns 10
+                dial_timeout 10s
+                response_header_timeout 30s
             }
 
             # Forward headers
