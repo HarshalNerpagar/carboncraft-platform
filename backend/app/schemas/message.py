@@ -5,10 +5,10 @@ Pydantic schemas for message data and WhatsApp webhook payloads.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.message import MessageType, SenderType
 
@@ -138,8 +138,16 @@ class WhatsAppPaymentTransaction(BaseModel):
     id: Optional[str] = Field(None, description="UPI Transaction ID")
     type: Optional[str] = Field(None, description="Payment type (upi)")
     status: Optional[str] = Field(None, description="Transaction status")
-    created_timestamp: Optional[str] = None
-    updated_timestamp: Optional[str] = None
+    created_timestamp: Optional[Union[str, int]] = None
+    updated_timestamp: Optional[Union[str, int]] = None
+
+    @field_validator("created_timestamp", "updated_timestamp", mode="before")
+    @classmethod
+    def convert_timestamp_to_string(cls, v):
+        """Convert integer timestamps to strings for consistency."""
+        if v is not None:
+            return str(v)
+        return v
 
 
 class WhatsAppPaymentAmount(BaseModel):
