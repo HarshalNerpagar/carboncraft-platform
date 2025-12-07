@@ -1,7 +1,7 @@
 """
-CarbonCraft AI System - WhatsApp UPI Payment Service
+CarbonCraft AI System - WhatsApp Razorpay Payment Service
 
-Handles sending payment requests via WhatsApp Cloud API using UPI Intent.
+Handles sending payment requests via WhatsApp Cloud API using Razorpay Gateway.
 """
 
 import uuid
@@ -114,7 +114,7 @@ def get_expiry_timestamp(minutes: int) -> str:
 
 
 class WhatsAppPaymentService:
-    """Service for managing WhatsApp UPI payments."""
+    """Service for managing WhatsApp Razorpay payments."""
 
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -168,7 +168,7 @@ class WhatsAppPaymentService:
         expiry_minutes: int,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Build the order_details interactive message payload for UPI Intent."""
+        """Build the order_details interactive message payload for Razorpay Gateway."""
         product = PRODUCT_CATALOG.get(product_key, PRODUCT_CATALOG["matte_black_metal"])
         amount_paise = amount_to_paise(amount)
         expiry_timestamp = get_expiry_timestamp(expiry_minutes)
@@ -215,7 +215,7 @@ Please click "Review and Pay" to complete your order.""".strip()
                     "parameters": {
                         "reference_id": reference_id,
                         "type": "digital-goods",
-                        "payment_type": "upi",
+                        "payment_type": "razorpay",
                         "payment_configuration": self.payment_config_name,
                         "currency": "INR",
                         "total_amount": {

@@ -105,9 +105,9 @@ services:
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
 
-      # WhatsApp Payments
-      WHATSAPP_PAYMENT_CONFIG_NAME: CarbonCraft
-      WHATSAPP_UPI_ID: ${WHATSAPP_UPI_ID}
+      # WhatsApp Payments (Razorpay Gateway)
+      WHATSAPP_PAYMENT_CONFIG_NAME: ${WHATSAPP_PAYMENT_CONFIG_NAME:-Razorpay_payment}
+      WHATSAPP_RAZORPAY_ACCOUNT_ID: ${WHATSAPP_RAZORPAY_ACCOUNT_ID:-}
       WHATSAPP_PAYMENT_MCC: "5947"
 
       # Website API

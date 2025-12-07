@@ -7,9 +7,11 @@ FROM node:20-alpine as builder
 
 WORKDIR /app
 
-# Accept build argument for API URL
+# Accept build arguments
 ARG VITE_API_URL=https://api-test.carboncraft.in/admin
+ARG VITE_ENVIRONMENT=production
 ENV VITE_API_URL=${VITE_API_URL}
+ENV VITE_ENVIRONMENT=${VITE_ENVIRONMENT}
 
 # Copy package files
 COPY package*.json ./

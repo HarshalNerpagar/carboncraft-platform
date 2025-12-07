@@ -210,15 +210,15 @@ class Settings(BaseSettings):
     )
 
     # ===========================================
-    # WhatsApp UPI Payment Configuration
+    # WhatsApp Razorpay Payment Configuration
     # ===========================================
     whatsapp_payment_config_name: str = Field(
         default="",
-        description="WhatsApp payment configuration name from Meta Business Manager",
+        description="WhatsApp payment configuration name from Meta Business Manager (e.g., 'Razorpay_payment')",
     )
-    whatsapp_upi_id: str = Field(
+    whatsapp_razorpay_account_id: str = Field(
         default="",
-        description="UPI ID for receiving payments",
+        description="Razorpay Payment Gateway MID from WhatsApp Payment Configuration (e.g., 'acc_HYhfAR6wNLAaOL')",
     )
     whatsapp_payment_mcc: str = Field(
         default="5970",
