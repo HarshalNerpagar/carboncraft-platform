@@ -1,0 +1,196 @@
+import type { Product } from "@/lib/products";
+
+export interface OrderFormData {
+  service: "diy" | "full-service";
+  customerName: string;
+  whatsappNumber: string;
+  namePosition: "front" | "back";
+  selectedColor: string;
+  needsPickup: boolean;
+  requirements: string;
+  paymentOption: "full-payment" | "installments" | "cod";
+}
+
+export interface ServiceOption {
+  id: "diy" | "full-service";
+  name: string;
+  description: string;
+  delivery: string;
+  icon: string;
+  popular: boolean;
+}
+
+export interface ColorOption {
+  id: string;
+  name: string;
+  image: string;
+}
+
+export interface PaymentOption {
+  id: "full-payment" | "installments" | "cod";
+  name: string;
+  description: string;
+  timeline: Array<{
+    step: string;
+    action: string;
+    icon: string;
+  }>;
+  price: number;
+  payNow: number;
+  payLater: number;
+  total: number;
+  savings: number;
+  popular: boolean;
+  icon: string;
+  benefits: string[];
+}
+
+export interface BundlePricing {
+  total: number;
+  savings: number;
+}
+
+export interface StreamlinedOrderFormProps {
+  isOpen: boolean;
+  onClose: () => void;
+  product: Product | null;
+  quantity?: number;
+  bundlePricing?: BundlePricing | null;
+}
+
+export interface CompletedOrderData extends OrderFormData {
+  product: Product | null;
+  paymentDetails: PaymentOption;
+  razorpayPaymentId: string;
+  razorpayOrderId: string;
+  razorpaySignature: string;
+  paymentStatus: string;
+  orderId: string;
+  orderIdNumeric: string;
+  deliveryDate?: string;
+  timestamp: number;
+}
+
+// Service options
+export const serviceOptions: ServiceOption[] = [
+  {
+    id: "diy",
+    name: "DIY Method",
+    description: "We send you the metal card, you transfer the chip yourself",
+    delivery: "4-5 days",
+    icon: "wrench",
+    popular: true,
+  },
+  {
+    id: "full-service",
+    name: "Full Service",
+    description: "Send us your card, we handle everything professionally",
+    delivery: "10-12 days",
+    icon: "briefcase",
+    popular: false,
+  },
+];
+
+// Color options
+export const colorOptions: ColorOption[] = [
+  {
+    id: "black",
+    name: "Matte Black",
+    image: "/images/colors/black.png",
+  },
+  {
+    id: "brass",
+    name: "Brass",
+    image: "/images/colors/brass.png",
+  },
+  {
+    id: "carbon",
+    name: "Carbon Fiber",
+    image: "/images/colors/carbon_fiber.png",
+  },
+  {
+    id: "rainbow",
+    name: "Rainbow Chrome",
+    image: "/images/colors/rainbow_chrome.png",
+  },
+  {
+    id: "mirror-gold",
+    name: "Mirror Gold",
+    image: "/images/colors/mirror_gold.png",
+  },
+  {
+    id: "mirror-black",
+    name: "Mirror Black",
+    image: "/images/colors/mirror_black.png",
+  },
+  {
+    id: "brushed-gold",
+    name: "Brushed Gold",
+    image: "/images/colors/brushed_gold.png",
+  },
+  {
+    id: "silver",
+    name: "Silver",
+    image: "/images/colors/silver.png",
+  },
+];
+
+// Base payment options
+export const getBasePaymentOptions = (): PaymentOption[] => [
+  {
+    id: "full-payment",
+    name: "Full Payment",
+    description: "Pay once, save most, get fastest service",
+    timeline: [
+      { step: "Today", action: "Pay ₹2,999", icon: "credit-card" },
+      { step: "Production", action: "Card making starts immediately", icon: "zap" },
+      { step: "4-12 days", action: "Receive your premium card", icon: "package" },
+    ],
+    price: 2999,
+    payNow: 2999,
+    payLater: 0,
+    total: 2999,
+    savings: 1600,
+    popular: true,
+    icon: "wallet",
+    benefits: ["Maximum savings", "Fastest processing", "No follow-up payments"],
+  },
+  {
+    id: "installments",
+    name: "2 Installments",
+    description: "Pay ₹1,000 now, rest before shipping",
+    timeline: [
+      { step: "Today", action: "Pay ₹1,000", icon: "credit-card" },
+      { step: "Production", action: "Card making starts", icon: "zap" },
+      { step: "Before dispatch", action: "Pay ₹2,499 to ship", icon: "clipboard" },
+      { step: "4-12 days", action: "Receive your card", icon: "package" },
+    ],
+    price: 3499,
+    payNow: 1000,
+    payLater: 2499,
+    total: 3499,
+    savings: 1100,
+    popular: false,
+    icon: "calendar",
+    benefits: ["Lower upfront cost", "Start production immediately", "Pay before shipping"],
+  },
+  {
+    id: "cod",
+    name: "Cash on Delivery",
+    description: "Pay ₹1,000 now, rest on delivery",
+    timeline: [
+      { step: "Today", action: "Pay ₹1,000", icon: "credit-card" },
+      { step: "Production", action: "Card making starts", icon: "zap" },
+      { step: "Delivery day", action: "Pay ₹2,999 to delivery agent", icon: "truck" },
+      { step: "4-12 days", action: "Receive your card", icon: "package" },
+    ],
+    price: 3999,
+    payNow: 1000,
+    payLater: 2999,
+    total: 3999,
+    savings: 600,
+    popular: false,
+    icon: "truck",
+    benefits: ["Lowest upfront payment", "Pay on delivery", "Most convenient"],
+  },
+];

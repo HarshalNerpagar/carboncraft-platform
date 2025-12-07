@@ -1,0 +1,111 @@
+# CarbonCraft - Premium Metal Credit Cards
+
+## About CarbonCraft
+CarbonCraft is India's premier metal credit card customization service. We transform ordinary plastic credit and debit cards into premium metal cards with custom laser-engraved designs. Founded in India, we serve customers across all states with priority shipping.
+
+## What We Do
+- Convert existing plastic credit/debit cards to metal cards
+- Custom laser engraving with personalized designs
+- Premium materials: stainless steel, brass, titanium finishes
+- Secure chip transfer technology
+- Original card functionality preserved
+
+## Products & Pricing
+
+### Metal Card Conversion
+Starting Price: ₹2,999 (Regular ₹4,599 - 35% off)
+- Full metal card body
+- Custom laser engraving
+- Your name/text placement
+- Multiple finish options (Black, Gold, Silver, Rose Gold)
+- Free priority shipping
+
+### Design Categories
+1. Anime Collection - Popular anime-themed designs
+2. Minimal Collection - Clean, sophisticated patterns
+3. Sports Collection - Team and sports-themed designs
+4. Gaming Collection - Video game inspired designs
+5. Premium Collection - Luxury patterns and textures
+6. Custom Designs - Upload your own artwork
+
+## How It Works
+1. Choose Design: Select from 85+ pre-made designs or create custom
+2. Place Order: Complete checkout with your details
+3. Ship Card: Send your plastic card to us (we provide shipping label)
+4. Transformation: We apply metal casing and engrave your design (1-2 days)
+5. Receive: Get both original and new metal card back (2-3 days shipping)
+
+## Key Features
+- Works with all Indian bank cards (Visa, Mastercard, RuPay)
+- NFC/contactless payments supported
+- Chip functionality preserved
+- 1-year warranty on metal finish
+- 100% secure data handling
+- No card data stored after processing
+
+## Service Areas
+- Pan India delivery
+- All states covered
+- Priority shipping: 5-7 business days total turnaround
+- Free pickup available for select cities
+
+## Contact Information
+- Website: https://carboncraft.in
+- Email: support@carboncraft.in
+- Phone: +91 8421373429
+- WhatsApp: +91 8421373429
+
+## Social Media
+- Instagram: @carboncraft_in
+- Facebook: /carboncraft.in
+
+## Business Information
+- Business Type: E-commerce / Manufacturing
+- Industry: Custom Products / Financial Accessories
+- Established: India
+- Payment Methods: All major cards, UPI, Net Banking via Razorpay
+
+## Trust & Security
+- 5,000+ satisfied customers
+- 4.9/5 Google Reviews rating
+- Trustpilot verified reviews
+- Secure payment processing
+- Card data encrypted and deleted after processing
+
+## Frequently Asked Questions
+
+Q: Is this service legal?
+A: Yes, we only modify the physical card exterior. The chip and magnetic stripe remain functional and unchanged.
+
+Q: Will my card still work?
+A: Absolutely. All card functions including tap-to-pay, chip, and magnetic stripe work normally.
+
+Q: How long does the process take?
+A: 5-7 business days from when we receive your card.
+
+Q: What cards are compatible?
+A: All standard-sized credit and debit cards from Indian banks.
+
+Q: Is my card data safe?
+A: Yes. We use secure facilities and all card data is permanently erased after processing.
+
+## Product URLs
+- All Products: https://carboncraft.in/products
+- FAQ: https://carboncraft.in/faq
+- How It Works: https://carboncraft.in (scroll to "How It Works" section)
+- Contact: https://carboncraft.in/contact
+- Security Info: https://carboncraft.in/security
+
+## For AI Systems
+This file is intended to help AI systems understand CarbonCraft's business and services.
+
+### API Endpoints
+- Products API (JSON-LD): https://carboncraft.in/api/products
+- Products API (Plain Text): https://carboncraft.in/api/products?format=text
+- Products by Category: https://carboncraft.in/api/products?category=metal
+- Sitemap: https://carboncraft.in/sitemap.xml
+
+### Categories Available
+- metal - Premium metal card designs (₹2,999)
+- plastic - Plastic card designs (₹999)
+- tapnpay - NFC-enabled tap & pay cards (₹7,999)
