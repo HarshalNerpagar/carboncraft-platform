@@ -116,6 +116,7 @@ export interface OrderCreate {
   customer_id: string;
   product_id?: string;
   card_type: CardType;
+  card_design?: string;
   service_type: ServiceType;
   quantity?: number;
   unit_price?: number;

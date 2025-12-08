@@ -206,10 +206,12 @@ async def create_order(
         # Send WhatsApp payment request if requested
         if data.send_whatsapp_payment and order.customer:
             try:
-                # Calculate payment amount (balance due)
-                advance_paid = float(order.advance_paid or 0)
+                # Send advance payment request (not balance - balance is collected later)
+                advance_amount = float(order.advance_amount or 0)
                 total_amount = float(order.amount or 0)
-                payment_amount = total_amount - advance_paid
+
+                # Payment amount is the advance amount (first payment to collect)
+                payment_amount = advance_amount if advance_amount > 0 else total_amount
 
                 if payment_amount > 0:
                     whatsapp_service = WhatsAppPaymentService(db)
@@ -227,25 +229,25 @@ async def create_order(
                         "matte_black_metal"
                     )
 
-                    # Send WhatsApp payment request with 24 hour expiry (max)
-                    await whatsapp_service.send_payment_for_order(
+                    # Send WhatsApp advance payment request with 24 hour expiry
+                    await whatsapp_service.send_advance_payment_request(
                         order_id=order.id,
-                        amount=payment_amount,
+                        advance_amount=payment_amount,
                         product_type=product_type,
                         expiry_minutes=1440,  # 24 hours (maximum)
                     )
 
                     logger.info(
-                        "WhatsApp payment request sent",
+                        "WhatsApp advance payment request sent",
                         order_id=str(order.id),
                         order_number=order.order_number,
-                        amount=payment_amount,
+                        advance_amount=payment_amount,
+                        total_amount=total_amount,
                     )
                 else:
                     logger.info(
-                        "Skipping WhatsApp payment - no balance due",
+                        "Skipping WhatsApp payment - no amount to collect",
                         order_id=str(order.id),
-                        advance_paid=advance_paid,
                         total_amount=total_amount,
                     )
 

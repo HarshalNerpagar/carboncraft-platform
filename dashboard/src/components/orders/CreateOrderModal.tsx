@@ -117,6 +117,7 @@ export default function CreateOrderModal({
     const orderData: OrderCreate = {
       customer_id: selectedCustomer.id,
       card_type: formData.cardType,
+      card_design: cardTypeDisplay[formData.cardType] || formData.cardType,
       service_type: formData.serviceType,
       quantity: formData.quantity,
       unit_price: finalPrice / formData.quantity,
@@ -417,7 +418,7 @@ export default function CreateOrderModal({
                 {/* Advance Payment */}
                 <div className="pt-2 border-t border-gray-200">
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Advance Payment Received
+                    Advance Payment (to collect)
                   </label>
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">₹</span>
@@ -434,7 +435,7 @@ export default function CreateOrderModal({
                   </div>
                   {formData.advancePayment && parseFloat(formData.advancePayment) > 0 && (
                     <p className="text-sm text-gray-500 mt-2">
-                      Balance to collect: <span className="font-medium text-gray-900">₹{balanceAmount.toLocaleString()}</span>
+                      Balance (after production): <span className="font-medium text-gray-900">₹{balanceAmount.toLocaleString()}</span>
                     </p>
                   )}
                 </div>
@@ -557,50 +558,56 @@ export default function CreateOrderModal({
 
               {/* Payment Summary */}
               <Card className="!p-4">
-                <h4 className="font-medium text-gray-900 mb-3">Payment</h4>
+                <h4 className="font-medium text-gray-900 mb-3">Payment Plan</h4>
                 <div className="space-y-2 text-sm">
-                  {formData.advancePayment && parseFloat(formData.advancePayment) > 0 && (
-                    <div className="flex justify-between text-green-600">
-                      <span>Advance Received</span>
-                      <span>₹{parseFloat(formData.advancePayment).toLocaleString()}</span>
+                  {formData.advancePayment && parseFloat(formData.advancePayment) > 0 ? (
+                    <>
+                      <div className="flex justify-between text-orange-600">
+                        <span>Advance (to collect now)</span>
+                        <span>₹{parseFloat(formData.advancePayment).toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between text-gray-500">
+                        <span>Balance (after production)</span>
+                        <span>₹{balanceAmount.toLocaleString()}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex justify-between text-orange-600 font-medium">
+                      <span>Full Payment (to collect)</span>
+                      <span>₹{finalPrice.toLocaleString()}</span>
                     </div>
                   )}
-                  <div className="flex justify-between font-medium">
-                    <span className="text-gray-900">Balance Due</span>
-                    <span className={balanceAmount > 0 ? 'text-orange-600' : 'text-green-600'}>
-                      ₹{balanceAmount.toLocaleString()}
-                    </span>
-                  </div>
 
                   {/* WhatsApp Payment Option */}
-                  {balanceAmount > 0 && (
-                    <div className="pt-3 mt-3 border-t border-gray-200">
-                      <label className="flex items-start gap-3 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formData.sendWhatsAppPayment}
-                          onChange={(e) =>
-                            setFormData((prev) => ({
-                              ...prev,
-                              sendWhatsAppPayment: e.target.checked,
-                            }))
-                          }
-                          className="mt-1 w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                        />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <MessageCircle className="w-4 h-4 text-green-600" />
-                            <span className="font-medium text-gray-900">
-                              Send WhatsApp Payment Request
-                            </span>
-                          </div>
-                          <p className="text-xs text-gray-500 mt-1">
-                            Customer will receive a payment link via WhatsApp (24 hour expiry)
-                          </p>
+                  <div className="pt-3 mt-3 border-t border-gray-200">
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formData.sendWhatsAppPayment}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            sendWhatsAppPayment: e.target.checked,
+                          }))
+                        }
+                        className="mt-1 w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <MessageCircle className="w-4 h-4 text-green-600" />
+                          <span className="font-medium text-gray-900">
+                            Send WhatsApp Payment Request
+                          </span>
                         </div>
-                      </label>
-                    </div>
-                  )}
+                        <p className="text-xs text-gray-500 mt-1">
+                          {formData.advancePayment && parseFloat(formData.advancePayment) > 0
+                            ? `Customer will receive advance payment request (₹${parseFloat(formData.advancePayment).toLocaleString()}) via WhatsApp`
+                            : `Customer will receive full payment request (₹${finalPrice.toLocaleString()}) via WhatsApp`
+                          }
+                        </p>
+                      </div>
+                    </label>
+                  </div>
                 </div>
               </Card>
 
