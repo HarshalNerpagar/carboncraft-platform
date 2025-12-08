@@ -473,6 +473,30 @@ docker exec carboncraft_backend alembic upgrade head
 ./scripts/update.sh
 ```
 
+### Git Operations
+```bash
+# GitHub credentials are stored in /opt/carboncraft/.env
+# GITHUB_USERNAME and GITHUB_TOKEN
+
+# Push changes to GitHub
+cd /opt/carboncraft
+git add .
+git commit -m "your commit message"
+git push origin master
+
+# If push fails with auth error, the remote URL includes the token:
+# https://USERNAME:TOKEN@github.com/HarshalNerpagar/Contabo_Docker_Carboncraft.git
+```
+
+### Running Python Scripts
+```bash
+# Scripts must run inside the Docker container (dependencies not on host)
+docker exec -it carboncraft_backend python scripts/script_name.py
+
+# Example: Normalize duplicate phone numbers
+docker exec -it carboncraft_backend python scripts/normalize_phone_numbers.py
+```
+
 ---
 
 ## Development Patterns
@@ -614,6 +638,32 @@ docker exec carboncraft_backend alembic stamp <revision>
 - Check CORS origins include dashboard domain
 - Verify Caddy is forwarding WebSocket upgrade headers
 - Check browser console for connection errors
+
+### Duplicate customers with same phone number
+- **Cause:** Inconsistent phone normalization between services
+- **Solution:** All services now use `normalize_phone_for_db()` from `whatsapp_payment_service.py`
+- **Fix existing duplicates:** `docker exec -it carboncraft_backend python scripts/normalize_phone_numbers.py`
+- **Phone format:** Always stored as 10-digit Indian format (e.g., `8149804558`, not `918149804558`)
+
+---
+
+## Known Issues & Solutions
+
+### Phone Number Normalization
+All phone numbers must be stored in **10-digit format** (without country code).
+
+| Input Format | Normalized |
+|--------------|------------|
+| +918149804558 | 8149804558 |
+| 918149804558 | 8149804558 |
+| 08149804558 | 8149804558 |
+| 8149804558 | 8149804558 |
+
+Key files:
+- `backend/app/services/whatsapp_service.py` - `_normalize_indian_phone()`
+- `backend/app/services/whatsapp_payment_service.py` - `normalize_phone_for_db()`
+- `backend/app/services/order_service.py` - Uses `normalize_phone_for_db()`
+- `backend/scripts/normalize_phone_numbers.py` - Deduplication script
 
 ---
 
