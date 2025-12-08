@@ -18,6 +18,7 @@ from app.models.customer import Customer
 from app.models.order import Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.schemas.order import OrderCreate, OrderStats, OrderUpdate
 from app.services.lead_scoring_service import score_order_event
+from app.services.whatsapp_payment_service import normalize_phone_for_db
 
 
 class OrderService:
@@ -52,15 +53,18 @@ class OrderService:
         if data.customer_id:
             customer_id = data.customer_id
         else:
+            # Normalize phone number to 10-digit format for consistent lookup
+            normalized_phone = normalize_phone_for_db(data.customer_phone) if data.customer_phone else None
+
             # Find existing customer by phone or create new
             result = await self.db.execute(
-                select(Customer).where(Customer.phone == data.customer_phone)
+                select(Customer).where(Customer.phone == normalized_phone)
             )
             customer = result.scalar_one_or_none()
 
             if not customer:
                 customer = Customer(
-                    phone=data.customer_phone,
+                    phone=normalized_phone,
                     name=data.customer_name,
                     email=data.customer_email,
                 )
@@ -85,14 +89,11 @@ class OrderService:
 
         # Determine advance and balance based on payment option or explicit advance_payment
         if data.advance_payment is not None and data.advance_payment > 0:
-            # Dashboard provides explicit advance payment amount
+            # Dashboard provides explicit advance payment amount (amount TO BE collected, not already paid)
             advance_amount = data.advance_payment
-            advance_paid = data.advance_payment
+            advance_paid = Decimal("0")  # Not paid yet - will be collected via WhatsApp
             balance_amount = total - advance_amount
-            if advance_paid >= total:
-                payment_status = PaymentStatus.FULLY_PAID
-            else:
-                payment_status = PaymentStatus.ADVANCE_PAID
+            payment_status = PaymentStatus.PENDING  # Waiting for advance payment
         elif data.payment_option == "full":
             advance_amount = total
             balance_amount = Decimal("0")

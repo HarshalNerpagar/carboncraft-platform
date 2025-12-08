@@ -99,6 +99,31 @@ def format_phone_number(phone: str) -> str:
     return cleaned
 
 
+def normalize_phone_for_db(phone: str) -> str:
+    """
+    Normalize phone number to consistent 10-digit format for database storage.
+
+    This ensures consistency with WhatsAppService._normalize_indian_phone()
+    to prevent duplicate customers with different phone formats.
+
+    Examples:
+        918149804558 -> 8149804558
+        +918149804558 -> 8149804558
+        8149804558 -> 8149804558
+    """
+    digits = "".join(c for c in phone if c.isdigit())
+
+    if len(digits) == 12 and digits.startswith("91"):
+        return digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        return digits[1:]
+    elif len(digits) == 10:
+        return digits
+    elif len(digits) > 10:
+        return digits[-10:]
+    return digits
+
+
 def get_expiry_timestamp(minutes: int) -> str:
     """Get Unix timestamp for expiry time.
 
@@ -167,6 +192,10 @@ class WhatsAppPaymentService:
         reference_id: str,
         expiry_minutes: int,
         description: Optional[str] = None,
+        order_number: Optional[str] = None,
+        total_amount: Optional[Decimal] = None,
+        advance_received: Optional[Decimal] = None,
+        product_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Build the order_details interactive message payload for Razorpay Gateway."""
         product = PRODUCT_CATALOG.get(product_key, PRODUCT_CATALOG["matte_black_metal"])
@@ -174,11 +203,58 @@ class WhatsAppPaymentService:
         expiry_timestamp = get_expiry_timestamp(expiry_minutes)
         formatted_phone = format_phone_number(customer_phone)
 
-        body_text = f"""🎉 Your CarbonCraft Premium Metal Card Order
+        # Use provided product name or fall back to catalog
+        display_product_name = product_name or product['name']
+
+        # Build appropriate message based on payment type
+        if total_amount and advance_received and advance_received > 0:
+            # Balance payment after advance has been paid
+            body_text = f"""🎉 CarbonCraft Balance Payment
+
+Hi {customer_name}!
+
+Order: {order_number or 'New Order'}
+Product: {display_product_name}
+
+Order Total: ₹{total_amount:,.0f}
+Advance Paid: ₹{advance_received:,.0f}
+Balance Due: ₹{amount:,.0f}
+
+Your order is ready! Please pay the balance to proceed with shipping."""
+        elif total_amount and amount < total_amount:
+            # Advance payment request (first payment)
+            balance_remaining = total_amount - amount
+            body_text = f"""🎉 CarbonCraft Advance Payment
+
+Hi {customer_name}!
+
+Order: {order_number or 'New Order'}
+Product: {display_product_name}
+
+Order Total: ₹{total_amount:,.0f}
+Advance Payment: ₹{amount:,.0f}
+Balance (after production): ₹{balance_remaining:,.0f}
+
+Please pay the advance to confirm your order. Balance will be collected once your card is ready."""
+        elif total_amount:
+            # Full payment
+            body_text = f"""🎉 CarbonCraft Order Payment
+
+Hi {customer_name}!
+
+Order: {order_number or 'New Order'}
+Product: {display_product_name}
+
+Order Total: ₹{total_amount:,.0f}
+
+Please click "Review and Pay" to complete your order."""
+        else:
+            # Legacy/simple payment
+            body_text = f"""🎉 Your CarbonCraft Premium Metal Card Order
 
 Thank you for choosing CarbonCraft, {customer_name}!
 
-Product: {product['name']}
+Product: {display_product_name}
 Amount: ₹{amount:,.0f}
 
 {description or ''}
@@ -231,7 +307,7 @@ Please click "Review and Pay" to complete your order.""".strip()
                             "items": [
                                 {
                                     "retailer_id": product["id"],
-                                    "name": product["name"],
+                                    "name": display_product_name,
                                     "amount": {
                                         "value": amount_paise,
                                         "offset": 100,
@@ -320,16 +396,18 @@ Please click "Review and Pay" to complete your order.""".strip()
         name: Optional[str] = None,
     ) -> Customer:
         """Get existing customer or create new one."""
-        formatted_phone = format_phone_number(phone)
+        # Use 10-digit normalized format for database consistency
+        # This matches WhatsAppService._normalize_indian_phone()
+        normalized_phone = normalize_phone_for_db(phone)
 
         result = await self.db.execute(
-            select(Customer).where(Customer.phone == formatted_phone)
+            select(Customer).where(Customer.phone == normalized_phone)
         )
         customer = result.scalar_one_or_none()
 
         if not customer:
             customer = Customer(
-                phone=formatted_phone,
+                phone=normalized_phone,
                 name=name or "Customer",
                 source=CustomerSource.DASHBOARD,
             )
@@ -875,7 +953,7 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
 
         Args:
             order_id: Existing order UUID
-            amount: Payment amount in INR
+            amount: Payment amount in INR (balance due)
             product_type: Product type key from catalog
             expiry_minutes: Payment link expiry (default 24 hours)
             description: Optional payment description
@@ -909,11 +987,15 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
         # Generate reference ID
         reference_id = generate_reference_id()
 
+        # Determine payment type based on whether advance was already paid
+        advance_already_paid = order.advance_paid or Decimal("0")
+        payment_type = PaymentType.BALANCE if advance_already_paid > 0 else PaymentType.ADVANCE
+
         # Create payment record
         payment = Payment(
             order_id=order.id,
             amount=Decimal(str(amount)),
-            payment_type=PaymentType.ADVANCE,
+            payment_type=payment_type,
             status=TransactionStatus.PENDING,
             method=PaymentMethod.UPI,
             bank_reference=reference_id,
@@ -921,7 +1003,10 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
         )
         self.db.add(payment)
 
-        # Build WhatsApp payment message
+        # Get display name for product (use card_design if set, otherwise from catalog)
+        display_product_name = order.card_design or product["name"]
+
+        # Build WhatsApp payment message with full order context
         payload = self._build_order_details_payload(
             customer_phone=customer.phone,
             customer_name=customer.name or "Customer",
@@ -930,6 +1015,10 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
             reference_id=reference_id,
             expiry_minutes=expiry_minutes,
             description=description or order.design_description,
+            order_number=order.order_number,
+            total_amount=order.amount,
+            advance_received=advance_already_paid,
+            product_name=display_product_name,
         )
 
         # Send via WhatsApp
@@ -971,6 +1060,256 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
             )
             raise WhatsAppPaymentError(
                 message=f"Failed to send WhatsApp payment: {str(e)}",
+                error_code=500,
+            )
+
+    async def send_advance_payment_request(
+        self,
+        order_id: uuid.UUID,
+        advance_amount: float,
+        product_type: str = "matte_black_metal",
+        expiry_minutes: int = 1440,
+    ) -> Dict[str, Any]:
+        """
+        Send WhatsApp advance payment request for a new order.
+
+        This is used when creating an order to collect the advance payment first.
+        The balance will be collected later when the order is ready.
+
+        Args:
+            order_id: Order UUID
+            advance_amount: Advance payment amount to collect
+            product_type: Product type key from catalog
+            expiry_minutes: Payment link expiry (default 24 hours)
+
+        Returns:
+            Payment request details
+        """
+        from sqlalchemy.orm import selectinload
+
+        # Get order with customer
+        result = await self.db.execute(
+            select(Order)
+            .where(Order.id == order_id)
+            .options(selectinload(Order.customer))
+        )
+        order = result.scalar_one_or_none()
+
+        if not order:
+            raise WhatsAppPaymentError(f"Order {order_id} not found")
+
+        if not order.customer:
+            raise WhatsAppPaymentError("Order has no customer")
+
+        customer = order.customer
+
+        # Validate product type
+        product = PRODUCT_CATALOG.get(product_type)
+        if not product:
+            product = PRODUCT_CATALOG["matte_black_metal"]
+
+        # Generate reference ID
+        reference_id = generate_reference_id()
+
+        # Create advance payment record
+        payment = Payment(
+            order_id=order.id,
+            amount=Decimal(str(advance_amount)),
+            payment_type=PaymentType.ADVANCE,
+            status=TransactionStatus.PENDING,
+            method=PaymentMethod.UPI,
+            bank_reference=reference_id,
+            notes=f"WhatsApp advance payment for order {order.order_number}",
+        )
+        self.db.add(payment)
+
+        # Get display name for product
+        display_product_name = order.card_design or product["name"]
+
+        # Build WhatsApp payment message for advance payment
+        payload = self._build_order_details_payload(
+            customer_phone=customer.phone,
+            customer_name=customer.name or "Customer",
+            amount=Decimal(str(advance_amount)),
+            product_key=product_type,
+            reference_id=reference_id,
+            expiry_minutes=expiry_minutes,
+            order_number=order.order_number,
+            total_amount=order.amount,
+            advance_received=Decimal("0"),  # No advance received yet
+            product_name=display_product_name,
+        )
+
+        # Send via WhatsApp
+        try:
+            result = await self._send_whatsapp_message(payload)
+            whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+
+            await self.db.commit()
+
+            logger.info(
+                "WhatsApp advance payment request sent",
+                order_id=str(order.id),
+                order_number=order.order_number,
+                reference_id=reference_id,
+                advance_amount=advance_amount,
+                total_amount=float(order.amount),
+                whatsapp_message_id=whatsapp_message_id,
+            )
+
+            return {
+                "success": True,
+                "order_id": str(order.id),
+                "order_number": order.order_number,
+                "reference_id": reference_id,
+                "whatsapp_message_id": whatsapp_message_id,
+                "advance_amount": advance_amount,
+                "total_amount": float(order.amount),
+                "payment_id": str(payment.id),
+            }
+
+        except Exception as e:
+            # Mark payment as failed but don't rollback - order exists
+            payment.status = TransactionStatus.FAILED
+            payment.error_description = str(e)
+            await self.db.commit()
+
+            logger.error(
+                "Failed to send WhatsApp advance payment request",
+                order_id=str(order.id),
+                error=str(e),
+            )
+            raise WhatsAppPaymentError(
+                message=f"Failed to send WhatsApp advance payment: {str(e)}",
+                error_code=500,
+            )
+
+    async def send_balance_payment_request(
+        self,
+        order_id: uuid.UUID,
+        expiry_minutes: int = 1440,
+    ) -> Dict[str, Any]:
+        """
+        Send WhatsApp balance payment request after production is complete.
+
+        This is used when the order is ready and remaining balance needs to be collected.
+
+        Args:
+            order_id: Order UUID
+            expiry_minutes: Payment link expiry (default 24 hours)
+
+        Returns:
+            Payment request details
+        """
+        from sqlalchemy.orm import selectinload
+
+        # Get order with customer
+        result = await self.db.execute(
+            select(Order)
+            .where(Order.id == order_id)
+            .options(selectinload(Order.customer))
+        )
+        order = result.scalar_one_or_none()
+
+        if not order:
+            raise WhatsAppPaymentError(f"Order {order_id} not found")
+
+        if not order.customer:
+            raise WhatsAppPaymentError("Order has no customer")
+
+        # Calculate balance due
+        advance_paid = order.advance_paid or Decimal("0")
+        balance_paid = order.balance_paid or Decimal("0")
+        total_paid = advance_paid + balance_paid
+        balance_due = order.amount - total_paid
+
+        if balance_due <= 0:
+            raise WhatsAppPaymentError("No balance due - order is fully paid")
+
+        customer = order.customer
+
+        # Generate reference ID
+        reference_id = generate_reference_id()
+
+        # Create balance payment record
+        payment = Payment(
+            order_id=order.id,
+            amount=balance_due,
+            payment_type=PaymentType.BALANCE,
+            status=TransactionStatus.PENDING,
+            method=PaymentMethod.UPI,
+            bank_reference=reference_id,
+            notes=f"WhatsApp balance payment for order {order.order_number}",
+        )
+        self.db.add(payment)
+
+        # Get display name for product
+        display_product_name = order.card_design or "Metal Card"
+
+        # Determine product type from card type
+        product_type_map = {
+            CardType.MATTE_BLACK: "matte_black_metal",
+            CardType.GLOSSY: "glossy_metal",
+            CardType.GOLD: "gold_metal",
+            CardType.ROSE_GOLD: "rose_gold_metal",
+            CardType.CUSTOM: "custom_design",
+        }
+        product_type = product_type_map.get(order.card_type, "matte_black_metal")
+
+        # Build WhatsApp payment message for balance payment
+        payload = self._build_order_details_payload(
+            customer_phone=customer.phone,
+            customer_name=customer.name or "Customer",
+            amount=balance_due,
+            product_key=product_type,
+            reference_id=reference_id,
+            expiry_minutes=expiry_minutes,
+            order_number=order.order_number,
+            total_amount=order.amount,
+            advance_received=advance_paid,
+            product_name=display_product_name,
+        )
+
+        # Send via WhatsApp
+        try:
+            result = await self._send_whatsapp_message(payload)
+            whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+
+            await self.db.commit()
+
+            logger.info(
+                "WhatsApp balance payment request sent",
+                order_id=str(order.id),
+                order_number=order.order_number,
+                reference_id=reference_id,
+                balance_amount=float(balance_due),
+                advance_paid=float(advance_paid),
+                whatsapp_message_id=whatsapp_message_id,
+            )
+
+            return {
+                "success": True,
+                "order_id": str(order.id),
+                "order_number": order.order_number,
+                "reference_id": reference_id,
+                "whatsapp_message_id": whatsapp_message_id,
+                "balance_amount": float(balance_due),
+                "advance_paid": float(advance_paid),
+                "payment_id": str(payment.id),
+            }
+
+        except Exception as e:
+            payment.status = TransactionStatus.FAILED
+            payment.error_description = str(e)
+            await self.db.commit()
+
+            logger.error(
+                "Failed to send WhatsApp balance payment request",
+                order_id=str(order.id),
+                error=str(e),
+            )
+            raise WhatsAppPaymentError(
+                message=f"Failed to send WhatsApp balance payment: {str(e)}",
                 error_code=500,
             )
 
