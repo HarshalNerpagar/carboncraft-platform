@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.models.customer import Customer, CustomerSource
 from app.models.order import CardType, Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
-from app.services.order_service import OrderService
+from app.utils.phone import normalize_phone_for_db
 
 logger = structlog.get_logger(__name__)
 
@@ -97,31 +97,6 @@ def format_phone_number(phone: str) -> str:
     if len(cleaned) == 10:
         return f"91{cleaned}"
     return cleaned
-
-
-def normalize_phone_for_db(phone: str) -> str:
-    """
-    Normalize phone number to consistent 10-digit format for database storage.
-
-    This ensures consistency with WhatsAppService._normalize_indian_phone()
-    to prevent duplicate customers with different phone formats.
-
-    Examples:
-        918149804558 -> 8149804558
-        +918149804558 -> 8149804558
-        8149804558 -> 8149804558
-    """
-    digits = "".join(c for c in phone if c.isdigit())
-
-    if len(digits) == 12 and digits.startswith("91"):
-        return digits[2:]
-    elif len(digits) == 11 and digits.startswith("0"):
-        return digits[1:]
-    elif len(digits) == 10:
-        return digits
-    elif len(digits) > 10:
-        return digits[-10:]
-    return digits
 
 
 def get_expiry_timestamp(minutes: int) -> str:

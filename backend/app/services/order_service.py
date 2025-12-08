@@ -18,7 +18,7 @@ from app.models.customer import Customer
 from app.models.order import Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.schemas.order import OrderCreate, OrderStats, OrderUpdate
 from app.services.lead_scoring_service import score_order_event
-from app.services.whatsapp_payment_service import normalize_phone_for_db
+from app.utils.phone import normalize_phone_for_db
 
 
 class OrderService:
