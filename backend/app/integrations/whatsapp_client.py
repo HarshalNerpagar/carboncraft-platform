@@ -233,6 +233,37 @@ class WhatsAppClient:
 
         return result
 
+    async def send_greeting_template(
+        self,
+        to: str,
+    ) -> Dict[str, Any]:
+        """
+        Send greeting message template to first-time customers.
+
+        Template: greeting_message
+        Content:
+        - Header: India's #1 Metal Card Customization Brand
+        - Body: Welcome message with trust signals
+        - Buttons: Visit website, Schedule Call
+
+        Args:
+            to: Customer phone number
+
+        Returns:
+            API response with message ID
+        """
+        logger.info(
+            "Sending greeting template to first-time customer",
+            to=to,
+        )
+
+        return await self.send_template_message(
+            to=to,
+            template_name="greeting_message",
+            language_code="en",
+            components=None,  # No dynamic variables in this template
+        )
+
     async def send_tracking_notification(
         self,
         to: str,

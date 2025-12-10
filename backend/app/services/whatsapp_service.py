@@ -4,7 +4,7 @@ CarbonCraft AI System - WhatsApp Service
 Service layer for WhatsApp message processing and customer management.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
 import structlog
@@ -96,7 +96,7 @@ class WhatsAppService:
         db: AsyncSession,
         phone: str,
         name: Optional[str] = None,
-    ) -> Customer:
+    ) -> Tuple[Customer, bool]:
         """
         Get existing customer by phone or create new one.
 
@@ -106,7 +106,7 @@ class WhatsAppService:
             name: Optional customer name from WhatsApp profile
 
         Returns:
-            Customer model instance
+            Tuple of (Customer model instance, is_new_customer: bool)
         """
         # Normalize phone number to consistent 10-digit Indian format
         normalized_phone = self._normalize_indian_phone(phone)
@@ -146,7 +146,7 @@ class WhatsAppService:
                     customer_id=str(customer.id),
                     name=name,
                 )
-            return customer
+            return customer, False  # Existing customer
 
         # Create new customer with normalized phone
         customer = Customer(
@@ -165,7 +165,7 @@ class WhatsAppService:
             name=name,
         )
 
-        return customer
+        return customer, True  # New customer
 
     def _normalize_indian_phone(self, phone: str) -> str:
         """
@@ -259,11 +259,12 @@ class WhatsAppService:
             return conversation
 
         # Create new conversation (first time customer)
+        # ai_handled=False by default - agents handle manually until AI system is ready
         conversation = Conversation(
             customer_id=customer_id,
             channel=channel,
             status=ConversationStatus.ACTIVE,
-            ai_handled=True,
+            ai_handled=False,
         )
         db.add(conversation)
         await db.commit()

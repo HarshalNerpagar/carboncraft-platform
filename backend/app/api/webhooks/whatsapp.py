@@ -223,17 +223,18 @@ async def process_incoming_messages(
             ai_enabled = True  # Default
             customer_id = None
             conversation_id = None
+            is_new_customer = False  # Track if this is a first-time customer
 
             async with async_session_maker() as db:
                 # Get or create customer
                 logger.info("=== SAVING TO DATABASE ===")
-                customer = await service.get_or_create_customer(
+                customer, is_new_customer = await service.get_or_create_customer(
                     db=db,
                     phone=phone,
                     name=contact_name,
                 )
                 customer_id = customer.id
-                logger.info("Customer ready", customer_id=str(customer.id))
+                logger.info("Customer ready", customer_id=str(customer.id), is_new=is_new_customer)
 
                 # Get or create conversation
                 conversation = await service.get_or_create_conversation(
@@ -335,6 +336,58 @@ async def process_incoming_messages(
             except Exception as e:
                 logger.warning("Failed to mark as read", error=str(e))
 
+            # === SEND GREETING TEMPLATE FOR FIRST-TIME CUSTOMERS ===
+            if is_new_customer:
+                logger.info("=== SENDING GREETING TEMPLATE TO NEW CUSTOMER ===", phone=phone)
+                try:
+                    greeting_result = await whatsapp.send_greeting_template(to=phone)
+                    logger.info(
+                        "Greeting template sent successfully",
+                        result=greeting_result,
+                        phone=phone[-4:],
+                    )
+
+                    # Save greeting template to database so it appears in inbox
+                    greeting_whatsapp_id = greeting_result.get("messages", [{}])[0].get("id") if greeting_result else None
+                    greeting_content = """🎯 *India's #1 Metal Card Customization Brand*
+
+Namaste 🙏 Welcome to CarbonCraft
+
+✅ Govt Registered & GST Verified
+✅ Uses Patented Technology & Premium Machinery
+✅ 100% Legal – We don't clone, we Customize!
+✅ Trusted by 6000+ Happy Clients Across India
+
+🚚 Free Delivery Pan India
+
+[Template: greeting_message]"""
+
+                    async with async_session_maker() as db:
+                        await service.save_message(
+                            db=db,
+                            conversation_id=conversation_id,
+                            content=greeting_content,
+                            sender_type=SenderType.AI,
+                            message_type=MessageType.TEXT,
+                            whatsapp_message_id=greeting_whatsapp_id,
+                        )
+                        logger.info("Greeting template saved to inbox")
+
+                except WhatsAppAPIError as e:
+                    # Don't fail the entire flow if greeting template fails
+                    logger.warning(
+                        "Failed to send greeting template",
+                        error=str(e),
+                        error_code=e.error_code,
+                        phone=phone[-4:],
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "Unexpected error sending greeting template",
+                        error=str(e),
+                        phone=phone[-4:],
+                    )
+
             # === AI RESPONSE WITH SMART CONTEXT ===
             # Only generate AI response if ai_handled is enabled for this conversation
             logger.info("Checking AI enabled status", ai_enabled=ai_enabled, use_smart_context=USE_SMART_CONTEXT)
@@ -405,7 +458,7 @@ async def process_incoming_messages(
                     # Save AI response to database and update tracking
                     async with async_session_maker() as db:
                         # Need to get conversation again in new session
-                        customer = await service.get_or_create_customer(db=db, phone=phone)
+                        customer, _ = await service.get_or_create_customer(db=db, phone=phone)
                         conversation = await service.get_or_create_conversation(db=db, customer_id=customer.id)
 
                         # Update AI reply timestamp

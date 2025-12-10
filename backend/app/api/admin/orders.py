@@ -10,11 +10,15 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models.order import OrderStatus, PaymentStatus
 from app.models.agent import Agent
+from app.models.customer import Customer
+from app.models.conversation import Conversation, ConversationChannel
+from app.models.message import Message, MessageType, SenderType
 from app.api.deps import get_current_agent
 from app.schemas.order import (
     CustomerBasic,
@@ -31,6 +35,61 @@ from app.services.order_service import OrderService
 logger = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["Orders"])
+
+
+async def _save_outbound_message(
+    db: AsyncSession,
+    customer_id: UUID,
+    content: str,
+    whatsapp_message_id: Optional[str] = None,
+) -> Optional[Message]:
+    """
+    Save an outbound notification message to the database.
+
+    This ensures notification messages appear in the conversation inbox.
+    """
+    try:
+        # Find or create conversation
+        result = await db.execute(
+            select(Conversation).where(
+                Conversation.customer_id == customer_id,
+                Conversation.channel == ConversationChannel.WHATSAPP,
+            ).order_by(Conversation.started_at.desc()).limit(1)
+        )
+        conversation = result.scalar_one_or_none()
+
+        if not conversation:
+            logger.warning(
+                "No conversation found for customer",
+                customer_id=str(customer_id),
+            )
+            return None
+
+        # Save the message
+        message = Message(
+            conversation_id=conversation.id,
+            content=content,
+            sender_type=SenderType.AGENT,
+            message_type=MessageType.TEXT,
+            whatsapp_message_id=whatsapp_message_id,
+        )
+        db.add(message)
+        await db.commit()
+
+        logger.info(
+            "Saved outbound message to inbox",
+            message_id=str(message.id),
+            conversation_id=str(conversation.id),
+        )
+        return message
+
+    except Exception as e:
+        logger.error(
+            "Failed to save outbound message",
+            customer_id=str(customer_id),
+            error=str(e),
+        )
+        return None
 
 
 def _order_to_response(order) -> OrderResponse:
@@ -347,15 +406,35 @@ async def update_order_status(
                 whatsapp = WhatsAppClient()
                 customer_phone = order.customer.phone
                 customer_name = order.customer.name or "Customer"
+                tracking_message = (
+                    f"🚚 *Your Order Has Shipped!*\n\n"
+                    f"Hi {customer_name}!\n\n"
+                    f"Great news! Your order *{order.order_number}* is on its way! 🎉\n\n"
+                    f"📦 *Tracking Details:*\n"
+                    f"• Tracking #: {data.tracking_number}\n\n"
+                    f"🔗 *Track your package:*\n"
+                    f"https://shiprocket.co/tracking/{data.tracking_number}\n\n"
+                    f"_CarbonCraft - Premium Metal Cards_ ✨"
+                )
 
                 try:
                     # Try to send template message first
-                    await whatsapp.send_tracking_notification(
+                    result = await whatsapp.send_tracking_notification(
                         to=customer_phone,
                         customer_name=customer_name,
                         order_number=order.order_number,
                         tracking_number=data.tracking_number,
                     )
+
+                    # Save to inbox
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                    await _save_outbound_message(
+                        db=db,
+                        customer_id=order.customer.id,
+                        content=f"{tracking_message}\n\n[Template: tracking]",
+                        whatsapp_message_id=whatsapp_msg_id,
+                    )
+
                     logger.info(
                         "Tracking template notification sent successfully",
                         order_id=str(order_id),
@@ -368,16 +447,20 @@ async def update_order_status(
                             "Template not approved, sending text message instead",
                             order_id=str(order_id),
                         )
-                        tracking_message = (
-                            f"Hi {customer_name}, great news! Your order {order.order_number} has shipped.\n\n"
-                            f"Tracking #: {data.tracking_number}\n\n"
-                            f"Track here: https://shiprocket.co/tracking/{data.tracking_number}\n\n"
-                            "We will provide updates until delivery. 🚚"
-                        )
-                        await whatsapp.send_text_message(
+                        result = await whatsapp.send_text_message(
                             to=customer_phone,
                             message=tracking_message,
                         )
+
+                        # Save to inbox
+                        whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                        await _save_outbound_message(
+                            db=db,
+                            customer_id=order.customer.id,
+                            content=tracking_message,
+                            whatsapp_message_id=whatsapp_msg_id,
+                        )
+
                         logger.info(
                             "Tracking text notification sent successfully",
                             order_id=str(order_id),
@@ -451,15 +534,36 @@ async def add_order_tracking(
             whatsapp = WhatsAppClient()
             customer_phone = order.customer.phone
             customer_name = order.customer.name or "Customer"
+            tracking_message = (
+                f"🚚 *Your Order Has Shipped!*\n\n"
+                f"Hi {customer_name}!\n\n"
+                f"Great news! Your order *{order.order_number}* is on its way! 🎉\n\n"
+                f"📦 *Tracking Details:*\n"
+                f"• Courier: {data.courier or 'Delhivery'}\n"
+                f"• Tracking #: {data.tracking_number}\n\n"
+                f"🔗 *Track your package:*\n"
+                f"https://shiprocket.co/tracking/{data.tracking_number}\n\n"
+                f"_CarbonCraft - Premium Metal Cards_ ✨"
+            )
 
             try:
                 # Try to send template message first
-                await whatsapp.send_tracking_notification(
+                result = await whatsapp.send_tracking_notification(
                     to=customer_phone,
                     customer_name=customer_name,
                     order_number=order.order_number,
                     tracking_number=data.tracking_number,
                 )
+
+                # Save to inbox
+                whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                await _save_outbound_message(
+                    db=db,
+                    customer_id=order.customer.id,
+                    content=f"{tracking_message}\n\n[Template: tracking]",
+                    whatsapp_message_id=whatsapp_msg_id,
+                )
+
                 logger.info(
                     "Tracking template notification sent successfully",
                     order_id=str(order_id),
@@ -472,16 +576,20 @@ async def add_order_tracking(
                         "Template not approved, sending text message instead",
                         order_id=str(order_id),
                     )
-                    tracking_message = (
-                        f"Hi {customer_name}, great news! Your order {order.order_number} has shipped.\n\n"
-                        f"Tracking #: {data.tracking_number}\n\n"
-                        f"Track here: https://shiprocket.co/tracking/{data.tracking_number}\n\n"
-                        "We will provide updates until delivery. 🚚"
-                    )
-                    await whatsapp.send_text_message(
+                    result = await whatsapp.send_text_message(
                         to=customer_phone,
                         message=tracking_message,
                     )
+
+                    # Save to inbox
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                    await _save_outbound_message(
+                        db=db,
+                        customer_id=order.customer.id,
+                        content=tracking_message,
+                        whatsapp_message_id=whatsapp_msg_id,
+                    )
+
                     logger.info(
                         "Tracking text notification sent successfully",
                         order_id=str(order_id),

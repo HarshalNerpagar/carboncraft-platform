@@ -339,6 +339,7 @@ We will let you know when your order ships.
         amount: Decimal,
         payment_type: str,  # "advance", "balance", "full"
         razorpay_payment_id: Optional[str] = None,
+        db: Optional[AsyncSession] = None,
     ) -> bool:
         """
         Send payment confirmation message.
@@ -350,6 +351,7 @@ We will let you know when your order ships.
             amount: Amount received
             payment_type: Type of payment
             razorpay_payment_id: Razorpay payment ID for reference
+            db: Optional database session to save message to inbox
 
         Returns:
             True if sent successfully
@@ -393,11 +395,22 @@ Your order is confirmed and we'll start working on it right away! 🎉
 Track your order: carboncraft.in/track?order={order_number}"""
 
         try:
-            await self.whatsapp.send_text_message(
+            result = await self.whatsapp.send_text_message(
                 to=phone,
                 message=message,
                 preview_url=True,
             )
+
+            # Save message to inbox
+            if db:
+                whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                await self._save_outbound_message(
+                    db=db,
+                    phone=phone,
+                    content=message,
+                    whatsapp_message_id=whatsapp_msg_id,
+                )
+
             logger.info(
                 "Payment confirmation sent",
                 order_number=order_number,
@@ -420,6 +433,7 @@ Track your order: carboncraft.in/track?order={order_number}"""
         order_number: str,
         tracking_number: str,
         courier: str = "Delhivery",
+        db: Optional[AsyncSession] = None,
     ) -> bool:
         """
         Send shipping notification with tracking details.
@@ -430,35 +444,15 @@ Track your order: carboncraft.in/track?order={order_number}"""
             order_number: Order number
             tracking_number: Courier tracking number
             courier: Courier name (default: Delhivery)
+            db: Optional database session to save message to inbox
 
         Returns:
             True if sent successfully
         """
         tracking_url = f"https://shiprocket.co/tracking/{tracking_number}"
 
-        try:
-            # Try template message first
-            try:
-                await self.whatsapp.send_tracking_notification(
-                    to=phone,
-                    customer_name=customer_name,
-                    order_number=order_number,
-                    tracking_number=tracking_number,
-                    tracking_url="https://shiprocket.co/tracking",
-                )
-                logger.info(
-                    "Shipping template notification sent",
-                    order_number=order_number,
-                )
-                return True
-            except WhatsAppAPIError as e:
-                if e.error_code == 132001:
-                    logger.warning("Tracking template not approved, sending text")
-                else:
-                    logger.warning(f"Template failed: {e.error_code}")
-
-            # Fallback to text message
-            message = f"""🚚 *Your Order Has Shipped!*
+        # Message for inbox display (used for both template and text)
+        message = f"""🚚 *Your Order Has Shipped!*
 
 Hi {customer_name}!
 
@@ -475,11 +469,64 @@ You'll receive delivery updates automatically.
 
 _CarbonCraft - Premium Metal Cards_ ✨"""
 
-            await self.whatsapp.send_text_message(
+        try:
+            # Try template message first
+            try:
+                result = await self.whatsapp.send_tracking_notification(
+                    to=phone,
+                    customer_name=customer_name,
+                    order_number=order_number,
+                    tracking_number=tracking_number,
+                    tracking_url="https://shiprocket.co/tracking",
+                )
+
+                # Save template message to inbox
+                if db:
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                    template_content = f"""🚚 Your Order Has Shipped!
+
+Hi {customer_name}!
+
+Your order {order_number} is on its way!
+
+Tracking #: {tracking_number}
+
+[Template: tracking]"""
+                    await self._save_outbound_message(
+                        db=db,
+                        phone=phone,
+                        content=template_content,
+                        whatsapp_message_id=whatsapp_msg_id,
+                    )
+
+                logger.info(
+                    "Shipping template notification sent",
+                    order_number=order_number,
+                )
+                return True
+            except WhatsAppAPIError as e:
+                if e.error_code == 132001:
+                    logger.warning("Tracking template not approved, sending text")
+                else:
+                    logger.warning(f"Template failed: {e.error_code}")
+
+            # Fallback to text message
+            result = await self.whatsapp.send_text_message(
                 to=phone,
                 message=message,
                 preview_url=True,
             )
+
+            # Save message to inbox
+            if db:
+                whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                await self._save_outbound_message(
+                    db=db,
+                    phone=phone,
+                    content=message,
+                    whatsapp_message_id=whatsapp_msg_id,
+                )
+
             logger.info(
                 "Shipping notification sent",
                 order_number=order_number,
@@ -502,6 +549,7 @@ _CarbonCraft - Premium Metal Cards_ ✨"""
         order_number: str,
         status: str,
         status_message: Optional[str] = None,
+        db: Optional[AsyncSession] = None,
     ) -> bool:
         """
         Send order status update notification.
@@ -512,6 +560,7 @@ _CarbonCraft - Premium Metal Cards_ ✨"""
             order_number: Order number
             status: New status (e.g., "in_production", "quality_check")
             status_message: Optional custom message
+            db: Optional database session to save message to inbox
 
         Returns:
             True if sent successfully
@@ -543,11 +592,22 @@ Your order *{order_number}* status:
 Track anytime: carboncraft.in/track?order={order_number}"""
 
         try:
-            await self.whatsapp.send_text_message(
+            result = await self.whatsapp.send_text_message(
                 to=phone,
                 message=message,
                 preview_url=True,
             )
+
+            # Save message to inbox
+            if db:
+                whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                await self._save_outbound_message(
+                    db=db,
+                    phone=phone,
+                    content=message,
+                    whatsapp_message_id=whatsapp_msg_id,
+                )
+
             logger.info(
                 "Status update notification sent",
                 order_number=order_number,
