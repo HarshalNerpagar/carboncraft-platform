@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.services.file_service import FileService
+from app.models.agent import Agent
+from app.api.deps import get_current_agent
 
 logger = structlog.get_logger(__name__)
 
@@ -62,6 +64,7 @@ async def upload_file(
     card_side: Optional[str] = Query(default=None, description="Card side: front, back, other"),
     description: Optional[str] = Query(default=None, max_length=500),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Upload a single file.
@@ -101,6 +104,7 @@ async def upload_multiple_files(
     files: List[UploadFile] = File(...),
     order_id: Optional[UUID] = Query(default=None, description="Link to order (optional)"),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Upload multiple files at once (max 10).
@@ -125,6 +129,7 @@ async def link_files_to_order(
     attachment_ids: List[UUID],
     order_id: UUID = Query(..., description="Order ID to link files to"),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Link previously uploaded files to an order.
@@ -149,6 +154,7 @@ async def link_files_to_order(
 async def get_order_files(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get all files attached to an order."""
     service = FileService(db)
@@ -161,6 +167,7 @@ async def get_order_files(
 async def get_file(
     attachment_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get file metadata by ID."""
     service = FileService(db)
@@ -179,6 +186,7 @@ async def get_file(
 async def download_file(
     attachment_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Download a file by attachment ID."""
     service = FileService(db)
@@ -212,6 +220,7 @@ async def update_file_metadata(
     card_side: Optional[str] = Query(default=None, description="Card side: front, back, other"),
     description: Optional[str] = Query(default=None, max_length=500),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Update file metadata (card side, description)."""
     service = FileService(db)
@@ -234,6 +243,7 @@ async def update_file_metadata(
 async def delete_file(
     attachment_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Delete a file attachment."""
     service = FileService(db)
@@ -251,6 +261,7 @@ async def delete_file(
 async def cleanup_unlinked_files(
     older_than_hours: int = Query(default=24, ge=1, le=168, description="Hours since upload"),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Clean up files not linked to any order.
@@ -271,6 +282,7 @@ async def cleanup_unlinked_files(
 async def list_unlinked_files(
     older_than_hours: int = Query(default=24, ge=1, le=168),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """List files not linked to any order (for review before cleanup)."""
     service = FileService(db)

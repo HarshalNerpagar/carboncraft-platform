@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models.payment import PaymentType
+from app.models.agent import Agent
+from app.api.deps import get_current_agent, require_admin
 from app.schemas.payment import PaymentResponse, PaymentVerify
 from app.services.payment_service import PaymentService
 
@@ -23,7 +25,10 @@ router = APIRouter(tags=["Payments"])
 
 
 @router.get("/stats")
-async def get_payment_stats(db: AsyncSession = Depends(get_db)):
+async def get_payment_stats(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """Get payment statistics for dashboard."""
     service = PaymentService(db)
     return await service.get_payment_stats()
@@ -36,6 +41,7 @@ async def list_payments(
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """List all payments with optional filters."""
     service = PaymentService(db)
@@ -53,6 +59,7 @@ async def create_razorpay_order(
     order_id: UUID = Query(..., description="Internal order ID"),
     amount: Decimal = Query(..., gt=Decimal("0"), description="Amount in INR"),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Create a Razorpay order for payment.
@@ -88,6 +95,7 @@ async def verify_and_record_payment(
         default=PaymentType.ADVANCE, description="Type of payment"
     ),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Verify Razorpay payment signature and record the payment.
@@ -125,6 +133,7 @@ async def generate_payment_link(
     ),
     expire_minutes: int = Query(default=60, ge=15, le=1440),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Generate a Razorpay payment link for sharing via WhatsApp.
@@ -160,6 +169,7 @@ async def generate_payment_link(
 async def get_order_payments(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get all payments for an order."""
     service = PaymentService(db)
@@ -171,6 +181,7 @@ async def get_order_payments(
 async def get_payment(
     payment_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get a specific payment by ID."""
     service = PaymentService(db)
@@ -191,6 +202,7 @@ async def record_cod_payment(
     amount: Decimal = Query(..., gt=Decimal("0"), description="Amount in INR"),
     notes: Optional[str] = Query(default=None, max_length=500),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Record a Cash on Delivery payment.
@@ -226,6 +238,7 @@ async def record_bank_transfer(
     upi_id: Optional[str] = Query(default=None, max_length=100),
     notes: Optional[str] = Query(default=None, max_length=500),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Record a manual bank transfer payment.
@@ -262,9 +275,10 @@ async def process_refund(
     ),
     reason: str = Query(default="Customer request", max_length=500),
     db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
 ):
     """
-    Process a refund for a payment.
+    Process a refund for a payment (admin only).
     Only works for Razorpay payments.
     """
     logger.info(

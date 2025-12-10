@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models.order import OrderStatus, PaymentStatus
+from app.models.agent import Agent
+from app.api.deps import get_current_agent
 from app.schemas.order import (
     CustomerBasic,
     OrderCreate,
@@ -95,6 +97,7 @@ async def list_orders(
     date_to: Optional[date] = Query(default=None),
     source: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get paginated list of orders with filters.
@@ -132,7 +135,10 @@ async def list_orders(
 
 
 @router.get("/stats", response_model=OrderStats)
-async def get_order_stats(db: AsyncSession = Depends(get_db)):
+async def get_order_stats(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """Get order statistics for dashboard."""
     service = OrderService(db)
     return await service.get_order_stats()
@@ -142,6 +148,7 @@ async def get_order_stats(db: AsyncSession = Depends(get_db)):
 async def get_order(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get a specific order by ID."""
     service = OrderService(db)
@@ -160,6 +167,7 @@ async def get_order(
 async def get_order_by_number(
     order_number: str,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get order by order number (e.g., CC-2512-0001)."""
     service = OrderService(db)
@@ -178,6 +186,7 @@ async def get_order_by_number(
 async def create_order(
     data: OrderCreate,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Create a new order.
@@ -279,6 +288,7 @@ async def update_order(
     order_id: UUID,
     data: OrderUpdate,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Update order fields."""
     logger.info(
@@ -304,6 +314,7 @@ async def update_order_status(
     order_id: UUID,
     data: OrderStatusUpdate,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Update order status.
@@ -409,6 +420,7 @@ async def add_order_tracking(
     order_id: UUID,
     data: OrderTrackingUpdate,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Add tracking information and mark order as shipped.
@@ -505,6 +517,7 @@ async def add_order_tracking(
 async def get_customer_orders(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get all orders for a specific customer."""
     service = OrderService(db)
@@ -516,6 +529,7 @@ async def get_customer_orders(
 async def get_conversation_order(
     conversation_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get order linked to a conversation (if any)."""
     service = OrderService(db)

@@ -43,12 +43,21 @@ RATE_LIMITS: Dict[str, RateLimitConfig] = {
         window_seconds=60,
         burst=2
     ),
+    # Login - strict rate limiting to prevent brute force (5/min per IP)
+    "login": RateLimitConfig(
+        requests=5,
+        window_seconds=60,
+        burst=0
+    ),
 }
 
 
 # Endpoint to tier mapping
 # Format: "METHOD /path/pattern" -> tier_name
 ENDPOINT_TIERS: Dict[str, str] = {
+    # Authentication - strict rate limiting
+    "POST /admin/auth/login": "login",
+
     # High frequency endpoints
     "GET /admin/conversations": "high",
     "GET /admin/conversations/{id}": "high",

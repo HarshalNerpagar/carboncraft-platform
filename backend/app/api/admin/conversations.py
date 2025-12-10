@@ -147,6 +147,7 @@ async def get_conversations(
     page_size: int = Query(default=20, ge=1, le=100),
     status: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get paginated list of conversations.
@@ -651,6 +652,7 @@ async def get_filter_counts(
 async def get_conversation(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get a specific conversation by ID.
@@ -726,6 +728,7 @@ async def get_conversation_messages(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=500, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get messages for a specific conversation.
@@ -791,6 +794,7 @@ async def send_message(
     conversation_id: str,
     request: SendMessageRequest,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Send a message in a conversation (from admin/human agent).
@@ -908,6 +912,7 @@ async def upload_and_send_file(
     file: UploadFile = File(...),
     caption: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Upload a file and send it via WhatsApp.
@@ -1114,6 +1119,7 @@ async def update_conversation(
     conversation_id: str,
     request: UpdateConversationRequest,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Update conversation status or AI settings.
@@ -1716,7 +1722,9 @@ CONVERSATION_TAG_OPTIONS = [
 
 
 @router.get("/tags/options")
-async def get_tag_options():
+async def get_tag_options(
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get available tag options for conversations.
     """

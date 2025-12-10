@@ -2,6 +2,7 @@
 CarbonCraft AI System - Authentication Service
 
 Handles agent authentication, JWT tokens, and password management.
+Includes account lockout protection against brute force attacks.
 """
 
 from datetime import datetime, timedelta
@@ -10,6 +11,7 @@ from uuid import UUID
 
 import bcrypt
 import structlog
+import redis.asyncio as aioredis
 from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,9 +25,127 @@ logger = structlog.get_logger(__name__)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
 
+# Account Lockout Configuration
+MAX_FAILED_ATTEMPTS = 5  # Lock after 5 failed attempts
+LOCKOUT_DURATION_MINUTES = 15  # Lock for 15 minutes
+FAILED_ATTEMPT_WINDOW_MINUTES = 30  # Track failures within 30 minutes
+
 
 class AuthService:
     """Service for handling authentication operations."""
+
+    # Redis key prefixes for lockout
+    REDIS_PREFIX_FAILED = "auth:failed:"
+    REDIS_PREFIX_LOCKED = "auth:locked:"
+
+    def __init__(self):
+        self._redis_client: Optional[aioredis.Redis] = None
+        self._redis_available: Optional[bool] = None
+
+    async def _get_redis(self) -> Optional[aioredis.Redis]:
+        """Get Redis client for lockout tracking."""
+        if self._redis_available is False:
+            return None
+
+        if self._redis_client is None:
+            try:
+                self._redis_client = aioredis.from_url(
+                    settings.redis_url,
+                    encoding="utf-8",
+                    decode_responses=True,
+                )
+                await self._redis_client.ping()
+                self._redis_available = True
+            except Exception as e:
+                logger.warning("Redis unavailable for auth lockout", error=str(e))
+                self._redis_available = False
+                return None
+
+        return self._redis_client
+
+    async def _is_account_locked(self, email: str) -> bool:
+        """Check if an account is currently locked."""
+        redis_client = await self._get_redis()
+        if not redis_client:
+            return False
+
+        try:
+            locked = await redis_client.get(f"{self.REDIS_PREFIX_LOCKED}{email}")
+            return locked is not None
+        except Exception as e:
+            logger.warning("Redis lockout check failed", error=str(e))
+            return False
+
+    async def _record_failed_attempt(self, email: str) -> int:
+        """
+        Record a failed login attempt and return the current count.
+        Locks the account if max attempts exceeded.
+        """
+        redis_client = await self._get_redis()
+        if not redis_client:
+            return 0
+
+        try:
+            key = f"{self.REDIS_PREFIX_FAILED}{email}"
+
+            # Increment failed attempts
+            count = await redis_client.incr(key)
+
+            # Set expiry on first failure
+            if count == 1:
+                await redis_client.expire(key, FAILED_ATTEMPT_WINDOW_MINUTES * 60)
+
+            # Lock account if max attempts exceeded
+            if count >= MAX_FAILED_ATTEMPTS:
+                lock_key = f"{self.REDIS_PREFIX_LOCKED}{email}"
+                await redis_client.setex(
+                    lock_key,
+                    LOCKOUT_DURATION_MINUTES * 60,
+                    str(datetime.utcnow().isoformat()),
+                )
+                logger.warning(
+                    "Account locked due to failed login attempts",
+                    email=email,
+                    failed_attempts=count,
+                    lockout_minutes=LOCKOUT_DURATION_MINUTES,
+                )
+
+            return count
+        except Exception as e:
+            logger.warning("Redis failed attempt recording failed", error=str(e))
+            return 0
+
+    async def _clear_failed_attempts(self, email: str) -> None:
+        """Clear failed attempts after successful login."""
+        redis_client = await self._get_redis()
+        if not redis_client:
+            return
+
+        try:
+            await redis_client.delete(f"{self.REDIS_PREFIX_FAILED}{email}")
+        except Exception as e:
+            logger.warning("Redis clear failed attempts failed", error=str(e))
+
+    async def get_lockout_info(self, email: str) -> Optional[dict]:
+        """Get lockout information for an account."""
+        redis_client = await self._get_redis()
+        if not redis_client:
+            return None
+
+        try:
+            locked_at = await redis_client.get(f"{self.REDIS_PREFIX_LOCKED}{email}")
+            failed_count = await redis_client.get(f"{self.REDIS_PREFIX_FAILED}{email}")
+            ttl = await redis_client.ttl(f"{self.REDIS_PREFIX_LOCKED}{email}")
+
+            return {
+                "is_locked": locked_at is not None,
+                "locked_at": locked_at,
+                "failed_attempts": int(failed_count) if failed_count else 0,
+                "unlock_in_seconds": max(0, ttl) if ttl and ttl > 0 else 0,
+            }
+        except Exception as e:
+            logger.warning("Redis lockout info failed", error=str(e))
+            return None
 
     def hash_password(self, password: str) -> str:
         """
@@ -160,7 +280,7 @@ class AuthService:
         db: AsyncSession,
         email: str,
         password: str,
-    ) -> Optional[tuple[Agent, str]]:
+    ) -> tuple[Optional[Agent], Optional[str], Optional[str]]:
         """
         Authenticate an agent and return JWT token.
 
@@ -170,23 +290,48 @@ class AuthService:
             password: Plain text password
 
         Returns:
-            Tuple of (Agent, token) if successful, None otherwise
+            Tuple of (Agent, token, error_message)
+            - Success: (Agent, token, None)
+            - Failure: (None, None, error_message)
         """
+        # Check if account is locked
+        if await self._is_account_locked(email):
+            lockout_info = await self.get_lockout_info(email)
+            unlock_minutes = (lockout_info.get("unlock_in_seconds", 0) // 60) + 1 if lockout_info else LOCKOUT_DURATION_MINUTES
+            logger.warning("Login failed: account locked", email=email)
+            return None, None, f"Account locked due to too many failed attempts. Try again in {unlock_minutes} minutes."
+
         # Find agent
         result = await db.execute(select(Agent).where(Agent.email == email))
         agent = result.scalar_one_or_none()
 
         if not agent:
+            # Record failed attempt even for non-existent accounts (prevent enumeration)
+            await self._record_failed_attempt(email)
             logger.warning("Login failed: agent not found", email=email)
-            return None
+            return None, None, "Invalid email or password"
 
         if not agent.is_active:
             logger.warning("Login failed: agent inactive", email=email)
-            return None
+            return None, None, "Account is inactive"
 
         if not self.verify_password(password, agent.password_hash):
-            logger.warning("Login failed: invalid password", email=email)
-            return None
+            # Record failed attempt
+            failed_count = await self._record_failed_attempt(email)
+            remaining = MAX_FAILED_ATTEMPTS - failed_count
+            logger.warning(
+                "Login failed: invalid password",
+                email=email,
+                failed_attempts=failed_count,
+                remaining_attempts=max(0, remaining),
+            )
+            if remaining > 0:
+                return None, None, f"Invalid email or password. {remaining} attempts remaining."
+            else:
+                return None, None, f"Account locked due to too many failed attempts. Try again in {LOCKOUT_DURATION_MINUTES} minutes."
+
+        # Successful login - clear failed attempts
+        await self._clear_failed_attempts(email)
 
         # Update last login
         agent.last_login = datetime.utcnow()
@@ -202,7 +347,7 @@ class AuthService:
 
         logger.info("Agent logged in", agent_id=str(agent.id), email=email)
 
-        return agent, token
+        return agent, token, None
 
     async def get_agent_by_id(
         self,

@@ -33,22 +33,36 @@ async def authenticate_websocket(
     """
     Authenticate WebSocket connection using JWT token.
 
-    Token can be passed as:
-    - Query parameter: ?token=xxx
-    - Sec-WebSocket-Protocol header
+    Token can be passed as (in priority order):
+    1. HTTP-only cookie (carboncraft_token) - RECOMMENDED, most secure
+    2. Query parameter: ?token=xxx - for backwards compatibility
+    3. Sec-WebSocket-Protocol header - fallback
 
     Returns Agent if authenticated, None otherwise.
     """
-    # Try query parameter first
-    auth_token = token
+    auth_token = None
 
-    # Also check Sec-WebSocket-Protocol header
+    # Priority 1: Try HTTP-only cookie (most secure)
+    # Note: WebSocket upgrade request includes cookies from the same origin
+    cookie_token = websocket.cookies.get("carboncraft_token")
+    if cookie_token:
+        auth_token = cookie_token
+        logger.debug("WebSocket auth: using cookie token")
+
+    # Priority 2: Query parameter (backwards compatibility)
+    if not auth_token and token:
+        auth_token = token
+        logger.debug("WebSocket auth: using query parameter token")
+
+    # Priority 3: Sec-WebSocket-Protocol header (fallback)
     if not auth_token:
         protocol_header = websocket.headers.get("sec-websocket-protocol", "")
         if protocol_header.startswith("bearer."):
             auth_token = protocol_header[7:]  # Remove "bearer." prefix
+            logger.debug("WebSocket auth: using protocol header token")
 
     if not auth_token:
+        logger.warning("WebSocket auth: no token found")
         return None
 
     try:
@@ -82,9 +96,11 @@ async def websocket_endpoint(
     """
     Main WebSocket endpoint for real-time updates.
 
-    Authentication:
-        Pass JWT token as query parameter: /ws?token=xxx
-        Or via Sec-WebSocket-Protocol header: bearer.xxx
+    Authentication (in priority order):
+        1. HTTP-only cookie (carboncraft_token) - RECOMMENDED, most secure
+           Browser automatically includes cookies on WebSocket upgrade
+        2. Query parameter: /ws?token=xxx (backwards compatibility)
+        3. Sec-WebSocket-Protocol header: bearer.xxx (fallback)
 
     Client Messages:
         {

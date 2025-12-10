@@ -186,8 +186,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/docs",
             "/openapi.json",
             "/redoc",
-            "/admin/auth",  # Auth endpoints should not be rate limited aggressively
+            "/admin/auth/me",  # Current user info - already authenticated
+            "/admin/auth/refresh",  # Token refresh - already authenticated
+            "/admin/auth/logout",  # Logout - already authenticated
             "/api/v1/",  # Website API has its own auth layer
+            # NOTE: /admin/auth/login is NOT excluded - uses 'login' tier for brute force protection
         ]
         self._redis_client = None
         self._redis_checked = False

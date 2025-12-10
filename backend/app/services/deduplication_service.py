@@ -8,7 +8,7 @@ Provides intelligent deduplication for incoming messages to prevent:
 
 Uses a multi-layer approach:
 1. Database unique constraint on whatsapp_message_id
-2. Redis-based recent message cache (fast rejection)
+2. Redis-based recent message cache (fast rejection, distributed)
 3. Content hash for near-duplicate detection
 4. Timestamp-based sliding window
 """
@@ -16,12 +16,14 @@ Uses a multi-layer approach:
 import hashlib
 import structlog
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Tuple
+from typing import Optional
 from uuid import UUID
 
+import redis.asyncio as redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.message import Message
 
 
@@ -55,20 +57,49 @@ class MessageDeduplicationService:
     1. Exact match on whatsapp_message_id (primary)
     2. Near-duplicate detection (same content within time window)
     3. Content hash matching (catches identical messages from retries)
+
+    Uses Redis for distributed caching across multiple workers.
     """
 
     # Time window for near-duplicate detection (seconds)
     NEAR_DUPLICATE_WINDOW_SECONDS = 30
 
-    # Content similarity threshold for near-duplicates
-    CONTENT_SIMILARITY_THRESHOLD = 0.95
+    # Redis key prefixes
+    REDIS_PREFIX_MSG_ID = "dedup:msg:"
+    REDIS_PREFIX_CONTENT = "dedup:content:"
+
+    # Cache TTL (5 minutes)
+    CACHE_TTL_SECONDS = 300
 
     def __init__(self):
-        # In-memory cache for ultra-fast rejection of recent duplicates
-        # In production, this should be Redis
-        self._recent_message_ids: dict[str, datetime] = {}
-        self._recent_content_hashes: dict[str, tuple[UUID, datetime]] = {}
-        self._cache_max_age = timedelta(minutes=5)
+        self._redis_client: Optional[redis.Redis] = None
+        self._redis_available: Optional[bool] = None
+
+    async def _get_redis(self) -> Optional[redis.Redis]:
+        """Get Redis client, initializing if needed."""
+        if self._redis_available is False:
+            return None
+
+        if self._redis_client is None:
+            try:
+                self._redis_client = redis.from_url(
+                    settings.redis_url,
+                    encoding="utf-8",
+                    decode_responses=True,
+                )
+                await self._redis_client.ping()
+                self._redis_available = True
+                logger.info("Redis connected for deduplication service")
+            except Exception as e:
+                logger.warning(
+                    "Redis unavailable for deduplication, falling back to DB only",
+                    error=str(e),
+                )
+                self._redis_available = False
+                self._redis_client = None
+                return None
+
+        return self._redis_client
 
     def _compute_content_hash(
         self,
@@ -85,27 +116,6 @@ class MessageDeduplicationService:
         normalized = content.strip().lower()
         hash_input = f"{conversation_id}:{sender_type}:{normalized}"
         return hashlib.sha256(hash_input.encode()).hexdigest()[:32]
-
-    def _cleanup_cache(self) -> None:
-        """Remove expired entries from in-memory cache."""
-        now = datetime.now(timezone.utc)
-        cutoff = now - self._cache_max_age
-
-        # Cleanup message IDs
-        expired_ids = [
-            mid for mid, timestamp in self._recent_message_ids.items()
-            if timestamp < cutoff
-        ]
-        for mid in expired_ids:
-            del self._recent_message_ids[mid]
-
-        # Cleanup content hashes
-        expired_hashes = [
-            h for h, (_, timestamp) in self._recent_content_hashes.items()
-            if timestamp < cutoff
-        ]
-        for h in expired_hashes:
-            del self._recent_content_hashes[h]
 
     async def check_duplicate(
         self,
@@ -128,23 +138,27 @@ class MessageDeduplicationService:
         Returns:
             DeduplicationResult indicating if message is a duplicate
         """
-        # Periodic cache cleanup
-        self._cleanup_cache()
+        redis_client = await self._get_redis()
 
-        now = datetime.now(timezone.utc)
-
-        # 1. Fast path: Check in-memory cache for whatsapp_message_id
+        # 1. Fast path: Check Redis cache for whatsapp_message_id
         if whatsapp_message_id:
-            if whatsapp_message_id in self._recent_message_ids:
-                logger.debug(
-                    "Duplicate detected in cache",
-                    whatsapp_message_id=whatsapp_message_id,
-                )
-                return DeduplicationResult(
-                    is_duplicate=True,
-                    reason="Message ID found in recent cache",
-                    duplicate_type="exact_cache",
-                )
+            if redis_client:
+                try:
+                    cached = await redis_client.get(
+                        f"{self.REDIS_PREFIX_MSG_ID}{whatsapp_message_id}"
+                    )
+                    if cached:
+                        logger.debug(
+                            "Duplicate detected in Redis cache",
+                            whatsapp_message_id=whatsapp_message_id,
+                        )
+                        return DeduplicationResult(
+                            is_duplicate=True,
+                            reason="Message ID found in Redis cache",
+                            duplicate_type="exact_cache",
+                        )
+                except Exception as e:
+                    logger.warning("Redis check failed", error=str(e))
 
             # Check database for whatsapp_message_id
             existing = await db.execute(
@@ -160,8 +174,17 @@ class MessageDeduplicationService:
                     whatsapp_message_id=whatsapp_message_id,
                     existing_message_id=str(existing_msg.id),
                 )
-                # Add to cache for faster future lookups
-                self._recent_message_ids[whatsapp_message_id] = now
+                # Add to Redis cache for faster future lookups
+                if redis_client:
+                    try:
+                        await redis_client.setex(
+                            f"{self.REDIS_PREFIX_MSG_ID}{whatsapp_message_id}",
+                            self.CACHE_TTL_SECONDS,
+                            str(existing_msg.id),
+                        )
+                    except Exception as e:
+                        logger.warning("Redis set failed", error=str(e))
+
                 return DeduplicationResult(
                     is_duplicate=True,
                     reason="Message ID already exists in database",
@@ -172,22 +195,36 @@ class MessageDeduplicationService:
         # 2. Content hash check (catches identical content from retries)
         content_hash = self._compute_content_hash(content, conversation_id, sender_type)
 
-        if content_hash in self._recent_content_hashes:
-            cached_id, cached_time = self._recent_content_hashes[content_hash]
-            if (now - cached_time).total_seconds() < self.NEAR_DUPLICATE_WINDOW_SECONDS:
-                logger.debug(
-                    "Near-duplicate detected by content hash",
-                    content_hash=content_hash,
-                    existing_message_id=str(cached_id),
+        if redis_client:
+            try:
+                cached_data = await redis_client.get(
+                    f"{self.REDIS_PREFIX_CONTENT}{content_hash}"
                 )
-                return DeduplicationResult(
-                    is_duplicate=True,
-                    reason="Identical content within time window",
-                    existing_message_id=cached_id,
-                    duplicate_type="content_hash",
-                )
+                if cached_data:
+                    # Format: "message_id:timestamp"
+                    parts = cached_data.split(":")
+                    if len(parts) >= 2:
+                        cached_id = parts[0]
+                        cached_timestamp = float(parts[1])
+                        now_ts = datetime.now(timezone.utc).timestamp()
+
+                        if (now_ts - cached_timestamp) < self.NEAR_DUPLICATE_WINDOW_SECONDS:
+                            logger.debug(
+                                "Near-duplicate detected by content hash in Redis",
+                                content_hash=content_hash,
+                                existing_message_id=cached_id,
+                            )
+                            return DeduplicationResult(
+                                is_duplicate=True,
+                                reason="Identical content within time window (Redis)",
+                                existing_message_id=UUID(cached_id) if cached_id != "pending" else None,
+                                duplicate_type="content_hash",
+                            )
+            except Exception as e:
+                logger.warning("Redis content hash check failed", error=str(e))
 
         # 3. Database check for near-duplicates (same content in short window)
+        now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=self.NEAR_DUPLICATE_WINDOW_SECONDS)
 
         # Check for exact content match in recent messages
@@ -215,9 +252,16 @@ class MessageDeduplicationService:
                 duplicate_type="near_duplicate",
             )
 
-        # Not a duplicate - update caches
-        if whatsapp_message_id:
-            self._recent_message_ids[whatsapp_message_id] = now
+        # Not a duplicate - update Redis cache
+        if redis_client and whatsapp_message_id:
+            try:
+                await redis_client.setex(
+                    f"{self.REDIS_PREFIX_MSG_ID}{whatsapp_message_id}",
+                    self.CACHE_TTL_SECONDS,
+                    "pending",  # Mark as pending until message is saved
+                )
+            except Exception as e:
+                logger.warning("Redis set pending failed", error=str(e))
 
         return DeduplicationResult(is_duplicate=False)
 
@@ -234,22 +278,56 @@ class MessageDeduplicationService:
 
         Call this after successfully saving a message to the database.
         """
-        now = datetime.now(timezone.utc)
+        redis_client = await self._get_redis()
+        if not redis_client:
+            return
 
-        if whatsapp_message_id:
-            self._recent_message_ids[whatsapp_message_id] = now
+        now_ts = datetime.now(timezone.utc).timestamp()
 
-        content_hash = self._compute_content_hash(content, conversation_id, sender_type)
-        self._recent_content_hashes[content_hash] = (message_id, now)
+        try:
+            # Use pipeline for atomic operations
+            pipe = redis_client.pipeline()
 
-    def get_cache_stats(self) -> dict:
+            if whatsapp_message_id:
+                pipe.setex(
+                    f"{self.REDIS_PREFIX_MSG_ID}{whatsapp_message_id}",
+                    self.CACHE_TTL_SECONDS,
+                    str(message_id),
+                )
+
+            content_hash = self._compute_content_hash(content, conversation_id, sender_type)
+            pipe.setex(
+                f"{self.REDIS_PREFIX_CONTENT}{content_hash}",
+                self.NEAR_DUPLICATE_WINDOW_SECONDS,  # Short TTL for content hash
+                f"{message_id}:{now_ts}",
+            )
+
+            await pipe.execute()
+        except Exception as e:
+            logger.warning("Redis register message failed", error=str(e))
+
+    async def get_cache_stats(self) -> dict:
         """Get statistics about the deduplication cache."""
-        return {
-            "message_ids_cached": len(self._recent_message_ids),
-            "content_hashes_cached": len(self._recent_content_hashes),
-            "cache_max_age_seconds": self._cache_max_age.total_seconds(),
+        redis_client = await self._get_redis()
+
+        stats = {
+            "backend": "redis" if redis_client else "none",
             "near_duplicate_window_seconds": self.NEAR_DUPLICATE_WINDOW_SECONDS,
+            "cache_ttl_seconds": self.CACHE_TTL_SECONDS,
         }
+
+        if redis_client:
+            try:
+                # Count keys by prefix
+                msg_keys = await redis_client.keys(f"{self.REDIS_PREFIX_MSG_ID}*")
+                content_keys = await redis_client.keys(f"{self.REDIS_PREFIX_CONTENT}*")
+                stats["message_ids_cached"] = len(msg_keys)
+                stats["content_hashes_cached"] = len(content_keys)
+            except Exception as e:
+                logger.warning("Redis stats failed", error=str(e))
+                stats["redis_error"] = str(e)
+
+        return stats
 
 
 # Singleton instance

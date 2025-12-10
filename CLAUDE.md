@@ -667,4 +667,37 @@ Key files:
 
 ---
 
+## Recent Updates (December 2025)
+
+### Security & Optimization Audit Complete
+
+A comprehensive security audit was performed addressing 54+ unprotected API endpoints. See `OPTIMIZATION_CHANGELOG.md` for full details.
+
+**Key Changes:**
+
+| Area | Change |
+|------|--------|
+| **Authentication** | All 64+ admin endpoints now require auth |
+| **Rate Limiting** | Login: 5 attempts/minute |
+| **Account Lockout** | 5 failed logins = 15 min lockout |
+| **WebSocket** | Cookie-based auth (no more URL tokens) |
+| **Deduplication** | Redis-based (works across workers) |
+| **Database** | New indexes on conversations table |
+| **Settings** | New dynamic settings API |
+
+**New Settings System:**
+- Database-stored settings (no code changes needed)
+- API at `/admin/settings`
+- Dashboard Settings page with full UI
+- AI can be toggled on/off via API
+
+**Files Added:**
+- `app/models/settings.py` - SystemSettings model
+- `app/services/settings_service.py` - Settings with caching
+- `app/api/admin/settings.py` - Settings API
+- `dashboard/src/hooks/useSettings.ts` - React hooks
+- `OPTIMIZATION_CHANGELOG.md` - Full documentation
+
+---
+
 *This guide provides essential context for the CarbonCraft Docker deployment. For detailed implementation, see referenced files.*

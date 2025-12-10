@@ -61,9 +61,23 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
 
             # Check against configured API key
             if not settings.website_api_key:
-                # If no API key configured, allow all requests (dev mode)
+                # In production/staging, reject requests when no API key is configured
+                if settings.is_production or settings.is_staging:
+                    logger.error(
+                        "Website API key not configured in production/staging - rejecting request",
+                        path=path,
+                    )
+                    return JSONResponse(
+                        status_code=500,
+                        content={
+                            "success": False,
+                            "error": "Server configuration error",
+                            "message": "API key not configured",
+                        },
+                    )
+                # In development, allow requests but warn
                 logger.warning(
-                    "Website API key not configured - allowing request",
+                    "Website API key not configured (dev mode) - allowing request",
                     path=path,
                 )
                 return await call_next(request)

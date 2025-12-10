@@ -53,7 +53,10 @@ class LeadDistribution(BaseModel):
 
 
 @router.get("/stats", response_model=DashboardStats)
-async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
+async def get_dashboard_stats(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get dashboard statistics.
 
@@ -141,6 +144,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
 async def get_conversation_metrics(
     days: int = Query(default=7, ge=1, le=30),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get conversation metrics over time.
@@ -195,7 +199,10 @@ async def get_conversation_metrics(
 
 
 @router.get("/leads/distribution", response_model=LeadDistribution)
-async def get_lead_distribution(db: AsyncSession = Depends(get_db)):
+async def get_lead_distribution(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get lead status distribution.
 
@@ -268,7 +275,10 @@ class LifecycleStageCounts(BaseModel):
 
 
 @router.get("/lifecycle/counts", response_model=LifecycleStageCounts)
-async def get_lifecycle_counts(db: AsyncSession = Depends(get_db)):
+async def get_lifecycle_counts(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get counts for each lifecycle stage.
 
@@ -347,7 +357,10 @@ class OrderStatusCounts(BaseModel):
 
 
 @router.get("/orders/stats", response_model=OrderStatusCounts)
-async def get_order_stats(db: AsyncSession = Depends(get_db)):
+async def get_order_stats(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get order status counts and total revenue.
     """
@@ -429,7 +442,10 @@ class RevenueTrendItem(BaseModel):
 
 
 @router.get("/card-types/performance")
-async def get_card_type_performance(db: AsyncSession = Depends(get_db)):
+async def get_card_type_performance(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get card type performance statistics.
 
@@ -488,6 +504,7 @@ async def get_card_type_performance(db: AsyncSession = Depends(get_db)):
 async def get_revenue_trend(
     months: int = Query(default=6, ge=1, le=12),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get revenue trend over months.

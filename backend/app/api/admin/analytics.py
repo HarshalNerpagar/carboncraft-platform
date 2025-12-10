@@ -10,6 +10,8 @@ from typing import Dict, List
 
 from app.core.database import get_db
 from app.services.analytics_service import analytics_service
+from app.api.deps import get_current_agent
+from app.models.agent import Agent
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
@@ -18,6 +20,7 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 async def get_inbox_metrics(
     time_range_hours: int = 24,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ) -> Dict:
     """
     Get real-time inbox metrics.
@@ -40,6 +43,7 @@ async def get_inbox_metrics(
 async def get_hourly_message_volume(
     hours: int = 24,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ) -> List[Dict]:
     """
     Get hourly message volume for the past N hours.
@@ -53,6 +57,7 @@ async def get_hourly_message_volume(
 async def get_agent_performance(
     time_range_hours: int = 24,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ) -> List[Dict]:
     """
     Get performance metrics for all agents.

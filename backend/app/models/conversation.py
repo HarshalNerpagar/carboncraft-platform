@@ -85,6 +85,7 @@ class Conversation(Base):
         Enum(ConversationStatus, values_callable=lambda x: [e.value for e in x]),
         default=ConversationStatus.ACTIVE,
         nullable=False,
+        index=True,  # Frequently filtered by status
     )
     channel: Mapped[ConversationChannel] = mapped_column(
         Enum(ConversationChannel, values_callable=lambda x: [e.value for e in x]),
@@ -121,6 +122,7 @@ class Conversation(Base):
     last_customer_message_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
+        index=True,  # Frequently sorted for inbox ordering
         comment="When customer last sent a message",
     )
     last_agent_reply_at: Mapped[Optional[datetime]] = mapped_column(
@@ -142,6 +144,7 @@ class Conversation(Base):
         Boolean,
         default=False,
         nullable=False,
+        index=True,  # Frequently filtered for agent attention queue
         comment="Flag if conversation needs human attention",
     )
     ai_confidence_low: Mapped[bool] = mapped_column(
@@ -181,6 +184,7 @@ class Conversation(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
+        index=True,  # Frequently sorted/filtered by date
     )
     ended_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),

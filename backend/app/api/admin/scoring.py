@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models.customer import Customer
+from app.models.agent import Agent
+from app.api.deps import get_current_agent, require_admin
 from app.models.lead_score import LeadScoreAlert, LeadScoreHistory, ScoringPattern
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.scoring_patterns import seed_scoring_patterns
@@ -156,6 +158,7 @@ class LeaderboardEntry(BaseModel):
 async def get_customer_score(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get detailed score breakdown for a customer.
@@ -197,24 +200,22 @@ async def adjust_customer_score(
     customer_id: UUID,
     adjustment: ManualScoreAdjustment,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Manually adjust a customer's lead score.
 
     Requires a reason and allows adjustments between -50 and +50 points.
+    Audit trail: Logs the agent who made the adjustment.
     """
     service = LeadScoringService(db)
-
-    # TODO: Get current agent from auth
-    # For now, use a placeholder agent_id
-    agent_id = None
 
     try:
         event = await service.manual_score_adjustment(
             customer_id=customer_id,
             points=adjustment.points,
             reason=adjustment.reason,
-            agent_id=agent_id,
+            agent_id=current_agent.id,  # Audit trail - capture who made the change
         )
 
         return {
@@ -232,6 +233,7 @@ async def get_score_history(
     customer_id: UUID,
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get score history for a customer.
@@ -270,7 +272,10 @@ async def get_score_history(
 
 
 @router.get("/stats", response_model=ScoreStatsResponse)
-async def get_scoring_stats(db: AsyncSession = Depends(get_db)):
+async def get_scoring_stats(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get overall lead scoring statistics.
 
@@ -334,6 +339,7 @@ async def get_lead_leaderboard(
     status: Optional[str] = None,
     limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get top leads sorted by score.
@@ -380,6 +386,7 @@ async def get_alerts(
     unread_only: bool = True,
     limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get lead score alerts.
@@ -431,6 +438,7 @@ async def get_alerts(
 async def mark_alert_read(
     alert_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Mark an alert as read."""
     result = await db.execute(
@@ -452,6 +460,7 @@ async def mark_alert_read(
 @router.patch("/alerts/read-all")
 async def mark_all_alerts_read(
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Mark all alerts as read."""
     await db.execute(
@@ -473,6 +482,7 @@ async def mark_all_alerts_read(
 async def get_patterns(
     category: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get all scoring patterns.
@@ -508,9 +518,10 @@ async def update_pattern(
     pattern_id: UUID,
     update_data: UpdatePatternRequest,
     db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
 ):
     """
-    Update a scoring pattern.
+    Update a scoring pattern (admin only).
 
     Allows modifying points, keywords, and active status.
     """
@@ -536,9 +547,12 @@ async def update_pattern(
 
 
 @router.post("/patterns/seed")
-async def seed_patterns_endpoint(db: AsyncSession = Depends(get_db)):
+async def seed_patterns_endpoint(
+    db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
+):
     """
-    Seed default scoring patterns.
+    Seed default scoring patterns (admin only).
 
     Run this once to populate the scoring_patterns table with defaults.
     """
@@ -558,9 +572,10 @@ async def seed_patterns_endpoint(db: AsyncSession = Depends(get_db)):
 async def run_decay_job(
     hours_inactive: int = Query(48, ge=12, le=168),
     db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
 ):
     """
-    Manually trigger score decay for inactive leads.
+    Manually trigger score decay for inactive leads (admin only).
 
     Should normally be run via cron job, but can be triggered manually.
     """

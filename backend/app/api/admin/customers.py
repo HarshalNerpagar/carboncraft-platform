@@ -14,7 +14,8 @@ from sqlalchemy import func, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models import Customer, LeadStatus
+from app.models import Customer, LeadStatus, Agent
+from app.api.deps import get_current_agent
 
 logger = structlog.get_logger(__name__)
 
@@ -37,6 +38,7 @@ async def get_customers(
     lead_status: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get paginated list of customers.
@@ -129,6 +131,7 @@ async def get_customers(
 async def get_customer(
     customer_id: str,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get a specific customer by ID.
@@ -180,6 +183,7 @@ async def update_customer(
     customer_id: str,
     request: UpdateCustomerRequest,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Update customer information.
@@ -245,7 +249,10 @@ async def update_customer(
 
 
 @router.get("/{customer_id}/conversations")
-async def get_customer_conversations(customer_id: str):
+async def get_customer_conversations(
+    customer_id: str,
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get all conversations for a customer.
     """
@@ -255,7 +262,10 @@ async def get_customer_conversations(customer_id: str):
 
 
 @router.get("/{customer_id}/orders")
-async def get_customer_orders(customer_id: str):
+async def get_customer_orders(
+    customer_id: str,
+    current_agent: Agent = Depends(get_current_agent),
+):
     """
     Get all orders for a customer.
     """

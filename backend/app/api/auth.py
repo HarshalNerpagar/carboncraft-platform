@@ -137,16 +137,26 @@ async def login(
 
     Sets token as HTTP-only cookie for XSS protection.
     Also returns token in body for backwards compatibility.
-    """
-    result = await auth_service.authenticate(db, request.email, request.password)
 
-    if not result:
+    Account Lockout:
+    - After 5 failed attempts, account is locked for 15 minutes
+    - Error messages indicate remaining attempts
+    """
+    agent, token, error_message = await auth_service.authenticate(
+        db, request.email, request.password
+    )
+
+    if error_message:
+        # Determine if this is a lockout (403) or invalid credentials (401)
+        if "locked" in error_message.lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=error_message,
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
+            detail=error_message,
         )
-
-    agent, token = result
 
     # Refresh agent to load all attributes after session commit
     await db.refresh(agent)

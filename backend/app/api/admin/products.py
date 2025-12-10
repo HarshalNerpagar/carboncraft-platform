@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.models.agent import Agent
+from app.api.deps import get_current_agent, require_admin
 from app.schemas.product import ProductCreate, ProductResponse, ProductSummary, ProductUpdate
 from app.services.product_service import ProductService
 
@@ -28,6 +30,7 @@ async def list_products(
     is_featured: Optional[bool] = Query(default=None, description="Filter featured products"),
     search: Optional[str] = Query(default=None, description="Search by name, SKU, description"),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     List all products with optional filters.
@@ -89,6 +92,7 @@ async def list_products(
 async def list_products_summary(
     is_active: bool = Query(default=True),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get simplified product list for dropdowns and selection."""
     service = ProductService(db)
@@ -110,7 +114,10 @@ async def list_products_summary(
 
 
 @router.get("/low-stock", response_model=List[ProductResponse])
-async def get_low_stock_products(db: AsyncSession = Depends(get_db)):
+async def get_low_stock_products(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
     """Get products that are low on stock (stock <= low_stock_threshold)."""
     service = ProductService(db)
     products = await service.get_low_stock_products()
@@ -157,6 +164,7 @@ async def get_low_stock_products(db: AsyncSession = Depends(get_db)):
 async def get_product(
     product_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """Get a specific product by ID."""
     service = ProductService(db)
@@ -207,8 +215,9 @@ async def get_product(
 async def create_product(
     data: ProductCreate,
     db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
 ):
-    """Create a new product."""
+    """Create a new product (admin only)."""
     logger.info(
         "Creating product",
         sku=data.sku,
@@ -267,8 +276,9 @@ async def update_product(
     product_id: UUID,
     data: ProductUpdate,
     db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
 ):
-    """Update a product."""
+    """Update a product (admin only)."""
     logger.info(
         "Updating product",
         product_id=str(product_id),
@@ -325,9 +335,10 @@ async def update_product_stock(
     product_id: UUID,
     quantity_change: int = Query(..., description="Positive to add stock, negative to subtract"),
     db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
 ):
     """
-    Update product stock.
+    Update product stock (admin only).
 
     - Positive values: Add to stock
     - Negative values: Subtract from stock
@@ -360,9 +371,10 @@ async def update_product_stock(
 async def deactivate_product(
     product_id: UUID,
     db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
 ):
     """
-    Soft delete (deactivate) a product.
+    Soft delete (deactivate) a product (admin only).
 
     The product will be marked as inactive but not removed from database.
     """
@@ -384,9 +396,12 @@ async def deactivate_product(
 
 
 @router.post("/seed")
-async def seed_default_products(db: AsyncSession = Depends(get_db)):
+async def seed_default_products(
+    db: AsyncSession = Depends(get_db),
+    admin: Agent = Depends(require_admin),
+):
     """
-    Seed default CarbonCraft products.
+    Seed default CarbonCraft products (admin only).
 
     Only seeds if no products exist in the database.
     """

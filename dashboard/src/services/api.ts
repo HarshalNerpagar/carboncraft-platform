@@ -962,4 +962,114 @@ export const getInboxAgentsAnalytics = async (
   return data;
 };
 
+// ================================
+// Settings API
+// ================================
+
+export interface SystemSettings {
+  ai: {
+    enabled: boolean;
+    model: string;
+    temperature: number;
+    max_tokens: number;
+    confidence_threshold: number;
+    escalation_keywords: string[];
+  };
+  business_hours: {
+    enabled: boolean;
+    start: string | null;
+    end: string | null;
+    days: number[];
+    after_hours_message: string | null;
+  };
+  greetings: {
+    welcome_enabled: boolean;
+    welcome_message: string | null;
+    returning_message: string | null;
+  };
+  response: {
+    typing_indicator_enabled: boolean;
+    typing_delay_ms: number;
+    response_delay_ms: number;
+  };
+  lead_scoring: {
+    enabled: boolean;
+    hot_threshold: number;
+    warm_threshold: number;
+    decay_enabled: boolean;
+    decay_hours: number;
+  };
+  notifications: {
+    email_enabled: boolean;
+    email: string | null;
+    slack_enabled: boolean;
+    slack_webhook_url: string | null;
+  };
+  updated_at: string | null;
+}
+
+export interface AIStatus {
+  ai_enabled: boolean;
+  within_business_hours: boolean;
+  effective_status: boolean;
+  model: string;
+}
+
+export const getSettings = async (): Promise<SystemSettings> => {
+  const { data } = await api.get('/settings');
+  return data;
+};
+
+export const updateSettings = async (
+  settings: Partial<{
+    ai?: Partial<SystemSettings['ai']>;
+    business_hours?: Partial<SystemSettings['business_hours']>;
+    greetings?: Partial<SystemSettings['greetings']>;
+    response?: Partial<SystemSettings['response']>;
+    lead_scoring?: Partial<SystemSettings['lead_scoring']>;
+    notifications?: Partial<SystemSettings['notifications']>;
+  }>
+): Promise<SystemSettings> => {
+  const { data } = await api.put('/settings', settings);
+  return data;
+};
+
+export const updateAISettings = async (
+  settings: Partial<SystemSettings['ai']>
+): Promise<SystemSettings> => {
+  const { data } = await api.patch('/settings/ai', settings);
+  return data;
+};
+
+export const updateBusinessHours = async (
+  settings: Partial<SystemSettings['business_hours']>
+): Promise<SystemSettings> => {
+  const { data } = await api.patch('/settings/business-hours', settings);
+  return data;
+};
+
+export const updateGreetings = async (
+  settings: Partial<SystemSettings['greetings']>
+): Promise<SystemSettings> => {
+  const { data } = await api.patch('/settings/greetings', settings);
+  return data;
+};
+
+export const updateLeadScoring = async (
+  settings: Partial<SystemSettings['lead_scoring']>
+): Promise<SystemSettings> => {
+  const { data } = await api.patch('/settings/lead-scoring', settings);
+  return data;
+};
+
+export const getAIStatus = async (): Promise<AIStatus> => {
+  const { data } = await api.get('/settings/ai/status');
+  return data;
+};
+
+export const toggleAI = async (): Promise<{ ai_enabled: boolean; message: string }> => {
+  const { data } = await api.post('/settings/ai/toggle');
+  return data;
+};
+
 export default api;

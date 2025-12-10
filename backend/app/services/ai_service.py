@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.sarvam_client import SarvamClient, SarvamAPIError
 from app.services.knowledge_service import knowledge_service
 from app.services.context_builder import context_builder
+from app.services.settings_service import settings_service
 
 logger = structlog.get_logger(__name__)
 
@@ -436,11 +437,12 @@ class AIService:
         New code should use generate_response_with_smart_context() instead.
 
         This method:
-        1. Loads customer memory (past conversation summaries)
-        2. Gets recent messages from current conversation
-        3. Detects intent and retrieves relevant knowledge
-        4. Builds a context-aware prompt
-        5. Generates response
+        1. Checks if AI is enabled in settings
+        2. Loads customer memory (past conversation summaries)
+        3. Gets recent messages from current conversation
+        4. Detects intent and retrieves relevant knowledge
+        5. Builds a context-aware prompt
+        6. Generates response using settings for model config
 
         Args:
             db: Database session
@@ -454,12 +456,20 @@ class AIService:
         """
         from app.services.memory_service import memory_service
 
+        # Check if AI is enabled
+        if not await settings_service.is_ai_enabled(db):
+            logger.info("AI is disabled, skipping response generation")
+            return None
+
+        # Get AI configuration from settings
+        ai_config = await settings_service.get_ai_config(db)
+
         # Detect intent and get relevant knowledge context
         intent = self.knowledge.detect_intent(user_message)
         knowledge_context = self.knowledge.get_context_for_intent(intent)
 
-        # Check if should escalate to human
-        if self.knowledge.should_escalate(user_message):
+        # Check if should escalate to human (using settings keywords)
+        if await settings_service.should_escalate(db, user_message):
             logger.info(
                 "Escalation triggered",
                 user_message=user_message[:100],
@@ -528,16 +538,19 @@ class AIService:
         )
 
         try:
+            # Use settings for temperature (max_tokens kept high for Think mode)
             response = await self.sarvam.chat_completion(
                 messages=messages,
                 system_prompt=system_prompt,
-                temperature=0.7,
+                temperature=ai_config.get("temperature", 0.7),
                 max_tokens=5000,  # High limit for Think mode - ensures no truncation
             )
 
             logger.info(
                 "Memory-aware response generated",
                 response_preview=response[:100] if response else None,
+                model=ai_config.get("model"),
+                temperature=ai_config.get("temperature"),
             )
 
             return response
@@ -569,11 +582,13 @@ class AIService:
         Generate an AI response using the Smart Context Management System.
 
         This is the OPTIMIZED method that achieves 56% token reduction:
+        - Checks if AI is enabled in settings
         - Uses rolling summaries instead of all messages
         - Only includes last 5 messages (summary covers rest)
         - Intent-based knowledge retrieval
         - Persistent customer profile
         - Dynamic prompts from Teacher-Student learning system
+        - Uses settings for model configuration
 
         Token usage:
         - Before (legacy): ~2,300 tokens
@@ -587,8 +602,25 @@ class AIService:
             customer_name: Customer's name (optional, will be fetched from profile)
 
         Returns:
-            AI-generated response text
+            AI-generated response text, or None if AI is disabled
         """
+        # Check if AI is enabled
+        if not await settings_service.is_ai_enabled(db):
+            logger.info("AI is disabled, skipping response generation")
+            return None
+
+        # Get AI configuration from settings
+        ai_config = await settings_service.get_ai_config(db)
+
+        # Check if should escalate to human (using settings keywords)
+        if await settings_service.should_escalate(db, user_message):
+            logger.info(
+                "Escalation triggered (smart context)",
+                user_message=user_message[:100],
+                customer_id=str(customer_id),
+            )
+            return "Main aapko humari senior team se connect kar raha hoon - wo better help kar payenge! Ek minute... 🙏"
+
         # Build optimized context using Smart Context Builder
         context = await context_builder.build_context(
             db=db,
@@ -597,7 +629,7 @@ class AIService:
             new_message=user_message,
         )
 
-        # Check if should escalate to human
+        # Check if should escalate to human (context-based)
         if context.get("should_escalate"):
             logger.info(
                 "Escalation triggered (smart context)",
@@ -651,19 +683,22 @@ class AIService:
             is_buying_signal=context.get("is_buying_signal"),
             estimated_tokens=context_builder._estimate_tokens(context),
             max_tokens=max_tokens,
+            ai_temperature=ai_config.get("temperature"),
         )
 
         try:
+            # Use temperature from settings
             response = await self.sarvam.chat_completion(
                 messages=messages,
                 system_prompt=system_prompt,
-                temperature=0.7,
+                temperature=ai_config.get("temperature", 0.7),
                 max_tokens=max_tokens,
             )
 
             logger.info(
                 "Smart context response generated",
                 response_preview=response[:100] if response else None,
+                model=ai_config.get("model"),
             )
 
             return response
