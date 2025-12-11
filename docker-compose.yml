@@ -97,6 +97,10 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       CLAUDE_API_KEY: ${ANTHROPIC_API_KEY}
 
+      # AI Provider Selection (claude, sarvam, or hybrid)
+      USE_CLAUDE_AI: "true"
+      AI_PROVIDER: "claude"
+
       # Application
       SECRET_KEY: ${SECRET_KEY}
       DEBUG: "false"

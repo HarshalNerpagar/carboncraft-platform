@@ -41,6 +41,9 @@ logger = structlog.get_logger(__name__)
 # Feature flag for Smart Context (set to True to enable)
 USE_SMART_CONTEXT = True
 
+# Check if Claude AI is enabled (from settings)
+USE_CLAUDE_AI = settings.use_claude_ai
+
 router = APIRouter(prefix="/whatsapp", tags=["WhatsApp Webhook"])
 
 
@@ -395,8 +398,43 @@ Namaste 🙏 Welcome to CarbonCraft
                 logger.info("AI handling disabled for this conversation, skipping auto-reply")
                 ai_response = None
             elif content and not content.startswith("["):
-                if USE_SMART_CONTEXT:
-                    logger.info("=== GENERATING AI RESPONSE WITH SMART CONTEXT ===")
+                # Check which AI provider to use
+                if USE_CLAUDE_AI:
+                    # Use Claude AI (Haiku + Sonnet hybrid routing)
+                    logger.info("=== GENERATING AI RESPONSE WITH CLAUDE ===")
+                    try:
+                        async with async_session_maker() as ai_db:
+                            ai_response = await ai_service.generate_response_with_claude(
+                                db=ai_db,
+                                user_message=content,
+                                customer_id=customer_id,
+                                conversation_id=conversation_id,
+                                customer_name=contact_name,
+                                message_type=parsed["message_type"].value,
+                            )
+                        logger.info("AI response generated with Claude", response=ai_response[:100] if ai_response else None)
+
+                        # Trigger background summary update if needed
+                        asyncio.create_task(
+                            _update_summary_background(conversation_id, customer_id)
+                        )
+                    except Exception as e:
+                        logger.error("Claude AI generation failed, trying Sarvam fallback", error=str(e), traceback=traceback.format_exc())
+                        # Fallback to Sarvam
+                        try:
+                            async with async_session_maker() as ai_db:
+                                ai_response = await ai_service.generate_response_with_smart_context(
+                                    db=ai_db,
+                                    user_message=content,
+                                    customer_id=customer_id,
+                                    conversation_id=conversation_id,
+                                    customer_name=contact_name,
+                                )
+                        except Exception as e2:
+                            logger.error("Sarvam fallback also failed", error=str(e2))
+                            ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
+                elif USE_SMART_CONTEXT:
+                    logger.info("=== GENERATING AI RESPONSE WITH SARVAM (SMART CONTEXT) ===")
                     try:
                         # Use Smart Context Management System (56% token reduction)
                         async with async_session_maker() as ai_db:
@@ -407,7 +445,7 @@ Namaste 🙏 Welcome to CarbonCraft
                                 conversation_id=conversation_id,
                                 customer_name=contact_name,
                             )
-                        logger.info("AI response generated with smart context", response=ai_response[:100] if ai_response else None)
+                        logger.info("AI response generated with Sarvam smart context", response=ai_response[:100] if ai_response else None)
 
                         # Trigger background summary update if needed
                         asyncio.create_task(
@@ -429,7 +467,7 @@ Namaste 🙏 Welcome to CarbonCraft
                             logger.error("Legacy AI also failed", error=str(e2))
                             ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
                 else:
-                    logger.info("=== GENERATING AI RESPONSE WITH LEGACY MEMORY ===")
+                    logger.info("=== GENERATING AI RESPONSE WITH SARVAM (LEGACY) ===")
                     try:
                         # Legacy memory-aware response generation
                         async with async_session_maker() as ai_db:
@@ -440,7 +478,7 @@ Namaste 🙏 Welcome to CarbonCraft
                                 conversation_id=conversation_id,
                                 customer_name=contact_name,
                             )
-                        logger.info("AI response generated with legacy memory", response=ai_response[:100] if ai_response else None)
+                        logger.info("AI response generated with Sarvam legacy", response=ai_response[:100] if ai_response else None)
                     except Exception as e:
                         logger.error("AI generation failed, using fallback", error=str(e), traceback=traceback.format_exc())
                         ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"

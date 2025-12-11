@@ -166,6 +166,34 @@ class Settings(BaseSettings):
     )
 
     # ===========================================
+    # Claude Model Configuration
+    # ===========================================
+    ai_provider: str = Field(
+        default="sarvam",
+        description="AI provider to use: 'claude', 'sarvam', or 'hybrid'",
+    )
+    claude_primary_model: str = Field(
+        default="claude-haiku-4-5-20251001",
+        description="Primary Claude model for simple queries",
+    )
+    claude_sales_model: str = Field(
+        default="claude-sonnet-4-5-20250929",
+        description="Claude model for complex sales queries",
+    )
+    claude_daily_cost_limit: float = Field(
+        default=20.0,
+        description="Daily cost limit for Claude API in USD",
+    )
+    use_claude_ai: bool = Field(
+        default=False,
+        description="Feature flag to enable Claude AI (set to true to use Claude)",
+    )
+    sarvam_fallback_enabled: bool = Field(
+        default=True,
+        description="Fall back to Sarvam if Claude fails",
+    )
+
+    # ===========================================
     # Application Settings (REQUIRED)
     # ===========================================
     secret_key: str = Field(

@@ -3,3 +3,57 @@ su - deploy
 
 # Now run Claude Code
 claude --dangerously-skip-permissions
+
+
+{
+  "permissions": {
+    "allow": [
+      "Bash(docker version:*)",
+      "Bash(docker ps:*)",
+      "Bash(docker logs:*)",
+      "Bash(docker exec:*)",
+      "Bash(docker restart:*)",
+      "Bash(curl:*)",
+      "Bash(docker compose build:*)",
+      "Bash(git config:*)",
+      "Bash(git checkout:*)",
+      "Bash(docker compose:*)",
+      "Bash(ls:*)",
+      "Bash(identify:*)",
+      "Bash(find:*)",
+      "Bash(grep:*)",
+      "Bash(RAZORPAY_KEY_ID=rzp_live_R95OQ2jBU8ifI4 docker compose build website --no-cache)",
+      "Bash(cat:*)",
+      "Bash(set -a)",
+      "Bash(source .env)",
+      "Bash(set +a)",
+      "Bash(RAZORPAY_KEY_ID=rzp_live_R95OQ2jBU8ifI4 docker compose up -d website --force-recreate)",
+      "Bash(du:*)",
+      "Bash(xargs:*)",
+      "Bash(sort:*)",
+      "Bash(docker system prune:*)",
+      "Bash(gunzip:*)",
+      "Bash(crontab -l:*)",
+      "Bash(file:*)",
+      "Bash(gzip:*)",
+      "Bash(docker volume ls:*)",
+      "Bash(docker inspect:*)",
+      "Bash(sudo crontab:*)",
+      "Bash(chmod:*)",
+      "Bash(/opt/carboncraft/scripts/backup.sh:*)",
+      "Bash(/opt/carboncraft/scripts/verify-backup.sh:*)",
+      "Bash(apt-get update:*)",
+      "Bash(apt-get install:*)",
+      "Bash(rclone version:*)",
+      "Bash(/opt/carboncraft/scripts/backup-sync.sh:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(docker stats:*)",
+      "Bash(ps:*)",
+      "Bash(top:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
