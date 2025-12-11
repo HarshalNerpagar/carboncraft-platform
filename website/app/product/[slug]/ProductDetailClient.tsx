@@ -138,6 +138,7 @@ export default function ProductDetailClient({
         onClose={() => setIsMobileOrderFormOpen(false)}
         product={product}
         quantity={selectedQuantity}
+        totalPrice={totalPrice}
       />
     </>
   );

@@ -152,7 +152,7 @@ const organizationJsonLd = {
     },
     {
       "@type": "ContactPoint",
-      telephone: "+91-8623882912",
+      telephone: "+91-8421373429",
       contactType: "sales",
       email: "support@carboncraft.in",
       areaServed: "IN",

@@ -56,6 +56,7 @@ export interface StreamlinedOrderFormProps {
   product: Product | null;
   quantity?: number;
   bundlePricing?: BundlePricing | null;
+  totalPrice?: number;
 }
 
 export interface CompletedOrderData extends OrderFormData {

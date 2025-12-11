@@ -178,8 +178,8 @@ class WhatsAppPaymentService:
         expiry_timestamp = get_expiry_timestamp(expiry_minutes)
         formatted_phone = format_phone_number(customer_phone)
 
-        # Use provided product name or fall back to catalog
-        display_product_name = product_name or product['name']
+        # Always use generic product name for customers (they don't need to know internal card types)
+        display_product_name = "CarbonCraft - Customized Metal Card"
 
         # Build appropriate message based on payment type
         if total_amount and advance_received and advance_received > 0:

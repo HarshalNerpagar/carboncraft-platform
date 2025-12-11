@@ -115,6 +115,7 @@ export default function OrderButton({
         onClose={() => setIsOrderFormOpen(false)}
         product={product}
         quantity={quantity}
+        totalPrice={price}
       />
     </>
   );

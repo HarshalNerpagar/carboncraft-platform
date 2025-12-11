@@ -31,18 +31,35 @@ class OrderService:
         """
         Generate unique order number: CC-YYMM-NNNN
         Example: CC-2512-0001 (December 2025, order 1)
+
+        Uses MAX(order_number) to find the highest existing number,
+        which is more reliable than COUNT for handling gaps and race conditions.
         """
         now = datetime.utcnow()
         prefix = f"CC-{now.strftime('%y%m')}-"
 
-        # Count orders for this month to determine next sequential number
-        # This handles both legacy hex-based and new integer-based order numbers
+        # Get the maximum order number for this month prefix
+        # Extract the numeric part and find max
         result = await self.db.execute(
-            select(func.count(Order.id))
+            select(func.max(Order.order_number))
             .where(Order.order_number.like(f"{prefix}%"))
         )
-        order_count = result.scalar_one() or 0
-        new_num = order_count + 1
+        max_order_number = result.scalar_one_or_none()
+
+        if max_order_number:
+            # Extract the numeric part (last 4 digits after the prefix)
+            try:
+                last_num = int(max_order_number.split('-')[-1])
+                new_num = last_num + 1
+            except (ValueError, IndexError):
+                # Fallback to count-based if parsing fails
+                count_result = await self.db.execute(
+                    select(func.count(Order.id))
+                    .where(Order.order_number.like(f"{prefix}%"))
+                )
+                new_num = (count_result.scalar_one() or 0) + 1
+        else:
+            new_num = 1
 
         return f"{prefix}{new_num:04d}"
 
@@ -230,7 +247,10 @@ class OrderService:
     ) -> Tuple[List[Order], int]:
         """List orders with filters and pagination."""
 
-        query = select(Order).options(selectinload(Order.customer))
+        query = select(Order).options(
+            selectinload(Order.customer),
+            selectinload(Order.created_by_agent),
+        )
 
         # Apply filters
         filters = []

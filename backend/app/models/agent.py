@@ -179,6 +179,7 @@ class Agent(Base):
     orders: Mapped[List["Order"]] = relationship(
         "Order",
         back_populates="agent",
+        foreign_keys="[Order.agent_id]",
     )
 
     def __repr__(self) -> str:

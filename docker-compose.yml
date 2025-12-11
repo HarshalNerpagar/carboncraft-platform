@@ -12,6 +12,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-carboncraft_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - wal_archive:/var/lib/postgresql/wal_archive
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-carboncraft} -d ${POSTGRES_DB:-carboncraft_db}"]
       interval: 10s
@@ -20,6 +21,7 @@ services:
     networks:
       - carboncraft_network
     # PostgreSQL performance tuning for 12GB RAM server
+    # WAL archiving enabled for point-in-time recovery (PITR)
     command: >
       postgres
       -c shared_buffers=2GB
@@ -37,6 +39,10 @@ services:
       -c max_parallel_workers_per_gather=3
       -c max_parallel_workers=6
       -c max_connections=200
+      -c wal_level=replica
+      -c archive_mode=on
+      -c archive_command='test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f'
+      -c archive_timeout=300
 
   # ===========================================
   # Redis Cache
@@ -132,7 +138,7 @@ services:
       context: ./dashboard
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: ${DASHBOARD_API_URL:-https://api-test.carboncraft.in/admin}
+        VITE_API_URL: ${DASHBOARD_API_URL:-https://api.carboncraft.in/admin}
     container_name: carboncraft_dashboard
     restart: unless-stopped
     depends_on:
@@ -153,8 +159,8 @@ services:
       context: ./website
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${WEBSITE_API_URL:-https://api-test.carboncraft.in}
-        NEXT_PUBLIC_SITE_URL: ${WEBSITE_URL:-https://test.carboncraft.in}
+        NEXT_PUBLIC_API_URL: ${WEBSITE_API_URL:-https://api.carboncraft.in}
+        NEXT_PUBLIC_SITE_URL: ${WEBSITE_URL:-https://carboncraft.in}
         NEXT_PUBLIC_RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
     container_name: carboncraft_website
     restart: unless-stopped
@@ -227,6 +233,8 @@ services:
 volumes:
   postgres_data:
     name: carboncraft_postgres_data
+  wal_archive:
+    name: carboncraft_wal_archive
   redis_data:
     name: carboncraft_redis_data
   uploads_data:

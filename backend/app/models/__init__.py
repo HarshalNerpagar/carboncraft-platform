@@ -12,8 +12,9 @@ from app.models.conversation_summary import ConversationSummary
 from app.models.customer import Customer, CustomerSource, LeadStatus
 from app.models.lead_score import LeadScoreAlert, LeadScoreHistory, ScoreEventType, ScoringPattern
 from app.models.message import Message, MessageType, SenderType
-from app.models.order import CardType, Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
+from app.models.order import CardType, Order, OrderCreatedByType, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.models.order_attachment import AttachmentType, CardSide, OrderAttachment
+from app.models.order_audit_log import OrderAuditAction, OrderAuditLog
 from app.models.order_item import OrderItem
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
 from app.models.product import Product, ProductCategory
@@ -70,6 +71,10 @@ __all__ = [
     "ServiceType",
     "PaymentStatus",
     "OrderSource",
+    "OrderCreatedByType",
+    # Order Audit Log
+    "OrderAuditLog",
+    "OrderAuditAction",
     # Order Item
     "OrderItem",
     # Order Attachment

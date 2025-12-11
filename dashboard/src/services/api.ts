@@ -726,6 +726,41 @@ export const getOrderAttachments = async (id: string): Promise<any[]> => {
 };
 
 // ================================
+// Agent Conversions & Performance API
+// ================================
+
+export interface AgentOrderPerformance {
+  agent_id: string;
+  agent_name: string;
+  period_days: number;
+  metrics: {
+    total_orders_created: number;
+    paid_orders: number;
+    cancelled_orders: number;
+    flagged_orders: number;
+    conversion_rate: number;
+    cancellation_rate: number;
+    total_revenue: number;
+    paid_revenue: number;
+  };
+}
+
+export const getMyConversions = async (days: number = 30): Promise<Order[]> => {
+  const { data } = await api.get(`/orders/my-conversions?days=${days}`);
+  return data;
+};
+
+export const getMyOrderPerformance = async (days: number = 30): Promise<AgentOrderPerformance> => {
+  const { data } = await api.get(`/orders/my-performance?days=${days}`);
+  return data;
+};
+
+export const getAgentOrderPerformance = async (agentId: string, days: number = 30): Promise<AgentOrderPerformance> => {
+  const { data } = await api.get(`/orders/agent/${agentId}/performance?days=${days}`);
+  return data;
+};
+
+// ================================
 // Payments API
 // ================================
 

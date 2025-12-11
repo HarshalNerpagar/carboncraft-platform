@@ -1,5 +1,5 @@
 # ===========================================
-# CarbonCraft Caddyfile - For Cloudflare Proxy
+# CarbonCraft Caddyfile - Production
 # ===========================================
 # Since Cloudflare handles SSL, we serve HTTP only
 # Cloudflare connects to origin via HTTP (Flexible mode)
@@ -13,13 +13,13 @@
 }
 
 # ===========================================
-# TEST DOMAINS
+# PRODUCTION DOMAINS
 # ===========================================
 
-# API Backend (Test)
+# API Backend
 :80 {
-    @api-test host api-test.carboncraft.in
-    handle @api-test {
+    @api host api-test.carboncraft.in
+    handle @api {
         reverse_proxy backend:8000 {
             # Passive health checks - mark unhealthy after failures, auto-recover
             lb_try_duration 30s
@@ -38,8 +38,8 @@
         }
     }
 
-    @dashboard-test host dashboard-test.carboncraft.in
-    handle @dashboard-test {
+    @dashboard host dashboard-test.carboncraft.in
+    handle @dashboard {
         reverse_proxy dashboard:80 {
             # Passive health checks
             lb_try_duration 30s
@@ -58,8 +58,8 @@
         }
     }
 
-    @website-test host test.carboncraft.in
-    handle @website-test {
+    @website host carboncraft.in www.carboncraft.in
+    handle @website {
         # Enable compression with zstd (best) and gzip fallback
         encode zstd gzip {
             minimum_length 512
@@ -87,13 +87,10 @@
         header @html Cache-Control "public, max-age=0, must-revalidate"
 
         # API routes - no caching
-        @api path /api/*
-        header @api Cache-Control "no-store, no-cache, must-revalidate"
+        @api_routes path /api/*
+        header @api_routes Cache-Control "no-store, no-cache, must-revalidate"
 
         reverse_proxy website:3000 {
-            # REMOVED aggressive active health checks that caused "no upstreams available"
-            # Using passive health checks instead - more resilient for single upstream
-
             # Passive health checks - retry on failure, auto-recover after 30s
             lb_try_duration 30s
             lb_try_interval 1s
@@ -116,22 +113,6 @@
             header_up X-Forwarded-Proto {scheme}
         }
     }
-
-    # Production domains (uncomment when ready)
-    # @api host api.carboncraft.in
-    # handle @api {
-    #     reverse_proxy backend:8000
-    # }
-
-    # @dashboard host dashboard.carboncraft.in
-    # handle @dashboard {
-    #     reverse_proxy dashboard:80
-    # }
-
-    # @website host carboncraft.in www.carboncraft.in
-    # handle @website {
-    #     reverse_proxy website:3000
-    # }
 
     # Security headers (applied to all)
     header {

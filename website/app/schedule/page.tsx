@@ -106,7 +106,7 @@ export default function SchedulePage() {
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <a
-              href="https://wa.me/918623882912"
+              href="https://wa.me/918421373429"
               target="_blank"
               rel="noopener noreferrer"
               className="btn-premium px-8 py-4 w-full sm:w-auto inline-block text-center"

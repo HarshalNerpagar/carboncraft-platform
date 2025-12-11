@@ -161,10 +161,10 @@ export default function PrivacyPolicyPage() {
           <p>
             <strong className="text-white">Phone:</strong>{" "}
             <a
-              href="tel:+918623882912"
+              href="tel:+918421373429"
               className="text-[#DDBE64] hover:text-yellow-400 transition-colors"
             >
-              +91 8623882912
+              +91 8421373429
             </a>
           </p>
           <p>

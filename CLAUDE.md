@@ -700,4 +700,171 @@ A comprehensive security audit was performed addressing 54+ unprotected API endp
 
 ---
 
+## Backup & Disaster Recovery (December 2025)
+
+### Backup System Overview
+
+A comprehensive multi-tier backup system protects all data:
+
+| Component | What's Backed Up | Location |
+|-----------|------------------|----------|
+| PostgreSQL | All tables (customers, conversations, messages, orders, payments) | Local + Cloudflare R2 |
+| Redis | Cache data (RDB snapshot) | Local + Cloudflare R2 |
+| Uploads | Customer files, images | Local + Cloudflare R2 |
+| Config | .env, Caddyfile, docker-compose.yml | Local + Cloudflare R2 |
+| WAL Archives | Point-in-time recovery data | Local + Cloudflare R2 |
+
+### Automatic Backup Schedule
+
+| Tier | Schedule | Retention | R2 Sync |
+|------|----------|-----------|---------|
+| Hourly | Every hour (0 * * * *) | 24 backups | Auto |
+| Daily | 2:00 AM (0 2 * * *) | 7 backups | Auto |
+| Weekly | Sunday 3:00 AM (0 3 * * 0) | 4 backups | Auto |
+
+### Backup Scripts
+
+```bash
+# Manual backup
+/opt/carboncraft/scripts/backup.sh manual
+
+# Sync to R2
+/opt/carboncraft/scripts/backup-sync.sh
+
+# Verify backup integrity
+/opt/carboncraft/scripts/verify-backup.sh
+
+# Restore from backup
+/opt/carboncraft/scripts/restore.sh /path/to/backup.tar.gz
+```
+
+### Restore Procedures
+
+#### Quick Restore (from local backup)
+```bash
+# 1. List available backups
+ls -la /opt/carboncraft/backups/daily/
+
+# 2. Restore latest daily backup
+/opt/carboncraft/scripts/restore.sh /opt/carboncraft/backups/daily/latest.tar.gz
+```
+
+#### Restore from Cloudflare R2 (disaster recovery)
+```bash
+# 1. Download backup from R2
+rclone copy r2:carboncraft-backups/daily/latest.tar.gz /tmp/
+
+# 2. Restore
+/opt/carboncraft/scripts/restore.sh /tmp/latest.tar.gz
+```
+
+#### Full Disaster Recovery (new VPS)
+```bash
+# 1. Clone repository
+git clone https://github.com/HarshalNerpagar/Contabo_Docker_Carboncraft.git /opt/carboncraft
+
+# 2. Copy .env file (from secure storage)
+cp /path/to/.env.backup /opt/carboncraft/.env
+
+# 3. Install rclone and configure R2
+apt install rclone
+mkdir -p /root/.config/rclone
+# Add rclone.conf with R2 credentials
+
+# 4. Download latest backup from R2
+rclone copy r2:carboncraft-backups/daily/latest.tar.gz /tmp/
+
+# 5. Start services (creates empty database)
+cd /opt/carboncraft
+docker compose up -d
+
+# 6. Restore database from backup
+/opt/carboncraft/scripts/restore.sh /tmp/latest.tar.gz
+
+# 7. Verify data
+docker exec carboncraft_postgres psql -U carboncraft -d carboncraft_db -c "SELECT COUNT(*) FROM conversations;"
+```
+
+### Safety Protections
+
+**Docker Safety Wrapper** - Prevents accidental `docker compose down -v`:
+- Installed as alias in `/root/.bashrc` and `/home/deploy/.bashrc`
+- Requires typing "DELETE ALL DATA" to confirm volume deletion
+- Script: `/opt/carboncraft/scripts/docker-safety.sh`
+
+**WAL Archiving** - Point-in-time recovery:
+- Enabled in PostgreSQL with `archive_mode=on`
+- Archives every 5 minutes (`archive_timeout=300`)
+- Stored in `carboncraft_wal_archive` volume
+
+### Data Loss Incident - December 2025
+
+**What Happened:** Accidental `docker compose down -v` deleted all Docker volumes, causing complete loss of:
+- All WhatsApp conversations and messages
+- All customer data
+- All orders and payments
+- All uploaded files
+
+**Root Cause:** No protection against destructive commands + backups stored only locally on same VPS.
+
+**Resolution:** Implemented comprehensive backup system:
+1. Multi-tier backups (hourly/daily/weekly)
+2. Offsite backup to Cloudflare R2
+3. WAL archiving for point-in-time recovery
+4. Docker safety wrapper to prevent accidental deletion
+
+**Data Recovery Options (if you have old backups):**
+
+If you have backup files from before the incident:
+```bash
+# 1. Copy backup file to server
+scp backup_YYYYMMDD.tar.gz root@your-vps:/tmp/
+
+# 2. Stop backend to prevent conflicts
+docker compose stop backend
+
+# 3. Restore the backup
+/opt/carboncraft/scripts/restore.sh /tmp/backup_YYYYMMDD.tar.gz
+
+# 4. Restart services
+docker compose up -d
+```
+
+**If no backups exist:**
+- Data is permanently lost
+- WhatsApp message history may be partially recoverable from Meta Business Suite
+- Order records may exist in Razorpay dashboard
+- Customer phone numbers may be in WhatsApp contact exports
+
+### R2 Configuration
+
+**Bucket:** `carboncraft-backups`
+**Account ID:** `04e95fdaa97a20a01f560b9d1db63933`
+**Endpoint:** `https://04e95fdaa97a20a01f560b9d1db63933.r2.cloudflarestorage.com`
+
+**rclone config locations:**
+- `/root/.config/rclone/rclone.conf` (for cron jobs as root)
+- `/home/deploy/.config/rclone/rclone.conf` (for deploy user)
+
+### Key Backup Files
+
+| File | Purpose |
+|------|---------|
+| `scripts/backup.sh` | Main backup script (PostgreSQL, Redis, uploads, config, WAL) |
+| `scripts/backup-sync.sh` | Sync local backups to Cloudflare R2 |
+| `scripts/restore.sh` | Restore from backup archive |
+| `scripts/verify-backup.sh` | Verify backup integrity |
+| `scripts/docker-safety.sh` | Prevent accidental volume deletion |
+
+### Recovery Objectives
+
+| Metric | Value |
+|--------|-------|
+| RPO (Recovery Point Objective) | 1 hour (worst case data loss) |
+| RTO (Recovery Time Objective) | ~30 minutes |
+| Backup Locations | 2 (local VPS + Cloudflare R2) |
+| Point-in-Time Recovery | Yes (5 minute granularity) |
+
+---
+
 *This guide provides essential context for the CarbonCraft Docker deployment. For detailed implementation, see referenced files.*

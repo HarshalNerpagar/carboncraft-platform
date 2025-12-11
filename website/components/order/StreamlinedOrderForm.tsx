@@ -54,7 +54,7 @@ interface RazorpayResponse {
 }
 
 const RAZORPAY_KEY_ID =
-  process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_test_R95YVUH3Ur7M7Z";
+  process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_live_R95OQ2jBU8ifI4";
 
 export default function StreamlinedOrderForm({
   isOpen,
@@ -62,6 +62,7 @@ export default function StreamlinedOrderForm({
   product,
   quantity = 1,
   bundlePricing = null,
+  totalPrice,
 }: StreamlinedOrderFormProps) {
   const router = useRouter();
   const [razorpayLoaded, setRazorpayLoaded] = useState(false);
@@ -86,20 +87,51 @@ export default function StreamlinedOrderForm({
   const totalSteps = 4;
 
   // Get payment options (with bundle pricing if applicable)
-  const paymentOptions = getBasePaymentOptions().map((option) => {
-    if (bundlePricing && quantity === 2) {
-      if (option.id === "full-payment") {
-        return {
-          ...option,
-          name: "Full Payment - Bundle Deal",
-          description: `Pay once for ${quantity} cards, save most`,
-          price: bundlePricing.total,
-          payNow: bundlePricing.total,
-          payLater: 0,
-          total: bundlePricing.total,
-          savings: bundlePricing.savings,
-        };
-      }
+  // Use totalPrice from props if provided (for multi-card bundles)
+  const effectivePrice = totalPrice || product?.final_price || 2999;
+  const basePaymentOptions = getBasePaymentOptions();
+
+  const paymentOptions = basePaymentOptions.map((option) => {
+    // Calculate proportional pricing based on total price
+    const priceRatio = effectivePrice / 2999; // Ratio compared to single card price
+
+    if (option.id === "full-payment") {
+      return {
+        ...option,
+        name: quantity > 1 ? `Full Payment - ${quantity} Cards` : "Full Payment",
+        description: quantity > 1
+          ? `Pay once for ${quantity} cards, save most`
+          : "Pay once, save most, get fastest service",
+        price: effectivePrice,
+        payNow: effectivePrice,
+        payLater: 0,
+        total: effectivePrice,
+        savings: Math.round(1600 * priceRatio),
+      };
+    } else if (option.id === "installments") {
+      const payLater = effectivePrice - 1000 + 500; // ₹1000 now + rest + ₹500 fee
+      return {
+        ...option,
+        name: "2 Installments",
+        description: `Pay ₹1,000 now, rest before shipping`,
+        price: 1000 + payLater,
+        payNow: 1000,
+        payLater: payLater,
+        total: 1000 + payLater,
+        savings: Math.round(1100 * priceRatio),
+      };
+    } else if (option.id === "cod") {
+      const payLater = effectivePrice; // Full amount on delivery
+      return {
+        ...option,
+        name: "Cash on Delivery",
+        description: `Pay ₹1,000 now, rest on delivery`,
+        price: 1000 + payLater,
+        payNow: 1000,
+        payLater: payLater,
+        total: 1000 + payLater,
+        savings: Math.round(600 * priceRatio),
+      };
     }
     return option;
   });

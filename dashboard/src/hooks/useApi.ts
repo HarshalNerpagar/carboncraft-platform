@@ -324,6 +324,35 @@ export function useAISuggestions() {
   });
 }
 
+// ================================
+// Agent Conversions/Orders hooks
+// ================================
+
+export function useMyConversions(days = 30) {
+  return useQuery({
+    queryKey: ['my-conversions', days],
+    queryFn: () => api.getMyConversions(days),
+    refetchInterval: 30000, // Refresh every 30 seconds
+  });
+}
+
+export function useMyOrderPerformance(days = 30) {
+  return useQuery({
+    queryKey: ['my-order-performance', days],
+    queryFn: () => api.getMyOrderPerformance(days),
+    refetchInterval: 30000,
+  });
+}
+
+export function useAgentOrderPerformance(agentId: string, days = 30) {
+  return useQuery({
+    queryKey: ['agent-order-performance', agentId, days],
+    queryFn: () => api.getAgentOrderPerformance(agentId, days),
+    enabled: !!agentId,
+    refetchInterval: 30000,
+  });
+}
+
 // Agent Performance Stats hooks
 export function useAgentStats() {
   return useQuery({

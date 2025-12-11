@@ -11,8 +11,9 @@ import {
   Loader2,
   Plus,
   Eye,
-  DollarSign,
-  TrendingUp,
+  User,
+  Globe,
+  Bot,
 } from 'lucide-react';
 import clsx from 'clsx';
 import Card from '../components/ui/Card';
@@ -71,6 +72,8 @@ interface OrderItem {
   design_description: string | null;
   created_at: string;
   updated_at: string;
+  created_by_type?: 'website' | 'agent' | 'system';
+  created_by_agent?: { id: string; name: string } | null;
 }
 
 // Helper to parse amount string to number
@@ -283,9 +286,6 @@ export default function Orders() {
                     Customer
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Product
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Amount
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -298,7 +298,7 @@ export default function Orders() {
                     Status
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Created
+                    Created By
                   </th>
                   <th className="px-6 py-3"></th>
                 </tr>
@@ -339,11 +339,6 @@ export default function Orders() {
                         </div>
                       </td>
                       <td className="px-6 py-4">
-                        <span className="text-sm text-gray-900">
-                          {getCardTypeDisplay(order.card_type)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
                         <span className="text-sm font-medium text-gray-900">
                           {formatCurrency(parseAmount(order.amount))}
                         </span>
@@ -381,7 +376,32 @@ export default function Orders() {
                         </Badge>
                       </td>
                       <td className="px-6 py-4">
-                        <span className="text-sm text-gray-500">{formatCreatedAt(order.created_at)}</span>
+                        <div className="flex items-center gap-2">
+                          {order.created_by_type === 'website' ? (
+                            <>
+                              <div className="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center">
+                                <Globe className="w-3 h-3 text-blue-600" />
+                              </div>
+                              <span className="text-sm text-gray-600">Website</span>
+                            </>
+                          ) : order.created_by_type === 'agent' && order.created_by_agent ? (
+                            <>
+                              <div className="w-6 h-6 rounded-full bg-purple-100 flex items-center justify-center">
+                                <User className="w-3 h-3 text-purple-600" />
+                              </div>
+                              <span className="text-sm text-gray-600">{order.created_by_agent.name}</span>
+                            </>
+                          ) : order.created_by_type === 'system' ? (
+                            <>
+                              <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
+                                <Bot className="w-3 h-3 text-gray-600" />
+                              </div>
+                              <span className="text-sm text-gray-600">System</span>
+                            </>
+                          ) : (
+                            <span className="text-sm text-gray-400">—</span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-6 py-4">
                         <div className="relative">

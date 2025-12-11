@@ -2,10 +2,8 @@
 
 import { useEffect } from "react";
 
-// Calendly URL - can be configured via environment variable
-const CALENDLY_URL =
-  process.env.NEXT_PUBLIC_CALENDLY_URL ||
-  "https://calendly.com/carboncraft/consultation";
+// Calendly URL - CarbonCraft appointment booking
+const CALENDLY_URL = "https://calendly.com/kingkong8720051392004/in-person-card-conversion-appointment";
 
 export default function CalendlyEmbed() {
   useEffect(() => {

@@ -14,6 +14,7 @@ import Analytics from './pages/Analytics';
 import Settings from './pages/Settings';
 import Agents from './pages/Agents';
 import MyStats from './pages/MyStats';
+import MyConversions from './pages/MyConversions';
 import Performance from './pages/Performance';
 import AgentPerformance from './pages/AgentPerformance';
 import Training from './pages/Training';
@@ -41,6 +42,7 @@ function App() {
               <Route element={<Layout />}>
                 <Route path="/inbox" element={<Inbox />} />
                 <Route path="/my-stats" element={<MyStats />} />
+                <Route path="/my-conversions" element={<MyConversions />} />
               </Route>
             </Route>
 

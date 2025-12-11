@@ -224,7 +224,7 @@ export default function FAQPage() {
               Email Support
             </a>
             <a
-              href="https://wa.me/918623882912"
+              href="https://wa.me/918421373429"
               target="_blank"
               rel="noopener noreferrer"
               className="border border-[#DDBE64]/50 text-[#DDBE64] px-8 py-4 rounded-full font-ui font-medium hover:bg-[#DDBE64]/10 transition-all w-full sm:w-auto inline-block text-center"

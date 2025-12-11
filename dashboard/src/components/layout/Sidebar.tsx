@@ -13,6 +13,7 @@ import {
   Trophy,
   Brain,
   Wallet,
+  Target,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../../contexts/AuthContext';
@@ -35,6 +36,7 @@ const adminNavItems = [
 const agentNavItems = [
   { icon: MessageSquare, label: 'Inbox', path: '/inbox' },
   { icon: Activity, label: 'My Stats', path: '/my-stats' },
+  { icon: Target, label: 'My Conversions', path: '/my-conversions' },
 ];
 
 export default function Sidebar() {

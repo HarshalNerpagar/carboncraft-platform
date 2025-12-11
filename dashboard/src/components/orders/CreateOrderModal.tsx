@@ -10,6 +10,8 @@ import {
   Loader2,
   Check,
   MessageCircle,
+  CheckCircle,
+  PartyPopper,
 } from 'lucide-react';
 import clsx from 'clsx';
 import type { Customer, CardType, ServiceType, OrderCreate } from '../../types';
@@ -23,7 +25,7 @@ interface CreateOrderModalProps {
   preselectedCustomerId?: string;
 }
 
-type Step = 'customer' | 'product' | 'details' | 'review';
+type Step = 'customer' | 'product' | 'details' | 'review' | 'success';
 
 const cardTypeDisplay: Record<string, string> = {
   american_express: 'American Express',
@@ -52,6 +54,7 @@ export default function CreateOrderModal({
   const [currentStep, setCurrentStep] = useState<Step>('customer');
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [createdOrderNumber, setCreatedOrderNumber] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     cardType: 'american_express' as CardType,
     serviceType: 'diy' as ServiceType,
@@ -130,11 +133,17 @@ export default function CreateOrderModal({
     };
 
     try {
-      await createOrder.mutateAsync(orderData);
-      onClose();
+      const result = await createOrder.mutateAsync(orderData);
+      setCreatedOrderNumber(result.order_number || result.id?.slice(0, 8) || 'New Order');
+      setCurrentStep('success');
     } catch (error) {
       console.error('Failed to create order:', error);
     }
+  };
+
+  const handleCloseAfterSuccess = () => {
+    setCreatedOrderNumber(null);
+    onClose();
   };
 
   const steps: { key: Step; label: string; icon: React.ElementType }[] = [
@@ -641,39 +650,83 @@ export default function CreateOrderModal({
               )}
             </div>
           )}
-        </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-gray-200">
-          <Button
-            variant="secondary"
-            onClick={currentStepIndex === 0 ? onClose : goBack}
-          >
-            <ChevronLeft className="w-4 h-4 mr-1" />
-            {currentStepIndex === 0 ? 'Cancel' : 'Back'}
-          </Button>
-
-          {currentStep === 'review' ? (
-            <Button
-              onClick={handleSubmit}
-              disabled={createOrder.isPending}
-            >
-              {createOrder.isPending ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Creating...
-                </>
-              ) : (
-                'Create Order'
+          {/* Step 5: Success */}
+          {currentStep === 'success' && (
+            <div className="text-center py-8">
+              <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6 animate-bounce">
+                <CheckCircle className="w-10 h-10 text-green-600" />
+              </div>
+              <h3 className="text-2xl font-bold text-gray-900 mb-2">
+                Order Created Successfully!
+              </h3>
+              <p className="text-gray-600 mb-2">
+                Order <span className="font-semibold text-primary-600">{createdOrderNumber}</span> has been created.
+              </p>
+              {formData.sendWhatsAppPayment && (
+                <p className="text-sm text-green-600 flex items-center justify-center gap-2 mb-6">
+                  <MessageCircle className="w-4 h-4" />
+                  Payment request sent via WhatsApp
+                </p>
               )}
-            </Button>
-          ) : (
-            <Button onClick={goNext} disabled={!canProceed()}>
-              Next
-              <ChevronRight className="w-4 h-4 ml-1" />
-            </Button>
+
+              <div className="bg-gray-50 rounded-lg p-4 max-w-sm mx-auto mb-6">
+                <div className="text-sm text-gray-600 space-y-1">
+                  <div className="flex justify-between">
+                    <span>Customer</span>
+                    <span className="font-medium text-gray-900">{selectedCustomer?.name || selectedCustomer?.phone}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Amount</span>
+                    <span className="font-medium text-gray-900">₹{finalPrice.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Card Type</span>
+                    <span className="font-medium text-gray-900">{cardTypeDisplay[formData.cardType]}</span>
+                  </div>
+                </div>
+              </div>
+
+              <Button onClick={handleCloseAfterSuccess} className="px-8">
+                Done
+              </Button>
+            </div>
           )}
         </div>
+
+        {/* Footer - Hide on success step */}
+        {currentStep !== 'success' && (
+          <div className="flex items-center justify-between px-6 py-4 border-t border-gray-200">
+            <Button
+              variant="secondary"
+              onClick={currentStepIndex === 0 ? onClose : goBack}
+            >
+              <ChevronLeft className="w-4 h-4 mr-1" />
+              {currentStepIndex === 0 ? 'Cancel' : 'Back'}
+            </Button>
+
+            {currentStep === 'review' ? (
+              <Button
+                onClick={handleSubmit}
+                disabled={createOrder.isPending}
+              >
+                {createOrder.isPending ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Creating...
+                  </>
+                ) : (
+                  'Create Order'
+                )}
+              </Button>
+            ) : (
+              <Button onClick={goNext} disabled={!canProceed()}>
+                Next
+                <ChevronRight className="w-4 h-4 ml-1" />
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

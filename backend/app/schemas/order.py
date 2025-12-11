@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, computed_field
 
-from app.models.order import CardType, OrderSource, OrderStatus, PaymentStatus, ServiceType
+from app.models.order import CardType, OrderCreatedByType, OrderSource, OrderStatus, PaymentStatus, ServiceType
 
 
 # ============ Basic Nested Schemas ============
@@ -33,6 +33,14 @@ class ProductBasic(BaseModel):
     name: str
     sku: str
     final_price: Decimal
+
+    model_config = {"from_attributes": True}
+
+
+class AgentBasic(BaseModel):
+    """Basic agent info for order created_by responses."""
+    id: UUID
+    name: str
 
     model_config = {"from_attributes": True}
 
@@ -227,6 +235,12 @@ class OrderResponse(BaseModel):
 
     # Flags
     is_priority: bool = False
+    flagged_for_review: bool = False
+    flag_reason: Optional[str] = None
+
+    # Created By tracking
+    created_by_type: Optional[OrderCreatedByType] = None
+    created_by_agent: Optional[AgentBasic] = None
 
     model_config = {"from_attributes": True}
 

@@ -22,15 +22,15 @@ const contactMethods = [
   {
     icon: FaPhone,
     title: "Phone",
-    value: "+91 8623882912",
-    href: "tel:+918623882912",
+    value: "+91 8421373429",
+    href: "tel:+918421373429",
     description: "Available during business hours",
   },
   {
     icon: FaWhatsapp,
     title: "WhatsApp",
-    value: "+91 8623882912",
-    href: "https://wa.me/918623882912",
+    value: "+91 8421373429",
+    href: "https://wa.me/918421373429",
     description: "Quick responses via WhatsApp",
   },
   {
@@ -146,7 +146,7 @@ export default function ContactPage() {
                 India
               </address>
               <a
-                href="https://maps.google.com/?q=Vrindavan+Nagar+Nashik+Maharashtra+422006"
+                href="https://maps.google.com/?q=carboncraft.in"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 text-[#DDBE64] hover:text-yellow-400 font-ui text-sm transition-colors"

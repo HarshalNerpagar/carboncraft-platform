@@ -86,6 +86,14 @@ class OrderSource(str, enum.Enum):
     DASHBOARD = "dashboard"  # Created manually by agent
 
 
+class OrderCreatedByType(str, enum.Enum):
+    """Who created the order - for tracking and incentives."""
+
+    WEBSITE = "website"      # Customer ordered directly from website
+    AGENT = "agent"          # Agent created order from dashboard
+    SYSTEM = "system"        # System-generated (WhatsApp payment flow, etc.)
+
+
 class Order(Base):
     """
     Order model for tracking metal card orders.
@@ -128,13 +136,50 @@ class Order(Base):
         PGUUID(as_uuid=True),
         ForeignKey("agents.id", ondelete="SET NULL"),
         nullable=True,
-        comment="Agent who created/handled the order",
+        comment="Agent currently assigned to handle the order",
+    )
+    created_by_agent_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Agent who CREATED the order (for incentive tracking)",
+    )
+    verified_by_agent_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="Admin/supervisor who verified the order",
     )
     product_id: Mapped[Optional[UUID]] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("products.id", ondelete="SET NULL"),
         nullable=True,
         comment="Primary product for this order",
+    )
+
+    # Order Creation Tracking (for anti-cheat and audit)
+    created_by_type: Mapped[OrderCreatedByType] = mapped_column(
+        Enum(OrderCreatedByType, values_callable=lambda x: [e.value for e in x]),
+        default=OrderCreatedByType.WEBSITE,
+        nullable=False,
+        comment="Who created: website, agent, or system",
+    )
+    creation_ip_address: Mapped[Optional[str]] = mapped_column(
+        String(45),
+        nullable=True,
+        comment="IP address when order was created (for audit)",
+    )
+    flagged_for_review: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Flagged for admin review (suspicious activity)",
+    )
+    flag_reason: Mapped[Optional[str]] = mapped_column(
+        String(500),
+        nullable=True,
+        comment="Reason for flagging",
     )
 
     # Order Details
@@ -354,6 +399,17 @@ class Order(Base):
     agent: Mapped[Optional["Agent"]] = relationship(
         "Agent",
         back_populates="orders",
+        foreign_keys=[agent_id],
+    )
+    created_by_agent: Mapped[Optional["Agent"]] = relationship(
+        "Agent",
+        foreign_keys=[created_by_agent_id],
+        lazy="selectin",
+    )
+    verified_by_agent: Mapped[Optional["Agent"]] = relationship(
+        "Agent",
+        foreign_keys=[verified_by_agent_id],
+        lazy="selectin",
     )
     product: Mapped[Optional["Product"]] = relationship(
         "Product",

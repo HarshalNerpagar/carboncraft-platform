@@ -1,10 +1,14 @@
-"use client";
-
-import { m } from "framer-motion";
 import Image from "next/image";
 import Link from "next/link";
-import { IMAGE_SIZES, BLUR_DATA_URL } from "@/lib/image-sizes";
+import { BLUR_DATA_URL } from "@/lib/image-sizes";
+import HeroAnimations from "./HeroAnimations";
 
+/**
+ * HeroSection - Server Component for optimal LCP
+ *
+ * The LCP image renders immediately without waiting for JS hydration.
+ * Animations are isolated to HeroAnimations client island.
+ */
 export default function HeroSection() {
   return (
     <div className="bg-black text-white relative">
@@ -30,31 +34,14 @@ export default function HeroSection() {
               Get My Premium Card - ₹2,999
             </Link>
 
-            {/* Urgency & Savings */}
-            <m.div
-              className="text-center md:text-left"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.8, duration: 0.8 }}
-            >
-              <p className="text-yellow-400 font-ui font-bold text-sm tracking-wide">
-                SAVE Rs. 1,600 TODAY{" "}
-                <span className="line-through text-gray-400 font-normal">
-                  Rs. 4,599
-                </span>
-              </p>
-            </m.div>
+            {/* Urgency & Savings - Client island for animation */}
+            <HeroAnimations />
           </div>
         </div>
 
-        {/* Right Side Image - Responsive sizing with CSS-based hover */}
+        {/* Right Side Image - Server rendered for fast LCP */}
         <div className="relative mb-4 sm:mb-6 md:mt-0 z-0">
-          <m.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
-            className="md:hover:scale-[1.02] transition-transform duration-300"
-          >
+          <div className="md:hover:scale-[1.02] transition-transform duration-300 animate-fade-in">
             <Image
               src="/images/trial.webp"
               alt="Carbon Craft Premium Metal Card"
@@ -67,7 +54,7 @@ export default function HeroSection() {
               placeholder="blur"
               blurDataURL={BLUR_DATA_URL}
             />
-          </m.div>
+          </div>
         </div>
       </div>
     </div>

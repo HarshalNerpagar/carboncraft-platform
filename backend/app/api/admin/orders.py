@@ -4,23 +4,27 @@ CarbonCraft AI System - Orders API Endpoints
 Full order management API for the admin dashboard.
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import List, Optional
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.models.order import OrderStatus, PaymentStatus
-from app.models.agent import Agent
+from app.models.order import Order, OrderCreatedByType, OrderStatus, PaymentStatus
+from app.models.order_audit_log import OrderAuditAction
+from app.models.agent import Agent, AgentRole
 from app.models.customer import Customer
 from app.models.conversation import Conversation, ConversationChannel
 from app.models.message import Message, MessageType, SenderType
 from app.api.deps import get_current_agent
 from app.schemas.order import (
+    AgentBasic,
     CustomerBasic,
     OrderCreate,
     OrderListResponse,
@@ -31,6 +35,11 @@ from app.schemas.order import (
     OrderUpdate,
 )
 from app.services.order_service import OrderService
+from app.services.order_validation_service import (
+    OrderValidationError,
+    order_validation_service,
+)
+from app.services.order_audit_service import order_audit_service
 
 logger = structlog.get_logger(__name__)
 
@@ -97,6 +106,14 @@ def _order_to_response(order) -> OrderResponse:
     # Derive card_design from card_type if not explicitly set
     card_design = order.card_design or order.card_type.value
 
+    # Build created_by_agent if available
+    created_by_agent = None
+    if order.created_by_agent:
+        created_by_agent = AgentBasic(
+            id=order.created_by_agent.id,
+            name=order.created_by_agent.name,
+        )
+
     return OrderResponse(
         id=order.id,
         order_number=order.order_number,
@@ -142,6 +159,10 @@ def _order_to_response(order) -> OrderResponse:
         conversation_id=order.conversation_id,
         agent_id=order.agent_id,
         is_priority=order.is_priority,
+        flagged_for_review=order.flagged_for_review,
+        flag_reason=order.flag_reason,
+        created_by_type=order.created_by_type,
+        created_by_agent=created_by_agent,
     )
 
 
@@ -203,6 +224,138 @@ async def get_order_stats(
     return await service.get_order_stats()
 
 
+# ============== Agent Performance/Conversion Endpoints ==============
+# NOTE: These MUST be defined BEFORE /{order_id} to avoid route conflicts
+
+@router.get("/my-conversions", response_model=List[OrderResponse])
+async def get_my_conversions(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+    days: int = Query(default=30, ge=1, le=365, description="Number of days to look back"),
+):
+    """
+    Get orders created by the current agent (their conversions).
+
+    This shows orders where the agent was the one who created the order,
+    used for incentive tracking.
+    """
+    from datetime import timedelta
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.customer))
+        .where(
+            Order.created_by_agent_id == current_agent.id,
+            Order.created_at >= cutoff,
+        )
+        .order_by(Order.created_at.desc())
+    )
+    orders = result.scalars().all()
+
+    return [_order_to_response(o) for o in orders]
+
+
+@router.get("/my-performance")
+async def get_my_performance(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+    days: int = Query(default=30, ge=1, le=365, description="Number of days to look back"),
+):
+    """
+    Get performance metrics for the current agent.
+
+    Returns conversion counts, revenue generated, and other metrics
+    for incentive calculation.
+    """
+    from datetime import timedelta
+    from sqlalchemy import func
+    from decimal import Decimal
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+    # Get order stats for this agent
+    result = await db.execute(
+        select(
+            func.count(Order.id).label("total_orders"),
+            func.count(Order.id).filter(
+                Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
+            ).label("paid_orders"),
+            func.count(Order.id).filter(
+                Order.status.in_([OrderStatus.CANCELLED, OrderStatus.REFUNDED])
+            ).label("cancelled_orders"),
+            func.coalesce(func.sum(Order.amount), Decimal("0")).label("total_revenue"),
+            func.coalesce(
+                func.sum(Order.amount).filter(
+                    Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
+                ),
+                Decimal("0")
+            ).label("paid_revenue"),
+            func.count(Order.id).filter(Order.flagged_for_review == True).label("flagged_orders"),
+        )
+        .where(
+            Order.created_by_agent_id == current_agent.id,
+            Order.created_at >= cutoff,
+        )
+    )
+    row = result.one()
+
+    # Calculate conversion rate
+    total = row.total_orders or 0
+    paid = row.paid_orders or 0
+    conversion_rate = (paid / total * 100) if total > 0 else 0
+
+    # Calculate cancellation rate
+    cancelled = row.cancelled_orders or 0
+    cancellation_rate = (cancelled / total * 100) if total > 0 else 0
+
+    return {
+        "agent_id": str(current_agent.id),
+        "agent_name": current_agent.name,
+        "period_days": days,
+        "metrics": {
+            "total_orders_created": total,
+            "paid_orders": paid,
+            "cancelled_orders": cancelled,
+            "flagged_orders": row.flagged_orders or 0,
+            "conversion_rate": round(conversion_rate, 2),
+            "cancellation_rate": round(cancellation_rate, 2),
+            "total_revenue": float(row.total_revenue or 0),
+            "paid_revenue": float(row.paid_revenue or 0),
+        },
+    }
+
+
+@router.get("/flagged", response_model=List[OrderResponse])
+async def get_flagged_orders(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+    limit: int = Query(default=50, le=200),
+):
+    """
+    Get orders flagged for admin review.
+
+    Only admins can view flagged orders.
+    """
+    if current_agent.role != AgentRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins can view flagged orders",
+        )
+
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.customer))
+        .where(Order.flagged_for_review == True)
+        .order_by(Order.created_at.desc())
+        .limit(limit)
+    )
+    orders = result.scalars().all()
+
+    return [_order_to_response(o) for o in orders]
+
+
 @router.get("/{order_id}", response_model=OrderResponse)
 async def get_order(
     order_id: UUID,
@@ -244,11 +397,15 @@ async def get_order_by_number(
 @router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
 async def create_order(
     data: OrderCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Create a new order.
+
+    Agents (non-admin) can only create orders for conversations they are assigned to.
+    Admins can create orders for any customer.
 
     Either provide `customer_id` for existing customer, or provide
     `customer_name` and `customer_phone` to create/lookup customer.
@@ -258,18 +415,117 @@ async def create_order(
     """
     from app.services.whatsapp_payment_service import WhatsAppPaymentService, WhatsAppPaymentError
 
+    # Get client IP for audit logging
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+
     logger.info(
         "Creating order",
+        agent_id=str(current_agent.id),
+        agent_role=current_agent.role.value,
         card_design=data.card_design,
         service_type=data.service_type,
         source=data.source,
+        conversation_id=str(data.conversation_id) if data.conversation_id else None,
         send_whatsapp_payment=data.send_whatsapp_payment,
     )
+
+    # Validation for order creation
+    validation_warnings = []
+
+    # For non-admin agents with conversation_id, validate the assignment
+    if current_agent.role != AgentRole.ADMIN and data.conversation_id and data.customer_id:
+        try:
+            _, validation_warnings = await order_validation_service.validate_agent_order_creation(
+                db=db,
+                agent=current_agent,
+                conversation_id=data.conversation_id,
+                customer_id=data.customer_id,
+            )
+            logger.info(
+                "Order validation passed",
+                agent_id=str(current_agent.id),
+                warnings=validation_warnings,
+            )
+        except OrderValidationError as e:
+            logger.warning(
+                "Order validation failed",
+                agent_id=str(current_agent.id),
+                error_code=e.code,
+                error_message=e.message,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=e.message,
+            )
+    elif current_agent.role != AgentRole.ADMIN and not data.conversation_id:
+        # Non-admin agent creating order without conversation - flag for review
+        validation_warnings.append("NO_CONVERSATION_LINKED")
+        logger.info(
+            "Agent creating order without conversation - will be flagged",
+            agent_id=str(current_agent.id),
+        )
 
     service = OrderService(db)
 
     try:
         order = await service.create_order(data)
+
+        # Set the agent tracking fields on the order
+        # Determine created_by_type based on source
+        if data.source == "website":
+            order.created_by_type = OrderCreatedByType.WEBSITE
+        elif data.source == "dashboard":
+            order.created_by_type = OrderCreatedByType.AGENT
+            order.created_by_agent_id = current_agent.id
+        else:
+            order.created_by_type = OrderCreatedByType.SYSTEM
+
+        # Also set agent_id as the assigned agent
+        order.agent_id = current_agent.id
+        order.creation_ip_address = client_ip
+
+        # Check if order should be flagged based on validation warnings
+        if validation_warnings:
+            should_flag, flag_reason = order_validation_service.should_flag_order(validation_warnings)
+            if should_flag:
+                order.flagged_for_review = True
+                order.flag_reason = flag_reason
+                logger.warning(
+                    "Order flagged for review",
+                    order_id=str(order.id),
+                    reason=flag_reason,
+                )
+
+        await db.commit()
+
+        # Reload order with customer relationship to avoid lazy load issues
+        order_with_customer = await db.execute(
+            select(Order)
+            .options(selectinload(Order.customer))
+            .where(Order.id == order.id)
+        )
+        order = order_with_customer.scalar_one()
+
+        # Create audit log for order creation
+        await order_audit_service.log_order_created(
+            db=db,
+            order_id=order.id,
+            agent_id=current_agent.id,
+            order_data={
+                "order_number": order.order_number,
+                "customer_id": str(order.customer_id),
+                "conversation_id": str(order.conversation_id) if order.conversation_id else None,
+                "amount": float(order.amount) if order.amount else 0,
+                "card_type": order.card_type.value if order.card_type else None,
+                "source": data.source,
+                "created_by_type": order.created_by_type.value,
+                "validation_warnings": validation_warnings,
+            },
+            ip_address=client_ip,
+            user_agent=user_agent,
+        )
+        await db.commit()
 
         # Send WhatsApp payment request if requested
         if data.send_whatsapp_payment and order.customer:
@@ -335,6 +591,60 @@ async def create_order(
                 )
 
         return _order_to_response(order)
+    except IntegrityError as e:
+        await db.rollback()
+        # Check if it's a duplicate order number error
+        if "ix_orders_order_number" in str(e) or "order_number" in str(e).lower():
+            logger.warning(
+                "Order number collision detected, retrying with new number",
+                agent_id=str(current_agent.id),
+                error=str(e),
+            )
+            # Retry once with a fresh order number
+            try:
+                service = OrderService(db)
+                order = await service.create_order(data)
+
+                # Re-apply agent tracking fields
+                if data.source == "website":
+                    order.created_by_type = OrderCreatedByType.WEBSITE
+                elif data.source == "dashboard":
+                    order.created_by_type = OrderCreatedByType.AGENT
+                    order.created_by_agent_id = current_agent.id
+                else:
+                    order.created_by_type = OrderCreatedByType.SYSTEM
+
+                order.agent_id = current_agent.id
+                order.creation_ip_address = client_ip
+
+                if validation_warnings:
+                    should_flag, flag_reason = order_validation_service.should_flag_order(validation_warnings)
+                    if should_flag:
+                        order.flagged_for_review = True
+                        order.flag_reason = flag_reason
+
+                await db.commit()
+
+                # Reload with customer
+                order_with_customer = await db.execute(
+                    select(Order)
+                    .options(selectinload(Order.customer))
+                    .where(Order.id == order.id)
+                )
+                order = order_with_customer.scalar_one()
+
+                return _order_to_response(order)
+            except IntegrityError:
+                await db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Failed to create order due to concurrent order creation. Please try again.",
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Database constraint violation: {str(e)}",
+            )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -646,3 +956,142 @@ async def get_conversation_order(
     if order:
         return _order_to_response(order)
     return None
+
+
+@router.get("/agent/{agent_id}/performance")
+async def get_agent_performance(
+    agent_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+    days: int = Query(default=30, ge=1, le=365, description="Number of days to look back"),
+):
+    """
+    Get performance metrics for a specific agent.
+
+    Only admins can view other agents' performance.
+    Agents can only view their own performance (use /my-performance).
+    """
+    # Check permissions
+    if current_agent.role != AgentRole.ADMIN and current_agent.id != agent_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only view your own performance. Use /my-performance instead.",
+        )
+
+    from datetime import timedelta
+    from sqlalchemy import func
+    from decimal import Decimal
+
+    # Get the target agent
+    result = await db.execute(select(Agent).where(Agent.id == agent_id))
+    target_agent = result.scalar_one_or_none()
+
+    if not target_agent:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Agent not found",
+        )
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+    # Get order stats
+    result = await db.execute(
+        select(
+            func.count(Order.id).label("total_orders"),
+            func.count(Order.id).filter(
+                Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
+            ).label("paid_orders"),
+            func.count(Order.id).filter(
+                Order.status.in_([OrderStatus.CANCELLED, OrderStatus.REFUNDED])
+            ).label("cancelled_orders"),
+            func.coalesce(func.sum(Order.amount), Decimal("0")).label("total_revenue"),
+            func.coalesce(
+                func.sum(Order.amount).filter(
+                    Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
+                ),
+                Decimal("0")
+            ).label("paid_revenue"),
+            func.count(Order.id).filter(Order.flagged_for_review == True).label("flagged_orders"),
+        )
+        .where(
+            Order.created_by_agent_id == agent_id,
+            Order.created_at >= cutoff,
+        )
+    )
+    row = result.one()
+
+    total = row.total_orders or 0
+    paid = row.paid_orders or 0
+    cancelled = row.cancelled_orders or 0
+    conversion_rate = (paid / total * 100) if total > 0 else 0
+    cancellation_rate = (cancelled / total * 100) if total > 0 else 0
+
+    return {
+        "agent_id": str(target_agent.id),
+        "agent_name": target_agent.name,
+        "agent_email": target_agent.email,
+        "agent_role": target_agent.role.value,
+        "period_days": days,
+        "metrics": {
+            "total_orders_created": total,
+            "paid_orders": paid,
+            "cancelled_orders": cancelled,
+            "flagged_orders": row.flagged_orders or 0,
+            "conversion_rate": round(conversion_rate, 2),
+            "cancellation_rate": round(cancellation_rate, 2),
+            "total_revenue": float(row.total_revenue or 0),
+            "paid_revenue": float(row.paid_revenue or 0),
+        },
+    }
+
+
+@router.post("/{order_id}/clear-flag")
+async def clear_order_flag(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """
+    Clear the review flag on an order after admin review.
+
+    Only admins can clear flags.
+    """
+    if current_agent.role != AgentRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins can clear order flags",
+        )
+
+    result = await db.execute(select(Order).where(Order.id == order_id))
+    order = result.scalar_one_or_none()
+
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    old_flag_reason = order.flag_reason
+    order.flagged_for_review = False
+    order.flag_reason = None
+    order.verified_by_agent_id = current_agent.id
+
+    # Log the action
+    await order_audit_service.log_action(
+        db=db,
+        order_id=order_id,
+        action=OrderAuditAction.FLAG_CLEARED,
+        agent_id=current_agent.id,
+        description=f"Flag cleared by admin. Previous reason: {old_flag_reason}",
+        old_value={"flagged": True, "reason": old_flag_reason},
+        new_value={"flagged": False, "verified_by": str(current_agent.id)},
+    )
+
+    await db.commit()
+
+    return {
+        "status": "success",
+        "message": "Order flag cleared",
+        "order_id": str(order_id),
+        "verified_by": current_agent.name,
+    }
