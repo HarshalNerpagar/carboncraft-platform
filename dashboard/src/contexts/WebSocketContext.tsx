@@ -1,0 +1,337 @@
+/**
+ * WebSocket Context Provider
+ *
+ * Provides real-time WebSocket connectivity to the entire application.
+ * Handles automatic connection after authentication and graceful reconnection.
+ */
+
+import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAuth } from './AuthContext';
+import { config } from '../config';
+
+// Event types (matching backend)
+export const EventType = {
+  NEW_MESSAGE: 'new_message',
+  MESSAGE_STATUS_UPDATE: 'message_status_update',
+  CONVERSATION_UPDATE: 'conversation_update',
+  CONVERSATION_ASSIGNED: 'conversation_assigned',
+  CONVERSATION_UNASSIGNED: 'conversation_unassigned',
+  CONVERSATION_CLOSED: 'conversation_closed',
+  TYPING_INDICATOR: 'typing_indicator',
+  LOCK_STATUS: 'lock_status',
+  LOCK_ACQUIRED: 'lock_acquired',
+  LOCK_RELEASED: 'lock_released',
+  AGENT_PRESENCE: 'agent_presence',
+  AGENT_ONLINE: 'agent_online',
+  AGENT_OFFLINE: 'agent_offline',
+  SYSTEM_NOTIFICATION: 'system_notification',
+  ERROR: 'error',
+  HEARTBEAT: 'heartbeat',
+  CONNECTION_ESTABLISHED: 'connection_established',
+} as const;
+
+export type EventTypeValue = typeof EventType[keyof typeof EventType];
+
+// Connection states
+export const ConnectionState = {
+  CONNECTING: 'connecting',
+  CONNECTED: 'connected',
+  DISCONNECTED: 'disconnected',
+  RECONNECTING: 'reconnecting',
+  ERROR: 'error',
+} as const;
+
+export type ConnectionStateValue = typeof ConnectionState[keyof typeof ConnectionState];
+
+// WebSocket event interface
+export interface WebSocketEvent {
+  type: string;
+  timestamp: string;
+  data: Record<string, any>;
+}
+
+// Context interface
+interface WebSocketContextType {
+  connectionState: ConnectionStateValue;
+  isConnected: boolean;
+  subscribe: (conversationId: string) => void;
+  unsubscribe: (conversationId: string) => void;
+  sendTypingIndicator: (conversationId: string, isTyping: boolean) => void;
+  subscribedConversations: string[];
+}
+
+const WebSocketContext = createContext<WebSocketContextType | undefined>(undefined);
+
+interface WebSocketProviderProps {
+  children: ReactNode;
+}
+
+export function WebSocketProvider({ children }: WebSocketProviderProps) {
+  const { isAuthenticated, agent } = useAuth();
+  const queryClient = useQueryClient();
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttempts = useRef(0);
+
+  const [connectionState, setConnectionState] = useState<ConnectionStateValue>(ConnectionState.DISCONNECTED);
+  const [subscribedConversations, setSubscribedConversations] = useState<Set<string>>(new Set());
+
+  const maxReconnectAttempts = 10;
+  const reconnectInterval = 3000;
+  const heartbeatInterval = 25000;
+
+  // Get WebSocket URL - using cookie auth, no token in URL
+  const getWebSocketUrl = useCallback(() => {
+    const baseUrl = config.apiUrl.replace(/^http/, 'ws');
+    // Use cookie-based auth (more secure) - cookie is sent automatically
+    return `${baseUrl}/ws`;
+  }, []);
+
+  // Start heartbeat
+  const startHeartbeat = useCallback(() => {
+    if (heartbeatRef.current) {
+      clearInterval(heartbeatRef.current);
+    }
+
+    heartbeatRef.current = setInterval(() => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'heartbeat' }));
+      }
+    }, heartbeatInterval);
+  }, []);
+
+  // Stop heartbeat
+  const stopHeartbeat = useCallback(() => {
+    if (heartbeatRef.current) {
+      clearInterval(heartbeatRef.current);
+      heartbeatRef.current = null;
+    }
+  }, []);
+
+  // Handle incoming WebSocket message
+  const handleMessage = useCallback((event: MessageEvent) => {
+    try {
+      const data: WebSocketEvent = JSON.parse(event.data);
+
+      switch (data.type) {
+        case EventType.NEW_MESSAGE:
+          console.log('[WebSocket] New message received:', data.data.conversation_id);
+          // Invalidate queries to refresh data
+          queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+          if (data.data.conversation_id) {
+            queryClient.invalidateQueries({
+              queryKey: ['conversation', data.data.conversation_id, 'messages'],
+            });
+          }
+          break;
+
+        case EventType.CONVERSATION_UPDATE:
+        case EventType.CONVERSATION_ASSIGNED:
+        case EventType.CONVERSATION_UNASSIGNED:
+        case EventType.CONVERSATION_CLOSED:
+          console.log('[WebSocket] Conversation update:', data.type, data.data.conversation_id);
+          queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+          if (data.data.conversation_id) {
+            queryClient.invalidateQueries({
+              queryKey: ['conversation', data.data.conversation_id],
+            });
+          }
+          break;
+
+        case EventType.TYPING_INDICATOR:
+          // Could add typing indicator state if needed
+          break;
+
+        case EventType.LOCK_STATUS:
+        case EventType.LOCK_ACQUIRED:
+        case EventType.LOCK_RELEASED:
+          if (data.data.conversation_id) {
+            queryClient.invalidateQueries({
+              queryKey: ['conversation-lock', data.data.conversation_id],
+            });
+          }
+          break;
+
+        case EventType.AGENT_PRESENCE:
+        case EventType.AGENT_ONLINE:
+        case EventType.AGENT_OFFLINE:
+          // Could update online agents list if needed
+          break;
+
+        case EventType.CONNECTION_ESTABLISHED:
+          console.log('[WebSocket] Connection established:', data.data);
+          break;
+
+        case EventType.HEARTBEAT:
+          // Heartbeat response - connection is alive
+          break;
+
+        case EventType.ERROR:
+          console.error('[WebSocket] Error event:', data.data);
+          break;
+
+        default:
+          console.log('[WebSocket] Unknown event:', data.type);
+      }
+    } catch (e) {
+      console.error('[WebSocket] Failed to parse message:', e);
+    }
+  }, [queryClient]);
+
+  // Connect to WebSocket
+  const connect = useCallback(() => {
+    if (!isAuthenticated) {
+      console.log('[WebSocket] Not authenticated, skipping connection');
+      return;
+    }
+
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      console.log('[WebSocket] Already connected');
+      return;
+    }
+
+    setConnectionState(ConnectionState.CONNECTING);
+
+    try {
+      const ws = new WebSocket(getWebSocketUrl());
+
+      ws.onopen = () => {
+        console.log('[WebSocket] Connected');
+        reconnectAttempts.current = 0;
+        setConnectionState(ConnectionState.CONNECTED);
+        startHeartbeat();
+
+        // Re-subscribe to previously subscribed conversations
+        subscribedConversations.forEach(convId => {
+          ws.send(JSON.stringify({ type: 'subscribe', conversation_id: convId }));
+        });
+      };
+
+      ws.onmessage = handleMessage;
+
+      ws.onclose = (event) => {
+        console.log('[WebSocket] Closed:', event.code, event.reason);
+        stopHeartbeat();
+        setConnectionState(ConnectionState.DISCONNECTED);
+
+        // Attempt to reconnect if enabled and within limits
+        if (isAuthenticated && reconnectAttempts.current < maxReconnectAttempts) {
+          setConnectionState(ConnectionState.RECONNECTING);
+          reconnectTimeoutRef.current = setTimeout(() => {
+            reconnectAttempts.current++;
+            console.log(`[WebSocket] Reconnecting... attempt ${reconnectAttempts.current}`);
+            connect();
+          }, reconnectInterval);
+        }
+      };
+
+      ws.onerror = (error) => {
+        console.error('[WebSocket] Error:', error);
+        setConnectionState(ConnectionState.ERROR);
+      };
+
+      wsRef.current = ws;
+    } catch (e) {
+      console.error('[WebSocket] Failed to create connection:', e);
+      setConnectionState(ConnectionState.ERROR);
+    }
+  }, [isAuthenticated, getWebSocketUrl, handleMessage, startHeartbeat, stopHeartbeat, subscribedConversations]);
+
+  // Disconnect from WebSocket
+  const disconnect = useCallback(() => {
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
+    }
+    stopHeartbeat();
+    reconnectAttempts.current = maxReconnectAttempts; // Prevent reconnect
+
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    setConnectionState(ConnectionState.DISCONNECTED);
+  }, [stopHeartbeat]);
+
+  // Subscribe to a conversation
+  const subscribe = useCallback((conversationId: string) => {
+    setSubscribedConversations(prev => new Set(prev).add(conversationId));
+
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: 'subscribe',
+        conversation_id: conversationId,
+      }));
+    }
+  }, []);
+
+  // Unsubscribe from a conversation
+  const unsubscribe = useCallback((conversationId: string) => {
+    setSubscribedConversations(prev => {
+      const next = new Set(prev);
+      next.delete(conversationId);
+      return next;
+    });
+
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: 'unsubscribe',
+        conversation_id: conversationId,
+      }));
+    }
+  }, []);
+
+  // Send typing indicator
+  const sendTypingIndicator = useCallback((conversationId: string, isTyping: boolean) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: 'typing',
+        conversation_id: conversationId,
+        is_typing: isTyping,
+      }));
+    }
+  }, []);
+
+  // Connect when authenticated, disconnect when not
+  useEffect(() => {
+    if (isAuthenticated) {
+      connect();
+    } else {
+      disconnect();
+    }
+
+    return () => {
+      disconnect();
+    };
+  }, [isAuthenticated]); // Only depend on isAuthenticated to avoid infinite loops
+
+  const value: WebSocketContextType = {
+    connectionState,
+    isConnected: connectionState === ConnectionState.CONNECTED,
+    subscribe,
+    unsubscribe,
+    sendTypingIndicator,
+    subscribedConversations: Array.from(subscribedConversations),
+  };
+
+  return (
+    <WebSocketContext.Provider value={value}>
+      {children}
+    </WebSocketContext.Provider>
+  );
+}
+
+export function useWebSocketContext() {
+  const context = useContext(WebSocketContext);
+  if (context === undefined) {
+    throw new Error('useWebSocketContext must be used within a WebSocketProvider');
+  }
+  return context;
+}

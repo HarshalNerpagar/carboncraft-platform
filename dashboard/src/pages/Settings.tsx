@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Bot, Bell, Key, MessageSquare, Clock, Users, Loader2 } from 'lucide-react';
+import { Bot, Bell, Key, MessageSquare, Clock, Users, Loader2, Tag as TagIcon, Plus, Trash2, RotateCcw, X } from 'lucide-react';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { useSettings, useUpdateAISettings, useToggleAI, useUpdateBusinessHours, useUpdateGreetings, useUpdateLeadScoring } from '../hooks/useSettings';
+import { useTags, useCreateTag, useDeleteTag, useRestoreTag } from '../hooks/useTags';
+import type { Tag, TagCreateRequest } from '../services/api';
 
 // Toggle Switch component
 function Toggle({
@@ -31,6 +33,28 @@ function Toggle({
   );
 }
 
+// Color options for tags
+const TAG_COLORS = [
+  { name: 'gray', bg: 'bg-gray-100', text: 'text-gray-700' },
+  { name: 'red', bg: 'bg-red-100', text: 'text-red-700' },
+  { name: 'orange', bg: 'bg-orange-100', text: 'text-orange-700' },
+  { name: 'yellow', bg: 'bg-yellow-100', text: 'text-yellow-700' },
+  { name: 'green', bg: 'bg-green-100', text: 'text-green-700' },
+  { name: 'teal', bg: 'bg-teal-100', text: 'text-teal-700' },
+  { name: 'cyan', bg: 'bg-cyan-100', text: 'text-cyan-700' },
+  { name: 'blue', bg: 'bg-blue-100', text: 'text-blue-700' },
+  { name: 'indigo', bg: 'bg-indigo-100', text: 'text-indigo-700' },
+  { name: 'purple', bg: 'bg-purple-100', text: 'text-purple-700' },
+  { name: 'pink', bg: 'bg-pink-100', text: 'text-pink-700' },
+  { name: 'gold', bg: 'bg-amber-100', text: 'text-amber-700' },
+];
+
+// Helper to get tag color classes
+function getTagColorClasses(color: string) {
+  const found = TAG_COLORS.find(c => c.name === color);
+  return found || TAG_COLORS[0];
+}
+
 export default function Settings() {
   const { data: settings, isLoading, error } = useSettings();
   const updateAI = useUpdateAISettings();
@@ -38,6 +62,21 @@ export default function Settings() {
   const updateBusinessHours = useUpdateBusinessHours();
   const updateGreetings = useUpdateGreetings();
   const updateLeadScoring = useUpdateLeadScoring();
+
+  // Tags management
+  const { data: tagsData, isLoading: tagsLoading } = useTags(true); // Include inactive
+  const createTag = useCreateTag();
+  const deleteTag = useDeleteTag();
+  const restoreTag = useRestoreTag();
+
+  // Tag form state
+  const [showTagForm, setShowTagForm] = useState(false);
+  const [newTag, setNewTag] = useState<TagCreateRequest>({
+    name: '',
+    label: '',
+    emoji: '',
+    color: 'gray',
+  });
 
   // Local state for form values
   const [localSettings, setLocalSettings] = useState<typeof settings | null>(null);
@@ -56,6 +95,37 @@ export default function Settings() {
       await toggleAI.mutateAsync();
     } catch (err) {
       console.error('Failed to toggle AI:', err);
+    }
+  };
+
+  // Tag handlers
+  const handleCreateTag = async () => {
+    if (!newTag.name || !newTag.label) return;
+
+    try {
+      await createTag.mutateAsync(newTag);
+      setNewTag({ name: '', label: '', emoji: '', color: 'gray' });
+      setShowTagForm(false);
+    } catch (err) {
+      console.error('Failed to create tag:', err);
+    }
+  };
+
+  const handleDeleteTag = async (tagId: string) => {
+    if (!confirm('Are you sure you want to delete this tag?')) return;
+
+    try {
+      await deleteTag.mutateAsync(tagId);
+    } catch (err) {
+      console.error('Failed to delete tag:', err);
+    }
+  };
+
+  const handleRestoreTag = async (tagId: string) => {
+    try {
+      await restoreTag.mutateAsync(tagId);
+    } catch (err) {
+      console.error('Failed to restore tag:', err);
     }
   };
 
@@ -410,6 +480,207 @@ export default function Settings() {
                       />
                     </div>
                   </>
+                )}
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        {/* Conversation Tags */}
+        <Card>
+          <div className="flex items-start gap-4">
+            <div className="p-2 bg-indigo-100 rounded-lg">
+              <TagIcon className="w-6 h-6 text-indigo-600" />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-medium text-gray-900">Conversation Tags</h3>
+                  <p className="text-sm text-gray-500 mt-1">Manage tags for categorizing conversations</p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowTagForm(true)}
+                  disabled={showTagForm}
+                >
+                  <Plus className="w-4 h-4 mr-1" />
+                  Add Tag
+                </Button>
+              </div>
+
+              {/* Create Tag Form */}
+              {showTagForm && (
+                <div className="mt-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="text-sm font-medium text-gray-900">Create New Tag</h4>
+                    <button
+                      onClick={() => {
+                        setShowTagForm(false);
+                        setNewTag({ name: '', label: '', emoji: '', color: 'gray' });
+                      }}
+                      className="text-gray-400 hover:text-gray-600"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">Name (ID)</label>
+                      <input
+                        type="text"
+                        value={newTag.name}
+                        onChange={(e) => setNewTag({ ...newTag, name: e.target.value.toLowerCase().replace(/\s+/g, '_') })}
+                        placeholder="e.g., premium_customer"
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">Label</label>
+                      <input
+                        type="text"
+                        value={newTag.label}
+                        onChange={(e) => setNewTag({ ...newTag, label: e.target.value })}
+                        placeholder="e.g., Premium Customer"
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">Emoji (optional)</label>
+                      <input
+                        type="text"
+                        value={newTag.emoji || ''}
+                        onChange={(e) => setNewTag({ ...newTag, emoji: e.target.value })}
+                        placeholder="e.g., 💎"
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        maxLength={4}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">Color</label>
+                      <select
+                        value={newTag.color || 'gray'}
+                        onChange={(e) => setNewTag({ ...newTag, color: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                      >
+                        {TAG_COLORS.map((color) => (
+                          <option key={color.name} value={color.name}>
+                            {color.name.charAt(0).toUpperCase() + color.name.slice(1)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2">
+                    <span className="text-xs text-gray-500">Preview:</span>
+                    <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getTagColorClasses(newTag.color || 'gray').bg} ${getTagColorClasses(newTag.color || 'gray').text}`}>
+                      {newTag.emoji && <span>{newTag.emoji}</span>}
+                      {newTag.label || 'Tag Label'}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex justify-end gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setShowTagForm(false);
+                        setNewTag({ name: '', label: '', emoji: '', color: 'gray' });
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={handleCreateTag}
+                      disabled={!newTag.name || !newTag.label || createTag.isPending}
+                    >
+                      {createTag.isPending ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin mr-1" />
+                          Creating...
+                        </>
+                      ) : (
+                        'Create Tag'
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Tags List */}
+              <div className="mt-4">
+                {tagsLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+                  </div>
+                ) : tagsData?.tags && tagsData.tags.length > 0 ? (
+                  <div className="space-y-2">
+                    {/* Active Tags */}
+                    {tagsData.tags.filter(tag => tag.is_active).map((tag) => {
+                      const colorClasses = getTagColorClasses(tag.color);
+                      return (
+                        <div
+                          key={tag.id}
+                          className="flex items-center justify-between py-2 px-3 bg-white border border-gray-100 rounded-lg"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${colorClasses.bg} ${colorClasses.text}`}>
+                              {tag.emoji && <span>{tag.emoji}</span>}
+                              {tag.label}
+                            </span>
+                            <span className="text-xs text-gray-400">({tag.name})</span>
+                          </div>
+                          <button
+                            onClick={() => handleDeleteTag(tag.id)}
+                            disabled={deleteTag.isPending}
+                            className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded transition-colors"
+                            title="Delete tag"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+
+                    {/* Deleted Tags (Inactive) */}
+                    {tagsData.tags.filter(tag => !tag.is_active).length > 0 && (
+                      <>
+                        <div className="pt-4 pb-2">
+                          <p className="text-xs font-medium text-gray-500 uppercase">Deleted Tags</p>
+                        </div>
+                        {tagsData.tags.filter(tag => !tag.is_active).map((tag) => {
+                          const colorClasses = getTagColorClasses(tag.color);
+                          return (
+                            <div
+                              key={tag.id}
+                              className="flex items-center justify-between py-2 px-3 bg-gray-50 border border-gray-100 rounded-lg opacity-60"
+                            >
+                              <div className="flex items-center gap-3">
+                                <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${colorClasses.bg} ${colorClasses.text}`}>
+                                  {tag.emoji && <span>{tag.emoji}</span>}
+                                  {tag.label}
+                                </span>
+                                <span className="text-xs text-gray-400">({tag.name})</span>
+                              </div>
+                              <button
+                                onClick={() => handleRestoreTag(tag.id)}
+                                disabled={restoreTag.isPending}
+                                className="p-1 text-gray-400 hover:text-green-500 hover:bg-green-50 rounded transition-colors"
+                                title="Restore tag"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500 text-center py-4">No tags created yet.</p>
                 )}
               </div>
             </div>

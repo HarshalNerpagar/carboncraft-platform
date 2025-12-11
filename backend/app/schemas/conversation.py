@@ -107,7 +107,9 @@ class ConversationListItem(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# Predefined tag options for consistent tagging
+# DEPRECATED: Tag options are now stored in the database (tags table)
+# Use GET /admin/tags endpoint to fetch available tags
+# This list is kept for backwards compatibility reference only
 CONVERSATION_TAG_OPTIONS = [
     "converted",
     "lost",

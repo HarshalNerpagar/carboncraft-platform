@@ -65,7 +65,7 @@ import {
   useTagOptions,
   useUpdateConversationTags,
 } from '../hooks/useApi';
-import { getMediaUrl } from '../services/api';
+import { getMediaUrl, type Tag as ApiTag } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import TransferModal from '../components/TransferModal';
 import CreateOrderModal from '../components/orders/CreateOrderModal';
@@ -1249,12 +1249,12 @@ Kya jaanna chahte ho? 😊`;
                   {({ close }) => (
                     <div className="space-y-1 max-h-64 overflow-y-auto">
                       {(tagOptionsData?.tags || [])
-                        .filter((tag: string) => !(selectedConversation.tags || []).includes(tag))
-                        .map((tag: string) => (
+                        .filter((tag: ApiTag) => !(selectedConversation.tags || []).includes(tag.name))
+                        .map((tag: ApiTag) => (
                           <button
-                            key={tag}
+                            key={tag.name}
                             onClick={() => {
-                              const newTags = [...(selectedConversation.tags || []), tag];
+                              const newTags = [...(selectedConversation.tags || []), tag.name];
                               updateTagsMutation.mutate({
                                 conversationId: selectedConversation.id,
                                 tags: newTags,
@@ -1264,11 +1264,11 @@ Kya jaanna chahte ho? 😊`;
                             disabled={updateTagsMutation.isPending}
                             className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700 rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
                           >
-                            <Tag className="w-3 h-3" />
-                            {tag.replace(/_/g, ' ')}
+                            {tag.emoji ? <span>{tag.emoji}</span> : <Tag className="w-3 h-3" />}
+                            {tag.label}
                           </button>
                         ))}
-                      {(tagOptionsData?.tags || []).filter((tag: string) => !(selectedConversation.tags || []).includes(tag)).length === 0 && (
+                      {(tagOptionsData?.tags || []).filter((tag: ApiTag) => !(selectedConversation.tags || []).includes(tag.name)).length === 0 && (
                         <p className="text-xs text-gray-400 text-center py-2">All tags assigned</p>
                       )}
                     </div>

@@ -5,11 +5,11 @@
  * - Inbox section (All, Active, AI Handling, Waiting, Unread)
  * - Assignment section (My Chats, Unassigned)
  * - AI Agents section
- * - Tag Filters section
+ * - Tag Filters section (now fetched from API)
  * - Team Inbox section
  */
 
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import {
   Inbox as InboxIcon,
   User,
@@ -19,10 +19,13 @@ import {
   Tag,
   ChevronDown,
   ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
-import { TAG_DEFINITIONS, TEAM_MEMBERS } from '../../types';
+import { TEAM_MEMBERS } from '../../types';
+import { useTagOptions } from '../../../../hooks/useApi';
+import type { Tag as TagType } from '../../../../services/api';
 
 function FilterSidebar() {
   const {
@@ -38,6 +41,20 @@ function FilterSidebar() {
     toggleSection,
     clearFilters,
   } = useInbox();
+
+  // Fetch tags from API
+  const { data: tagsData, isLoading: tagsLoading } = useTagOptions();
+
+  // Transform API tags to the format we need
+  const tagsList = useMemo(() => {
+    if (!tagsData?.tags) return [];
+    return tagsData.tags.map((tag) => ({
+      id: tag.name,
+      label: tag.label,
+      emoji: tag.emoji || '',
+      color: tag.color,
+    }));
+  }, [tagsData?.tags]);
 
   // Helper to determine if no filters are active
   const isAllConversationsActive =
@@ -193,31 +210,39 @@ function FilterSidebar() {
           </button>
           {expandedSections.tags && (
             <div className="mt-1 space-y-0.5">
-              {TAG_DEFINITIONS.map((tag) => (
-                <button
-                  key={tag.id}
-                  onClick={() => setSelectedTag(selectedTag === tag.id ? null : tag.id)}
-                  className={clsx(
-                    'flex items-center gap-2 w-full px-3 py-2 text-sm rounded-lg transition-colors',
-                    selectedTag === tag.id
-                      ? 'bg-primary-50 text-primary-700'
-                      : 'text-gray-700 hover:bg-gray-50'
-                  )}
-                >
-                  <span>{tag.emoji}</span>
-                  <span className="truncate">{tag.label}</span>
-                  <span
+              {tagsLoading ? (
+                <div className="flex items-center justify-center py-4">
+                  <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+                </div>
+              ) : tagsList.length > 0 ? (
+                tagsList.map((tag) => (
+                  <button
+                    key={tag.id}
+                    onClick={() => setSelectedTag(selectedTag === tag.id ? null : tag.id)}
                     className={clsx(
-                      'ml-auto text-xs px-2 py-0.5 rounded-full',
-                      counts.tagCounts[tag.id] > 0
-                        ? 'bg-primary-100 text-primary-700 font-medium'
-                        : 'bg-gray-100 text-gray-600'
+                      'flex items-center gap-2 w-full px-3 py-2 text-sm rounded-lg transition-colors',
+                      selectedTag === tag.id
+                        ? 'bg-primary-50 text-primary-700'
+                        : 'text-gray-700 hover:bg-gray-50'
                     )}
                   >
-                    {counts.tagCounts[tag.id] || 0}
-                  </span>
-                </button>
-              ))}
+                    <span>{tag.emoji || '🏷️'}</span>
+                    <span className="truncate">{tag.label}</span>
+                    <span
+                      className={clsx(
+                        'ml-auto text-xs px-2 py-0.5 rounded-full',
+                        counts.tagCounts[tag.id] > 0
+                          ? 'bg-primary-100 text-primary-700 font-medium'
+                          : 'bg-gray-100 text-gray-600'
+                      )}
+                    >
+                      {counts.tagCounts[tag.id] || 0}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <p className="text-xs text-gray-400 text-center py-2">No tags available</p>
+              )}
             </div>
           )}
         </div>

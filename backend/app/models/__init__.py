@@ -20,6 +20,7 @@ from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionS
 from app.models.product import Product, ProductCategory
 from app.models.rolling_summary import RollingSummary
 from app.models.settings import SystemSettings
+from app.models.tag import Tag
 from app.models.training import (
     AnalysisStatus,
     ConversationAnalysis,
@@ -102,4 +103,6 @@ __all__ = [
     "TrainingSession",
     # Settings
     "SystemSettings",
+    # Tags
+    "Tag",
 ]

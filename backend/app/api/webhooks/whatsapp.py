@@ -30,6 +30,8 @@ from app.services.customer_profile_service import customer_profile_service
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
 from app.services.deduplication_service import deduplication_service
+from app.websocket.manager import connection_manager
+from app.websocket.events import NewMessageEvent
 
 # Directory for storing uploaded/downloaded files
 # Path: backend/uploads/ (same as conversations.py uses)
@@ -309,6 +311,32 @@ async def process_incoming_messages(
                     content=content,
                     sender_type=SenderType.CUSTOMER.value,
                 )
+
+                # === BROADCAST VIA WEBSOCKET ===
+                # Notify all connected agents about the new customer message
+                try:
+                    ws_event = NewMessageEvent.create(
+                        message_id=str(incoming_msg.id),
+                        conversation_id=str(conversation.id),
+                        customer_id=str(customer.id),
+                        content=content,
+                        message_type=parsed["message_type"].value,
+                        direction="inbound",
+                        sender_name=contact_name or phone,
+                        media_url=media_url,
+                    )
+                    await connection_manager.broadcast_to_all(ws_event)
+                    logger.debug(
+                        "WebSocket broadcast sent for customer message",
+                        conversation_id=str(conversation.id),
+                        message_id=str(incoming_msg.id),
+                    )
+                except Exception as e:
+                    # Don't fail message processing if WebSocket broadcast fails
+                    logger.warning(
+                        "Failed to broadcast WebSocket message",
+                        error=str(e),
+                    )
 
                 # === LEAD SCORING ===
                 # Process message for lead score updates

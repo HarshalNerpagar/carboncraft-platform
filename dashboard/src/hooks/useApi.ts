@@ -60,11 +60,12 @@ export function useOrderStats() {
 }
 
 // Conversations hooks
+// Note: Real-time updates are handled by WebSocket, polling is fallback only
 export function useConversations(page = 1, status?: string) {
   return useQuery({
     queryKey: ['conversations', page, status],
     queryFn: () => api.getConversations(page, status),
-    refetchInterval: 5000, // Poll every 5 seconds for new messages
+    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
   });
 }
 
@@ -81,7 +82,7 @@ export function useConversationMessages(conversationId: string, page = 1) {
     queryKey: ['conversation', conversationId, 'messages', page],
     queryFn: () => api.getConversationMessages(conversationId, page),
     enabled: !!conversationId,
-    refetchInterval: 3000, // Poll every 3 seconds for new messages
+    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
   });
 }
 
@@ -185,7 +186,7 @@ export function useMyConversations(page = 1, status?: string) {
   return useQuery({
     queryKey: ['my-conversations', page, status],
     queryFn: () => api.getMyConversations(page, status),
-    refetchInterval: 5000,
+    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
   });
 }
 
@@ -194,7 +195,7 @@ export function useUnassignedConversations(page = 1) {
   return useQuery({
     queryKey: ['unassigned-conversations', page],
     queryFn: () => api.getUnassignedConversations(page),
-    refetchInterval: 5000,
+    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
   });
 }
 

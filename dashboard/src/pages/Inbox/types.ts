@@ -141,7 +141,9 @@ export const QUICK_EMOJIS = [
   '🎉', '🎊', '🎁', '📦', '💰', '💵', '📱', '💳',
 ];
 
-// Tag Definitions (static data)
+// DEPRECATED: Tag definitions are now fetched from the API via useTagOptions()
+// This list is kept for backwards compatibility only - do not add new tags here
+// Use GET /admin/tags endpoint to fetch available tags
 export const TAG_DEFINITIONS: TagDefinition[] = [
   { id: 'hot_lead', label: 'Hot Lead', emoji: '🔥', color: 'orange' },
   { id: 'cold_lead', label: 'Cold Lead', emoji: '❄️', color: 'blue' },

@@ -451,12 +451,60 @@ export const getAgentPerformanceTrend = async (days = 7): Promise<DailyPerforman
 };
 
 // Tags
+export interface Tag {
+  id: string;
+  name: string;
+  label: string;
+  emoji: string | null;
+  color: string;
+  is_active: boolean;
+  created_at: string | null;
+}
+
 export interface TagOptionsResponse {
-  tags: string[];
+  tags: Tag[];
+}
+
+export interface TagCreateRequest {
+  name: string;
+  label: string;
+  emoji?: string;
+  color?: string;
+}
+
+export interface TagUpdateRequest {
+  label?: string;
+  emoji?: string;
+  color?: string;
 }
 
 export const getTagOptions = async (): Promise<TagOptionsResponse> => {
   const { data } = await api.get('/conversations/tags/options');
+  return data;
+};
+
+// Admin Tag Management
+export const getTags = async (includeInactive = false): Promise<{ tags: Tag[] }> => {
+  const { data } = await api.get(`/tags${includeInactive ? '?include_inactive=true' : ''}`);
+  return data;
+};
+
+export const createTag = async (tag: TagCreateRequest): Promise<Tag> => {
+  const { data } = await api.post('/tags', tag);
+  return data;
+};
+
+export const updateTag = async (tagId: string, update: TagUpdateRequest): Promise<Tag> => {
+  const { data } = await api.put(`/tags/${tagId}`, update);
+  return data;
+};
+
+export const deleteTag = async (tagId: string): Promise<void> => {
+  await api.delete(`/tags/${tagId}`);
+};
+
+export const restoreTag = async (tagId: string): Promise<Tag> => {
+  const { data } = await api.post(`/tags/${tagId}/restore`);
   return data;
 };
 

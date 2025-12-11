@@ -21,6 +21,7 @@ from app.api.admin import (
     whatsapp_payments,
     analytics,
     settings,
+    tags,
 )
 
 admin_router = APIRouter()
@@ -39,3 +40,4 @@ admin_router.include_router(scoring.router)
 admin_router.include_router(whatsapp_payments.router)
 admin_router.include_router(analytics.router)
 admin_router.include_router(settings.router)
+admin_router.include_router(tags.router)

@@ -2,12 +2,34 @@
  * CarbonCraft Inbox - Tags Manager Component
  *
  * Manages conversation tags with add/remove functionality.
+ * Now uses database-backed tags with emoji and color support.
  */
 
-import { memo, useCallback } from 'react';
-import { Tag, X, Plus } from 'lucide-react';
+import { memo, useCallback, useMemo } from 'react';
+import { Tag as TagIcon, X, Plus } from 'lucide-react';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { useTagOptions, useUpdateConversationTags } from '../../../../hooks/useApi';
+import type { Tag } from '../../../../services/api';
+
+// Color mapping for tag backgrounds
+const TAG_COLOR_CLASSES: Record<string, { bg: string; text: string }> = {
+  gray: { bg: 'bg-gray-100', text: 'text-gray-700' },
+  red: { bg: 'bg-red-100', text: 'text-red-700' },
+  orange: { bg: 'bg-orange-100', text: 'text-orange-700' },
+  yellow: { bg: 'bg-yellow-100', text: 'text-yellow-700' },
+  green: { bg: 'bg-green-100', text: 'text-green-700' },
+  teal: { bg: 'bg-teal-100', text: 'text-teal-700' },
+  cyan: { bg: 'bg-cyan-100', text: 'text-cyan-700' },
+  blue: { bg: 'bg-blue-100', text: 'text-blue-700' },
+  indigo: { bg: 'bg-indigo-100', text: 'text-indigo-700' },
+  purple: { bg: 'bg-purple-100', text: 'text-purple-700' },
+  pink: { bg: 'bg-pink-100', text: 'text-pink-700' },
+  gold: { bg: 'bg-amber-100', text: 'text-amber-700' },
+};
+
+function getTagColorClasses(color: string) {
+  return TAG_COLOR_CLASSES[color] || TAG_COLOR_CLASSES.gray;
+}
 
 interface TagsManagerProps {
   conversationId: string;
@@ -18,9 +40,20 @@ function TagsManager({ conversationId, tags }: TagsManagerProps) {
   const { data: tagOptionsData } = useTagOptions();
   const updateTagsMutation = useUpdateConversationTags();
 
+  // Build a map of tag name to tag object for quick lookup
+  const tagMap = useMemo(() => {
+    const map = new Map<string, Tag>();
+    if (tagOptionsData?.tags) {
+      for (const tag of tagOptionsData.tags) {
+        map.set(tag.name, tag);
+      }
+    }
+    return map;
+  }, [tagOptionsData?.tags]);
+
   const handleRemoveTag = useCallback(
-    (tag: string) => {
-      const newTags = tags.filter((t) => t !== tag);
+    (tagName: string) => {
+      const newTags = tags.filter((t) => t !== tagName);
       updateTagsMutation.mutate({
         conversationId,
         tags: newTags,
@@ -30,8 +63,8 @@ function TagsManager({ conversationId, tags }: TagsManagerProps) {
   );
 
   const handleAddTag = useCallback(
-    (tag: string, close: () => void) => {
-      const newTags = [...tags, tag];
+    (tagName: string, close: () => void) => {
+      const newTags = [...tags, tagName];
       updateTagsMutation.mutate({
         conversationId,
         tags: newTags,
@@ -41,9 +74,11 @@ function TagsManager({ conversationId, tags }: TagsManagerProps) {
     [conversationId, tags, updateTagsMutation]
   );
 
-  const availableTags = (tagOptionsData?.tags || []).filter(
-    (tag: string) => !tags.includes(tag)
-  );
+  // Get available tags (not yet assigned to this conversation)
+  const availableTags = useMemo(() => {
+    if (!tagOptionsData?.tags) return [];
+    return tagOptionsData.tags.filter((tag) => !tags.includes(tag.name));
+  }, [tagOptionsData?.tags, tags]);
 
   return (
     <div>
@@ -54,22 +89,30 @@ function TagsManager({ conversationId, tags }: TagsManagerProps) {
       {/* Current Tags */}
       <div className="flex flex-wrap gap-1.5 mb-2">
         {tags.length > 0 ? (
-          tags.map((tag) => (
-            <span
-              key={tag}
-              className="inline-flex items-center gap-1 px-2 py-1 bg-primary-50 text-primary-700 rounded-full text-xs font-medium"
-            >
-              <Tag className="w-3 h-3" />
-              {tag.replace(/_/g, ' ')}
-              <button
-                onClick={() => handleRemoveTag(tag)}
-                disabled={updateTagsMutation.isPending}
-                className="ml-0.5 hover:text-primary-900 transition-colors"
+          tags.map((tagName) => {
+            const tagData = tagMap.get(tagName);
+            const colorClasses = getTagColorClasses(tagData?.color || 'gray');
+            return (
+              <span
+                key={tagName}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${colorClasses.bg} ${colorClasses.text}`}
               >
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          ))
+                {tagData?.emoji ? (
+                  <span>{tagData.emoji}</span>
+                ) : (
+                  <TagIcon className="w-3 h-3" />
+                )}
+                {tagData?.label || tagName.replace(/_/g, ' ')}
+                <button
+                  onClick={() => handleRemoveTag(tagName)}
+                  disabled={updateTagsMutation.isPending}
+                  className="ml-0.5 hover:opacity-70 transition-opacity"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            );
+          })
         ) : (
           <span className="text-xs text-gray-400 italic">No tags assigned</span>
         )}
@@ -87,17 +130,22 @@ function TagsManager({ conversationId, tags }: TagsManagerProps) {
         >
           {({ close }) => (
             <div className="space-y-1 max-h-64 overflow-y-auto">
-              {availableTags.map((tag: string) => (
-                <button
-                  key={tag}
-                  onClick={() => handleAddTag(tag, close)}
-                  disabled={updateTagsMutation.isPending}
-                  className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700 rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
-                >
-                  <Tag className="w-3 h-3" />
-                  {tag.replace(/_/g, ' ')}
-                </button>
-              ))}
+              {availableTags.map((tag) => {
+                const colorClasses = getTagColorClasses(tag.color);
+                return (
+                  <button
+                    key={tag.name}
+                    onClick={() => handleAddTag(tag.name, close)}
+                    disabled={updateTagsMutation.isPending}
+                    className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs ${colorClasses.bg} ${colorClasses.text}`}>
+                      {tag.emoji && <span>{tag.emoji}</span>}
+                      {tag.label}
+                    </span>
+                  </button>
+                );
+              })}
               {availableTags.length === 0 && (
                 <p className="text-xs text-gray-400 text-center py-2">All tags assigned</p>
               )}

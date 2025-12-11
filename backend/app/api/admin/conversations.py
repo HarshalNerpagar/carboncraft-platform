@@ -23,7 +23,7 @@ from app.core.database import get_db
 # Directory for storing uploaded files
 UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
 UPLOADS_DIR.mkdir(exist_ok=True)
-from app.models import Agent, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus
+from app.models import Agent, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, Tag
 from app.integrations.whatsapp_client import whatsapp_client, WhatsAppAPIError
 from app.services.whatsapp_service import WhatsAppService
 from app.services.memory_service import memory_service
@@ -36,6 +36,8 @@ from app.services.media_security_service import (
     MediaNotFoundError,
 )
 from app.api.deps import get_current_agent, require_agent_or_admin
+from app.websocket.manager import connection_manager
+from app.websocket.events import NewMessageEvent, ConversationUpdateEvent
 
 logger = structlog.get_logger(__name__)
 
@@ -526,11 +528,16 @@ async def filter_conversations(
     # Format response using existing helper
     items = await _format_conversations(db, conversations)
 
+    # Fetch available tags from database
+    tag_query = select(Tag.name).where(Tag.is_active == True).order_by(Tag.label)
+    tag_result = await db.execute(tag_query)
+    available_tags = [row[0] for row in tag_result.fetchall()]
+
     # Build available filters metadata
     available_filters = {
         "statuses": [s.value for s in ConversationStatus],
         "channels": ["whatsapp", "instagram"],
-        "tags": CONVERSATION_TAG_OPTIONS,
+        "tags": available_tags,
         "sort_fields": [f.value for f in ConversationSortField],
         "sort_orders": [o.value for o in SortOrder],
     }
@@ -866,7 +873,33 @@ async def send_message(
         whatsapp_message_id=whatsapp_message_id,
     )
 
+    # Note: save_message already commits, but we need to commit conversation updates
     await db.commit()
+
+    # Broadcast message via WebSocket to all connected agents
+    try:
+        ws_event = NewMessageEvent.create(
+            message_id=str(message.id),
+            conversation_id=str(conv_uuid),
+            customer_id=str(conv.customer_id),
+            content=message.content,
+            message_type=message.message_type.value,
+            direction="outbound",
+            sender_name=current_agent.name,
+        )
+        await connection_manager.broadcast_to_all(ws_event)
+        logger.debug(
+            "WebSocket broadcast sent for agent message",
+            conversation_id=conversation_id,
+            message_id=str(message.id),
+        )
+    except Exception as e:
+        # Don't fail the request if WebSocket broadcast fails
+        logger.warning(
+            "Failed to broadcast WebSocket message",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
 
     return {
         "id": str(message.id),
@@ -1525,7 +1558,7 @@ async def assign_conversation(
 
     # Update conversation assignment
     conv.assigned_to_id = agent_uuid
-    conv.assigned_at = datetime.utcnow()
+    conv.assigned_at = datetime.now(timezone.utc)
     conv.ai_handled = False
 
     # Track agent in handled_by if not already there
@@ -1668,7 +1701,7 @@ async def transfer_conversation(
 
     # Update assignment
     conv.assigned_to_id = to_agent_uuid
-    conv.assigned_at = datetime.utcnow()
+    conv.assigned_at = datetime.now(timezone.utc)
 
     # Track in handled_by
     if conv.handled_by is None:
@@ -1703,8 +1736,8 @@ async def transfer_conversation(
 # ===========================================
 
 
-# Predefined tag options for consistent tagging
-CONVERSATION_TAG_OPTIONS = [
+# Fallback tag names for backwards compatibility (used if DB query fails)
+FALLBACK_TAG_OPTIONS = [
     "converted",
     "lost",
     "hot_lead",
@@ -1724,13 +1757,27 @@ CONVERSATION_TAG_OPTIONS = [
 @router.get("/tags/options")
 async def get_tag_options(
     current_agent: Agent = Depends(get_current_agent),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Get available tag options for conversations.
+    Returns tags from database with full metadata (emoji, color, label).
     """
-    return {
-        "tags": CONVERSATION_TAG_OPTIONS,
-    }
+    try:
+        # Query active tags from database
+        query = select(Tag).where(Tag.is_active == True).order_by(Tag.label)
+        result = await db.execute(query)
+        tags = result.scalars().all()
+
+        return {
+            "tags": [tag.to_dict() for tag in tags],
+        }
+    except Exception as e:
+        # Fallback to simple tag names if DB fails
+        logger.warning("Failed to fetch tags from database, using fallback", error=str(e))
+        return {
+            "tags": [{"name": name, "label": name.replace("_", " ").title(), "emoji": None, "color": "gray"} for name in FALLBACK_TAG_OPTIONS],
+        }
 
 
 @router.put("/{conversation_id}/tags")
@@ -1765,13 +1812,17 @@ async def update_conversation_tags(
             detail="Conversation not found",
         )
 
-    # Validate tags
-    invalid_tags = [t for t in request.tags if t not in CONVERSATION_TAG_OPTIONS]
+    # Validate tags against database
+    tag_query = select(Tag.name).where(Tag.is_active == True)
+    tag_result = await db.execute(tag_query)
+    valid_tag_names = {row[0] for row in tag_result.fetchall()}
+
+    invalid_tags = [t for t in request.tags if t not in valid_tag_names]
     if invalid_tags:
         logger.warning(
             "Invalid tags provided",
             invalid_tags=invalid_tags,
-            valid_tags=CONVERSATION_TAG_OPTIONS,
+            valid_tags=list(valid_tag_names),
         )
         # Allow custom tags but log warning
 
