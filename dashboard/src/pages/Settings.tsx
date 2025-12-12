@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { Bot, Bell, Key, MessageSquare, Clock, Users, Loader2, Tag as TagIcon, Plus, Trash2, RotateCcw, X } from 'lucide-react';
+import { Bot, Bell, Key, MessageSquare, Clock, Users, Loader2, Tag as TagIcon, Plus, Trash2, RotateCcw, X, Edit3, Check } from 'lucide-react';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { useSettings, useUpdateAISettings, useToggleAI, useUpdateBusinessHours, useUpdateGreetings, useUpdateLeadScoring } from '../hooks/useSettings';
 import { useTags, useCreateTag, useDeleteTag, useRestoreTag } from '../hooks/useTags';
-import type { Tag, TagCreateRequest } from '../services/api';
+import { useQuickReplies, useCreateQuickReply, useUpdateQuickReply, useDeleteQuickReply, useRestoreQuickReply, useQuickReplyCategories } from '../hooks/useQuickReplies';
+import type { Tag, TagCreateRequest, QuickReply, QuickReplyCreateRequest, QuickReplyUpdateRequest } from '../services/api';
 
 // Toggle Switch component
 function Toggle({
@@ -77,6 +78,24 @@ export default function Settings() {
     emoji: '',
     color: 'gray',
   });
+
+  // Quick Replies management
+  const { data: quickRepliesData, isLoading: quickRepliesLoading } = useQuickReplies(undefined, true); // Include inactive
+  const { data: categoriesData } = useQuickReplyCategories();
+  const createQuickReply = useCreateQuickReply();
+  const updateQuickReply = useUpdateQuickReply();
+  const deleteQuickReply = useDeleteQuickReply();
+  const restoreQuickReply = useRestoreQuickReply();
+
+  // Quick Reply form state
+  const [showQuickReplyForm, setShowQuickReplyForm] = useState(false);
+  const [newQuickReply, setNewQuickReply] = useState<QuickReplyCreateRequest>({
+    text: '',
+    category: 'default',
+    display_order: 0,
+  });
+  const [editingQuickReply, setEditingQuickReply] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
 
   // Local state for form values
   const [localSettings, setLocalSettings] = useState<typeof settings | null>(null);
@@ -681,6 +700,242 @@ export default function Settings() {
                   </div>
                 ) : (
                   <p className="text-sm text-gray-500 text-center py-4">No tags created yet.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        {/* Quick Replies Management */}
+        <Card id="quick-replies">
+          <div className="flex items-start gap-4">
+            <div className="p-2 bg-cyan-100 rounded-lg">
+              <MessageSquare className="w-6 h-6 text-cyan-600" />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-medium text-gray-900">Quick Replies</h3>
+                  <p className="text-sm text-gray-500 mt-1">Manage pre-written message templates for agents</p>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => setShowQuickReplyForm(!showQuickReplyForm)}
+                >
+                  <Plus className="w-4 h-4 mr-1" />
+                  Add Reply
+                </Button>
+              </div>
+
+              {/* Add Quick Reply Form */}
+              {showQuickReplyForm && (
+                <div className="mt-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Message Text</label>
+                      <textarea
+                        value={newQuickReply.text}
+                        onChange={(e) => setNewQuickReply(prev => ({ ...prev, text: e.target.value }))}
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
+                        placeholder="Enter the quick reply message..."
+                        rows={3}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                        <select
+                          value={newQuickReply.category}
+                          onChange={(e) => setNewQuickReply(prev => ({ ...prev, category: e.target.value }))}
+                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        >
+                          {(categoriesData?.categories || ['greeting', 'pricing', 'order', 'delivery', 'design', 'nfc', 'safety', 'default']).map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat.charAt(0).toUpperCase() + cat.slice(1)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Display Order</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={newQuickReply.display_order || 0}
+                          onChange={(e) => setNewQuickReply(prev => ({ ...prev, display_order: parseInt(e.target.value) || 0 }))}
+                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setShowQuickReplyForm(false);
+                          setNewQuickReply({ text: '', category: 'default', display_order: 0 });
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          if (!newQuickReply.text.trim()) return;
+                          try {
+                            await createQuickReply.mutateAsync(newQuickReply);
+                            setShowQuickReplyForm(false);
+                            setNewQuickReply({ text: '', category: 'default', display_order: 0 });
+                          } catch (err) {
+                            console.error('Failed to create quick reply:', err);
+                          }
+                        }}
+                        disabled={!newQuickReply.text.trim() || createQuickReply.isPending}
+                      >
+                        {createQuickReply.isPending ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          'Create'
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Quick Replies List */}
+              <div className="mt-4">
+                {quickRepliesLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+                  </div>
+                ) : quickRepliesData?.quick_replies && quickRepliesData.quick_replies.length > 0 ? (
+                  <div className="space-y-4">
+                    {/* Group by category */}
+                    {['greeting', 'pricing', 'order', 'delivery', 'design', 'nfc', 'safety', 'default'].map((category) => {
+                      const categoryReplies = quickRepliesData.quick_replies.filter(qr => qr.category === category && qr.is_active);
+                      if (categoryReplies.length === 0) return null;
+
+                      return (
+                        <div key={category} className="border border-gray-200 rounded-lg overflow-hidden">
+                          <div className="bg-gray-50 px-4 py-2 border-b border-gray-200">
+                            <h4 className="text-sm font-medium text-gray-700 capitalize">{category}</h4>
+                          </div>
+                          <div className="divide-y divide-gray-100">
+                            {categoryReplies.map((qr) => (
+                              <div key={qr.id} className="px-4 py-3 flex items-start justify-between gap-4 group hover:bg-gray-50">
+                                {editingQuickReply === qr.id ? (
+                                  <div className="flex-1">
+                                    <textarea
+                                      value={editText}
+                                      onChange={(e) => setEditText(e.target.value)}
+                                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
+                                      rows={2}
+                                    />
+                                    <div className="mt-2 flex gap-2">
+                                      <button
+                                        onClick={async () => {
+                                          try {
+                                            await updateQuickReply.mutateAsync({
+                                              id: qr.id,
+                                              update: { text: editText }
+                                            });
+                                            setEditingQuickReply(null);
+                                            setEditText('');
+                                          } catch (err) {
+                                            console.error('Failed to update:', err);
+                                          }
+                                        }}
+                                        disabled={updateQuickReply.isPending}
+                                        className="text-green-600 hover:text-green-700"
+                                      >
+                                        <Check className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        onClick={() => {
+                                          setEditingQuickReply(null);
+                                          setEditText('');
+                                        }}
+                                        className="text-gray-400 hover:text-gray-600"
+                                      >
+                                        <X className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <p className="text-sm text-gray-700 flex-1">{qr.text}</p>
+                                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                      <button
+                                        onClick={() => {
+                                          setEditingQuickReply(qr.id);
+                                          setEditText(qr.text);
+                                        }}
+                                        className="p-1 text-gray-400 hover:text-primary-600 transition-colors"
+                                        title="Edit"
+                                      >
+                                        <Edit3 className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        onClick={async () => {
+                                          try {
+                                            await deleteQuickReply.mutateAsync(qr.id);
+                                          } catch (err) {
+                                            console.error('Failed to delete:', err);
+                                          }
+                                        }}
+                                        disabled={deleteQuickReply.isPending}
+                                        className="p-1 text-gray-400 hover:text-red-600 transition-colors"
+                                        title="Delete"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Deleted Quick Replies */}
+                    {quickRepliesData.quick_replies.filter(qr => !qr.is_active).length > 0 && (
+                      <>
+                        <div className="pt-4 pb-2">
+                          <p className="text-xs font-medium text-gray-500 uppercase">Deleted Quick Replies</p>
+                        </div>
+                        {quickRepliesData.quick_replies.filter(qr => !qr.is_active).map((qr) => (
+                          <div
+                            key={qr.id}
+                            className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 opacity-60"
+                          >
+                            <div>
+                              <span className="text-xs text-gray-500 uppercase">{qr.category}</span>
+                              <p className="text-sm text-gray-600 line-through">{qr.text.substring(0, 60)}...</p>
+                            </div>
+                            <button
+                              onClick={async () => {
+                                try {
+                                  await restoreQuickReply.mutateAsync(qr.id);
+                                } catch (err) {
+                                  console.error('Failed to restore:', err);
+                                }
+                              }}
+                              disabled={restoreQuickReply.isPending}
+                              className="p-2 text-gray-400 hover:text-green-600 transition-colors"
+                              title="Restore"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500 text-center py-4">No quick replies created yet.</p>
                 )}
               </div>
             </div>

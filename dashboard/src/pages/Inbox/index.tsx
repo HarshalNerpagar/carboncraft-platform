@@ -58,6 +58,7 @@ function InboxContent() {
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const [showCustomerPanel, setShowCustomerPanel] = useState(true);
   const [showFilterSidebar, setShowFilterSidebar] = useState(true);
+  const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
 
   // Ref for composer focus management
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -256,13 +257,18 @@ function InboxContent() {
         <ChatPanel
           onShowTransferModal={() => setShowTransferModal(true)}
           composerRef={composerRef}
+          pendingQuickReply={pendingQuickReply}
+          onQuickReplyApplied={() => setPendingQuickReply(null)}
         />
       </Suspense>
 
       {/* Customer Panel */}
       {selectedConversation && showCustomerPanel && (
         <Suspense fallback={<div className="w-72 border-l border-gray-200 bg-white"><LoadingFallback /></div>}>
-          <CustomerPanel onCreateOrder={() => setShowCreateOrderModal(true)} />
+          <CustomerPanel
+            onCreateOrder={() => setShowCreateOrderModal(true)}
+            onSelectQuickReply={setPendingQuickReply}
+          />
         </Suspense>
       )}
 

@@ -106,8 +106,8 @@ export function useSendMessage() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ conversationId, content }: { conversationId: string; content: string }) =>
-      api.sendMessage(conversationId, content),
+    mutationFn: ({ conversationId, content, replyToMessageId }: { conversationId: string; content: string; replyToMessageId?: string }) =>
+      api.sendMessage(conversationId, content, replyToMessageId),
     onSuccess: (_, variables) => {
       // Invalidate messages query to refetch
       queryClient.invalidateQueries({

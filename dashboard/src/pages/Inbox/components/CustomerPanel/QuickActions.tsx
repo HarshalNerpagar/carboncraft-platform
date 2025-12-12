@@ -4,60 +4,22 @@
  * Provides quick action buttons for common operations.
  */
 
-import { memo, useCallback } from 'react';
-import { Package, DollarSign, Flame, CheckCircle, Loader2 } from 'lucide-react';
+import { memo, useCallback, useState } from 'react';
+import { Package, Flame, MessageSquare, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
-import {
-  useSendMessage,
-  useUpdateConversation,
-  useUpdateCustomer,
-} from '../../../../hooks/useApi';
+import { useUpdateCustomer } from '../../../../hooks/useApi';
 import type { Conversation } from '../../types';
+import QuickRepliesModal from './QuickRepliesModal';
 
 interface QuickActionsProps {
   conversation: Conversation;
   onCreateOrder: () => void;
+  onSelectQuickReply: (text: string) => void;
 }
 
-function QuickActions({ conversation, onCreateOrder }: QuickActionsProps) {
-  const sendMessageMutation = useSendMessage();
-  const updateConversationMutation = useUpdateConversation();
+function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: QuickActionsProps) {
   const updateCustomerMutation = useUpdateCustomer();
-
-  const handleSendPriceList = useCallback(async () => {
-    const priceListMessage = `🏆 *CarbonCraft Metal Card Price List*
-
-💳 *Standard Cards*
-• Matte Black Metal Card: ₹2,999
-• Glossy Finish Metal Card: ₹3,499
-• Gold Metal Card: ₹4,999
-• Rose Gold Metal Card: ₹5,999
-
-🎨 *Custom Design Cards*
-• Basic Custom: ₹2,999 - ₹4,999
-• Premium Custom: ₹4,999 - ₹7,999
-• Complex Designs: +₹200-500 extra
-
-✅ *What's Included*
-• Free PAN India Delivery (5-7 days)
-• Premium Metal Build
-• Laser Engraved Details
-• UV Printed Design
-• 1 Week Warranty
-
-💰 *Payment: ₹1,000 advance, balance on delivery*
-
-Kya jaanna chahte ho? 😊`;
-
-    try {
-      await sendMessageMutation.mutateAsync({
-        conversationId: conversation.id,
-        content: priceListMessage,
-      });
-    } catch (error) {
-      console.error('Failed to send price list:', error);
-    }
-  }, [conversation.id, sendMessageMutation]);
+  const [showQuickReplies, setShowQuickReplies] = useState(false);
 
   const handleMarkAsHotLead = useCallback(async () => {
     if (!conversation.customer?.id) return;
@@ -72,19 +34,12 @@ Kya jaanna chahte ho? 😊`;
     }
   }, [conversation.customer?.id, updateCustomerMutation]);
 
-  const handleMarkAsResolved = useCallback(async () => {
-    try {
-      await updateConversationMutation.mutateAsync({
-        id: conversation.id,
-        status: 'resolved',
-      });
-    } catch (error) {
-      console.error('Failed to mark as resolved:', error);
-    }
-  }, [conversation.id, updateConversationMutation]);
+  const handleSelectQuickReply = useCallback((text: string) => {
+    onSelectQuickReply(text);
+    setShowQuickReplies(false);
+  }, [onSelectQuickReply]);
 
   const isHotLead = conversation.customer?.lead_status === 'hot_lead';
-  const isResolved = conversation.status === 'resolved';
 
   return (
     <div>
@@ -99,18 +54,15 @@ Kya jaanna chahte ho? 😊`;
           <Package className="w-4 h-4" />
           Create Order
         </button>
+
         <button
-          onClick={handleSendPriceList}
-          disabled={sendMessageMutation.isPending}
-          className="w-full px-3 py-2 text-sm text-left bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
+          onClick={() => setShowQuickReplies(true)}
+          className="w-full px-3 py-2 text-sm text-left bg-cyan-50 text-cyan-700 hover:bg-cyan-100 rounded-lg transition-colors flex items-center gap-2"
         >
-          {sendMessageMutation.isPending ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <DollarSign className="w-4 h-4" />
-          )}
-          Send Price List
+          <MessageSquare className="w-4 h-4" />
+          Quick Replies
         </button>
+
         <button
           onClick={handleMarkAsHotLead}
           disabled={updateCustomerMutation.isPending || isHotLead}
@@ -124,24 +76,17 @@ Kya jaanna chahte ho? 😊`;
           ) : (
             <Flame className="w-4 h-4" />
           )}
-          {isHotLead ? '🔥 Hot Lead' : 'Mark as Hot Lead'}
-        </button>
-        <button
-          onClick={handleMarkAsResolved}
-          disabled={updateConversationMutation.isPending || isResolved}
-          className={clsx(
-            'w-full px-3 py-2 text-sm text-left rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50',
-            isResolved ? 'bg-green-100 text-green-700' : 'bg-gray-50 hover:bg-gray-100'
-          )}
-        >
-          {updateConversationMutation.isPending ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <CheckCircle className="w-4 h-4" />
-          )}
-          {isResolved ? '✓ Resolved' : 'Mark as Resolved'}
+          {isHotLead ? 'Hot Lead' : 'Mark as Hot Lead'}
         </button>
       </div>
+
+      {/* Quick Replies Modal */}
+      <QuickRepliesModal
+        isOpen={showQuickReplies}
+        onClose={() => setShowQuickReplies(false)}
+        onSelect={handleSelectQuickReply}
+        showManageLink
+      />
     </div>
   );
 }

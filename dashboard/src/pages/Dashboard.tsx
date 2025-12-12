@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   MessageSquare,
   Users,
-  TrendingUp,
-  TrendingDown,
   Bot,
   UserPlus,
   Loader2,
@@ -13,13 +11,9 @@ import {
   ArrowDownRight,
   Clock,
   CheckCircle,
-  XCircle,
-  Activity,
-  Zap,
   IndianRupee,
   Calendar,
   ChevronRight,
-  MoreHorizontal,
   Sparkles,
   Target,
   Trophy,
@@ -51,34 +45,7 @@ function formatTimeAgo(dateString: string): string {
   return date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
 }
 
-// Mini sparkline chart component
-function Sparkline({ data, color = 'primary' }: { data: number[]; color?: string }) {
-  if (!data || data.length === 0) return null;
-
-  const max = Math.max(...data, 1);
-  const points = data.map((v, i) => {
-    const x = (i / (data.length - 1)) * 100;
-    const y = 100 - (v / max) * 100;
-    return `${x},${y}`;
-  }).join(' ');
-
-  const colorClass = color === 'green' ? 'stroke-green-500' : color === 'red' ? 'stroke-red-500' : 'stroke-primary-500';
-
-  return (
-    <svg viewBox="0 0 100 50" className="w-full h-10" preserveAspectRatio="none">
-      <polyline
-        fill="none"
-        className={clsx(colorClass, 'opacity-80')}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        points={points}
-      />
-    </svg>
-  );
-}
-
-// Stat card with trend
+// Stat card component - matches original style
 function StatCard({
   label,
   value,
@@ -87,7 +54,6 @@ function StatCard({
   icon: Icon,
   iconBg,
   iconColor,
-  subtext,
   loading,
   href,
 }: {
@@ -98,14 +64,13 @@ function StatCard({
   icon: any;
   iconBg: string;
   iconColor: string;
-  subtext?: string;
   loading?: boolean;
   href?: string;
 }) {
   const content = (
     <div className={clsx(
-      'bg-white rounded-2xl p-5 border border-gray-100 shadow-sm transition-all',
-      href && 'hover:shadow-md hover:border-gray-200 cursor-pointer'
+      'bg-white rounded-2xl p-5 border border-gray-100 transition-all duration-300',
+      href && 'hover:shadow-lg hover:border-gray-200 hover:-translate-y-0.5 cursor-pointer'
     )}>
       {loading ? (
         <div className="flex items-center justify-center h-24">
@@ -114,7 +79,7 @@ function StatCard({
       ) : (
         <>
           <div className="flex items-start justify-between mb-4">
-            <div className={clsx('p-3 rounded-xl', iconBg)}>
+            <div className={clsx('w-12 h-12 rounded-full flex items-center justify-center', iconBg)}>
               <Icon className={clsx('w-5 h-5', iconColor)} />
             </div>
             {change && (
@@ -122,7 +87,7 @@ function StatCard({
                 'flex items-center gap-1 text-xs font-medium px-2 py-1 rounded-full',
                 changeType === 'up' ? 'bg-green-50 text-green-600' :
                 changeType === 'down' ? 'bg-red-50 text-red-600' :
-                'bg-gray-50 text-gray-600'
+                'bg-gray-100 text-gray-600'
               )}>
                 {changeType === 'up' && <ArrowUpRight className="w-3 h-3" />}
                 {changeType === 'down' && <ArrowDownRight className="w-3 h-3" />}
@@ -132,7 +97,6 @@ function StatCard({
           </div>
           <p className="text-3xl font-bold text-gray-900 mb-1">{value}</p>
           <p className="text-sm text-gray-500">{label}</p>
-          {subtext && <p className="text-xs text-gray-400 mt-1">{subtext}</p>}
         </>
       )}
     </div>
@@ -144,7 +108,7 @@ function StatCard({
   return content;
 }
 
-// Conversation status badge
+// Status badge for conversations
 function StatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
     active: 'bg-green-100 text-green-700',
@@ -179,10 +143,8 @@ export default function Dashboard() {
     setRefreshKey(prev => prev + 1);
   };
 
-  // Get recent conversations from API
   const recentConversations = conversationsData?.items?.slice(0, 5) || [];
 
-  // Calculate funnel data
   const funnelData = [
     { label: 'New Leads', value: leadDistribution?.new || 0, color: 'bg-blue-500' },
     { label: 'Engaged', value: leadDistribution?.engaged || 0, color: 'bg-yellow-500' },
@@ -191,9 +153,14 @@ export default function Dashboard() {
   ];
   const maxFunnel = Math.max(...funnelData.map(d => d.value), 1);
 
-  // Mock sparkline data (replace with real trend data when available)
-  const conversationTrend = [12, 15, 18, 14, 22, 19, 25];
-  const revenueTrend = [5000, 7500, 6200, 8100, 9500, 8800, 11000];
+  // Avatar colors for conversation list
+  const avatarGradients = [
+    'from-blue-500 to-purple-600',
+    'from-purple-500 to-pink-500',
+    'from-cyan-500 to-blue-500',
+    'from-green-500 to-teal-500',
+    'from-orange-500 to-red-500',
+  ];
 
   if (statsError) {
     return (
@@ -275,7 +242,6 @@ export default function Dashboard() {
           icon={Bot}
           iconBg="bg-cyan-100"
           iconColor="text-cyan-600"
-          subtext="Handled by AI assistant"
           loading={statsLoading}
         />
         <StatCard
@@ -296,7 +262,7 @@ export default function Dashboard() {
         {/* Left Column - 2/3 width */}
         <div className="lg:col-span-2 space-y-6">
           {/* Recent Conversations */}
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+          <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
             <div className="p-5 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">Recent Conversations</h2>
@@ -324,14 +290,17 @@ export default function Dashboard() {
               </div>
             ) : (
               <div className="divide-y divide-gray-50">
-                {recentConversations.map((conv: any) => (
+                {recentConversations.map((conv: any, index: number) => (
                   <Link
                     key={conv.id}
                     to="/inbox"
                     className="flex items-center gap-4 p-4 hover:bg-gray-50 transition-colors"
                   >
                     <div className="relative">
-                      <div className="w-12 h-12 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white font-semibold text-lg">
+                      <div className={clsx(
+                        'w-12 h-12 rounded-full flex items-center justify-center text-white font-semibold text-lg bg-gradient-to-br',
+                        avatarGradients[index % avatarGradients.length]
+                      )}>
                         {conv.customer?.name?.charAt(0)?.toUpperCase() || '?'}
                       </div>
                       {conv.status === 'active' && (
@@ -373,7 +342,7 @@ export default function Dashboard() {
           {/* Sales Funnel & Performance Row */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Sales Funnel */}
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+            <div className="bg-white rounded-2xl border border-gray-100 p-5">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold text-gray-900">Sales Funnel</h2>
                 <Link to="/customers" className="text-sm text-primary-600 hover:text-primary-700">
@@ -386,7 +355,7 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {funnelData.map((item, index) => (
+                  {funnelData.map((item) => (
                     <div key={item.label}>
                       <div className="flex items-center justify-between text-sm mb-1.5">
                         <span className="text-gray-600">{item.label}</span>
@@ -405,7 +374,7 @@ export default function Dashboard() {
             </div>
 
             {/* Team Performance */}
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+            <div className="bg-white rounded-2xl border border-gray-100 p-5">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold text-gray-900">Team Performance</h2>
                 <Link to="/performance" className="text-sm text-primary-600 hover:text-primary-700">
@@ -493,7 +462,7 @@ export default function Dashboard() {
           </div>
 
           {/* Popular Products */}
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+          <div className="bg-white rounded-2xl border border-gray-100 p-5">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold text-gray-900">Popular Cards</h2>
               <Link to="/orders" className="text-sm text-primary-600 hover:text-primary-700">
@@ -543,7 +512,7 @@ export default function Dashboard() {
           </div>
 
           {/* Quick Actions */}
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+          <div className="bg-white rounded-2xl border border-gray-100 p-5">
             <h2 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h2>
             <div className="space-y-2">
               <Link

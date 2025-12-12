@@ -10,8 +10,9 @@
 
 import { memo, useRef, useCallback, useEffect } from 'react';
 import type { RefObject, ChangeEvent } from 'react';
-import { Send, Paperclip, Sparkles, X, Loader2 } from 'lucide-react';
+import { Send, Paperclip, Sparkles, X, Loader2, Reply } from 'lucide-react';
 import clsx from 'clsx';
+import type { Message } from '../../types';
 
 interface MessageInputProps {
   value: string;
@@ -27,6 +28,8 @@ interface MessageInputProps {
   isUploading: boolean;
   isGettingSuggestions: boolean;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  replyToMessage?: Message | null;
+  onCancelReply?: () => void;
 }
 
 function MessageInput({
@@ -43,6 +46,8 @@ function MessageInput({
   isUploading,
   isGettingSuggestions,
   textareaRef,
+  replyToMessage,
+  onCancelReply,
 }: MessageInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const internalTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -79,6 +84,32 @@ function MessageInput({
 
   return (
     <div className="border-t border-gray-200 bg-white">
+      {/* Reply Preview Banner */}
+      {replyToMessage && (
+        <div className="px-3 py-2 border-b border-gray-100 bg-gray-50/50">
+          <div className="flex items-center gap-3 px-3 py-2 bg-white rounded-lg border-l-4 border-primary-500">
+            <Reply className="w-4 h-4 text-primary-500 flex-shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-medium text-primary-600 mb-0.5">
+                Replying to {replyToMessage.direction === 'inbound' ? 'Customer' : 'your message'}
+              </p>
+              <p className="text-sm text-gray-600 truncate">
+                {replyToMessage.content || '[Media]'}
+              </p>
+            </div>
+            {onCancelReply && (
+              <button
+                onClick={onCancelReply}
+                className="p-1 text-gray-400 hover:text-gray-600 hover:bg-gray-200 rounded transition-colors flex-shrink-0"
+                title="Cancel reply"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* AI Suggestions */}
       {showSuggestions && aiSuggestions.length > 0 && (
         <div className="p-3 border-b border-gray-100 bg-gradient-to-r from-primary-50/50 to-cyan-50/50">

@@ -19,6 +19,8 @@ from app.core.config import settings
 from app.models.customer import Customer, CustomerSource
 from app.models.order import CardType, Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
+from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
+from app.models.message import Message, MessageType, SenderType
 from app.utils.phone import normalize_phone_for_db
 
 logger = structlog.get_logger(__name__)
@@ -157,6 +159,103 @@ class WhatsAppPaymentService:
             )
 
         return data
+
+    async def _save_outbound_message(
+        self,
+        customer_phone: str,
+        content: str,
+        whatsapp_message_id: Optional[str] = None,
+    ) -> Optional[Message]:
+        """
+        Save an outbound payment message to the database for inbox visibility.
+
+        Args:
+            customer_phone: Customer phone number
+            content: Message content to save
+            whatsapp_message_id: WhatsApp message ID from send response
+
+        Returns:
+            Message if saved, None if customer/conversation not found
+        """
+        try:
+            # Normalize phone number
+            clean_phone = customer_phone.replace("+", "").replace(" ", "").replace("-", "")
+            phone_without_code = clean_phone[-10:] if len(clean_phone) > 10 else clean_phone
+
+            # Find customer by phone
+            result = await self.db.execute(
+                select(Customer).where(
+                    (Customer.phone == clean_phone) |
+                    (Customer.phone == phone_without_code) |
+                    (Customer.phone == f"91{phone_without_code}")
+                ).order_by(Customer.created_at.desc()).limit(1)
+            )
+            customer = result.scalar_one_or_none()
+
+            if not customer:
+                logger.warning(
+                    "Customer not found for payment message",
+                    phone=customer_phone[-4:],
+                )
+                return None
+
+            # Find or create conversation
+            conv_result = await self.db.execute(
+                select(Conversation).where(
+                    Conversation.customer_id == customer.id,
+                    Conversation.channel == ConversationChannel.WHATSAPP,
+                ).order_by(Conversation.started_at.desc()).limit(1)
+            )
+            conversation = conv_result.scalar_one_or_none()
+
+            if not conversation:
+                # Create new conversation
+                from datetime import timezone
+                conversation = Conversation(
+                    customer_id=customer.id,
+                    channel=ConversationChannel.WHATSAPP,
+                    status=ConversationStatus.ACTIVE,
+                    ai_handled=True,
+                    started_at=datetime.now(timezone.utc),
+                )
+                self.db.add(conversation)
+                await self.db.flush()
+                logger.info(
+                    "Created new conversation for payment message",
+                    customer_id=str(customer.id),
+                )
+
+            # Save the message
+            message = Message(
+                conversation_id=conversation.id,
+                content=content,
+                sender_type=SenderType.AGENT,
+                message_type=MessageType.TEXT,
+                whatsapp_message_id=whatsapp_message_id,
+            )
+            self.db.add(message)
+
+            # Update conversation timestamp
+            from datetime import timezone
+            conversation.last_agent_reply_at = datetime.now(timezone.utc)
+
+            # Don't commit here - let the calling method handle commit
+            await self.db.flush()
+
+            logger.info(
+                "Saved payment message to inbox",
+                message_id=str(message.id),
+                conversation_id=str(conversation.id),
+            )
+            return message
+
+        except Exception as e:
+            logger.error(
+                "Failed to save payment message to inbox",
+                phone=customer_phone[-4:],
+                error=str(e),
+            )
+            return None
 
     def _build_order_details_payload(
         self,
@@ -694,7 +793,15 @@ If you have any questions, please contact us. We're here to help!"""
                         status="canceled",
                         message=cancel_message,
                     )
-                    await self._send_whatsapp_message(status_payload)
+                    result = await self._send_whatsapp_message(status_payload)
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id")
+
+                    # Save to inbox
+                    await self._save_outbound_message(
+                        customer_phone=customer.phone,
+                        content=f"{cancel_message}\n\n[Template: order_cancelled]",
+                        whatsapp_message_id=whatsapp_msg_id,
+                    )
                 except Exception as e:
                     logger.warning(
                         "Failed to send cancellation notification",
@@ -777,15 +884,39 @@ If you have any questions, please contact us. We're here to help!"""
                 "status": status,
             }
 
-            order.payment_status = PaymentStatus.FULLY_PAID
-            order.status = OrderStatus.CONFIRMED
-            order.advance_paid = amount
-            order.confirmed_at = datetime.utcnow()
+            # Update correct payment field based on payment type
+            if payment.payment_type == PaymentType.BALANCE:
+                order.balance_paid += amount  # Add to existing balance
+            else:
+                # ADVANCE or FULL payment
+                order.advance_paid = amount
+                order.status = OrderStatus.CONFIRMED
+                order.confirmed_at = datetime.utcnow()
 
-            # Send success notification
+            # Calculate total paid and update payment status
+            total_paid = order.advance_paid + order.balance_paid
+            if total_paid >= order.amount:
+                order.payment_status = PaymentStatus.FULLY_PAID
+            elif order.advance_paid > 0:
+                order.payment_status = PaymentStatus.ADVANCE_PAID
+
+            # Send success notification with different message for advance vs balance
             if customer:
                 try:
-                    success_message = f"""✅ Payment Received!
+                    if payment.payment_type == PaymentType.BALANCE:
+                        # Balance payment confirmation
+                        success_message = f"""✅ Balance Payment Received!
+
+Thank you for completing your payment.
+
+Order ID: {order.order_number}
+Balance Paid: ₹{amount:,.0f}
+
+Your order is now fully paid and ready for shipping. We'll notify you once it's dispatched. Thank you for choosing CarbonCraft!"""
+                        template_name = "balance_payment_success"
+                    else:
+                        # Advance payment confirmation
+                        success_message = f"""✅ Payment Received!
 
 Your CarbonCraft order is confirmed.
 
@@ -793,6 +924,7 @@ Order ID: {order.order_number}
 Amount: ₹{amount:,.0f}
 
 Our team will contact you shortly for design confirmation. Thank you for choosing CarbonCraft!"""
+                        template_name = "advance_payment_success"
 
                     status_payload = self._build_order_status_payload(
                         customer_phone=customer.phone,
@@ -800,7 +932,15 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
                         status="completed",
                         message=success_message,
                     )
-                    await self._send_whatsapp_message(status_payload)
+                    result = await self._send_whatsapp_message(status_payload)
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id")
+
+                    # Save to inbox
+                    await self._save_outbound_message(
+                        customer_phone=customer.phone,
+                        content=f"{success_message}\n\n[Template: {template_name}]",
+                        whatsapp_message_id=whatsapp_msg_id,
+                    )
                 except Exception as e:
                     logger.warning(
                         "Failed to send payment success notification",
@@ -1120,6 +1260,23 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
             result = await self._send_whatsapp_message(payload)
             whatsapp_message_id = result.get("messages", [{}])[0].get("id")
 
+            # Save message to inbox
+            inbox_content = f"""💳 *Advance Payment Request*
+
+Order: #{order.order_number}
+Product: {display_product_name}
+Advance Amount: ₹{advance_amount:,.0f}
+Total Order: ₹{float(order.amount):,.0f}
+
+Payment link sent via WhatsApp.
+
+[Template: payment_request]"""
+            await self._save_outbound_message(
+                customer_phone=customer.phone,
+                content=inbox_content,
+                whatsapp_message_id=whatsapp_message_id,
+            )
+
             await self.db.commit()
 
             logger.info(
@@ -1249,6 +1406,25 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
         try:
             result = await self._send_whatsapp_message(payload)
             whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+
+            # Save message to inbox
+            inbox_content = f"""💳 *Balance Payment Request*
+
+Order: #{order.order_number}
+Product: {display_product_name}
+
+Order Total: ₹{float(order.amount):,.0f}
+Advance Paid: ₹{float(advance_paid):,.0f}
+Balance Due: ₹{float(balance_due):,.0f}
+
+Payment link sent via WhatsApp.
+
+[Template: balance_payment_request]"""
+            await self._save_outbound_message(
+                customer_phone=customer.phone,
+                content=inbox_content,
+                whatsapp_message_id=whatsapp_message_id,
+            )
 
             await self.db.commit()
 

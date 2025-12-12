@@ -1,7 +1,8 @@
 """
 CarbonCraft AI System - Tags API Endpoints
 
-Admin endpoints for managing conversation tags.
+Endpoints for managing conversation tags.
+All authenticated agents can create, edit, and delete tags.
 """
 
 import re
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models import Agent, Tag
-from app.api.deps import get_current_agent, require_admin
+from app.api.deps import get_current_agent
 
 logger = structlog.get_logger(__name__)
 
@@ -99,13 +100,13 @@ async def list_tags(
 @router.post("", response_model=TagResponse, status_code=status.HTTP_201_CREATED)
 async def create_tag(
     request: TagCreate,
-    current_agent: Agent = Depends(require_admin),
+    current_agent: Agent = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Create a new tag.
 
-    Admin only. Tag name must be unique.
+    All agents can create. Tag name must be unique.
     """
     # Check if tag with same name already exists
     existing = await db.execute(
@@ -144,13 +145,13 @@ async def create_tag(
 async def update_tag(
     tag_id: str,
     request: TagUpdate,
-    current_agent: Agent = Depends(require_admin),
+    current_agent: Agent = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Update a tag's label, emoji, or color.
 
-    Admin only. Tag name cannot be changed.
+    All agents can update. Tag name cannot be changed.
     """
     try:
         tag_uuid = UUID(tag_id)
@@ -191,13 +192,13 @@ async def update_tag(
 @router.delete("/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_tag(
     tag_id: str,
-    current_agent: Agent = Depends(require_admin),
+    current_agent: Agent = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Delete (soft-delete) a tag.
 
-    Admin only. Sets is_active=False rather than removing the record,
+    All agents can delete. Sets is_active=False rather than removing the record,
     so existing conversations keep their tag references.
     """
     try:
@@ -236,13 +237,13 @@ async def delete_tag(
 @router.post("/{tag_id}/restore", response_model=TagResponse)
 async def restore_tag(
     tag_id: str,
-    current_agent: Agent = Depends(require_admin),
+    current_agent: Agent = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Restore a soft-deleted tag.
 
-    Admin only.
+    All agents can restore.
     """
     try:
         tag_uuid = UUID(tag_id)

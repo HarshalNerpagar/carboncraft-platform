@@ -6,7 +6,7 @@
 
 import { memo, useRef, useEffect } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Loader2, Bot } from 'lucide-react';
+import { Loader2, Bot, Reply } from 'lucide-react';
 import clsx from 'clsx';
 import type { Message } from '../../types';
 import { getMediaUrl } from '../../../../services/api';
@@ -15,12 +15,13 @@ interface MessageListProps {
   messages: Message[];
   isLoading: boolean;
   isUploadPending: boolean;
+  onReplyToMessage?: (message: Message) => void;
 }
 
 // Base message height estimate
 const ESTIMATE_SIZE = 80;
 
-function MessageList({ messages, isLoading, isUploadPending }: MessageListProps) {
+function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage }: MessageListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -67,7 +68,12 @@ function MessageList({ messages, isLoading, isUploadPending }: MessageListProps)
       ) : (
         <>
           {messages.map((msg) => (
-            <MessageBubble key={msg.id} message={msg} />
+            <MessageBubble
+              key={msg.id}
+              message={msg}
+              onReply={onReplyToMessage}
+              allMessages={messages}
+            />
           ))}
           {/* Scroll anchor for auto-scroll to bottom */}
           <div ref={messagesEndRef} />
@@ -80,14 +86,32 @@ function MessageList({ messages, isLoading, isUploadPending }: MessageListProps)
 // Message Bubble Sub-component
 interface MessageBubbleProps {
   message: Message;
+  onReply?: (message: Message) => void;
+  allMessages?: Message[];
 }
 
-const MessageBubble = memo(function MessageBubble({ message }: MessageBubbleProps) {
+const MessageBubble = memo(function MessageBubble({ message, onReply, allMessages }: MessageBubbleProps) {
   const isOutbound = message.direction === 'outbound';
   const isMedia = ['image', 'video', 'audio'].includes(message.message_type);
+  const isInbound = message.direction === 'inbound';
+
+  // Find the quoted message from allMessages or use reply_to_message
+  const quotedMessage = message.reply_to_message ||
+    (message.reply_to_message_id && allMessages?.find(m => m.id === message.reply_to_message_id));
 
   return (
-    <div className={clsx('flex', isOutbound ? 'justify-end' : 'justify-start')}>
+    <div className={clsx('flex group', isOutbound ? 'justify-end' : 'justify-start')}>
+      {/* Reply button - appears on left for inbound messages */}
+      {isInbound && onReply && (
+        <button
+          onClick={() => onReply(message)}
+          className="self-center mr-2 p-1.5 text-gray-400 hover:text-primary-600 hover:bg-gray-100 rounded-full opacity-0 group-hover:opacity-100 transition-all"
+          title="Reply to this message"
+        >
+          <Reply className="w-4 h-4" />
+        </button>
+      )}
+
       <div
         className={clsx(
           'max-w-md rounded-2xl overflow-hidden',
@@ -97,6 +121,25 @@ const MessageBubble = memo(function MessageBubble({ message }: MessageBubbleProp
           !isMedia && 'px-4 py-2.5'
         )}
       >
+        {/* Quoted message preview (when this is a reply) */}
+        {quotedMessage && (
+          <div
+            className={clsx(
+              'text-xs px-3 py-2 mb-2 rounded-lg border-l-2',
+              isOutbound
+                ? 'bg-primary-700/50 border-primary-300 text-primary-100'
+                : 'bg-gray-50 border-gray-300 text-gray-600'
+            )}
+          >
+            <p className="font-medium text-[10px] uppercase tracking-wide mb-0.5">
+              {quotedMessage.direction === 'inbound' ? 'Customer' : 'You'}
+            </p>
+            <p className="line-clamp-2 break-words">
+              {quotedMessage.content || '[Media]'}
+            </p>
+          </div>
+        )}
+
         {/* Image Message */}
         {message.message_type === 'image' && message.media_url ? (
           <div className="p-1.5">
@@ -112,7 +155,7 @@ const MessageBubble = memo(function MessageBubble({ message }: MessageBubbleProp
               !message.content.startsWith('[IMAGE]') &&
               !message.content.startsWith('[Image]') &&
               message.content !== '[Image]' && (
-                <p className="text-sm leading-relaxed px-2 py-1.5 mt-1">{message.content}</p>
+                <p className="text-sm leading-relaxed px-2 py-1.5 mt-1 whitespace-pre-wrap">{message.content}</p>
               )}
           </div>
         ) : message.message_type === 'video' && message.media_url ? (
@@ -126,7 +169,7 @@ const MessageBubble = memo(function MessageBubble({ message }: MessageBubbleProp
               Your browser does not support video playback.
             </video>
             {message.content && message.content !== '[Video message]' && (
-              <p className="text-sm leading-relaxed px-2 py-1">{message.content}</p>
+              <p className="text-sm leading-relaxed px-2 py-1 whitespace-pre-wrap">{message.content}</p>
             )}
           </div>
         ) : message.message_type === 'audio' && message.media_url ? (
@@ -141,7 +184,7 @@ const MessageBubble = memo(function MessageBubble({ message }: MessageBubbleProp
             </audio>
           </div>
         ) : (
-          <p className="text-sm leading-relaxed">{message.content || ''}</p>
+          <p className="text-sm leading-relaxed whitespace-pre-wrap">{message.content || ''}</p>
         )}
 
         {/* Timestamp and AI indicator */}
@@ -168,6 +211,17 @@ const MessageBubble = memo(function MessageBubble({ message }: MessageBubbleProp
           </span>
         </div>
       </div>
+
+      {/* Reply button - appears on right for outbound messages */}
+      {isOutbound && onReply && (
+        <button
+          onClick={() => onReply(message)}
+          className="self-center ml-2 p-1.5 text-gray-400 hover:text-primary-600 hover:bg-gray-100 rounded-full opacity-0 group-hover:opacity-100 transition-all"
+          title="Reply to this message"
+        >
+          <Reply className="w-4 h-4" />
+        </button>
+      )}
     </div>
   );
 });

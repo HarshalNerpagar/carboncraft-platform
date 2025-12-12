@@ -72,7 +72,7 @@ class WhatsAppProfile(BaseModel):
 class WhatsAppContact(BaseModel):
     """WhatsApp contact information."""
 
-    profile: WhatsAppProfile
+    profile: Optional[WhatsAppProfile] = None  # Optional - Meta sometimes sends contacts without profile
     wa_id: str = Field(description="WhatsApp ID (phone number)")
 
 
@@ -245,7 +245,10 @@ class WhatsAppWebhookPayload(BaseModel):
                 if change.value.contacts:
                     for contact in change.value.contacts:
                         if contact.wa_id == wa_id:
-                            return contact.profile.name
+                            # Handle case where profile is None (e.g., OTP messages)
+                            if contact.profile:
+                                return contact.profile.name
+                            return None
         return None
 
 

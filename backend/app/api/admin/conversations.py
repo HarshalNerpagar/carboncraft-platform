@@ -756,10 +756,17 @@ async def get_conversation_messages(
     total = total_result.scalar() or 0
 
     # Get messages with pagination (oldest first for chat display)
+    # Use selectinload to eagerly load reply_to_message relationship
+    from sqlalchemy.orm import selectinload
     offset = (page - 1) * page_size
-    query = select(Message).where(
-        Message.conversation_id == conv_uuid
-    ).order_by(Message.created_at.asc()).offset(offset).limit(page_size)
+    query = (
+        select(Message)
+        .options(selectinload(Message.reply_to_message))
+        .where(Message.conversation_id == conv_uuid)
+        .order_by(Message.created_at.asc())
+        .offset(offset)
+        .limit(page_size)
+    )
 
     result = await db.execute(query)
     messages = result.scalars().all()
@@ -771,6 +778,16 @@ async def get_conversation_messages(
         direction = "inbound" if msg.sender_type == SenderType.CUSTOMER else "outbound"
         is_ai_generated = msg.sender_type == SenderType.AI
 
+        # Build reply_to_message info if present
+        reply_to_message_data = None
+        if msg.reply_to_message:
+            reply_direction = "inbound" if msg.reply_to_message.sender_type == SenderType.CUSTOMER else "outbound"
+            reply_to_message_data = {
+                "id": str(msg.reply_to_message.id),
+                "content": msg.reply_to_message.content,
+                "direction": reply_direction,
+            }
+
         items.append({
             "id": str(msg.id),
             "conversation_id": str(msg.conversation_id),
@@ -780,6 +797,9 @@ async def get_conversation_messages(
             "media_url": msg.media_url,
             "is_ai_generated": is_ai_generated,
             "created_at": msg.created_at.isoformat(),
+            "whatsapp_message_id": msg.whatsapp_message_id,
+            "reply_to_message_id": str(msg.reply_to_message_id) if msg.reply_to_message_id else None,
+            "reply_to_message": reply_to_message_data,
         })
 
     return PaginatedResponse(
@@ -794,6 +814,7 @@ async def get_conversation_messages(
 class SendMessageRequest(BaseModel):
     """Request body for sending a message."""
     content: str
+    reply_to_message_id: Optional[str] = None  # UUID of message being replied to
 
 
 @router.post("/{conversation_id}/messages")
@@ -828,11 +849,38 @@ async def send_message(
             detail="Conversation not found",
         )
 
+    # Validate and process reply_to_message_id if provided
+    reply_to_message_uuid = None
+    reply_to_whatsapp_id = None
+    if request.reply_to_message_id:
+        try:
+            reply_to_message_uuid = UUID(request.reply_to_message_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid reply_to_message_id format",
+            )
+
+        # Verify message exists in this conversation and get its WhatsApp ID
+        reply_query = select(Message).where(
+            Message.id == reply_to_message_uuid,
+            Message.conversation_id == conv_uuid,
+        )
+        reply_result = await db.execute(reply_query)
+        reply_to_msg = reply_result.scalar_one_or_none()
+        if not reply_to_msg:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Message to reply to not found in this conversation",
+            )
+        reply_to_whatsapp_id = reply_to_msg.whatsapp_message_id
+
     logger.info(
         "Sending message from admin",
         conversation_id=conversation_id,
         customer_phone=conv.customer.phone,
         content=request.content[:50],
+        reply_to=request.reply_to_message_id,
     )
 
     # Send message via WhatsApp
@@ -845,6 +893,7 @@ async def send_message(
         wa_response = await whatsapp_client.send_text_message(
             to=phone,
             message=request.content,
+            reply_to_whatsapp_id=reply_to_whatsapp_id,
         )
         whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
     except Exception as e:
@@ -871,6 +920,7 @@ async def send_message(
         sender_type=SenderType.AGENT,
         message_type=MessageType.TEXT,
         whatsapp_message_id=whatsapp_message_id,
+        reply_to_message_id=reply_to_message_uuid,
     )
 
     # Note: save_message already commits, but we need to commit conversation updates
@@ -886,6 +936,8 @@ async def send_message(
             message_type=message.message_type.value,
             direction="outbound",
             sender_name=current_agent.name,
+            created_at=message.created_at.isoformat() if message.created_at else None,
+            is_ai_generated=False,
         )
         await connection_manager.broadcast_to_all(ws_event)
         logger.debug(

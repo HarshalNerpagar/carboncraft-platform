@@ -312,6 +312,11 @@ async def process_incoming_messages(
                     sender_type=SenderType.CUSTOMER.value,
                 )
 
+                # CRITICAL FIX: Use commit() instead of flush() to ensure data is actually
+                # persisted to database before broadcasting WebSocket event
+                # flush() only writes to buffer, commit() makes it permanent
+                await db.commit()
+
                 # === BROADCAST VIA WEBSOCKET ===
                 # Notify all connected agents about the new customer message
                 try:
@@ -324,6 +329,8 @@ async def process_incoming_messages(
                         direction="inbound",
                         sender_name=contact_name or phone,
                         media_url=media_url,
+                        created_at=incoming_msg.created_at.isoformat() if incoming_msg.created_at else None,
+                        is_ai_generated=False,
                     )
                     await connection_manager.broadcast_to_all(ws_event)
                     logger.debug(
@@ -419,134 +426,39 @@ Namaste 🙏 Welcome to CarbonCraft
                         phone=phone[-4:],
                     )
 
-            # === AI RESPONSE WITH SMART CONTEXT ===
-            # Only generate AI response if ai_handled is enabled for this conversation
+            # === AI RESPONSE IN BACKGROUND ===
+            # Move AI response generation to background task for faster webhook response
+            # This allows WebSocket broadcasts to happen immediately without waiting for AI
             logger.info("Checking AI enabled status", ai_enabled=ai_enabled, use_smart_context=USE_SMART_CONTEXT)
-            if not ai_enabled:
+            if ai_enabled and content and not content.startswith("["):
+                # Launch AI response generation in background (non-blocking)
+                task = asyncio.create_task(
+                    _generate_and_send_ai_response(
+                        phone=phone,
+                        content=content,
+                        customer_id=customer_id,
+                        conversation_id=conversation_id,
+                        contact_name=contact_name,
+                        message_type=parsed["message_type"].value,
+                    )
+                )
+                # CRITICAL FIX: Add error callback to log background task failures
+                task.add_done_callback(_log_background_task_error)
+                logger.info("AI response generation started in background")
+            elif not ai_enabled:
                 logger.info("AI handling disabled for this conversation, skipping auto-reply")
-                ai_response = None
-            elif content and not content.startswith("["):
-                # Check which AI provider to use
-                if USE_CLAUDE_AI:
-                    # Use Claude AI (Haiku + Sonnet hybrid routing)
-                    logger.info("=== GENERATING AI RESPONSE WITH CLAUDE ===")
-                    try:
-                        async with async_session_maker() as ai_db:
-                            ai_response = await ai_service.generate_response_with_claude(
-                                db=ai_db,
-                                user_message=content,
-                                customer_id=customer_id,
-                                conversation_id=conversation_id,
-                                customer_name=contact_name,
-                                message_type=parsed["message_type"].value,
-                            )
-                        logger.info("AI response generated with Claude", response=ai_response[:100] if ai_response else None)
-
-                        # Trigger background summary update if needed
-                        asyncio.create_task(
-                            _update_summary_background(conversation_id, customer_id)
-                        )
-                    except Exception as e:
-                        logger.error("Claude AI generation failed, trying Sarvam fallback", error=str(e), traceback=traceback.format_exc())
-                        # Fallback to Sarvam
-                        try:
-                            async with async_session_maker() as ai_db:
-                                ai_response = await ai_service.generate_response_with_smart_context(
-                                    db=ai_db,
-                                    user_message=content,
-                                    customer_id=customer_id,
-                                    conversation_id=conversation_id,
-                                    customer_name=contact_name,
-                                )
-                        except Exception as e2:
-                            logger.error("Sarvam fallback also failed", error=str(e2))
-                            ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
-                elif USE_SMART_CONTEXT:
-                    logger.info("=== GENERATING AI RESPONSE WITH SARVAM (SMART CONTEXT) ===")
-                    try:
-                        # Use Smart Context Management System (56% token reduction)
-                        async with async_session_maker() as ai_db:
-                            ai_response = await ai_service.generate_response_with_smart_context(
-                                db=ai_db,
-                                user_message=content,
-                                customer_id=customer_id,
-                                conversation_id=conversation_id,
-                                customer_name=contact_name,
-                            )
-                        logger.info("AI response generated with Sarvam smart context", response=ai_response[:100] if ai_response else None)
-
-                        # Trigger background summary update if needed
-                        asyncio.create_task(
-                            _update_summary_background(conversation_id, customer_id)
-                        )
-                    except Exception as e:
-                        logger.error("Smart context AI generation failed, trying legacy", error=str(e), traceback=traceback.format_exc())
-                        # Fallback to legacy method
-                        try:
-                            async with async_session_maker() as ai_db:
-                                ai_response = await ai_service.generate_response_with_memory(
-                                    db=ai_db,
-                                    user_message=content,
-                                    customer_id=customer_id,
-                                    conversation_id=conversation_id,
-                                    customer_name=contact_name,
-                                )
-                        except Exception as e2:
-                            logger.error("Legacy AI also failed", error=str(e2))
-                            ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
-                else:
-                    logger.info("=== GENERATING AI RESPONSE WITH SARVAM (LEGACY) ===")
-                    try:
-                        # Legacy memory-aware response generation
-                        async with async_session_maker() as ai_db:
-                            ai_response = await ai_service.generate_response_with_memory(
-                                db=ai_db,
-                                user_message=content,
-                                customer_id=customer_id,
-                                conversation_id=conversation_id,
-                                customer_name=contact_name,
-                            )
-                        logger.info("AI response generated with Sarvam legacy", response=ai_response[:100] if ai_response else None)
-                    except Exception as e:
-                        logger.error("AI generation failed, using fallback", error=str(e), traceback=traceback.format_exc())
-                        ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
             else:
-                ai_response = f"Received your {parsed['message_type'].value}! Main check karke batata hoon. 🙏"
-
-            # Only send AI response if one was generated
-            if ai_response:
-                logger.info("=== SENDING AI RESPONSE ===", to=phone, response=ai_response[:100])
-
-                try:
-                    result = await whatsapp.send_text_message(to=phone, message=ai_response)
-                    logger.info("=== AI RESPONSE SENT SUCCESSFULLY ===", result=result)
-
-                    # Save AI response to database and update tracking
-                    async with async_session_maker() as db:
-                        # Need to get conversation again in new session
-                        customer, _ = await service.get_or_create_customer(db=db, phone=phone)
-                        conversation = await service.get_or_create_conversation(db=db, customer_id=customer.id)
-
-                        # Update AI reply timestamp
-                        conversation.last_ai_reply_at = datetime.now(timezone.utc)
-
-                        whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
-                        await service.save_message(
-                            db=db,
-                            conversation_id=conversation.id,
-                            content=ai_response,
-                            sender_type=SenderType.AI,
-                            message_type=MessageType.TEXT,
-                            whatsapp_message_id=whatsapp_msg_id,
-                        )
-                        logger.info("AI response saved to database")
-
-                except WhatsAppAPIError as e:
-                    logger.error("WhatsApp API Error", error=e.message, code=e.error_code, details=e.details)
-                except Exception as e:
-                    logger.error("Failed to send response", error=str(e), traceback=traceback.format_exc())
-            else:
-                logger.info("No AI response to send (AI disabled for conversation)")
+                # For media messages without text, send a quick acknowledgment
+                task = asyncio.create_task(
+                    _send_quick_acknowledgment(
+                        phone=phone,
+                        message_type=parsed["message_type"].value,
+                        conversation_id=conversation_id,
+                    )
+                )
+                # CRITICAL FIX: Add error callback to log background task failures
+                task.add_done_callback(_log_background_task_error)
+                logger.info("Quick acknowledgment started in background")
 
         except Exception as e:
             logger.error(
@@ -661,6 +573,235 @@ async def _update_summary_background(conversation_id, customer_id) -> None:
             error=str(e),
             conversation_id=str(conversation_id),
         )
+
+
+async def _generate_and_send_ai_response(
+    phone: str,
+    content: str,
+    customer_id,
+    conversation_id,
+    contact_name: str,
+    message_type: str,
+) -> None:
+    """
+    Generate AI response and send to WhatsApp in background.
+
+    This runs as a background task to avoid blocking the webhook response.
+    WebSocket broadcasts happen before this, so dashboard sees messages instantly.
+    """
+    try:
+        service = WhatsAppService()
+        whatsapp = WhatsAppClient()
+        ai_response = None
+
+        # Check which AI provider to use
+        if USE_CLAUDE_AI:
+            logger.info("=== GENERATING AI RESPONSE WITH CLAUDE (BACKGROUND) ===")
+            try:
+                async with async_session_maker() as ai_db:
+                    ai_response = await ai_service.generate_response_with_claude(
+                        db=ai_db,
+                        user_message=content,
+                        customer_id=customer_id,
+                        conversation_id=conversation_id,
+                        customer_name=contact_name,
+                        message_type=message_type,
+                    )
+                logger.info("AI response generated with Claude", response=ai_response[:100] if ai_response else None)
+
+                # Trigger background summary update if needed
+                asyncio.create_task(
+                    _update_summary_background(conversation_id, customer_id)
+                )
+            except Exception as e:
+                logger.error("Claude AI generation failed, trying Sarvam fallback", error=str(e), traceback=traceback.format_exc())
+                # Fallback to Sarvam
+                try:
+                    async with async_session_maker() as ai_db:
+                        ai_response = await ai_service.generate_response_with_smart_context(
+                            db=ai_db,
+                            user_message=content,
+                            customer_id=customer_id,
+                            conversation_id=conversation_id,
+                            customer_name=contact_name,
+                        )
+                except Exception as e2:
+                    logger.error("Sarvam fallback also failed", error=str(e2))
+                    ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
+        elif USE_SMART_CONTEXT:
+            logger.info("=== GENERATING AI RESPONSE WITH SARVAM (BACKGROUND) ===")
+            try:
+                async with async_session_maker() as ai_db:
+                    ai_response = await ai_service.generate_response_with_smart_context(
+                        db=ai_db,
+                        user_message=content,
+                        customer_id=customer_id,
+                        conversation_id=conversation_id,
+                        customer_name=contact_name,
+                    )
+                logger.info("AI response generated with Sarvam smart context", response=ai_response[:100] if ai_response else None)
+
+                # Trigger background summary update if needed
+                asyncio.create_task(
+                    _update_summary_background(conversation_id, customer_id)
+                )
+            except Exception as e:
+                logger.error("Smart context AI generation failed, trying legacy", error=str(e), traceback=traceback.format_exc())
+                try:
+                    async with async_session_maker() as ai_db:
+                        ai_response = await ai_service.generate_response_with_memory(
+                            db=ai_db,
+                            user_message=content,
+                            customer_id=customer_id,
+                            conversation_id=conversation_id,
+                            customer_name=contact_name,
+                        )
+                except Exception as e2:
+                    logger.error("Legacy AI also failed", error=str(e2))
+                    ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
+        else:
+            logger.info("=== GENERATING AI RESPONSE WITH SARVAM LEGACY (BACKGROUND) ===")
+            try:
+                async with async_session_maker() as ai_db:
+                    ai_response = await ai_service.generate_response_with_memory(
+                        db=ai_db,
+                        user_message=content,
+                        customer_id=customer_id,
+                        conversation_id=conversation_id,
+                        customer_name=contact_name,
+                    )
+                logger.info("AI response generated with Sarvam legacy", response=ai_response[:100] if ai_response else None)
+            except Exception as e:
+                logger.error("AI generation failed, using fallback", error=str(e), traceback=traceback.format_exc())
+                ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
+
+        # Send AI response if generated
+        if ai_response:
+            logger.info("=== SENDING AI RESPONSE ===", to=phone[-4:], response=ai_response[:100])
+
+            try:
+                result = await whatsapp.send_text_message(to=phone, message=ai_response)
+                logger.info("=== AI RESPONSE SENT SUCCESSFULLY ===")
+
+                # Save AI response to database
+                async with async_session_maker() as db:
+                    customer, _ = await service.get_or_create_customer(db=db, phone=phone)
+                    conversation = await service.get_or_create_conversation(db=db, customer_id=customer.id)
+
+                    # Update AI reply timestamp
+                    conversation.last_ai_reply_at = datetime.now(timezone.utc)
+
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                    ai_msg = await service.save_message(
+                        db=db,
+                        conversation_id=conversation.id,
+                        content=ai_response,
+                        sender_type=SenderType.AI,
+                        message_type=MessageType.TEXT,
+                        whatsapp_message_id=whatsapp_msg_id,
+                    )
+
+                    # Flush to ensure message is in DB before broadcast
+                    await db.flush()
+
+                    # Broadcast AI response via WebSocket
+                    try:
+                        from app.websocket.events import NewMessageEvent
+                        ws_event = NewMessageEvent.create(
+                            message_id=str(ai_msg.id),
+                            conversation_id=str(conversation.id),
+                            customer_id=str(customer.id),
+                            content=ai_response,
+                            message_type="text",
+                            direction="outbound",
+                            sender_name="AI Assistant",
+                            created_at=ai_msg.created_at.isoformat() if ai_msg.created_at else None,
+                            is_ai_generated=True,
+                        )
+                        await connection_manager.broadcast_to_all(ws_event)
+                        logger.debug("WebSocket broadcast sent for AI response")
+                    except Exception as ws_e:
+                        logger.warning("Failed to broadcast AI response via WebSocket", error=str(ws_e))
+
+                    logger.info("AI response saved to database")
+
+            except WhatsAppAPIError as e:
+                logger.error("WhatsApp API Error", error=e.message, code=e.error_code, details=e.details)
+            except Exception as e:
+                logger.error("Failed to send AI response", error=str(e), traceback=traceback.format_exc())
+
+    except Exception as e:
+        logger.error(
+            "Background AI response generation failed",
+            error=str(e),
+            phone=phone[-4:],
+            traceback=traceback.format_exc(),
+        )
+
+
+async def _send_quick_acknowledgment(
+    phone: str,
+    message_type: str,
+    conversation_id,
+) -> None:
+    """
+    Send a quick acknowledgment for media messages without text content.
+    Runs in background to not block webhook response.
+    """
+    try:
+        whatsapp = WhatsAppClient()
+        service = WhatsAppService()
+
+        ack_message = f"Received your {message_type}! Main check karke batata hoon. 🙏"
+
+        result = await whatsapp.send_text_message(to=phone, message=ack_message)
+        logger.info("Quick acknowledgment sent", message_type=message_type)
+
+        # Save acknowledgment to database
+        async with async_session_maker() as db:
+            customer, _ = await service.get_or_create_customer(db=db, phone=phone)
+            conversation = await service.get_or_create_conversation(db=db, customer_id=customer.id)
+
+            whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+            await service.save_message(
+                db=db,
+                conversation_id=conversation.id,
+                content=ack_message,
+                sender_type=SenderType.AI,
+                message_type=MessageType.TEXT,
+                whatsapp_message_id=whatsapp_msg_id,
+            )
+
+    except Exception as e:
+        logger.error(
+            "Failed to send quick acknowledgment",
+            error=str(e),
+            phone=phone[-4:],
+        )
+
+
+def _log_background_task_error(task: asyncio.Task) -> None:
+    """
+    Callback to log exceptions from background tasks.
+
+    CRITICAL FIX: asyncio.create_task() swallows exceptions silently.
+    This callback ensures any exception is logged for debugging.
+    """
+    try:
+        exception = task.exception()
+        if exception:
+            logger.error(
+                "Background task failed",
+                task_name=task.get_name(),
+                error=str(exception),
+                traceback=traceback.format_exception(type(exception), exception, exception.__traceback__),
+            )
+    except asyncio.CancelledError:
+        # Task was cancelled, not an error
+        pass
+    except asyncio.InvalidStateError:
+        # Task not done yet (shouldn't happen in done callback)
+        pass
 
 
 # ===========================================

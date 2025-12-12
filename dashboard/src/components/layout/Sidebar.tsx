@@ -14,6 +14,7 @@ import {
   Brain,
   Wallet,
   Target,
+  Wrench,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../../contexts/AuthContext';
@@ -28,6 +29,7 @@ const adminNavItems = [
   { icon: Trophy, label: 'Performance', path: '/performance' },
   { icon: Brain, label: 'AI Training', path: '/training' },
   { icon: BarChart3, label: 'Analytics', path: '/analytics' },
+  { icon: Wrench, label: 'Tools', path: '/tools' },
   { icon: Settings, label: 'Settings', path: '/settings' },
   { icon: UserCog, label: 'Team', path: '/agents' },
 ];
@@ -37,6 +39,7 @@ const agentNavItems = [
   { icon: MessageSquare, label: 'Inbox', path: '/inbox' },
   { icon: Activity, label: 'My Stats', path: '/my-stats' },
   { icon: Target, label: 'My Conversions', path: '/my-conversions' },
+  { icon: Wrench, label: 'Tools', path: '/tools' },
 ];
 
 export default function Sidebar() {

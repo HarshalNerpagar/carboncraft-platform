@@ -72,6 +72,8 @@ class NewMessageEvent(WebSocketEvent):
         direction: str,
         sender_name: Optional[str] = None,
         media_url: Optional[str] = None,
+        created_at: Optional[str] = None,
+        is_ai_generated: bool = False,
     ) -> "NewMessageEvent":
         return cls(
             data={
@@ -83,6 +85,8 @@ class NewMessageEvent(WebSocketEvent):
                 "direction": direction,
                 "sender_name": sender_name,
                 "media_url": media_url,
+                "created_at": created_at or datetime.utcnow().isoformat(),
+                "is_ai_generated": is_ai_generated,
             }
         )
 

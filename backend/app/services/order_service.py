@@ -511,7 +511,7 @@ class OrderService:
                 order.status = OrderStatus.CONFIRMED
                 order.confirmed_at = datetime.utcnow()
         elif payment_type == "balance":
-            order.balance_paid = amount
+            order.balance_paid += amount  # Add to existing balance, don't overwrite
             total_paid = order.advance_paid + order.balance_paid
             if total_paid >= order.amount:
                 order.payment_status = PaymentStatus.FULLY_PAID

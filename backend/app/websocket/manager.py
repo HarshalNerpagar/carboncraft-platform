@@ -258,10 +258,14 @@ class WebSocketManager:
             return True
         except Exception as e:
             logger.error(
-                "Failed to send WebSocket message",
+                "Failed to send WebSocket message - removing broken connection",
                 connection_id=connection_id,
                 error=str(e),
             )
+            # CRITICAL FIX: Remove broken connection to prevent cascade failures
+            # Schedule disconnect to run after current operation to avoid modifying
+            # _connections dict while iterating (e.g., during broadcast_to_all)
+            asyncio.create_task(self.disconnect(connection_id))
             return False
 
     async def send_to_agent(

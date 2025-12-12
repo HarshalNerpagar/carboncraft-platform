@@ -702,6 +702,22 @@ async def update_order_status(
 
     service = OrderService(db)
 
+    # Get the order to check payment status before shipping
+    order = await service.get_order(order_id)
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    # Block shipping if balance is not paid
+    if data.status == OrderStatus.SHIPPED and not order.is_fully_paid:
+        balance_due = order.balance_due
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot ship order - balance due: ₹{balance_due:,.0f}. Please collect remaining payment first.",
+        )
+
     try:
         # If shipping with tracking number, use the add_tracking method
         if data.status.value == "shipped" and data.tracking_number:
@@ -831,6 +847,22 @@ async def add_order_tracking(
     )
 
     service = OrderService(db)
+
+    # Get the order to check payment status before shipping
+    order = await service.get_order(order_id)
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    # Block shipping if balance is not paid
+    if not order.is_fully_paid:
+        balance_due = order.balance_due
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot ship order - balance due: ₹{balance_due:,.0f}. Please collect remaining payment first.",
+        )
 
     try:
         order = await service.add_tracking(
@@ -1043,6 +1075,93 @@ async def get_agent_performance(
             "paid_revenue": float(row.paid_revenue or 0),
         },
     }
+
+
+@router.post("/{order_id}/send-balance-payment")
+async def send_balance_payment_request(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """
+    Send WhatsApp balance payment request to customer.
+
+    Sends an interactive payment message via WhatsApp for the remaining
+    balance amount using Razorpay integration.
+    """
+    from app.services.whatsapp_payment_service import WhatsAppPaymentService, WhatsAppPaymentError
+
+    # Get order with customer
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.customer))
+        .where(Order.id == order_id)
+    )
+    order = result.scalar_one_or_none()
+
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    if not order.customer:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order has no customer associated",
+        )
+
+    # Check if there's a balance to collect
+    balance_due = order.balance_due
+    if balance_due <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order is already fully paid",
+        )
+
+    try:
+        whatsapp_service = WhatsAppPaymentService(db)
+        result = await whatsapp_service.send_balance_payment_request(
+            order_id=order_id,
+            expiry_minutes=1440,  # 24 hours
+        )
+
+        logger.info(
+            "WhatsApp balance payment request sent",
+            order_id=str(order_id),
+            order_number=order.order_number,
+            balance_due=float(balance_due),
+            agent_id=str(current_agent.id),
+        )
+
+        return {
+            "status": "success",
+            "message": f"Balance payment request sent for ₹{balance_due:,.0f}",
+            "order_id": str(order_id),
+            "balance_due": float(balance_due),
+        }
+
+    except WhatsAppPaymentError as e:
+        logger.error(
+            "Failed to send balance payment request",
+            order_id=str(order_id),
+            error=e.message,
+            error_code=e.error_code,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to send payment request: {e.message}",
+        )
+    except Exception as e:
+        logger.error(
+            "Unexpected error sending balance payment request",
+            order_id=str(order_id),
+            error=str(e),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to send payment request. Please try again.",
+        )
 
 
 @router.post("/{order_id}/clear-flag")

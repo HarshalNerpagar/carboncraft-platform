@@ -85,7 +85,12 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
 
   // Get WebSocket URL - using cookie auth, no token in URL
   const getWebSocketUrl = useCallback(() => {
-    const baseUrl = config.apiUrl.replace(/^http/, 'ws');
+    // config.apiUrl is like https://api-test.carboncraft.in/admin
+    // WebSocket endpoint is at /ws (root level, not under /admin)
+    // We need to construct wss://api-test.carboncraft.in/ws
+    let baseUrl = config.apiUrl.replace(/^http/, 'ws');
+    // Remove /admin path to get base domain, then add /ws
+    baseUrl = baseUrl.replace(/\/admin$/, '');
     // Use cookie-based auth (more secure) - cookie is sent automatically
     return `${baseUrl}/ws`;
   }, []);
@@ -119,15 +124,40 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
       switch (data.type) {
         case EventType.NEW_MESSAGE:
           console.log('[WebSocket] New message received:', data.data.conversation_id);
-          // Invalidate queries to refresh data
+          // Directly add the new message to the cache for instant update (no API call)
+          if (data.data.conversation_id && data.data.message_id) {
+            const newMessage = {
+              id: data.data.message_id,
+              conversation_id: data.data.conversation_id,
+              content: data.data.content,
+              direction: data.data.direction,
+              message_type: data.data.message_type,
+              media_url: data.data.media_url || null,
+              is_ai_generated: data.data.is_ai_generated || false,
+              created_at: data.data.created_at || new Date().toISOString(),
+            };
+
+            // Update all matching message queries for this conversation
+            queryClient.setQueriesData(
+              { queryKey: ['conversation', data.data.conversation_id, 'messages'] },
+              (oldData: any) => {
+                if (!oldData) return oldData;
+                // Check if message already exists (avoid duplicates)
+                const exists = oldData.items?.some((m: any) => m.id === newMessage.id);
+                if (exists) return oldData;
+                // Add new message to the end
+                return {
+                  ...oldData,
+                  items: [...(oldData.items || []), newMessage],
+                  total: (oldData.total || 0) + 1,
+                };
+              }
+            );
+          }
+          // Invalidate conversation lists (to update last_message preview)
           queryClient.invalidateQueries({ queryKey: ['conversations'] });
           queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
           queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
-          if (data.data.conversation_id) {
-            queryClient.invalidateQueries({
-              queryKey: ['conversation', data.data.conversation_id, 'messages'],
-            });
-          }
           break;
 
         case EventType.CONVERSATION_UPDATE:

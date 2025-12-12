@@ -228,9 +228,14 @@ export const getMediaUrl = (
 
 export const sendMessage = async (
   conversationId: string,
-  content: string
+  content: string,
+  replyToMessageId?: string
 ): Promise<Message> => {
-  const { data } = await api.post(`/conversations/${conversationId}/messages`, { content });
+  const payload: { content: string; reply_to_message_id?: string } = { content };
+  if (replyToMessageId) {
+    payload.reply_to_message_id = replyToMessageId;
+  }
+  const { data } = await api.post(`/conversations/${conversationId}/messages`, payload);
   return data;
 };
 
@@ -1152,6 +1157,87 @@ export const getAIStatus = async (): Promise<AIStatus> => {
 
 export const toggleAI = async (): Promise<{ ai_enabled: boolean; message: string }> => {
   const { data } = await api.post('/settings/ai/toggle');
+  return data;
+};
+
+// ================================
+// Quick Replies API
+// ================================
+
+export interface QuickReply {
+  id: string;
+  text: string;
+  category: string;
+  display_order: number;
+  is_active: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface QuickRepliesListResponse {
+  quick_replies: QuickReply[];
+  categories: string[];
+}
+
+export interface QuickRepliesByCategoryResponse {
+  categories: Record<string, QuickReply[]>;
+}
+
+export interface QuickReplyCreateRequest {
+  text: string;
+  category: string;
+  display_order?: number;
+}
+
+export interface QuickReplyUpdateRequest {
+  text?: string;
+  category?: string;
+  display_order?: number;
+}
+
+export const getQuickReplies = async (
+  category?: string,
+  includeInactive = false
+): Promise<QuickRepliesListResponse> => {
+  const params = new URLSearchParams();
+  if (category) params.append('category', category);
+  if (includeInactive) params.append('include_inactive', 'true');
+  const queryString = params.toString();
+  const { data } = await api.get(`/quick-replies${queryString ? `?${queryString}` : ''}`);
+  return data;
+};
+
+export const getQuickRepliesByCategory = async (): Promise<QuickRepliesByCategoryResponse> => {
+  const { data } = await api.get('/quick-replies/by-category');
+  return data;
+};
+
+export const getQuickReplyCategories = async (): Promise<{ categories: string[] }> => {
+  const { data } = await api.get('/quick-replies/categories');
+  return data;
+};
+
+export const createQuickReply = async (
+  quickReply: QuickReplyCreateRequest
+): Promise<QuickReply> => {
+  const { data } = await api.post('/quick-replies', quickReply);
+  return data;
+};
+
+export const updateQuickReply = async (
+  quickReplyId: string,
+  update: QuickReplyUpdateRequest
+): Promise<QuickReply> => {
+  const { data } = await api.put(`/quick-replies/${quickReplyId}`, update);
+  return data;
+};
+
+export const deleteQuickReply = async (quickReplyId: string): Promise<void> => {
+  await api.delete(`/quick-replies/${quickReplyId}`);
+};
+
+export const restoreQuickReply = async (quickReplyId: string): Promise<QuickReply> => {
+  const { data } = await api.post(`/quick-replies/${quickReplyId}/restore`);
   return data;
 };
 

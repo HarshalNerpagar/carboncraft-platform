@@ -14,10 +14,12 @@ import {
   User,
   Globe,
   Bot,
+  ChevronLeft,
+  ChevronRight,
+  IndianRupee,
+  Filter,
 } from 'lucide-react';
 import clsx from 'clsx';
-import Card from '../components/ui/Card';
-import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import { OrderDetails, CreateOrderModal } from '../components/orders';
 import { useOrders, useOrderStats } from '../hooks/useApi';
@@ -33,12 +35,12 @@ const cardTypeDisplay: Record<string, string> = {
 };
 
 const statusConfig = {
-  pending: { label: 'Pending', variant: 'warning', icon: Clock, color: 'bg-yellow-500' },
-  confirmed: { label: 'Confirmed', variant: 'info', icon: CheckCircle, color: 'bg-blue-500' },
-  in_production: { label: 'In Production', variant: 'info', icon: Package, color: 'bg-indigo-500' },
-  shipped: { label: 'Shipped', variant: 'success', icon: Truck, color: 'bg-green-500' },
-  delivered: { label: 'Delivered', variant: 'success', icon: CheckCircle, color: 'bg-emerald-500' },
-  cancelled: { label: 'Cancelled', variant: 'error', icon: XCircle, color: 'bg-red-500' },
+  pending: { label: 'Pending', color: 'bg-yellow-100 text-yellow-700', icon: Clock, dot: 'bg-yellow-500' },
+  confirmed: { label: 'Confirmed', color: 'bg-blue-100 text-blue-700', icon: CheckCircle, dot: 'bg-blue-500' },
+  in_production: { label: 'In Production', color: 'bg-indigo-100 text-indigo-700', icon: Package, dot: 'bg-indigo-500' },
+  shipped: { label: 'Shipped', color: 'bg-green-100 text-green-700', icon: Truck, dot: 'bg-green-500' },
+  delivered: { label: 'Delivered', color: 'bg-emerald-100 text-emerald-700', icon: CheckCircle, dot: 'bg-emerald-500' },
+  cancelled: { label: 'Cancelled', color: 'bg-red-100 text-red-700', icon: XCircle, dot: 'bg-red-500' },
 } as const;
 
 // Map frontend filter value to backend status
@@ -88,6 +90,103 @@ const formatCurrency = (amount: number): string => {
   return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 };
 
+// Stat Card Component
+function StatCard({
+  label,
+  value,
+  amount,
+  icon: Icon,
+  iconBg,
+  iconColor,
+  isActive,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  amount?: string;
+  icon: any;
+  iconBg: string;
+  iconColor: string;
+  isActive?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={clsx(
+        'flex items-center gap-3 p-4 bg-white rounded-2xl border transition-all duration-200 text-left w-full',
+        isActive
+          ? 'border-primary-200 ring-2 ring-primary-100 shadow-md'
+          : 'border-gray-100 hover:border-gray-200 hover:shadow-md'
+      )}
+    >
+      <div className={clsx('w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0', iconBg)}>
+        <Icon className={clsx('w-5 h-5', iconColor)} />
+      </div>
+      <div className="min-w-0">
+        <p className="text-2xl font-bold text-gray-900">{value}</p>
+        <p className="text-sm text-gray-500 truncate">{label}</p>
+        {amount && (
+          <p className="text-sm font-semibold text-green-600">{amount}</p>
+        )}
+      </div>
+    </button>
+  );
+}
+
+// Status Badge Component
+function StatusBadge({ status }: { status: string }) {
+  const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.pending;
+
+  return (
+    <span className={clsx(
+      'inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full',
+      config.color
+    )}>
+      <span className={clsx('w-1.5 h-1.5 rounded-full', config.dot)} />
+      {config.label}
+    </span>
+  );
+}
+
+// Created By Badge Component
+function CreatedByBadge({ type, agent }: { type?: string; agent?: { name: string } | null }) {
+  if (type === 'website') {
+    return (
+      <div className="flex items-center gap-2">
+        <div className="w-7 h-7 rounded-full bg-blue-100 flex items-center justify-center">
+          <Globe className="w-3.5 h-3.5 text-blue-600" />
+        </div>
+        <span className="text-sm text-gray-600">Website</span>
+      </div>
+    );
+  }
+
+  if (type === 'agent' && agent) {
+    return (
+      <div className="flex items-center gap-2">
+        <div className="w-7 h-7 rounded-full bg-purple-100 flex items-center justify-center">
+          <User className="w-3.5 h-3.5 text-purple-600" />
+        </div>
+        <span className="text-sm text-gray-600">{agent.name}</span>
+      </div>
+    );
+  }
+
+  if (type === 'system') {
+    return (
+      <div className="flex items-center gap-2">
+        <div className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center">
+          <Bot className="w-3.5 h-3.5 text-gray-600" />
+        </div>
+        <span className="text-sm text-gray-600">System</span>
+      </div>
+    );
+  }
+
+  return <span className="text-sm text-gray-400">—</span>;
+}
+
 export default function Orders() {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -104,7 +203,7 @@ export default function Orders() {
   const orders: OrderItem[] = data?.items || [];
   const totalCount = data?.total || 0;
 
-  // Client-side search filtering (API doesn't support search parameter currently)
+  // Client-side search filtering
   const filteredOrders = useMemo(() => {
     if (!searchQuery) return orders;
     const query = searchQuery.toLowerCase();
@@ -123,68 +222,61 @@ export default function Orders() {
     return `₹${amount.toFixed(0)}`;
   };
 
-  // Use order stats API for accurate counts
+  // Stats configuration
   const stats = [
     {
       label: 'Total Orders',
       value: orderStats?.total || 0,
       amount: formatRevenue(orderStats?.total_revenue || 0),
       icon: Package,
-      bgColor: 'bg-primary-50',
-      iconColor: 'text-primary-600',
+      iconBg: 'bg-blue-100',
+      iconColor: 'text-blue-600',
+      filter: 'all',
     },
     {
       label: 'Pending',
       value: orderStats?.pending || 0,
       icon: Clock,
-      bgColor: 'bg-yellow-50',
+      iconBg: 'bg-yellow-100',
       iconColor: 'text-yellow-600',
+      filter: 'pending',
     },
     {
       label: 'In Production',
       value: orderStats?.in_production || 0,
       icon: Package,
-      bgColor: 'bg-indigo-50',
+      iconBg: 'bg-indigo-100',
       iconColor: 'text-indigo-600',
+      filter: 'in_production',
     },
     {
       label: 'Shipped',
       value: orderStats?.shipped || 0,
       icon: Truck,
-      bgColor: 'bg-green-50',
+      iconBg: 'bg-green-100',
       iconColor: 'text-green-600',
+      filter: 'shipped',
     },
     {
       label: 'Delivered',
       value: orderStats?.delivered || 0,
       icon: CheckCircle,
-      bgColor: 'bg-emerald-50',
+      iconBg: 'bg-emerald-100',
       iconColor: 'text-emerald-600',
+      filter: 'delivered',
     },
   ];
 
-  // Format created date
-  const formatCreatedAt = (dateStr: string) => {
-    try {
-      return formatDistanceToNow(new Date(dateStr), { addSuffix: true });
-    } catch {
-      return 'Unknown';
-    }
-  };
-
-  // Get card type display name
-  const getCardTypeDisplay = (cardType: string) => {
-    return cardTypeDisplay[cardType] || cardType;
-  };
-
   if (error) {
     return (
-      <div className="p-6">
-        <div className="flex items-center justify-center h-64">
-          <div className="text-center">
-            <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-            <p className="text-gray-600">Failed to load orders</p>
-            <p className="text-sm text-gray-400 mt-1">{(error as Error).message}</p>
+      <div className="p-6 min-h-screen bg-gray-50">
+        <div className="flex items-center justify-center h-[60vh]">
+          <div className="text-center bg-white rounded-2xl p-8 shadow-sm border border-gray-100">
+            <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+              <AlertCircle className="w-8 h-8 text-red-500" />
+            </div>
+            <h2 className="text-xl font-semibold text-gray-900 mb-2">Failed to load orders</h2>
+            <p className="text-gray-500">{(error as Error).message}</p>
           </div>
         </div>
       </div>
@@ -192,12 +284,12 @@ export default function Orders() {
   }
 
   return (
-    <div className="p-6">
+    <div className="p-6 min-h-screen bg-gray-50">
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Orders</h1>
-          <p className="text-gray-500 mt-1">Track and manage all orders</p>
+          <h1 className="text-2xl font-bold text-gray-900">Orders</h1>
+          <p className="text-gray-500 mt-1">Track and manage customer orders</p>
         </div>
         <Button onClick={() => setIsCreateModalOpen(true)}>
           <Plus className="w-4 h-4 mr-2" />
@@ -205,50 +297,53 @@ export default function Orders() {
         </Button>
       </div>
 
-      {/* Stats */}
-      <div className="grid gap-4 mb-6 grid-cols-5">
+      {/* Stats Row */}
+      <div className="grid grid-cols-5 gap-4 mb-6">
         {stats.map((stat) => (
-          <Card key={stat.label} className="flex items-center gap-3">
-            <div className={clsx('w-10 h-10 rounded-lg flex items-center justify-center', stat.bgColor)}>
-              <stat.icon className={clsx('w-5 h-5', stat.iconColor)} />
-            </div>
-            <div>
-              <p className="text-2xl font-semibold text-gray-900">{stat.value}</p>
-              <p className="text-sm text-gray-500">{stat.label}</p>
-              {'amount' in stat && stat.amount && (
-                <p className="text-sm font-medium text-green-600">{stat.amount}</p>
-              )}
-            </div>
-          </Card>
+          <StatCard
+            key={stat.label}
+            label={stat.label}
+            value={stat.value}
+            amount={stat.amount}
+            icon={stat.icon}
+            iconBg={stat.iconBg}
+            iconColor={stat.iconColor}
+            isActive={filterStatus === stat.filter}
+            onClick={() => {
+              setFilterStatus(stat.filter);
+              setPage(1);
+            }}
+          />
         ))}
       </div>
 
-      {/* Filters */}
-      <Card className="mb-6">
+      {/* Search & Filters */}
+      <div className="bg-white rounded-2xl border border-gray-100 p-4 mb-6">
         <div className="flex items-center gap-4">
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
               type="text"
-              placeholder="Search by order ID, customer name or phone..."
+              placeholder="Search orders by ID, customer or phone..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent focus:bg-white transition-all"
             />
           </div>
-          <div className="flex gap-2">
+
+          <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl">
             {['all', 'pending', 'confirmed', 'in_production', 'shipped', 'delivered'].map((status) => (
               <button
                 key={status}
                 onClick={() => {
                   setFilterStatus(status);
-                  setPage(1); // Reset to first page on filter change
+                  setPage(1);
                 }}
                 className={clsx(
-                  'px-3 py-2 text-sm font-medium rounded-lg capitalize transition-colors whitespace-nowrap',
+                  'px-3 py-1.5 text-sm font-medium rounded-lg capitalize transition-all',
                   filterStatus === status
-                    ? 'bg-primary-100 text-primary-700'
-                    : 'text-gray-500 hover:bg-gray-100'
+                    ? 'bg-white text-gray-900 shadow-sm'
+                    : 'text-gray-500 hover:text-gray-700'
                 )}
               >
                 {status.replace('_', ' ')}
@@ -256,10 +351,10 @@ export default function Orders() {
             ))}
           </div>
         </div>
-      </Card>
+      </div>
 
       {/* Orders Table */}
-      <Card padding="none">
+      <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
         {isLoading ? (
           <div className="flex items-center justify-center h-64">
             <Loader2 className="w-8 h-8 text-primary-500 animate-spin" />
@@ -267,10 +362,12 @@ export default function Orders() {
         ) : filteredOrders.length === 0 ? (
           <div className="flex items-center justify-center h-64">
             <div className="text-center">
-              <Package className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-              <p className="text-gray-500">No orders found</p>
+              <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Package className="w-8 h-8 text-gray-400" />
+              </div>
+              <h3 className="text-gray-900 font-medium mb-1">No orders found</h3>
               {(searchQuery || filterStatus !== 'all') && (
-                <p className="text-sm text-gray-400 mt-1">Try adjusting your filters</p>
+                <p className="text-sm text-gray-500">Try adjusting your filters</p>
               )}
             </div>
           </div>
@@ -278,51 +375,52 @@ export default function Orders() {
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-gray-200">
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <tr className="bg-gray-50 border-b border-gray-100">
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     Order
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     Customer
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     Amount
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     Paid
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     Balance
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     Status
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     Created By
                   </th>
-                  <th className="px-6 py-3"></th>
+                  <th className="px-6 py-4 w-12"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-gray-50">
                 {filteredOrders.map((order) => {
-                  const config = statusConfig[order.status as keyof typeof statusConfig] || statusConfig.pending;
-                  const StatusIcon = config.icon;
+                  const totalPaid = parseAmount(order.advance_paid) + parseAmount(order.balance_paid);
+                  const balance = parseAmount(order.balance_amount);
+
                   return (
                     <tr
                       key={order.id}
                       className={clsx(
-                        'hover:bg-gray-50 transition-colors cursor-pointer',
-                        selectedOrderId === order.id && 'bg-primary-50'
+                        'hover:bg-gray-50/80 transition-colors cursor-pointer group',
+                        selectedOrderId === order.id && 'bg-primary-50/50'
                       )}
                       onClick={() => setSelectedOrderId(order.id)}
                     >
                       <td className="px-6 py-4">
                         <div>
-                          <span className="text-sm font-medium text-primary-600">
+                          <span className="text-sm font-semibold text-primary-600">
                             #{order.order_number || order.id.slice(0, 8)}
                           </span>
                           {order.service_type && (
-                            <p className="text-xs text-gray-400 capitalize">
+                            <p className="text-xs text-gray-400 capitalize mt-0.5">
                               {order.service_type.replace('_', ' ')}
                             </p>
                           )}
@@ -333,75 +431,40 @@ export default function Orders() {
                           <p className="text-sm font-medium text-gray-900">
                             {order.customer?.name || 'Unknown'}
                           </p>
-                          <p className="text-xs text-gray-500">
+                          <p className="text-xs text-gray-500 mt-0.5">
                             {order.customer?.phone || '—'}
                           </p>
                         </div>
                       </td>
                       <td className="px-6 py-4">
-                        <span className="text-sm font-medium text-gray-900">
+                        <span className="text-sm font-semibold text-gray-900">
                           {formatCurrency(parseAmount(order.amount))}
                         </span>
                       </td>
                       <td className="px-6 py-4">
-                        {(() => {
-                          const totalPaid = parseAmount(order.advance_paid) + parseAmount(order.balance_paid);
-                          return (
-                            <span className={clsx(
-                              'text-sm font-medium',
-                              totalPaid > 0 ? 'text-green-600' : 'text-gray-400'
-                            )}>
-                              {totalPaid > 0 ? formatCurrency(totalPaid) : '—'}
-                            </span>
-                          );
-                        })()}
+                        <span className={clsx(
+                          'text-sm font-medium',
+                          totalPaid > 0 ? 'text-green-600' : 'text-gray-400'
+                        )}>
+                          {totalPaid > 0 ? formatCurrency(totalPaid) : '—'}
+                        </span>
                       </td>
                       <td className="px-6 py-4">
-                        {(() => {
-                          const balance = parseAmount(order.balance_amount);
-                          return (
-                            <span className={clsx(
-                              'text-sm font-medium',
-                              balance === 0 ? 'text-green-600' : 'text-orange-600'
-                            )}>
-                              {balance === 0 ? '₹0' : formatCurrency(balance)}
-                            </span>
-                          );
-                        })()}
+                        <span className={clsx(
+                          'text-sm font-medium',
+                          balance === 0 ? 'text-green-600' : 'text-orange-600'
+                        )}>
+                          {balance === 0 ? '₹0' : formatCurrency(balance)}
+                        </span>
                       </td>
                       <td className="px-6 py-4">
-                        <Badge variant={config.variant as 'success' | 'warning' | 'error' | 'info' | 'default'}>
-                          <StatusIcon className="w-3 h-3 mr-1" />
-                          {config.label}
-                        </Badge>
+                        <StatusBadge status={order.status} />
                       </td>
                       <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          {order.created_by_type === 'website' ? (
-                            <>
-                              <div className="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center">
-                                <Globe className="w-3 h-3 text-blue-600" />
-                              </div>
-                              <span className="text-sm text-gray-600">Website</span>
-                            </>
-                          ) : order.created_by_type === 'agent' && order.created_by_agent ? (
-                            <>
-                              <div className="w-6 h-6 rounded-full bg-purple-100 flex items-center justify-center">
-                                <User className="w-3 h-3 text-purple-600" />
-                              </div>
-                              <span className="text-sm text-gray-600">{order.created_by_agent.name}</span>
-                            </>
-                          ) : order.created_by_type === 'system' ? (
-                            <>
-                              <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
-                                <Bot className="w-3 h-3 text-gray-600" />
-                              </div>
-                              <span className="text-sm text-gray-600">System</span>
-                            </>
-                          ) : (
-                            <span className="text-sm text-gray-400">—</span>
-                          )}
-                        </div>
+                        <CreatedByBadge
+                          type={order.created_by_type}
+                          agent={order.created_by_agent}
+                        />
                       </td>
                       <td className="px-6 py-4">
                         <div className="relative">
@@ -410,21 +473,20 @@ export default function Orders() {
                               e.stopPropagation();
                               setActiveRowMenu(activeRowMenu === order.id ? null : order.id);
                             }}
-                            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                            className="p-2 hover:bg-gray-100 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
                           >
                             <MoreVertical className="w-4 h-4 text-gray-500" />
                           </button>
 
-                          {/* Row Menu */}
                           {activeRowMenu === order.id && (
-                            <div className="absolute right-0 mt-1 w-40 bg-white rounded-lg shadow-lg border border-gray-200 z-10">
+                            <div className="absolute right-0 mt-1 w-44 bg-white rounded-xl shadow-lg border border-gray-200 z-10 overflow-hidden">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setSelectedOrderId(order.id);
                                   setActiveRowMenu(null);
                                 }}
-                                className="w-full flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                                className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
                               >
                                 <Eye className="w-4 h-4" />
                                 View Details
@@ -443,31 +505,59 @@ export default function Orders() {
 
         {/* Pagination */}
         {totalCount > 20 && (
-          <div className="flex items-center justify-between px-6 py-4 border-t border-gray-200">
+          <div className="flex items-center justify-between px-6 py-4 border-t border-gray-100 bg-gray-50/50">
             <p className="text-sm text-gray-500">
-              Showing {(page - 1) * 20 + 1} to {Math.min(page * 20, totalCount)} of {totalCount} orders
+              Showing <span className="font-medium text-gray-700">{(page - 1) * 20 + 1}</span> to{' '}
+              <span className="font-medium text-gray-700">{Math.min(page * 20, totalCount)}</span> of{' '}
+              <span className="font-medium text-gray-700">{totalCount}</span> orders
             </p>
-            <div className="flex gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
+            <div className="flex items-center gap-2">
+              <button
                 disabled={page === 1}
                 onClick={() => setPage(p => p - 1)}
+                className={clsx(
+                  'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-lg transition-colors',
+                  page === 1
+                    ? 'text-gray-400 cursor-not-allowed'
+                    : 'text-gray-700 hover:bg-gray-100'
+                )}
               >
+                <ChevronLeft className="w-4 h-4" />
                 Previous
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
+              </button>
+              <div className="flex items-center gap-1">
+                {Array.from({ length: Math.min(5, Math.ceil(totalCount / 20)) }, (_, i) => i + 1).map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => setPage(p)}
+                    className={clsx(
+                      'w-8 h-8 text-sm font-medium rounded-lg transition-colors',
+                      page === p
+                        ? 'bg-primary-600 text-white'
+                        : 'text-gray-700 hover:bg-gray-100'
+                    )}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+              <button
                 disabled={page * 20 >= totalCount}
                 onClick={() => setPage(p => p + 1)}
+                className={clsx(
+                  'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-lg transition-colors',
+                  page * 20 >= totalCount
+                    ? 'text-gray-400 cursor-not-allowed'
+                    : 'text-gray-700 hover:bg-gray-100'
+                )}
               >
                 Next
-              </Button>
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
         )}
-      </Card>
+      </div>
 
       {/* Order Details Sidebar */}
       {selectedOrderId && (

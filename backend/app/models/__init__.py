@@ -21,6 +21,7 @@ from app.models.product import Product, ProductCategory
 from app.models.rolling_summary import RollingSummary
 from app.models.settings import SystemSettings
 from app.models.tag import Tag
+from app.models.quick_reply import QuickReply
 from app.models.training import (
     AnalysisStatus,
     ConversationAnalysis,
@@ -105,4 +106,6 @@ __all__ = [
     "SystemSettings",
     # Tags
     "Tag",
+    # Quick Replies
+    "QuickReply",
 ]

@@ -63,18 +63,26 @@ class AuthService:
 
         return self._redis_client
 
-    async def _is_account_locked(self, email: str) -> bool:
-        """Check if an account is currently locked."""
+    async def _is_account_locked(self, email: str) -> tuple[bool, bool]:
+        """
+        Check if an account is currently locked.
+
+        Returns:
+            tuple[bool, bool]: (is_locked, redis_available)
+            - If Redis unavailable, returns (False, False) so caller can handle appropriately
+        """
         redis_client = await self._get_redis()
         if not redis_client:
-            return False
+            # CRITICAL FIX: Return redis_available=False so caller knows lockout couldn't be checked
+            logger.warning("Redis unavailable - lockout check skipped", email=email[:3] + "***")
+            return False, False
 
         try:
             locked = await redis_client.get(f"{self.REDIS_PREFIX_LOCKED}{email}")
-            return locked is not None
+            return locked is not None, True
         except Exception as e:
             logger.warning("Redis lockout check failed", error=str(e))
-            return False
+            return False, False
 
     async def _record_failed_attempt(self, email: str) -> int:
         """
@@ -295,7 +303,14 @@ class AuthService:
             - Failure: (None, None, error_message)
         """
         # Check if account is locked
-        if await self._is_account_locked(email):
+        is_locked, redis_available = await self._is_account_locked(email)
+
+        # CRITICAL FIX: If Redis unavailable, deny login to prevent brute force bypass
+        if not redis_available:
+            logger.error("Login denied: Redis unavailable for account lockout", email=email[:3] + "***")
+            return None, None, "Service temporarily unavailable. Please try again in a few minutes."
+
+        if is_locked:
             lockout_info = await self.get_lockout_info(email)
             unlock_minutes = (lockout_info.get("unlock_in_seconds", 0) // 60) + 1 if lockout_info else LOCKOUT_DURATION_MINUTES
             logger.warning("Login failed: account locked", email=email)

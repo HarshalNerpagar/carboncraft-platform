@@ -206,6 +206,12 @@ class OrderResponse(BaseModel):
         """Calculate remaining balance."""
         return self.amount - self.advance_paid - self.balance_paid
 
+    @computed_field
+    @property
+    def is_fully_paid(self) -> bool:
+        """Check if order is fully paid."""
+        return self.balance_amount <= Decimal("0.00")
+
     # Shipping
     shipping_name: Optional[str] = None
     shipping_phone: Optional[str] = None

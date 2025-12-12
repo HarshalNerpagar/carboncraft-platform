@@ -112,6 +112,7 @@ class WhatsAppClient:
         to: str,
         message: str,
         preview_url: bool = False,
+        reply_to_whatsapp_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Send a text message to a WhatsApp user.
@@ -120,6 +121,7 @@ class WhatsAppClient:
             to: Recipient phone number (with country code, no +)
             message: Text message to send
             preview_url: Whether to show URL previews
+            reply_to_whatsapp_id: WhatsApp message ID to reply to (for threading)
 
         Returns:
             API response with message ID
@@ -141,10 +143,17 @@ class WhatsAppClient:
             },
         }
 
+        # Add context for reply-to-message threading
+        if reply_to_whatsapp_id:
+            payload["context"] = {
+                "message_id": reply_to_whatsapp_id,
+            }
+
         logger.info(
             "Sending WhatsApp text message",
             to=to,
             message_preview=message[:50] + "..." if len(message) > 50 else message,
+            reply_to=reply_to_whatsapp_id,
         )
 
         async with httpx.AsyncClient(timeout=30.0) as client:

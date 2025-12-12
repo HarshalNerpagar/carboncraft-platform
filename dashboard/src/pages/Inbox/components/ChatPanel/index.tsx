@@ -7,7 +7,7 @@
  * - Message input with emoji and AI suggestions
  */
 
-import { memo, useState, useCallback } from 'react';
+import { memo, useState, useCallback, useEffect } from 'react';
 import type { RefObject } from 'react';
 import { useInbox } from '../../contexts/InboxContext';
 import {
@@ -21,13 +21,16 @@ import {
 import ChatHeader from './ChatHeader';
 import MessageList from './MessageList';
 import MessageInput from './MessageInput';
+import type { Message } from '../../types';
 
 interface ChatPanelProps {
   onShowTransferModal: () => void;
   composerRef?: RefObject<HTMLTextAreaElement | null>;
+  pendingQuickReply?: string | null;
+  onQuickReplyApplied?: () => void;
 }
 
-function ChatPanel({ onShowTransferModal, composerRef }: ChatPanelProps) {
+function ChatPanel({ onShowTransferModal, composerRef, pendingQuickReply, onQuickReplyApplied }: ChatPanelProps) {
   const {
     selectedConversation,
     selectedConversationId,
@@ -38,6 +41,19 @@ function ChatPanel({ onShowTransferModal, composerRef }: ChatPanelProps) {
 
   // Message input state
   const [messageInput, setMessageInput] = useState('');
+
+  // Reply-to-message state
+  const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
+
+  // Apply pending quick reply when it changes
+  useEffect(() => {
+    if (pendingQuickReply) {
+      setMessageInput(pendingQuickReply);
+      onQuickReplyApplied?.();
+      // Focus the composer
+      composerRef?.current?.focus();
+    }
+  }, [pendingQuickReply, onQuickReplyApplied, composerRef]);
   const [aiSuggestions, setAISuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
@@ -63,12 +79,25 @@ function ChatPanel({ onShowTransferModal, composerRef }: ChatPanelProps) {
       await sendMessageMutation.mutateAsync({
         conversationId: selectedConversationId,
         content: messageInput,
+        replyToMessageId: replyToMessage?.id,
       });
       setMessageInput('');
+      setReplyToMessage(null); // Clear reply state after sending
     } catch (error) {
       console.error('Failed to send message:', error);
     }
-  }, [messageInput, selectedConversationId, sendMessageMutation]);
+  }, [messageInput, selectedConversationId, sendMessageMutation, replyToMessage]);
+
+  // Handle reply to message
+  const handleReplyToMessage = useCallback((message: Message) => {
+    setReplyToMessage(message);
+    composerRef?.current?.focus();
+  }, [composerRef]);
+
+  // Cancel reply
+  const handleCancelReply = useCallback(() => {
+    setReplyToMessage(null);
+  }, []);
 
   const handleFileSelect = useCallback(
     async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -172,6 +201,7 @@ function ChatPanel({ onShowTransferModal, composerRef }: ChatPanelProps) {
         messages={messages}
         isLoading={msgsLoading}
         isUploadPending={uploadFileMutation.isPending}
+        onReplyToMessage={handleReplyToMessage}
       />
 
       {/* Message Input */}
@@ -189,6 +219,8 @@ function ChatPanel({ onShowTransferModal, composerRef }: ChatPanelProps) {
         isUploading={uploadFileMutation.isPending}
         isGettingSuggestions={aiSuggestionsMutation.isPending}
         textareaRef={composerRef}
+        replyToMessage={replyToMessage}
+        onCancelReply={handleCancelReply}
       />
     </div>
   );

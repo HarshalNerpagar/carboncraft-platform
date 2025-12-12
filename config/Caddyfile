@@ -18,7 +18,7 @@
 
 # API Backend
 :80 {
-    @api host api-test.carboncraft.in
+    @api host api-dashboard.carboncraft.in
     handle @api {
         reverse_proxy backend:8000 {
             # Passive health checks - mark unhealthy after failures, auto-recover
@@ -38,7 +38,7 @@
         }
     }
 
-    @dashboard host dashboard-test.carboncraft.in
+    @dashboard host dashboard.carboncraft.in
     handle @dashboard {
         reverse_proxy dashboard:80 {
             # Passive health checks

@@ -76,6 +76,15 @@ export interface Message {
   media_url?: string | null;
   is_ai_generated?: boolean;
   created_at?: string;
+  // Reply threading fields
+  reply_to_message_id?: string | null;
+  reply_to_message?: {
+    id: string;
+    content: string | null;
+    direction: 'inbound' | 'outbound';
+  } | null;
+  // WhatsApp message ID for reply context
+  whatsapp_message_id?: string | null;
 }
 
 // Agent (from API)

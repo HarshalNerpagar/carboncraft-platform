@@ -19,6 +19,7 @@ import MyConversions from './pages/MyConversions';
 import Performance from './pages/Performance';
 import AgentPerformance from './pages/AgentPerformance';
 import Training from './pages/Training';
+import Tools from './pages/Tools';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -45,6 +46,7 @@ function App() {
                 <Route path="/inbox" element={<Inbox />} />
                 <Route path="/my-stats" element={<MyStats />} />
                 <Route path="/my-conversions" element={<MyConversions />} />
+                <Route path="/tools" element={<Tools />} />
               </Route>
             </Route>
 

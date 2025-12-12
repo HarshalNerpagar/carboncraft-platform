@@ -22,8 +22,8 @@ engine = create_async_engine(
     echo=settings.debug,  # Log SQL queries in debug mode
     poolclass=NullPool if settings.environment == "testing" else None,
     pool_pre_ping=True,  # Verify connections before using
-    pool_size=5,
-    max_overflow=10,
+    pool_size=20,  # Increased from 5 to support 50+ concurrent users
+    max_overflow=30,  # Increased from 10 to handle traffic spikes
 )
 
 

@@ -287,6 +287,7 @@ class WhatsAppService:
         message_type: MessageType = MessageType.TEXT,
         whatsapp_message_id: Optional[str] = None,
         media_url: Optional[str] = None,
+        reply_to_message_id: Optional[UUID] = None,
     ) -> Message:
         """
         Save a message to the database.
@@ -299,6 +300,7 @@ class WhatsAppService:
             message_type: Type of message
             whatsapp_message_id: WhatsApp's message ID
             media_url: URL for media content (images, documents, etc.)
+            reply_to_message_id: UUID of message being replied to (for threading)
 
         Returns:
             Message model instance
@@ -310,6 +312,7 @@ class WhatsAppService:
             message_type=message_type,
             whatsapp_message_id=whatsapp_message_id,
             media_url=media_url,
+            reply_to_message_id=reply_to_message_id,
         )
         db.add(message)
         await db.commit()

@@ -18,9 +18,10 @@ import AISettings from './AISettings';
 
 interface CustomerPanelProps {
   onCreateOrder: () => void;
+  onSelectQuickReply: (text: string) => void;
 }
 
-function CustomerPanel({ onCreateOrder }: CustomerPanelProps) {
+function CustomerPanel({ onCreateOrder, onSelectQuickReply }: CustomerPanelProps) {
   const { selectedConversation } = useInbox();
 
   if (!selectedConversation) {
@@ -31,6 +32,7 @@ function CustomerPanel({ onCreateOrder }: CustomerPanelProps) {
     <CustomerPanelContent
       conversation={selectedConversation}
       onCreateOrder={onCreateOrder}
+      onSelectQuickReply={onSelectQuickReply}
     />
   );
 }
@@ -39,11 +41,13 @@ function CustomerPanel({ onCreateOrder }: CustomerPanelProps) {
 interface CustomerPanelContentProps {
   conversation: Conversation;
   onCreateOrder: () => void;
+  onSelectQuickReply: (text: string) => void;
 }
 
 const CustomerPanelContent = memo(function CustomerPanelContent({
   conversation,
   onCreateOrder,
+  onSelectQuickReply,
 }: CustomerPanelContentProps) {
   return (
     <div className="w-72 border-l border-gray-200 bg-white p-4 overflow-y-auto">
@@ -80,7 +84,7 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
         <hr className="border-gray-200" />
 
         {/* Quick Actions */}
-        <QuickActions conversation={conversation} onCreateOrder={onCreateOrder} />
+        <QuickActions conversation={conversation} onCreateOrder={onCreateOrder} onSelectQuickReply={onSelectQuickReply} />
 
         <hr className="border-gray-200" />
 

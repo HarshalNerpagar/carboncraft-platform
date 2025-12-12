@@ -192,7 +192,7 @@ class PaymentService:
             total_paid = await self._get_total_paid(order_id) + amount
             if total_paid >= order.amount:
                 order.payment_status = PaymentStatus.FULLY_PAID
-            order.balance_paid = amount
+            order.balance_paid += amount  # Add to existing balance, don't overwrite
 
         await self.db.commit()
         await self.db.refresh(payment)
@@ -284,7 +284,7 @@ class PaymentService:
             total_paid = await self._get_total_paid(order_id) + amount
             if total_paid >= order.amount:
                 order.payment_status = PaymentStatus.FULLY_PAID
-            order.balance_paid = amount
+            order.balance_paid += amount  # Add to existing balance, don't overwrite
 
         await self.db.commit()
         await self.db.refresh(payment)
@@ -516,7 +516,7 @@ Thank you for choosing CarbonCraft! 🙏"""
             total_paid = await self._get_total_paid(order_id) + amount
             if total_paid >= order.amount:
                 order.payment_status = PaymentStatus.FULLY_PAID
-            order.balance_paid = amount
+            order.balance_paid += amount  # Add to existing balance, don't overwrite
 
         await self.db.commit()
         await self.db.refresh(payment)

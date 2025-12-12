@@ -6,7 +6,7 @@ Stores individual messages within conversations.
 
 import enum
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
@@ -87,6 +87,15 @@ class Message(Base):
         comment="Message ID from WhatsApp API",
     )
 
+    # Reply threading - reference to message being replied to
+    reply_to_message_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("messages.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Message ID this message is replying to (for threading)",
+    )
+
     # Media URL (for images, documents, etc.)
     media_url: Mapped[Optional[str]] = mapped_column(
         Text,
@@ -116,6 +125,14 @@ class Message(Base):
     conversation: Mapped["Conversation"] = relationship(
         "Conversation",
         back_populates="messages",
+    )
+
+    # Self-referential relationship for reply threading
+    reply_to_message: Mapped[Optional["Message"]] = relationship(
+        "Message",
+        remote_side=[id],
+        foreign_keys=[reply_to_message_id],
+        uselist=False,
     )
 
     def __repr__(self) -> str:
