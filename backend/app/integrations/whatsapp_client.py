@@ -247,13 +247,12 @@ class WhatsAppClient:
         to: str,
     ) -> Dict[str, Any]:
         """
-        Send greeting message template to first-time customers.
+        Send greeting message to first-time customers.
 
-        Template: greeting_message
+        Uses regular message (image + caption) instead of template to reduce costs.
         Content:
-        - Header: CarbonCraft gold card image
-        - Body: Welcome message with trust signals
-        - Buttons: Visit website, Schedule Call
+        - Image: CarbonCraft gold card
+        - Caption: Welcome message with trust signals and website link
 
         Args:
             to: Customer phone number
@@ -264,21 +263,39 @@ class WhatsAppClient:
         import os
 
         logger.info(
-            "Sending greeting template to first-time customer",
+            "Sending greeting message to first-time customer",
             to=to,
         )
 
-        # Upload header image to WhatsApp
-        image_path = os.path.join(
+        # Paths to greeting assets
+        assets_dir = os.path.join(
             os.path.dirname(__file__),
             "..",
             "assets",
-            "templates",
-            "greeting_header.png"
+            "templates"
         )
+        image_path = os.path.join(assets_dir, "greeting_header.png")
+        message_path = os.path.join(assets_dir, "greeting_message.txt")
 
-        components = None
+        # Read greeting message text
+        try:
+            with open(message_path, "r", encoding="utf-8") as f:
+                greeting_text = f.read().strip()
+        except FileNotFoundError:
+            logger.warning("Greeting message text not found, using default")
+            greeting_text = (
+                "🇮🇳 *India's #1 Metal Card Customization Brand*\n\n"
+                "Namaste 🙏 Welcome to CarbonCraft\n\n"
+                "_✅ Govt Registered & GST Verified_\n"
+                "_✅ Uses Patented Technology & Premium Machinery_\n"
+                "_✅ 100% Legal – We don't clone, we Customize!_\n"
+                "_✅ Trusted by 6000+ Happy Clients Across India_\n\n"
+                "*Checkout Designs ⬇️*\n"
+                "https://carboncraft.in\n\n"
+                "_🚚 Free Delivery Pan India_"
+            )
 
+        # Upload and send image with caption
         try:
             with open(image_path, "rb") as f:
                 image_content = f.read()
@@ -286,36 +303,34 @@ class WhatsAppClient:
             media_id = await self.upload_media(
                 file_content=image_content,
                 mime_type="image/png",
-                filename="greeting_header.png"
+                filename="carboncraft_greeting.png"
             )
 
             if media_id:
-                components = [
-                    {
-                        "type": "header",
-                        "parameters": [
-                            {
-                                "type": "image",
-                                "image": {"id": media_id}
-                            }
-                        ]
-                    }
-                ]
-                logger.info("Greeting template header image uploaded", media_id=media_id)
+                logger.info("Greeting image uploaded", media_id=media_id)
+                result = await self.send_media_by_id(
+                    to=to,
+                    media_id=media_id,
+                    media_type="image",
+                    caption=greeting_text
+                )
+                logger.info(
+                    "Greeting message sent successfully",
+                    to=to,
+                    message_id=result.get("messages", [{}])[0].get("id"),
+                )
+                return result
             else:
-                logger.warning("Failed to upload greeting header image, sending without image")
+                logger.warning("Failed to upload greeting image, sending text only")
+                return await self.send_text_message(to=to, message=greeting_text, preview_url=True)
 
         except FileNotFoundError:
-            logger.warning("Greeting header image not found", path=image_path)
+            logger.warning("Greeting image not found, sending text only", path=image_path)
+            return await self.send_text_message(to=to, message=greeting_text, preview_url=True)
         except Exception as e:
-            logger.error("Error uploading greeting header image", error=str(e))
-
-        return await self.send_template_message(
-            to=to,
-            template_name="greeting_message",
-            language_code="en",
-            components=components,
-        )
+            logger.error("Error sending greeting message", error=str(e))
+            # Fallback to text-only message
+            return await self.send_text_message(to=to, message=greeting_text, preview_url=True)
 
     async def send_tracking_notification(
         self,
