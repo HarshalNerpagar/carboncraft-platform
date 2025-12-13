@@ -61,10 +61,10 @@ export function useOrderStats() {
 
 // Conversations hooks
 // Note: Real-time updates are handled by WebSocket, polling is fallback only
-export function useConversations(page = 1, status?: string) {
+export function useConversations(page = 1, status?: string, pageSize = 100) {
   return useQuery({
-    queryKey: ['conversations', page, status],
-    queryFn: () => api.getConversations(page, status),
+    queryKey: ['conversations', page, status, pageSize],
+    queryFn: () => api.getConversations(page, status, pageSize),
     refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
   });
 }
@@ -182,19 +182,19 @@ export function useToggleConversationAI() {
 }
 
 // My conversations (assigned to current agent)
-export function useMyConversations(page = 1, status?: string) {
+export function useMyConversations(page = 1, status?: string, pageSize = 100) {
   return useQuery({
-    queryKey: ['my-conversations', page, status],
-    queryFn: () => api.getMyConversations(page, status),
+    queryKey: ['my-conversations', page, status, pageSize],
+    queryFn: () => api.getMyConversations(page, status, pageSize),
     refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
   });
 }
 
 // Unassigned conversations
-export function useUnassignedConversations(page = 1) {
+export function useUnassignedConversations(page = 1, pageSize = 100) {
   return useQuery({
-    queryKey: ['unassigned-conversations', page],
-    queryFn: () => api.getUnassignedConversations(page),
+    queryKey: ['unassigned-conversations', page, pageSize],
+    queryFn: () => api.getUnassignedConversations(page, pageSize),
     refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
   });
 }

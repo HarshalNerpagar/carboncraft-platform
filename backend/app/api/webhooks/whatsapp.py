@@ -17,11 +17,14 @@ import structlog
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
 
+from sqlalchemy import select
+
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppAPIError
 from app.models import SenderType, MessageType
 from app.models.conversation import ConversationStatus
+from app.models.message import Message
 from app.schemas.message import WhatsAppWebhookPayload
 from app.services.whatsapp_service import WhatsAppService
 from app.services.ai_service import ai_service
@@ -291,6 +294,30 @@ async def process_incoming_messages(
                     conversation.needs_attention = True
                     logger.info("Conversation status: WAITING (AI off)", status=conversation.status.value)
 
+                # Extract reply context if customer is replying to a specific message
+                reply_to_message_id = None
+                if message.context:
+                    logger.info(
+                        "Message has reply context",
+                        replied_to_whatsapp_id=message.context.id,
+                    )
+                    # Look up our internal message ID from WhatsApp message ID
+                    reply_msg_result = await db.execute(
+                        select(Message).where(Message.whatsapp_message_id == message.context.id)
+                    )
+                    reply_msg = reply_msg_result.scalar_one_or_none()
+                    if reply_msg:
+                        reply_to_message_id = reply_msg.id
+                        logger.info(
+                            "Found replied-to message",
+                            reply_to_message_id=str(reply_to_message_id),
+                        )
+                    else:
+                        logger.warning(
+                            "Could not find replied-to message in database",
+                            whatsapp_message_id=message.context.id,
+                        )
+
                 # Save incoming message
                 incoming_msg = await service.save_message(
                     db=db,
@@ -300,6 +327,7 @@ async def process_incoming_messages(
                     message_type=parsed["message_type"],
                     whatsapp_message_id=message.id,
                     media_url=media_url,
+                    reply_to_message_id=reply_to_message_id,
                 )
                 logger.info("Incoming message saved", message_id=str(incoming_msg.id))
 
@@ -366,13 +394,9 @@ async def process_incoming_messages(
                     # Don't fail message handling if scoring fails
                     logger.error("Lead scoring failed", error=str(e))
 
-            # Mark message as read
-            logger.info("Marking message as read...")
-            try:
-                await whatsapp.mark_as_read(message.id)
-                logger.info("Message marked as read")
-            except Exception as e:
-                logger.warning("Failed to mark as read", error=str(e))
+            # NOTE: We intentionally do NOT mark messages as read automatically.
+            # This prevents blue ticks from appearing before an agent actually sees the message.
+            # Blue ticks should only appear when an agent opens the conversation or replies.
 
             # === SEND GREETING TEMPLATE FOR FIRST-TIME CUSTOMERS ===
             if is_new_customer:

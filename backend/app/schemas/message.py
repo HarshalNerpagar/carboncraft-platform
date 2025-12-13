@@ -116,6 +116,15 @@ class WhatsAppVideoMessage(BaseModel):
     caption: Optional[str] = None
 
 
+class WhatsAppContext(BaseModel):
+    """WhatsApp message context (for replies)."""
+
+    from_: Optional[str] = Field(None, alias="from", description="Sender of replied-to message")
+    id: str = Field(description="WhatsApp message ID of replied-to message")
+
+    model_config = {"populate_by_name": True}
+
+
 class WhatsAppMessage(BaseModel):
     """Individual WhatsApp message from webhook."""
 
@@ -128,6 +137,7 @@ class WhatsAppMessage(BaseModel):
     audio: Optional[WhatsAppAudioMessage] = None
     video: Optional[WhatsAppVideoMessage] = None
     document: Optional[WhatsAppDocumentMessage] = None
+    context: Optional[WhatsAppContext] = Field(None, description="Reply context - present when message is a reply")
 
     model_config = {"populate_by_name": True}
 

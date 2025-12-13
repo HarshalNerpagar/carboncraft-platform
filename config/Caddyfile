@@ -20,6 +20,11 @@
 :80 {
     @api host api-dashboard.carboncraft.in
     handle @api {
+        # Allow 25MB request body for file uploads (16MB WhatsApp limit + overhead)
+        request_body {
+            max_size 25MB
+        }
+
         reverse_proxy backend:8000 {
             # Passive health checks - mark unhealthy after failures, auto-recover
             lb_try_duration 30s

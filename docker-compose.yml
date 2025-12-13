@@ -142,7 +142,7 @@ services:
       context: ./dashboard
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: ${DASHBOARD_API_URL:-https://api.carboncraft.in/admin}
+        VITE_API_URL: ${DASHBOARD_API_URL:-https://api-dashboard.carboncraft.in/admin}
     container_name: carboncraft_dashboard
     restart: unless-stopped
     depends_on:
@@ -163,7 +163,7 @@ services:
       context: ./website
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${WEBSITE_API_URL:-https://api.carboncraft.in}
+        NEXT_PUBLIC_API_URL: ${WEBSITE_API_URL:-https://api-dashboard.carboncraft.in}
         NEXT_PUBLIC_SITE_URL: ${WEBSITE_URL:-https://carboncraft.in}
         NEXT_PUBLIC_RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
     container_name: carboncraft_website

@@ -29,8 +29,8 @@ const contactMethods = [
   {
     icon: FaWhatsapp,
     title: "WhatsApp",
-    value: "+91 8421373429",
-    href: "https://wa.me/918421373429",
+    value: "+91 8999010753",
+    href: "https://wa.me/918999010753",
     description: "Quick responses via WhatsApp",
   },
   {

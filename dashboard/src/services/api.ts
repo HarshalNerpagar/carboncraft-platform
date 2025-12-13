@@ -158,9 +158,13 @@ export const getOrderStats = async () => {
 // Conversations
 export const getConversations = async (
   page = 1,
-  status?: string
+  status?: string,
+  pageSize = 100
 ): Promise<PaginatedResponse<Conversation>> => {
-  const params = new URLSearchParams({ page: String(page) });
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
   if (status) params.append('status', status);
   const { data } = await api.get(`/conversations?${params}`);
   return data;
@@ -287,9 +291,13 @@ export const toggleConversationAI = async (
 // My Conversations (assigned to current agent)
 export const getMyConversations = async (
   page = 1,
-  status?: string
+  status?: string,
+  pageSize = 100
 ): Promise<PaginatedResponse<Conversation>> => {
-  const params = new URLSearchParams({ page: String(page) });
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
   if (status) params.append('status', status);
   const { data } = await api.get(`/conversations/agent/my-conversations?${params}`);
   return data;
@@ -297,9 +305,13 @@ export const getMyConversations = async (
 
 // Unassigned Conversations
 export const getUnassignedConversations = async (
-  page = 1
+  page = 1,
+  pageSize = 100
 ): Promise<PaginatedResponse<Conversation>> => {
-  const params = new URLSearchParams({ page: String(page) });
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
   const { data } = await api.get(`/conversations/agent/unassigned?${params}`);
   return data;
 };
