@@ -15,8 +15,12 @@ from sqlalchemy import func, select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models import Conversation, Customer, Message, Order, ConversationStatus, SenderType, LeadStatus, Agent
+from app.models import Conversation, Customer, Message, Order, ConversationStatus, SenderType, LeadStatus, Agent, OrderStatus
 from app.api.deps import get_current_agent
+
+# Order statuses to EXCLUDE from revenue calculations
+# Only confirmed/completed orders should count as revenue
+REVENUE_EXCLUDED_STATUSES = [OrderStatus.PENDING, OrderStatus.CANCELLED, OrderStatus.REFUNDED]
 
 logger = structlog.get_logger(__name__)
 
@@ -112,10 +116,14 @@ async def get_dashboard_stats(
     total_orders_result = await db.execute(total_orders_query)
     total_orders = total_orders_result.scalar() or 0
 
-    # Get revenue this month (sum of order totals)
+    # Get revenue this month (sum of confirmed/completed order totals)
+    # Excludes PENDING, CANCELLED, and REFUNDED orders
     month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     revenue_query = select(func.sum(Order.amount)).where(
-        Order.created_at >= month_start
+        and_(
+            Order.created_at >= month_start,
+            Order.status.notin_(REVENUE_EXCLUDED_STATUSES)
+        )
     )
     revenue_result = await db.execute(revenue_query)
     revenue = revenue_result.scalar() or 0
@@ -285,8 +293,6 @@ async def get_lifecycle_counts(
     Combines customer lead status with order status for a complete picture.
     """
     try:
-        from app.models import OrderStatus
-
         # Customer lifecycle stages (lead status)
         new_lead_query = select(func.count()).select_from(Customer).where(
             Customer.lead_status == LeadStatus.NEW_LEAD
@@ -365,8 +371,6 @@ async def get_order_stats(
     Get order status counts and total revenue.
     """
     try:
-        from app.models import OrderStatus
-
         # Total orders
         total_query = select(func.count()).select_from(Order)
         total = (await db.execute(total_query)).scalar() or 0
@@ -407,8 +411,11 @@ async def get_order_stats(
         )
         cancelled = (await db.execute(cancelled_query)).scalar() or 0
 
-        # Total revenue (sum of all order amounts)
-        revenue_query = select(func.coalesce(func.sum(Order.amount), 0))
+        # Total revenue (sum of confirmed/completed order amounts)
+        # Excludes PENDING, CANCELLED, and REFUNDED orders
+        revenue_query = select(func.coalesce(func.sum(Order.amount), 0)).where(
+            Order.status.notin_(REVENUE_EXCLUDED_STATUSES)
+        )
         total_revenue = float((await db.execute(revenue_query)).scalar() or 0)
 
         return OrderStatusCounts(
@@ -541,10 +548,12 @@ async def get_revenue_trend(
             month_end = datetime(next_year, next_month, 1)
 
             # Query revenue for this month from orders
+            # Excludes PENDING, CANCELLED, and REFUNDED orders
             revenue_query = select(func.coalesce(func.sum(Order.amount), 0)).where(
                 and_(
                     Order.created_at >= month_start,
-                    Order.created_at < month_end
+                    Order.created_at < month_end,
+                    Order.status.notin_(REVENUE_EXCLUDED_STATUSES)
                 )
             )
             revenue_result = await db.execute(revenue_query)
