@@ -251,7 +251,7 @@ class WhatsAppClient:
 
         Template: greeting_message
         Content:
-        - Header: India's #1 Metal Card Customization Brand
+        - Header: CarbonCraft gold card image
         - Body: Welcome message with trust signals
         - Buttons: Visit website, Schedule Call
 
@@ -261,16 +261,60 @@ class WhatsAppClient:
         Returns:
             API response with message ID
         """
+        import os
+
         logger.info(
             "Sending greeting template to first-time customer",
             to=to,
         )
 
+        # Upload header image to WhatsApp
+        image_path = os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "assets",
+            "templates",
+            "greeting_header.png"
+        )
+
+        components = None
+
+        try:
+            with open(image_path, "rb") as f:
+                image_content = f.read()
+
+            media_id = await self.upload_media(
+                file_content=image_content,
+                mime_type="image/png",
+                filename="greeting_header.png"
+            )
+
+            if media_id:
+                components = [
+                    {
+                        "type": "header",
+                        "parameters": [
+                            {
+                                "type": "image",
+                                "image": {"id": media_id}
+                            }
+                        ]
+                    }
+                ]
+                logger.info("Greeting template header image uploaded", media_id=media_id)
+            else:
+                logger.warning("Failed to upload greeting header image, sending without image")
+
+        except FileNotFoundError:
+            logger.warning("Greeting header image not found", path=image_path)
+        except Exception as e:
+            logger.error("Error uploading greeting header image", error=str(e))
+
         return await self.send_template_message(
             to=to,
             template_name="greeting_message",
             language_code="en",
-            components=None,  # No dynamic variables in this template
+            components=components,
         )
 
     async def send_tracking_notification(
