@@ -23,9 +23,9 @@ import type {
 } from '../types';
 import { TAG_DEFINITIONS } from '../types';
 import {
-  useConversations,
-  useMyConversations,
-  useUnassignedConversations,
+  useAllConversations,
+  useAllMyConversations,
+  useAllUnassignedConversations,
   useAgents,
 } from '../../../hooks/useApi';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -102,10 +102,10 @@ export function InboxProvider({ children }: InboxProviderProps) {
   // Selection State
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
 
-  // Fetch conversations
-  const { data: allConvsData, isLoading: allLoading, error: allError } = useConversations(1);
-  const { data: myConvsData, isLoading: myLoading } = useMyConversations(1);
-  const { data: unassignedData, isLoading: unassignedLoading } = useUnassignedConversations(1);
+  // Fetch ALL conversations (properly paginated to get all items)
+  const { data: allConvsData, isLoading: allLoading, error: allError } = useAllConversations();
+  const { data: myConvsData, isLoading: myLoading } = useAllMyConversations();
+  const { data: unassignedData, isLoading: unassignedLoading } = useAllUnassignedConversations();
   const { data: agentsData } = useAgents();
 
   // All conversations (always fetched for counts)

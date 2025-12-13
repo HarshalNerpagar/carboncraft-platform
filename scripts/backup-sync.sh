@@ -39,6 +39,16 @@ fi
 R2_REMOTE="r2"
 R2_BUCKET="carboncraft-backups"
 
+# R2 Retention Policy (optimized for 10GB limit)
+# Skip hourly - too many files, not needed for DR (use local for quick recovery)
+# Sync: daily, weekly, monthly, manual
+declare -A R2_RETENTION=(
+    ["daily"]=7      # 1 week of daily backups
+    ["weekly"]=4     # 1 month of weekly backups
+    ["monthly"]=3    # 3 months of monthly backups
+    ["manual"]=5     # Last 5 manual backups
+)
+
 # ===========================================
 # Functions
 # ===========================================
@@ -81,10 +91,11 @@ check_rclone_config() {
 }
 
 sync_to_r2() {
-    log_info "Syncing backups to Cloudflare R2..."
+    log_info "Syncing backups to Cloudflare R2 (optimized for 10GB limit)..."
+    log_info "Skipping hourly tier (use local storage for quick recovery)"
 
-    # Sync each tier separately to maintain structure
-    for tier in hourly daily weekly manual; do
+    # Only sync tiers needed for disaster recovery (skip hourly to save space)
+    for tier in daily weekly monthly manual; do
         local local_dir="${BACKUP_ROOT}/${tier}"
         local remote_dir="${R2_REMOTE}:${R2_BUCKET}/${tier}"
 
@@ -110,18 +121,55 @@ sync_to_r2() {
     done
 }
 
-show_remote_status() {
-    log_info "Remote backup status:"
+cleanup_r2_retention() {
+    log_info "Cleaning up old backups from R2 (enforcing retention policy)..."
 
-    for tier in hourly daily weekly manual; do
+    for tier in daily weekly monthly manual; do
+        local remote_dir="${R2_REMOTE}:${R2_BUCKET}/${tier}"
+        local keep=${R2_RETENTION[$tier]}
+
+        # Get list of backup files (not symlinks or checksums)
+        local files=$(rclone ls "${remote_dir}" 2>/dev/null | grep "backup_.*\.tar\.gz$" | grep -v "\.sha256" | sort -t_ -k2 -r | awk '{print $2}')
+        local count=$(echo "$files" | grep -c "backup_" 2>/dev/null || echo 0)
+
+        if [ "$count" -gt "$keep" ]; then
+            local to_delete=$((count - keep))
+            log_info "${tier}: Removing ${to_delete} old backup(s) from R2 (keeping ${keep})"
+
+            # Delete oldest files (last N in reverse-sorted list)
+            echo "$files" | tail -n ${to_delete} | while read file; do
+                if [ -n "$file" ]; then
+                    log_info "  Deleting: ${file}"
+                    rclone delete "${remote_dir}/${file}" 2>/dev/null || true
+                    rclone delete "${remote_dir}/${file}.sha256" 2>/dev/null || true
+                fi
+            done
+        else
+            log_info "${tier}: OK (${count}/${keep} backups)"
+        fi
+    done
+}
+
+show_remote_status() {
+    log_info "Remote backup status (R2):"
+
+    local total_size=0
+    for tier in daily weekly monthly manual; do
         local remote_dir="${R2_REMOTE}:${R2_BUCKET}/${tier}"
         local count=$(rclone ls "${remote_dir}" 2>/dev/null | wc -l)
         local size=$(rclone size "${remote_dir}" 2>/dev/null | grep "Total size:" | awk '{print $3, $4}')
 
         if [ "$count" -gt 0 ]; then
             log_info "  ${tier}: ${count} files (${size:-unknown size})"
+        else
+            log_info "  ${tier}: empty"
         fi
     done
+
+    # Show total bucket size
+    local bucket_size=$(rclone size "${R2_REMOTE}:${R2_BUCKET}" 2>/dev/null | grep "Total size:" | awk '{print $3, $4}')
+    log_info "  TOTAL: ${bucket_size:-unknown}"
+    log_info "  Limit: 10 GB (Free tier)"
 }
 
 print_setup_instructions() {
@@ -206,6 +254,9 @@ main() {
 
     # Perform sync
     sync_to_r2
+
+    # Cleanup old backups from R2 (enforce retention policy)
+    cleanup_r2_retention
 
     # Show status
     show_remote_status

@@ -4,7 +4,7 @@
 # ========================================
 #
 # Usage: ./backup.sh [tier]
-#   tier: hourly, daily, weekly, manual (default: manual)
+#   tier: hourly, daily, weekly, monthly, manual (default: manual)
 #
 # Features:
 #   - Multi-tier backup support with different retention policies
@@ -16,10 +16,11 @@
 #   - Comprehensive logging
 #
 # Retention Policy:
-#   - hourly: 24 backups (1 day)
-#   - daily:  7 backups (1 week)
-#   - weekly: 4 backups (1 month)
-#   - manual: 10 backups
+#   - hourly:  24 backups (1 day)
+#   - daily:   7 backups (1 week)
+#   - weekly:  4 backups (1 month)
+#   - monthly: 3 backups (3 months)
+#   - manual:  10 backups
 #
 # Created: December 2025
 # ===========================================
@@ -48,6 +49,7 @@ declare -A RETENTION=(
     ["hourly"]=24
     ["daily"]=7
     ["weekly"]=4
+    ["monthly"]=3
     ["manual"]=10
 )
 
@@ -71,6 +73,7 @@ ensure_directories() {
     mkdir -p "${BACKUP_ROOT}/hourly"
     mkdir -p "${BACKUP_ROOT}/daily"
     mkdir -p "${BACKUP_ROOT}/weekly"
+    mkdir -p "${BACKUP_ROOT}/monthly"
     mkdir -p "${BACKUP_ROOT}/manual"
     mkdir -p "${LOG_DIR}"
     chmod 750 "${BACKUP_ROOT}"
@@ -362,9 +365,9 @@ main() {
     local tier="${1:-manual}"
 
     # Validate tier
-    if [[ ! " hourly daily weekly manual " =~ " ${tier} " ]]; then
+    if [[ ! " hourly daily weekly monthly manual " =~ " ${tier} " ]]; then
         echo "Invalid tier: ${tier}"
-        echo "Usage: $0 [hourly|daily|weekly|manual]"
+        echo "Usage: $0 [hourly|daily|weekly|monthly|manual]"
         exit 1
     fi
 
@@ -383,6 +386,8 @@ main() {
         cleanup_old_backups "${tier}"
         print_summary "${tier}"
         log_info "Backup completed successfully!"
+        # Sync to offsite storage (R2) after successful backup
+        sync_to_offsite
         exit 0
     else
         log_error "Backup FAILED!"
@@ -406,6 +411,3 @@ sync_to_offsite() {
 }
 
 main "$@"
-
-# Sync to offsite after successful backup
-sync_to_offsite

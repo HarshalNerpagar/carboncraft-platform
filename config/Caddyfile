@@ -129,6 +129,15 @@
         -Server
     }
 
+    # Health check endpoint for Docker health checks (localhost only)
+    @health {
+        host localhost 127.0.0.1
+        path /health
+    }
+    handle @health {
+        respond "OK" 200
+    }
+
     # Fallback - return 404 for unknown hosts
     handle {
         respond "Not Found" 404

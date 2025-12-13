@@ -199,6 +199,148 @@ export function useUnassignedConversations(page = 1, pageSize = 100) {
   });
 }
 
+/**
+ * Fetches ALL conversations by paginating through all pages.
+ * Aggregates results from all pages into a single array.
+ */
+export function useAllConversations(status?: string) {
+  return useQuery({
+    queryKey: ['all-conversations', status],
+    queryFn: async () => {
+      const pageSize = 100;
+      let allItems: any[] = [];
+
+      // Fetch first page to get total count
+      const firstPage = await api.getConversations(1, status, pageSize);
+      allItems = [...firstPage.items];
+      const total = firstPage.total;
+
+      // Calculate remaining pages
+      const totalPages = Math.ceil(total / pageSize);
+
+      // Fetch remaining pages in parallel
+      if (totalPages > 1) {
+        const remainingPages = Array.from(
+          { length: totalPages - 1 },
+          (_, i) => i + 2
+        );
+
+        const pagePromises = remainingPages.map(p =>
+          api.getConversations(p, status, pageSize)
+        );
+
+        const results = await Promise.all(pagePromises);
+        results.forEach(result => {
+          allItems = [...allItems, ...result.items];
+        });
+      }
+
+      return {
+        items: allItems,
+        total,
+        page: 1,
+        page_size: total,
+        total_pages: 1,
+      };
+    },
+    refetchInterval: 30000,
+  });
+}
+
+/**
+ * Fetches ALL conversations assigned to current agent.
+ */
+export function useAllMyConversations(status?: string) {
+  return useQuery({
+    queryKey: ['all-my-conversations', status],
+    queryFn: async () => {
+      const pageSize = 100;
+      let allItems: any[] = [];
+
+      // Fetch first page to get total count
+      const firstPage = await api.getMyConversations(1, status, pageSize);
+      allItems = [...firstPage.items];
+      const total = firstPage.total;
+
+      // Calculate remaining pages
+      const totalPages = Math.ceil(total / pageSize);
+
+      // Fetch remaining pages in parallel
+      if (totalPages > 1) {
+        const remainingPages = Array.from(
+          { length: totalPages - 1 },
+          (_, i) => i + 2
+        );
+
+        const pagePromises = remainingPages.map(p =>
+          api.getMyConversations(p, status, pageSize)
+        );
+
+        const results = await Promise.all(pagePromises);
+        results.forEach(result => {
+          allItems = [...allItems, ...result.items];
+        });
+      }
+
+      return {
+        items: allItems,
+        total,
+        page: 1,
+        page_size: total,
+        total_pages: 1,
+      };
+    },
+    refetchInterval: 30000,
+  });
+}
+
+/**
+ * Fetches ALL unassigned conversations.
+ */
+export function useAllUnassignedConversations() {
+  return useQuery({
+    queryKey: ['all-unassigned-conversations'],
+    queryFn: async () => {
+      const pageSize = 100;
+      let allItems: any[] = [];
+
+      // Fetch first page to get total count
+      const firstPage = await api.getUnassignedConversations(1, pageSize);
+      allItems = [...firstPage.items];
+      const total = firstPage.total;
+
+      // Calculate remaining pages
+      const totalPages = Math.ceil(total / pageSize);
+
+      // Fetch remaining pages in parallel
+      if (totalPages > 1) {
+        const remainingPages = Array.from(
+          { length: totalPages - 1 },
+          (_, i) => i + 2
+        );
+
+        const pagePromises = remainingPages.map(p =>
+          api.getUnassignedConversations(p, pageSize)
+        );
+
+        const results = await Promise.all(pagePromises);
+        results.forEach(result => {
+          allItems = [...allItems, ...result.items];
+        });
+      }
+
+      return {
+        items: allItems,
+        total,
+        page: 1,
+        page_size: total,
+        total_pages: 1,
+      };
+    },
+    refetchInterval: 30000,
+  });
+}
+
 // Assign conversation
 export function useAssignConversation() {
   const queryClient = useQueryClient();

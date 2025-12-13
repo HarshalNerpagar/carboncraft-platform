@@ -223,11 +223,72 @@ services:
         condition: service_healthy
     # Health check for Caddy itself
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80/"]
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 10s
+    networks:
+      - carboncraft_network
+
+  # ===========================================
+  # Watchdog Service (Infrastructure Monitoring)
+  # ===========================================
+  watchdog:
+    build:
+      context: ./watchdog
+      dockerfile: Dockerfile
+    container_name: carboncraft_watchdog
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # Database connection
+      WATCHDOG_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
+      WATCHDOG_REDIS_URL: redis://redis:6379
+
+      # WhatsApp notifications
+      WATCHDOG_WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}
+      WATCHDOG_WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
+      WATCHDOG_ADMIN_PHONE_NUMBERS: ${WATCHDOG_ADMIN_PHONES:-918149804558}
+
+      # Health check targets
+      WATCHDOG_BACKEND_URL: http://backend:8000
+      WATCHDOG_WEBSITE_URL: http://website:3000
+      WATCHDOG_DASHBOARD_URL: http://dashboard:80
+
+      # Check configuration
+      WATCHDOG_CHECK_INTERVAL_SECONDS: 60
+      WATCHDOG_STORE_METRICS: "true"
+
+      # Claude Code configuration
+      WATCHDOG_CLAUDE_CLI_PATH: /root/.claude/local/claude
+      WATCHDOG_CLAUDE_WORK_DIR: /opt/carboncraft
+      WATCHDOG_CLAUDE_TIMEOUT_SECONDS: 300
+
+      # Logging
+      WATCHDOG_LOG_LEVEL: INFO
+      WATCHDOG_LOG_FORMAT: json
+    volumes:
+      # Docker socket for container management (read-only for security)
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Access to codebase for Claude Code (read-only)
+      - /opt/carboncraft:/opt/carboncraft:ro
+      # Backup directory for freshness checks (read-only)
+      - /opt/carboncraft/backups:/opt/carboncraft/backups:ro
+      # Claude Code CLI (if installed on host)
+      - /root/.claude:/root/.claude:ro
+      # Watchdog logs
+      - watchdog_logs:/app/logs
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     networks:
       - carboncraft_network
 
@@ -249,6 +310,8 @@ volumes:
     name: carboncraft_caddy_config
   nextjs_cache:
     name: carboncraft_nextjs_cache
+  watchdog_logs:
+    name: carboncraft_watchdog_logs
 
 # ===========================================
 # Networks
