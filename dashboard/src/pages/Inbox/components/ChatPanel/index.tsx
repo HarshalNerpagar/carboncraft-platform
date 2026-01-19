@@ -25,12 +25,21 @@ import type { Message } from '../../types';
 
 interface ChatPanelProps {
   onShowTransferModal: () => void;
+  onShowCustomerPanel?: () => void;
+  onBack?: () => void;
   composerRef?: RefObject<HTMLTextAreaElement | null>;
   pendingQuickReply?: string | null;
   onQuickReplyApplied?: () => void;
 }
 
-function ChatPanel({ onShowTransferModal, composerRef, pendingQuickReply, onQuickReplyApplied }: ChatPanelProps) {
+function ChatPanel({
+  onShowTransferModal,
+  onShowCustomerPanel,
+  onBack,
+  composerRef,
+  pendingQuickReply,
+  onQuickReplyApplied
+}: ChatPanelProps) {
   const {
     selectedConversation,
     selectedConversationId,
@@ -173,7 +182,7 @@ function ChatPanel({ onShowTransferModal, composerRef, pendingQuickReply, onQuic
   // Empty state
   if (!selectedConversation) {
     return (
-      <div className="flex-1 flex flex-col bg-gray-50">
+      <div className="flex-1 flex flex-col bg-gray-50 overscroll-contain">
         <div className="flex items-center justify-center h-full text-gray-500">
           Select a conversation to start chatting
         </div>
@@ -182,7 +191,7 @@ function ChatPanel({ onShowTransferModal, composerRef, pendingQuickReply, onQuic
   }
 
   return (
-    <div className="flex-1 flex flex-col bg-gray-50">
+    <div className="flex-1 min-h-0 flex flex-col bg-gray-50 overscroll-contain">
       {/* Chat Header */}
       <ChatHeader
         conversation={selectedConversation}
@@ -192,6 +201,8 @@ function ChatPanel({ onShowTransferModal, composerRef, pendingQuickReply, onQuic
         onAssignToMe={handleAssignToMe}
         onUnassign={handleUnassign}
         onTransfer={onShowTransferModal}
+        onShowCustomerPanel={onShowCustomerPanel}
+        onBack={onBack}
         isAssigning={assignMutation.isPending}
         isUnassigning={unassignMutation.isPending}
       />

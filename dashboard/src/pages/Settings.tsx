@@ -238,23 +238,23 @@ export default function Settings() {
                    updateGreetings.isPending || updateLeadScoring.isPending;
 
   return (
-    <div className="p-6 max-w-4xl">
+    <div className="p-4 sm:p-6 max-w-4xl">
       {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-gray-900">Settings</h1>
-        <p className="text-gray-500 mt-1">Configure your CarbonCraft AI system</p>
+      <div className="mb-4 sm:mb-6">
+        <h1 className="text-xl sm:text-2xl font-semibold text-gray-900">Settings</h1>
+        <p className="text-sm text-gray-500 mt-0.5 sm:mt-1">Configure your CarbonCraft AI system</p>
       </div>
 
-      <div className="space-y-6">
+      <div className="space-y-4 sm:space-y-6">
         {/* AI Settings */}
-        <Card>
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-cyan-100 rounded-lg">
-              <Bot className="w-6 h-6 text-cyan-600" />
+        <Card className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-cyan-100 rounded-lg flex-shrink-0">
+              <Bot className="w-5 h-5 sm:w-6 sm:h-6 text-cyan-600" />
             </div>
-            <div className="flex-1">
-              <h3 className="text-lg font-medium text-gray-900">AI Assistant</h3>
-              <p className="text-sm text-gray-500 mt-1">Configure AI-powered responses</p>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base sm:text-lg font-medium text-gray-900">AI Assistant</h3>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Configure AI-powered responses</p>
 
               <div className="mt-4 space-y-4">
                 <div className="flex items-center justify-between py-3 border-b border-gray-100">
@@ -316,14 +316,14 @@ export default function Settings() {
         </Card>
 
         {/* Business Hours */}
-        <Card>
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-blue-100 rounded-lg">
-              <Clock className="w-6 h-6 text-blue-600" />
+        <Card className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-blue-100 rounded-lg flex-shrink-0">
+              <Clock className="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" />
             </div>
-            <div className="flex-1">
-              <h3 className="text-lg font-medium text-gray-900">Business Hours</h3>
-              <p className="text-sm text-gray-500 mt-1">Set operating hours for AI responses</p>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base sm:text-lg font-medium text-gray-900">Business Hours</h3>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Set operating hours for AI responses</p>
 
               <div className="mt-4 space-y-4">
                 <div className="flex items-center justify-between py-3 border-b border-gray-100">
@@ -339,14 +339,14 @@ export default function Settings() {
 
                 {localSettings.business_hours.enabled && (
                   <>
-                    <div className="grid grid-cols-2 gap-4 py-3 border-b border-gray-100">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 py-3 border-b border-gray-100">
                       <div>
                         <p className="text-sm font-medium text-gray-900 mb-2">Start Time</p>
                         <input
                           type="time"
                           value={localSettings.business_hours.start || '09:00'}
                           onChange={(e) => handleSettingChange('business_hours', 'start', e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                         />
                       </div>
                       <div>
@@ -355,7 +355,7 @@ export default function Settings() {
                           type="time"
                           value={localSettings.business_hours.end || '21:00'}
                           onChange={(e) => handleSettingChange('business_hours', 'end', e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                         />
                       </div>
                     </div>
@@ -378,14 +378,14 @@ export default function Settings() {
         </Card>
 
         {/* Lead Scoring */}
-        <Card>
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-orange-100 rounded-lg">
-              <Users className="w-6 h-6 text-orange-600" />
+        <Card className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-orange-100 rounded-lg flex-shrink-0">
+              <Users className="w-5 h-5 sm:w-6 sm:h-6 text-orange-600" />
             </div>
-            <div className="flex-1">
-              <h3 className="text-lg font-medium text-gray-900">Lead Scoring</h3>
-              <p className="text-sm text-gray-500 mt-1">Configure lead scoring thresholds</p>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base sm:text-lg font-medium text-gray-900">Lead Scoring</h3>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Configure lead scoring thresholds</p>
 
               <div className="mt-4 space-y-4">
                 <div className="flex items-center justify-between py-3 border-b border-gray-100">
@@ -399,7 +399,7 @@ export default function Settings() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 py-3 border-b border-gray-100">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 py-3 border-b border-gray-100">
                   <div>
                     <p className="text-sm font-medium text-gray-900 mb-2">Hot Lead Threshold</p>
                     <input
@@ -408,7 +408,7 @@ export default function Settings() {
                       max="100"
                       value={localSettings.lead_scoring.hot_threshold}
                       onChange={(e) => handleSettingChange('lead_scoring', 'hot_threshold', parseInt(e.target.value))}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                      className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                     />
                   </div>
                   <div>
@@ -419,7 +419,7 @@ export default function Settings() {
                       max="100"
                       value={localSettings.lead_scoring.warm_threshold}
                       onChange={(e) => handleSettingChange('lead_scoring', 'warm_threshold', parseInt(e.target.value))}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                      className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                     />
                   </div>
                 </div>
@@ -454,14 +454,14 @@ export default function Settings() {
         </Card>
 
         {/* Greetings */}
-        <Card>
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-green-100 rounded-lg">
-              <MessageSquare className="w-6 h-6 text-green-600" />
+        <Card className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-green-100 rounded-lg flex-shrink-0">
+              <MessageSquare className="w-5 h-5 sm:w-6 sm:h-6 text-green-600" />
             </div>
-            <div className="flex-1">
-              <h3 className="text-lg font-medium text-gray-900">Greeting Messages</h3>
-              <p className="text-sm text-gray-500 mt-1">Customize welcome messages</p>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base sm:text-lg font-medium text-gray-900">Greeting Messages</h3>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Customize welcome messages</p>
 
               <div className="mt-4 space-y-4">
                 <div className="flex items-center justify-between py-3 border-b border-gray-100">
@@ -506,22 +506,23 @@ export default function Settings() {
         </Card>
 
         {/* Conversation Tags */}
-        <Card>
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-indigo-100 rounded-lg">
-              <TagIcon className="w-6 h-6 text-indigo-600" />
+        <Card className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-indigo-100 rounded-lg flex-shrink-0">
+              <TagIcon className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-600" />
             </div>
-            <div className="flex-1">
-              <div className="flex items-center justify-between">
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-0">
                 <div>
-                  <h3 className="text-lg font-medium text-gray-900">Conversation Tags</h3>
-                  <p className="text-sm text-gray-500 mt-1">Manage tags for categorizing conversations</p>
+                  <h3 className="text-base sm:text-lg font-medium text-gray-900">Conversation Tags</h3>
+                  <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Manage tags for categorizing conversations</p>
                 </div>
                 <Button
                   variant="secondary"
                   size="sm"
                   onClick={() => setShowTagForm(true)}
                   disabled={showTagForm}
+                  className="self-start sm:self-auto"
                 >
                   <Plus className="w-4 h-4 mr-1" />
                   Add Tag
@@ -544,7 +545,7 @@ export default function Settings() {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs text-gray-600 mb-1">Name (ID)</label>
                       <input
@@ -552,7 +553,7 @@ export default function Settings() {
                         value={newTag.name}
                         onChange={(e) => setNewTag({ ...newTag, name: e.target.value.toLowerCase().replace(/\s+/g, '_') })}
                         placeholder="e.g., premium_customer"
-                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                       />
                     </div>
                     <div>
@@ -562,7 +563,7 @@ export default function Settings() {
                         value={newTag.label}
                         onChange={(e) => setNewTag({ ...newTag, label: e.target.value })}
                         placeholder="e.g., Premium Customer"
-                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                       />
                     </div>
                     <div>
@@ -572,7 +573,7 @@ export default function Settings() {
                         value={newTag.emoji || ''}
                         onChange={(e) => setNewTag({ ...newTag, emoji: e.target.value })}
                         placeholder="e.g., 💎"
-                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                         maxLength={4}
                       />
                     </div>
@@ -581,7 +582,7 @@ export default function Settings() {
                       <select
                         value={newTag.color || 'gray'}
                         onChange={(e) => setNewTag({ ...newTag, color: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                       >
                         {TAG_COLORS.map((color) => (
                           <option key={color.name} value={color.name}>
@@ -707,20 +708,21 @@ export default function Settings() {
         </Card>
 
         {/* Quick Replies Management */}
-        <Card id="quick-replies">
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-cyan-100 rounded-lg">
-              <MessageSquare className="w-6 h-6 text-cyan-600" />
+        <Card id="quick-replies" className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-cyan-100 rounded-lg flex-shrink-0">
+              <MessageSquare className="w-5 h-5 sm:w-6 sm:h-6 text-cyan-600" />
             </div>
-            <div className="flex-1">
-              <div className="flex items-center justify-between">
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-0">
                 <div>
-                  <h3 className="text-lg font-medium text-gray-900">Quick Replies</h3>
-                  <p className="text-sm text-gray-500 mt-1">Manage pre-written message templates for agents</p>
+                  <h3 className="text-base sm:text-lg font-medium text-gray-900">Quick Replies</h3>
+                  <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Manage pre-written message templates for agents</p>
                 </div>
                 <Button
                   size="sm"
                   onClick={() => setShowQuickReplyForm(!showQuickReplyForm)}
+                  className="self-start sm:self-auto"
                 >
                   <Plus className="w-4 h-4 mr-1" />
                   Add Reply
@@ -741,13 +743,13 @@ export default function Settings() {
                         rows={3}
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
                         <select
                           value={newQuickReply.category}
                           onChange={(e) => setNewQuickReply(prev => ({ ...prev, category: e.target.value }))}
-                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                         >
                           {(categoriesData?.categories || ['greeting', 'pricing', 'order', 'delivery', 'design', 'nfc', 'safety', 'default']).map((cat) => (
                             <option key={cat} value={cat}>
@@ -763,7 +765,7 @@ export default function Settings() {
                           min="0"
                           value={newQuickReply.display_order || 0}
                           onChange={(e) => setNewQuickReply(prev => ({ ...prev, display_order: parseInt(e.target.value) || 0 }))}
-                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                         />
                       </div>
                     </div>
@@ -943,14 +945,14 @@ export default function Settings() {
         </Card>
 
         {/* Notifications */}
-        <Card>
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-purple-100 rounded-lg">
-              <Bell className="w-6 h-6 text-purple-600" />
+        <Card className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-purple-100 rounded-lg flex-shrink-0">
+              <Bell className="w-5 h-5 sm:w-6 sm:h-6 text-purple-600" />
             </div>
-            <div className="flex-1">
-              <h3 className="text-lg font-medium text-gray-900">Notifications</h3>
-              <p className="text-sm text-gray-500 mt-1">Configure alert preferences</p>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base sm:text-lg font-medium text-gray-900">Notifications</h3>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Configure alert preferences</p>
 
               <div className="mt-4 space-y-4">
                 <div className="flex items-center justify-between py-3 border-b border-gray-100">
@@ -1006,14 +1008,14 @@ export default function Settings() {
         </Card>
 
         {/* API Keys (Read-only display) */}
-        <Card>
-          <div className="flex items-start gap-4">
-            <div className="p-2 bg-yellow-100 rounded-lg">
-              <Key className="w-6 h-6 text-yellow-600" />
+        <Card className="p-4 sm:p-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="p-1.5 sm:p-2 bg-yellow-100 rounded-lg flex-shrink-0">
+              <Key className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-600" />
             </div>
-            <div className="flex-1">
-              <h3 className="text-lg font-medium text-gray-900">API Keys</h3>
-              <p className="text-sm text-gray-500 mt-1">API credentials (managed via environment)</p>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base sm:text-lg font-medium text-gray-900">API Keys</h3>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">API credentials (managed via environment)</p>
 
               <div className="mt-4 space-y-4">
                 <div className="py-3 border-b border-gray-100">
@@ -1051,7 +1053,7 @@ export default function Settings() {
         </Card>
 
         {/* Save Button */}
-        <div className="flex justify-end gap-3">
+        <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 sm:gap-3 pt-2">
           {hasChanges && (
             <Button
               variant="secondary"
@@ -1059,6 +1061,7 @@ export default function Settings() {
                 setLocalSettings(settings);
                 setHasChanges(false);
               }}
+              className="w-full sm:w-auto"
             >
               Discard Changes
             </Button>
@@ -1066,6 +1069,7 @@ export default function Settings() {
           <Button
             onClick={handleSaveChanges}
             disabled={!hasChanges || isSaving}
+            className="w-full sm:w-auto"
           >
             {isSaving ? (
               <>

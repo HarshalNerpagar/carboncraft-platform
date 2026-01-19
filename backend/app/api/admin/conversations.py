@@ -143,46 +143,152 @@ class ConversationWithCustomer(BaseModel):
     updated_at: str
 
 
+class ConversationCountsResponse(BaseModel):
+    """Response for conversation counts endpoint - lightweight alternative to fetching all."""
+    all: int
+    my: int
+    unassigned: int
+    active: int
+    waiting: int
+    ai_handling: int
+    unread: int
+    needs_attention: int
+
+
+@router.get("/counts", response_model=ConversationCountsResponse)
+async def get_conversation_counts(
+    current_agent: Agent = Depends(get_current_agent),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get conversation counts by category.
+
+    PERFORMANCE: This endpoint returns counts in a single database query,
+    avoiding the need to fetch all conversations just to count them.
+    Use this instead of fetching all conversations for sidebar badge counts.
+    """
+    # Single query with conditional aggregation for all counts
+    counts_query = select(
+        func.count().label('all_count'),
+        func.count().filter(
+            Conversation.assigned_to_id == current_agent.id
+        ).label('my_count'),
+        func.count().filter(
+            Conversation.assigned_to_id.is_(None),
+            Conversation.status != ConversationStatus.CLOSED
+        ).label('unassigned_count'),
+        func.count().filter(
+            Conversation.status == ConversationStatus.ACTIVE
+        ).label('active_count'),
+        func.count().filter(
+            or_(
+                Conversation.status == ConversationStatus.WAITING,
+                Conversation.status == ConversationStatus.ESCALATED
+            )
+        ).label('waiting_count'),
+        func.count().filter(
+            or_(
+                Conversation.status == ConversationStatus.AI_HANDLING,
+                Conversation.ai_handled == True
+            )
+        ).label('ai_handling_count'),
+        func.count().filter(
+            Conversation.status == ConversationStatus.UNREAD
+        ).label('unread_count'),
+        func.count().filter(
+            Conversation.needs_attention == True
+        ).label('needs_attention_count'),
+    ).select_from(Conversation)
+
+    result = await db.execute(counts_query)
+    row = result.one()
+
+    return ConversationCountsResponse(
+        all=row.all_count,
+        my=row.my_count,
+        unassigned=row.unassigned_count,
+        active=row.active_count,
+        waiting=row.waiting_count,
+        ai_handling=row.ai_handling_count,
+        unread=row.unread_count,
+        needs_attention=row.needs_attention_count,
+    )
+
+
 @router.get("", response_model=PaginatedResponse)
 async def get_conversations(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     status: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None, description="Search by customer name or phone"),
+    assigned_to: Optional[str] = Query(default=None, description="Filter by assignment: 'me', 'unassigned', or agent_id"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
     """
-    Get paginated list of conversations.
+    Get paginated list of conversations with server-side search and filtering.
 
     Args:
         page: Page number (1-indexed)
         page_size: Number of items per page
         status: Filter by conversation status (active, waiting, resolved, archived)
+        search: Search by customer name or phone number
+        assigned_to: Filter by assignment ('me', 'unassigned', or agent UUID)
     """
     # Build base query with customer relationship
-    query = select(Conversation).options(selectinload(Conversation.customer))
+    query = select(Conversation).options(selectinload(Conversation.customer)).join(
+        Customer, Conversation.customer_id == Customer.id
+    )
+    count_query = select(func.count()).select_from(Conversation).join(
+        Customer, Conversation.customer_id == Customer.id
+    )
 
     # Apply status filter if provided
     if status:
         try:
             status_enum = ConversationStatus(status)
             query = query.where(Conversation.status == status_enum)
+            count_query = count_query.where(Conversation.status == status_enum)
         except ValueError:
             pass  # Ignore invalid status values
+
+    # Apply search filter (server-side search by customer name or phone)
+    if search and search.strip():
+        search_term = f"%{search.strip()}%"
+        search_filter = or_(
+            Customer.name.ilike(search_term),
+            Customer.phone.ilike(search_term)
+        )
+        query = query.where(search_filter)
+        count_query = count_query.where(search_filter)
+
+    # Apply assignment filter
+    if assigned_to:
+        if assigned_to == 'me':
+            query = query.where(Conversation.assigned_to_id == current_agent.id)
+            count_query = count_query.where(Conversation.assigned_to_id == current_agent.id)
+        elif assigned_to == 'unassigned':
+            query = query.where(
+                Conversation.assigned_to_id.is_(None),
+                Conversation.status != ConversationStatus.CLOSED
+            )
+            count_query = count_query.where(
+                Conversation.assigned_to_id.is_(None),
+                Conversation.status != ConversationStatus.CLOSED
+            )
+        else:
+            # Assume it's an agent UUID
+            try:
+                agent_uuid = UUID(assigned_to)
+                query = query.where(Conversation.assigned_to_id == agent_uuid)
+                count_query = count_query.where(Conversation.assigned_to_id == agent_uuid)
+            except ValueError:
+                pass
 
     # Order by most recent activity first (last customer message or started_at as fallback)
     query = query.order_by(
         func.coalesce(Conversation.last_customer_message_at, Conversation.started_at).desc()
     )
-
-    # Get total count
-    count_query = select(func.count()).select_from(Conversation)
-    if status:
-        try:
-            status_enum = ConversationStatus(status)
-            count_query = count_query.where(Conversation.status == status_enum)
-        except ValueError:
-            pass
 
     total_result = await db.execute(count_query)
     total = total_result.scalar() or 0
@@ -195,61 +301,8 @@ async def get_conversations(
     result = await db.execute(query)
     conversations = result.scalars().all()
 
-    # Format response
-    items = []
-    for conv in conversations:
-        # Get message count for this conversation
-        msg_count_query = select(func.count()).select_from(Message).where(
-            Message.conversation_id == conv.id
-        )
-        msg_count_result = await db.execute(msg_count_query)
-        message_count = msg_count_result.scalar() or 0
-
-        # Get last message
-        last_msg_query = select(Message).where(
-            Message.conversation_id == conv.id
-        ).order_by(Message.created_at.desc()).limit(1)
-        last_msg_result = await db.execute(last_msg_query)
-        last_message = last_msg_result.scalar_one_or_none()
-
-        # Map status to frontend expected values
-        status_map = {
-            "active": "active",
-            "closed": "resolved",
-            "escalated": "waiting",
-            "unread": "unread",
-            "waiting": "waiting",
-            "ai_handling": "ai_handling",
-        }
-
-        items.append({
-            "id": str(conv.id),
-            "customer_id": str(conv.customer_id),
-            "customer": {
-                "id": str(conv.customer.id),
-                "name": conv.customer.name or f"+{conv.customer.phone}",
-                "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
-                "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
-                "lead_score": conv.customer.lead_score or 0,
-            },
-            "status": status_map.get(conv.status.value, conv.status.value),
-            "channel": conv.channel.value,
-            "ai_enabled": conv.ai_handled,
-            "tags": conv.tags or [],
-            "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,
-            "assigned_at": conv.assigned_at.isoformat() if conv.assigned_at else None,
-            "message_count": message_count,
-            "last_message": last_message.content if last_message else None,
-            "last_message_at": last_message.created_at.isoformat() if last_message else None,
-            "created_at": conv.started_at.isoformat(),
-            "updated_at": conv.started_at.isoformat(),
-            # New tracking fields
-            "last_customer_message_at": conv.last_customer_message_at.isoformat() if conv.last_customer_message_at else None,
-            "last_agent_reply_at": conv.last_agent_reply_at.isoformat() if conv.last_agent_reply_at else None,
-            "last_ai_reply_at": conv.last_ai_reply_at.isoformat() if conv.last_ai_reply_at else None,
-            "needs_attention": conv.needs_attention,
-            "ai_confidence_low": conv.ai_confidence_low,
-        })
+    # Format response using optimized helper (batch queries, no N+1)
+    items = await _format_conversations(db, conversations)
 
     return PaginatedResponse(
         items=items,
@@ -2195,33 +2248,89 @@ async def get_ai_suggestions(
         )
 
 
+async def _batch_fetch_message_data(db: AsyncSession, conversations) -> tuple[dict, dict]:
+    """
+    Batch fetch message counts and last messages for a list of conversations.
+    Returns (msg_counts_dict, last_messages_dict) keyed by conversation_id.
+
+    PERFORMANCE: This replaces 2N queries with just 2 queries where N = number of conversations.
+    """
+    if not conversations:
+        return {}, {}
+
+    conv_ids = [conv.id for conv in conversations]
+
+    # Batch query 1: Get message counts for all conversations in ONE query
+    counts_query = (
+        select(Message.conversation_id, func.count().label('count'))
+        .where(Message.conversation_id.in_(conv_ids))
+        .group_by(Message.conversation_id)
+    )
+    counts_result = await db.execute(counts_query)
+    msg_counts = {row.conversation_id: row.count for row in counts_result}
+
+    # Batch query 2: Get last message for all conversations using window function
+    # This uses ROW_NUMBER() to efficiently get the most recent message per conversation
+    from sqlalchemy import literal_column
+
+    last_msg_subquery = (
+        select(
+            Message.id,
+            Message.conversation_id,
+            Message.content,
+            Message.created_at,
+            func.row_number().over(
+                partition_by=Message.conversation_id,
+                order_by=Message.created_at.desc()
+            ).label('rn')
+        )
+        .where(Message.conversation_id.in_(conv_ids))
+        .subquery()
+    )
+
+    last_msgs_query = select(
+        last_msg_subquery.c.conversation_id,
+        last_msg_subquery.c.content,
+        last_msg_subquery.c.created_at
+    ).where(last_msg_subquery.c.rn == 1)
+
+    last_msgs_result = await db.execute(last_msgs_query)
+    last_messages = {
+        row.conversation_id: {"content": row.content, "created_at": row.created_at}
+        for row in last_msgs_result
+    }
+
+    return msg_counts, last_messages
+
+
 async def _format_conversations(db: AsyncSession, conversations) -> list:
-    """Helper to format conversations for API response."""
+    """
+    Helper to format conversations for API response.
+
+    OPTIMIZED: Uses batch queries to fetch message data in 2 queries total,
+    instead of 2 queries per conversation (N+1 problem fixed).
+    """
+    if not conversations:
+        return []
+
+    # Batch fetch all message data upfront (2 queries total)
+    msg_counts, last_messages = await _batch_fetch_message_data(db, conversations)
+
+    # Map new statuses to frontend-friendly values
+    status_map = {
+        "active": "active",
+        "closed": "resolved",
+        "escalated": "waiting",
+        "unread": "unread",
+        "waiting": "waiting",
+        "ai_handling": "ai_handling",
+    }
+
     items = []
     for conv in conversations:
-        # Get message count
-        msg_count_query = select(func.count()).select_from(Message).where(
-            Message.conversation_id == conv.id
-        )
-        msg_count_result = await db.execute(msg_count_query)
-        message_count = msg_count_result.scalar() or 0
-
-        # Get last message
-        last_msg_query = select(Message).where(
-            Message.conversation_id == conv.id
-        ).order_by(Message.created_at.desc()).limit(1)
-        last_msg_result = await db.execute(last_msg_query)
-        last_message = last_msg_result.scalar_one_or_none()
-
-        # Map new statuses to frontend-friendly values
-        status_map = {
-            "active": "active",
-            "closed": "resolved",
-            "escalated": "waiting",
-            "unread": "unread",
-            "waiting": "waiting",
-            "ai_handling": "ai_handling",
-        }
+        # Use pre-fetched data (no database queries in loop!)
+        message_count = msg_counts.get(conv.id, 0)
+        last_msg_data = last_messages.get(conv.id)
 
         items.append({
             "id": str(conv.id),
@@ -2240,8 +2349,8 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
             "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,
             "assigned_at": conv.assigned_at.isoformat() if conv.assigned_at else None,
             "message_count": message_count,
-            "last_message": last_message.content if last_message else None,
-            "last_message_at": last_message.created_at.isoformat() if last_message else None,
+            "last_message": last_msg_data["content"] if last_msg_data else None,
+            "last_message_at": last_msg_data["created_at"].isoformat() if last_msg_data else None,
             "created_at": conv.started_at.isoformat(),
             "updated_at": conv.started_at.isoformat(),
             # New tracking fields

@@ -41,7 +41,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage }:
   }, [messages]);
 
   return (
-    <div ref={parentRef} className="flex-1 overflow-y-auto p-4 space-y-4 relative">
+    <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix p-4 space-y-4 relative">
       {/* Upload Progress Overlay */}
       {isUploadPending && (
         <div className="absolute inset-0 bg-white/80 backdrop-blur-sm z-10 flex items-center justify-center">

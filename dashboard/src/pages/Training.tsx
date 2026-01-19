@@ -106,7 +106,7 @@ export default function Training() {
   ];
 
   const renderOverview = () => (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Learning Cycle Progress - Show when active */}
       <AnimatePresence>
         {showProgressFeed && (
@@ -129,57 +129,57 @@ export default function Training() {
       </AnimatePresence>
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-purple-100 rounded-lg">
-              <Brain className="w-5 h-5 text-purple-600" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="p-1.5 sm:p-2 bg-purple-100 rounded-lg flex-shrink-0">
+              <Brain className="w-4 h-4 sm:w-5 sm:h-5 text-purple-600" />
             </div>
-            <div>
-              <p className="text-sm text-gray-500">Total Conversations</p>
-              <p className="text-2xl font-semibold text-gray-900">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm text-gray-500 truncate">Conversations</p>
+              <p className="text-lg sm:text-2xl font-semibold text-gray-900">
                 {statsLoading ? '...' : stats?.total_conversations || 0}
               </p>
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-amber-100 rounded-lg">
-              <Lightbulb className="w-5 h-5 text-amber-600" />
+        <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="p-1.5 sm:p-2 bg-amber-100 rounded-lg flex-shrink-0">
+              <Lightbulb className="w-4 h-4 sm:w-5 sm:h-5 text-amber-600" />
             </div>
-            <div>
-              <p className="text-sm text-gray-500">Patterns Extracted</p>
-              <p className="text-2xl font-semibold text-gray-900">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm text-gray-500 truncate">Patterns</p>
+              <p className="text-lg sm:text-2xl font-semibold text-gray-900">
                 {statsLoading ? '...' : stats?.total_patterns || 0}
               </p>
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-blue-100 rounded-lg">
-              <FileText className="w-5 h-5 text-blue-600" />
+        <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="p-1.5 sm:p-2 bg-blue-100 rounded-lg flex-shrink-0">
+              <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600" />
             </div>
-            <div>
-              <p className="text-sm text-gray-500">Active Prompt</p>
-              <p className="text-2xl font-semibold text-gray-900">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm text-gray-500 truncate">Active Prompt</p>
+              <p className="text-lg sm:text-2xl font-semibold text-gray-900">
                 {statsLoading ? '...' : stats?.active_prompt_version || 'None'}
               </p>
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-green-100 rounded-lg">
-              <Clock className="w-5 h-5 text-green-600" />
+        <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="p-1.5 sm:p-2 bg-green-100 rounded-lg flex-shrink-0">
+              <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-green-600" />
             </div>
-            <div>
-              <p className="text-sm text-gray-500">Last Learning Cycle</p>
-              <p className="text-lg font-semibold text-gray-900">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm text-gray-500 truncate">Last Cycle</p>
+              <p className="text-sm sm:text-lg font-semibold text-gray-900">
                 {statsLoading
                   ? '...'
                   : stats?.last_learning_cycle
@@ -195,87 +195,87 @@ export default function Training() {
       <TrainingModeCard />
 
       {/* Quick Actions */}
-      <div className="bg-white rounded-xl border border-gray-200 p-6">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+        <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Quick Actions</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <button
             onClick={() => setActiveTab('import')}
-            className="flex items-center gap-3 p-4 border border-gray-200 rounded-xl hover:border-primary-300 hover:bg-primary-50 transition-colors text-left"
+            className="flex items-center gap-2 sm:gap-3 p-3 sm:p-4 border border-gray-200 rounded-xl hover:border-primary-300 hover:bg-primary-50 active:bg-primary-100 transition-colors text-left"
           >
-            <div className="p-2 bg-primary-100 rounded-lg">
-              <Upload className="w-5 h-5 text-primary-600" />
+            <div className="p-1.5 sm:p-2 bg-primary-100 rounded-lg flex-shrink-0">
+              <Upload className="w-4 h-4 sm:w-5 sm:h-5 text-primary-600" />
             </div>
-            <div>
-              <p className="font-medium text-gray-900">Import Conversations</p>
-              <p className="text-sm text-gray-500">Upload WhatsApp exports</p>
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-gray-900 text-sm sm:text-base">Import</p>
+              <p className="text-xs sm:text-sm text-gray-500 hidden sm:block">Upload WhatsApp exports</p>
             </div>
-            <ChevronRight className="w-5 h-5 text-gray-400 ml-auto" />
+            <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-gray-400 flex-shrink-0" />
           </button>
 
           <button
             onClick={() => setShowRunCycleConfirm(true)}
             disabled={runCycleMutation.isPending || showProgressFeed}
-            className="flex items-center gap-3 p-4 border border-gray-200 rounded-xl hover:border-green-300 hover:bg-green-50 transition-colors text-left disabled:opacity-50"
+            className="flex items-center gap-2 sm:gap-3 p-3 sm:p-4 border border-gray-200 rounded-xl hover:border-green-300 hover:bg-green-50 active:bg-green-100 transition-colors text-left disabled:opacity-50"
           >
-            <div className="p-2 bg-green-100 rounded-lg">
+            <div className="p-1.5 sm:p-2 bg-green-100 rounded-lg flex-shrink-0">
               {runCycleMutation.isPending || showProgressFeed ? (
-                <Loader2 className="w-5 h-5 text-green-600 animate-spin" />
+                <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 text-green-600 animate-spin" />
               ) : (
-                <Play className="w-5 h-5 text-green-600" />
+                <Play className="w-4 h-4 sm:w-5 sm:h-5 text-green-600" />
               )}
             </div>
-            <div>
-              <p className="font-medium text-gray-900">Run Learning Cycle</p>
-              <p className="text-sm text-gray-500">{showProgressFeed ? 'Running...' : 'Analyze & optimize'}</p>
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-gray-900 text-sm sm:text-base">Run Cycle</p>
+              <p className="text-xs sm:text-sm text-gray-500 hidden sm:block">{showProgressFeed ? 'Running...' : 'Analyze & optimize'}</p>
             </div>
-            <ChevronRight className="w-5 h-5 text-gray-400 ml-auto" />
+            <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-gray-400 flex-shrink-0" />
           </button>
 
           <button
             onClick={() => optimizePromptMutation.mutate()}
             disabled={optimizePromptMutation.isPending}
-            className="flex items-center gap-3 p-4 border border-gray-200 rounded-xl hover:border-purple-300 hover:bg-purple-50 transition-colors text-left disabled:opacity-50"
+            className="flex items-center gap-2 sm:gap-3 p-3 sm:p-4 border border-gray-200 rounded-xl hover:border-purple-300 hover:bg-purple-50 active:bg-purple-100 transition-colors text-left disabled:opacity-50"
           >
-            <div className="p-2 bg-purple-100 rounded-lg">
+            <div className="p-1.5 sm:p-2 bg-purple-100 rounded-lg flex-shrink-0">
               {optimizePromptMutation.isPending ? (
-                <Loader2 className="w-5 h-5 text-purple-600 animate-spin" />
+                <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 text-purple-600 animate-spin" />
               ) : (
-                <RefreshCw className="w-5 h-5 text-purple-600" />
+                <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5 text-purple-600" />
               )}
             </div>
-            <div>
-              <p className="font-medium text-gray-900">Optimize Prompt</p>
-              <p className="text-sm text-gray-500">Generate new version</p>
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-gray-900 text-sm sm:text-base">Optimize</p>
+              <p className="text-xs sm:text-sm text-gray-500 hidden sm:block">Generate new version</p>
             </div>
-            <ChevronRight className="w-5 h-5 text-gray-400 ml-auto" />
+            <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-gray-400 flex-shrink-0" />
           </button>
 
           <button
             onClick={() => setShowTestModal(true)}
             disabled={showProgressFeed}
-            className="flex items-center gap-3 p-4 border border-gray-200 rounded-xl hover:border-amber-300 hover:bg-amber-50 transition-colors text-left disabled:opacity-50"
+            className="flex items-center gap-2 sm:gap-3 p-3 sm:p-4 border border-gray-200 rounded-xl hover:border-amber-300 hover:bg-amber-50 active:bg-amber-100 transition-colors text-left disabled:opacity-50"
           >
-            <div className="p-2 bg-amber-100 rounded-lg">
-              <FlaskConical className="w-5 h-5 text-amber-600" />
+            <div className="p-1.5 sm:p-2 bg-amber-100 rounded-lg flex-shrink-0">
+              <FlaskConical className="w-4 h-4 sm:w-5 sm:h-5 text-amber-600" />
             </div>
-            <div>
-              <p className="font-medium text-gray-900">Test Single Conversation</p>
-              <p className="text-sm text-gray-500">Quick test with one chat</p>
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-gray-900 text-sm sm:text-base">Test</p>
+              <p className="text-xs sm:text-sm text-gray-500 hidden sm:block">Quick test with one chat</p>
             </div>
-            <ChevronRight className="w-5 h-5 text-gray-400 ml-auto" />
+            <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-gray-400 flex-shrink-0" />
           </button>
         </div>
       </div>
 
       {/* Recent Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         {/* Recent Patterns */}
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-gray-900">Recent Patterns</h3>
+        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="flex items-center justify-between mb-3 sm:mb-4">
+            <h3 className="text-base sm:text-lg font-semibold text-gray-900">Recent Patterns</h3>
             <button
               onClick={() => setActiveTab('patterns')}
-              className="text-sm text-primary-600 hover:text-primary-700"
+              className="text-xs sm:text-sm text-primary-600 hover:text-primary-700"
             >
               View All
             </button>
@@ -298,12 +298,12 @@ export default function Training() {
         </div>
 
         {/* Recent Cycles */}
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-gray-900">Recent Learning Cycles</h3>
+        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="flex items-center justify-between mb-3 sm:mb-4">
+            <h3 className="text-base sm:text-lg font-semibold text-gray-900">Recent Cycles</h3>
             <button
               onClick={() => setActiveTab('cycles')}
-              className="text-sm text-primary-600 hover:text-primary-700"
+              className="text-xs sm:text-sm text-primary-600 hover:text-primary-700"
             >
               View All
             </button>
@@ -567,7 +567,7 @@ export default function Training() {
   );
 
   const renderCosts = () => (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {costsLoading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="w-8 h-8 text-gray-400 animate-spin" />
@@ -575,28 +575,28 @@ export default function Training() {
       ) : costs ? (
         <>
           {/* Summary Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="bg-white rounded-xl border border-gray-200 p-4">
-              <p className="text-sm text-gray-500">Total Cost</p>
-              <p className="text-2xl font-semibold text-gray-900">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+            <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+              <p className="text-xs sm:text-sm text-gray-500">Total Cost</p>
+              <p className="text-lg sm:text-2xl font-semibold text-gray-900">
                 ${(costs.total_cost_usd || 0).toFixed(4)}
               </p>
             </div>
-            <div className="bg-white rounded-xl border border-gray-200 p-4">
-              <p className="text-sm text-gray-500">Total Tokens</p>
-              <p className="text-2xl font-semibold text-blue-600">
+            <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+              <p className="text-xs sm:text-sm text-gray-500">Total Tokens</p>
+              <p className="text-lg sm:text-2xl font-semibold text-blue-600">
                 {((costs.total_tokens || 0) / 1000).toFixed(1)}K
               </p>
             </div>
-            <div className="bg-white rounded-xl border border-gray-200 p-4">
-              <p className="text-sm text-gray-500">Learning Cycles</p>
-              <p className="text-2xl font-semibold text-purple-600">
+            <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+              <p className="text-xs sm:text-sm text-gray-500">Cycles</p>
+              <p className="text-lg sm:text-2xl font-semibold text-purple-600">
                 {costs.total_cycles || 0}
               </p>
             </div>
-            <div className="bg-white rounded-xl border border-gray-200 p-4">
-              <p className="text-sm text-gray-500">Avg Cost/Cycle</p>
-              <p className="text-2xl font-semibold text-gray-900">
+            <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4">
+              <p className="text-xs sm:text-sm text-gray-500">Avg Cost</p>
+              <p className="text-lg sm:text-2xl font-semibold text-gray-900">
                 ${(costs.avg_cost_per_cycle || 0).toFixed(4)}
               </p>
             </div>
@@ -639,24 +639,24 @@ export default function Training() {
 
           {/* Estimated Monthly Costs */}
           {costs.total_cycles > 0 && (
-            <div className="bg-white rounded-xl border border-gray-200 p-6">
-              <h3 className="text-lg font-semibold text-gray-900 mb-4">Cost Projections</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="p-4 bg-gray-50 rounded-lg text-center">
-                  <p className="text-sm text-gray-500 mb-1">Weekly (7 cycles)</p>
-                  <p className="text-xl font-semibold text-gray-900">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+              <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Cost Projections</h3>
+              <div className="grid grid-cols-3 gap-2 sm:gap-4">
+                <div className="p-2 sm:p-4 bg-gray-50 rounded-lg text-center">
+                  <p className="text-xs sm:text-sm text-gray-500 mb-1">Weekly</p>
+                  <p className="text-base sm:text-xl font-semibold text-gray-900">
                     ${((costs.avg_cost_per_cycle || 0) * 7).toFixed(2)}
                   </p>
                 </div>
-                <div className="p-4 bg-gray-50 rounded-lg text-center">
-                  <p className="text-sm text-gray-500 mb-1">Monthly (30 cycles)</p>
-                  <p className="text-xl font-semibold text-gray-900">
+                <div className="p-2 sm:p-4 bg-gray-50 rounded-lg text-center">
+                  <p className="text-xs sm:text-sm text-gray-500 mb-1">Monthly</p>
+                  <p className="text-base sm:text-xl font-semibold text-gray-900">
                     ${((costs.avg_cost_per_cycle || 0) * 30).toFixed(2)}
                   </p>
                 </div>
-                <div className="p-4 bg-gray-50 rounded-lg text-center">
-                  <p className="text-sm text-gray-500 mb-1">Yearly (365 cycles)</p>
-                  <p className="text-xl font-semibold text-gray-900">
+                <div className="p-2 sm:p-4 bg-gray-50 rounded-lg text-center">
+                  <p className="text-xs sm:text-sm text-gray-500 mb-1">Yearly</p>
+                  <p className="text-base sm:text-xl font-semibold text-gray-900">
                     ${((costs.avg_cost_per_cycle || 0) * 365).toFixed(2)}
                   </p>
                 </div>
@@ -675,30 +675,31 @@ export default function Training() {
   );
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">AI Training</h1>
-        <p className="text-gray-500 mt-1">
+      <div className="mb-4 sm:mb-6">
+        <h1 className="text-xl sm:text-2xl font-bold text-gray-900">AI Training</h1>
+        <p className="text-sm text-gray-500 mt-0.5 sm:mt-1">
           Teacher-Student system for continuous AI improvement
         </p>
       </div>
 
-      {/* Tabs */}
-      <div className="mb-6 border-b border-gray-200">
-        <nav className="flex gap-1 -mb-px">
+      {/* Tabs - Horizontal scroll on mobile */}
+      <div className="mb-4 sm:mb-6 border-b border-gray-200">
+        <nav className="flex gap-1 -mb-px overflow-x-auto scrollbar-hide">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+              className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
                 activeTab === tab.id
                   ? 'border-primary-600 text-primary-600'
                   : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
               }`}
             >
               <tab.icon className="w-4 h-4" />
-              {tab.label}
+              <span className="hidden sm:inline">{tab.label}</span>
+              <span className="sm:hidden">{tab.label.slice(0, 4)}</span>
             </button>
           ))}
         </nav>

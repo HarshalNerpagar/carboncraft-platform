@@ -49,6 +49,9 @@ USE_SMART_CONTEXT = True
 # Check if Claude AI is enabled (from settings)
 USE_CLAUDE_AI = settings.use_claude_ai
 
+# Check if Claude Agent service is enabled (from settings)
+USE_CLAUDE_AGENT = settings.use_claude_agent
+
 router = APIRouter(prefix="/whatsapp", tags=["WhatsApp Webhook"])
 
 
@@ -599,6 +602,75 @@ async def _update_summary_background(conversation_id, customer_id) -> None:
         )
 
 
+async def _send_to_claude_agent_service(
+    phone: str,
+    content: str,
+    customer_id,
+    conversation_id,
+    contact_name: str,
+) -> bool:
+    """
+    Send message to Claude Agent service for processing.
+
+    The Claude Agent service handles:
+    - Claude SDK session management
+    - Message batching
+    - AI response generation
+    - Sending response back via internal API
+
+    Returns True if successfully sent, False otherwise.
+    """
+    import httpx
+
+    try:
+        # Normalize phone to 10-digit format
+        phone_normalized = ''.join(c for c in phone if c.isdigit())[-10:]
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{settings.claude_agent_url}/api/message",
+                json={
+                    "phone": phone_normalized,
+                    "content": content,
+                    "customer_id": str(customer_id),
+                    "conversation_id": str(conversation_id),
+                    "customer_name": contact_name,
+                    "whatsapp_message_id": f"wa_{datetime.now().timestamp()}",
+                },
+                headers={"X-API-Key": settings.internal_api_key},
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                logger.info(
+                    "Message sent to Claude Agent service",
+                    phone=phone[-4:],
+                    status=result.get("status"),
+                )
+                return True
+            else:
+                logger.error(
+                    "Claude Agent service returned error",
+                    status_code=response.status_code,
+                    body=response.text[:500],
+                )
+                return False
+
+    except httpx.TimeoutException:
+        logger.warning("Claude Agent service timeout", phone=phone[-4:])
+        return False
+    except httpx.ConnectError:
+        logger.warning("Claude Agent service not available", phone=phone[-4:])
+        return False
+    except Exception as e:
+        logger.error(
+            "Failed to send to Claude Agent service",
+            error=str(e),
+            phone=phone[-4:],
+        )
+        return False
+
+
 async def _generate_and_send_ai_response(
     phone: str,
     content: str,
@@ -614,6 +686,22 @@ async def _generate_and_send_ai_response(
     WebSocket broadcasts happen before this, so dashboard sees messages instantly.
     """
     try:
+        # Check if Claude Agent service is enabled
+        if USE_CLAUDE_AGENT and settings.internal_api_key:
+            logger.info("=== ROUTING TO CLAUDE AGENT SERVICE ===")
+            success = await _send_to_claude_agent_service(
+                phone=phone,
+                content=content,
+                customer_id=customer_id,
+                conversation_id=conversation_id,
+                contact_name=contact_name,
+            )
+            if success:
+                # Claude Agent service handles everything from here
+                return
+            else:
+                logger.warning("Claude Agent failed, falling back to API")
+
         service = WhatsAppService()
         whatsapp = WhatsAppClient()
         ai_response = None

@@ -1,15 +1,17 @@
 /**
  * CarbonCraft Inbox - Filter Sidebar
  *
- * Left sidebar with all filter options:
+ * Left sidebar / bottom sheet with all filter options:
  * - Inbox section (All, Active, AI Handling, Waiting, Unread)
  * - Assignment section (My Chats, Unassigned)
  * - AI Agents section
  * - Tag Filters section (now fetched from API)
  * - Team Inbox section
+ *
+ * Responsive: Fixed width sidebar on desktop, full-width in bottom sheet on mobile.
  */
 
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useCallback } from 'react';
 import {
   Inbox as InboxIcon,
   User,
@@ -27,7 +29,12 @@ import { TEAM_MEMBERS } from '../../types';
 import { useTagOptions } from '../../../../hooks/useApi';
 import type { Tag as TagType } from '../../../../services/api';
 
-function FilterSidebar() {
+interface FilterSidebarProps {
+  /** Callback when a filter is selected (for closing bottom sheet on mobile) */
+  onFilterSelect?: () => void;
+}
+
+function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
   const {
     selectedFilter,
     assignmentFilter,
@@ -40,7 +47,36 @@ function FilterSidebar() {
     setSelectedTag,
     toggleSection,
     clearFilters,
+    isMobile,
   } = useInbox();
+
+  // Wrap filter actions to close bottom sheet on mobile after selection
+  const handleFilterSelect = useCallback((action: () => void) => {
+    action();
+    onFilterSelect?.();
+  }, [onFilterSelect]);
+
+  const handleClearFilters = useCallback(() => {
+    clearFilters();
+    setSelectedFilter('all');
+    onFilterSelect?.();
+  }, [clearFilters, setSelectedFilter, onFilterSelect]);
+
+  const handleSetSelectedFilter = useCallback((filter: typeof selectedFilter) => {
+    clearFilters();
+    setSelectedFilter(filter);
+    onFilterSelect?.();
+  }, [clearFilters, setSelectedFilter, onFilterSelect]);
+
+  const handleSetAssignmentFilter = useCallback((filter: typeof assignmentFilter) => {
+    setAssignmentFilter(filter);
+    onFilterSelect?.();
+  }, [setAssignmentFilter, onFilterSelect]);
+
+  const handleSetSelectedTag = useCallback((tag: string | null) => {
+    setSelectedTag(tag);
+    onFilterSelect?.();
+  }, [setSelectedTag, onFilterSelect]);
 
   // Fetch tags from API
   const { data: tagsData, isLoading: tagsLoading } = useTagOptions();
@@ -64,10 +100,18 @@ function FilterSidebar() {
     !searchQuery;
 
   return (
-    <div className="w-56 border-r border-gray-200 bg-white flex flex-col">
-      <div className="p-4 border-b border-gray-100">
-        <h2 className="font-semibold text-gray-900">Inbox</h2>
-      </div>
+    <div className={clsx(
+      "bg-white flex flex-col",
+      // Desktop: fixed width with border
+      // Mobile: full width (bottom sheet provides container)
+      isMobile ? "w-full" : "w-56 border-r border-gray-200"
+    )}>
+      {/* Title hidden on mobile (bottom sheet has its own title) */}
+      {!isMobile && (
+        <div className="p-4 border-b border-gray-100">
+          <h2 className="font-semibold text-gray-900">Inbox</h2>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-2">
         {/* Main Inbox Section */}
@@ -90,53 +134,43 @@ function FilterSidebar() {
                 label="All Conversations"
                 count={counts.all}
                 isActive={isAllConversationsActive}
-                onClick={() => {
-                  clearFilters();
-                  setSelectedFilter('all');
-                }}
+                onClick={handleClearFilters}
+                isMobile={isMobile}
               />
               <FilterButton
                 icon={<User className="w-4 h-4" />}
                 label="Active"
                 count={counts.active}
                 isActive={selectedFilter === 'active' && assignmentFilter === 'all'}
-                onClick={() => {
-                  clearFilters();
-                  setSelectedFilter('active');
-                }}
+                onClick={() => handleSetSelectedFilter('active')}
+                isMobile={isMobile}
               />
               <FilterButton
                 icon={<Bot className="w-4 h-4" />}
                 label="AI Handling"
                 count={counts.aiHandling}
                 isActive={selectedFilter === 'ai_handling' && assignmentFilter === 'all'}
-                onClick={() => {
-                  clearFilters();
-                  setSelectedFilter('ai_handling');
-                }}
+                onClick={() => handleSetSelectedFilter('ai_handling')}
                 countVariant={counts.aiHandling > 0 ? 'cyan' : 'default'}
+                isMobile={isMobile}
               />
               <FilterButton
                 icon={<Users className="w-4 h-4" />}
                 label="Waiting"
                 count={counts.waiting}
                 isActive={selectedFilter === 'waiting' && assignmentFilter === 'all'}
-                onClick={() => {
-                  clearFilters();
-                  setSelectedFilter('waiting');
-                }}
+                onClick={() => handleSetSelectedFilter('waiting')}
                 countVariant={counts.waiting > 0 ? 'orange' : 'default'}
+                isMobile={isMobile}
               />
               <FilterButton
                 icon={<Star className="w-4 h-4" />}
                 label="Unread"
                 count={counts.unread}
                 isActive={selectedFilter === 'unread' && assignmentFilter === 'all'}
-                onClick={() => {
-                  clearFilters();
-                  setSelectedFilter('unread');
-                }}
+                onClick={() => handleSetSelectedFilter('unread')}
                 countVariant={counts.unread > 0 ? 'red' : 'default'}
+                isMobile={isMobile}
               />
             </div>
           )}
@@ -162,18 +196,20 @@ function FilterSidebar() {
                 label="My Chats"
                 count={counts.my}
                 isActive={assignmentFilter === 'my'}
-                onClick={() => setAssignmentFilter('my')}
+                onClick={() => handleSetAssignmentFilter('my')}
                 countVariant={counts.my > 0 ? 'primary' : 'default'}
                 hasRing
+                isMobile={isMobile}
               />
               <FilterButton
                 icon={<InboxIcon className="w-4 h-4" />}
                 label="Unassigned"
                 count={counts.unassigned}
                 isActive={assignmentFilter === 'unassigned'}
-                onClick={() => setAssignmentFilter('unassigned')}
+                onClick={() => handleSetAssignmentFilter('unassigned')}
                 countVariant={counts.unassigned > 0 ? 'orange' : 'default'}
                 hasRing
+                isMobile={isMobile}
               />
             </div>
           )}
@@ -218,12 +254,14 @@ function FilterSidebar() {
                 tagsList.map((tag) => (
                   <button
                     key={tag.id}
-                    onClick={() => setSelectedTag(selectedTag === tag.id ? null : tag.id)}
+                    onClick={() => handleSetSelectedTag(selectedTag === tag.id ? null : tag.id)}
                     className={clsx(
-                      'flex items-center gap-2 w-full px-3 py-2 text-sm rounded-lg transition-colors',
+                      'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
+                      // Touch-friendly padding on mobile
+                      isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
                       selectedTag === tag.id
                         ? 'bg-primary-50 text-primary-700'
-                        : 'text-gray-700 hover:bg-gray-50'
+                        : 'text-gray-700'
                     )}
                   >
                     <span>{tag.emoji || '🏷️'}</span>
@@ -293,6 +331,7 @@ interface FilterButtonProps {
   onClick: () => void;
   countVariant?: 'default' | 'primary' | 'orange' | 'red' | 'cyan';
   hasRing?: boolean;
+  isMobile?: boolean;
 }
 
 const FilterButton = memo(function FilterButton({
@@ -303,6 +342,7 @@ const FilterButton = memo(function FilterButton({
   onClick,
   countVariant = 'default',
   hasRing = false,
+  isMobile = false,
 }: FilterButtonProps) {
   const countClasses = {
     default: 'bg-gray-100 text-gray-600',
@@ -316,10 +356,12 @@ const FilterButton = memo(function FilterButton({
     <button
       onClick={onClick}
       className={clsx(
-        'flex items-center gap-2 w-full px-3 py-2 text-sm rounded-lg transition-colors',
+        'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
+        // Touch-friendly padding on mobile
+        isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
         isActive
           ? `bg-primary-50 text-primary-700 ${hasRing ? 'ring-1 ring-primary-200' : ''}`
-          : 'text-gray-700 hover:bg-gray-50'
+          : 'text-gray-700'
       )}
     >
       {icon}

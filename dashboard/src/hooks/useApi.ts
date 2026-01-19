@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import * as api from '../services/api';
 import type { Customer, Order } from '../types';
 
@@ -60,12 +60,27 @@ export function useOrderStats() {
 }
 
 // Conversations hooks
-// Note: Real-time updates are handled by WebSocket, polling is fallback only
-export function useConversations(page = 1, status?: string, pageSize = 100) {
+// Note: Real-time updates are handled by WebSocket, no polling needed
+
+/**
+ * Get conversation counts for sidebar badges.
+ * PERFORMANCE: Single database query instead of fetching all conversations.
+ */
+export function useConversationCounts() {
+  return useQuery({
+    queryKey: ['conversation-counts'],
+    queryFn: api.getConversationCounts,
+    staleTime: 60000, // Cache for 1 minute
+    refetchInterval: 60000, // Light refresh every minute (not 30s)
+  });
+}
+
+export function useConversations(page = 1, status?: string, pageSize = 50) {
   return useQuery({
     queryKey: ['conversations', page, status, pageSize],
     queryFn: () => api.getConversations(page, status, pageSize),
-    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
+    staleTime: 30000, // Cache for 30 seconds
+    // NO refetchInterval - WebSocket handles real-time updates
   });
 }
 
@@ -82,7 +97,8 @@ export function useConversationMessages(conversationId: string, page = 1) {
     queryKey: ['conversation', conversationId, 'messages', page],
     queryFn: () => api.getConversationMessages(conversationId, page),
     enabled: !!conversationId,
-    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
+    staleTime: 30000, // Cache for 30 seconds
+    // NO refetchInterval - WebSocket handles real-time updates
   });
 }
 
@@ -182,162 +198,112 @@ export function useToggleConversationAI() {
 }
 
 // My conversations (assigned to current agent)
-export function useMyConversations(page = 1, status?: string, pageSize = 100) {
+export function useMyConversations(page = 1, status?: string, pageSize = 50) {
   return useQuery({
     queryKey: ['my-conversations', page, status, pageSize],
     queryFn: () => api.getMyConversations(page, status, pageSize),
-    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
+    staleTime: 30000, // Cache for 30 seconds
+    // NO refetchInterval - WebSocket handles real-time updates
   });
 }
 
 // Unassigned conversations
-export function useUnassignedConversations(page = 1, pageSize = 100) {
+export function useUnassignedConversations(page = 1, pageSize = 50) {
   return useQuery({
     queryKey: ['unassigned-conversations', page, pageSize],
     queryFn: () => api.getUnassignedConversations(page, pageSize),
-    refetchInterval: 30000, // Fallback poll - WebSocket handles real-time
+    staleTime: 30000, // Cache for 30 seconds
+    // NO refetchInterval - WebSocket handles real-time updates
   });
 }
 
 /**
- * Fetches ALL conversations by paginating through all pages.
- * Aggregates results from all pages into a single array.
+ * Infinite scroll hook for conversations with server-side search.
+ * Fetches pages on demand as user scrolls.
  */
-export function useAllConversations(status?: string) {
-  return useQuery({
-    queryKey: ['all-conversations', status],
-    queryFn: async () => {
-      const pageSize = 100;
-      let allItems: any[] = [];
-
-      // Fetch first page to get total count
-      const firstPage = await api.getConversations(1, status, pageSize);
-      allItems = [...firstPage.items];
-      const total = firstPage.total;
-
-      // Calculate remaining pages
-      const totalPages = Math.ceil(total / pageSize);
-
-      // Fetch remaining pages in parallel
-      if (totalPages > 1) {
-        const remainingPages = Array.from(
-          { length: totalPages - 1 },
-          (_, i) => i + 2
-        );
-
-        const pagePromises = remainingPages.map(p =>
-          api.getConversations(p, status, pageSize)
-        );
-
-        const results = await Promise.all(pagePromises);
-        results.forEach(result => {
-          allItems = [...allItems, ...result.items];
-        });
-      }
-
-      return {
-        items: allItems,
-        total,
-        page: 1,
-        page_size: total,
-        total_pages: 1,
-      };
+export function useInfiniteConversations(
+  search?: string,
+  assignedTo?: 'me' | 'unassigned' | string,
+  status?: string,
+  pageSize = 50
+) {
+  return useInfiniteQuery({
+    queryKey: ['infinite-conversations', search, assignedTo, status, pageSize],
+    queryFn: async ({ pageParam = 1 }) => {
+      return api.getConversations(pageParam, status, pageSize, search, assignedTo);
     },
-    refetchInterval: 30000,
+    getNextPageParam: (lastPage) => {
+      if (lastPage.page < lastPage.total_pages) {
+        return lastPage.page + 1;
+      }
+      return undefined;
+    },
+    initialPageParam: 1,
+    staleTime: 30000,
   });
 }
 
 /**
- * Fetches ALL conversations assigned to current agent.
+ * Fetches conversations with server-side search and filtering.
+ * Use useConversationCounts() for sidebar badge counts.
  */
-export function useAllMyConversations(status?: string) {
+export function useAllConversations(status?: string, search?: string, assignedTo?: string) {
   return useQuery({
-    queryKey: ['all-my-conversations', status],
+    queryKey: ['all-conversations', status, search, assignedTo],
     queryFn: async () => {
-      const pageSize = 100;
-      let allItems: any[] = [];
-
-      // Fetch first page to get total count
-      const firstPage = await api.getMyConversations(1, status, pageSize);
-      allItems = [...firstPage.items];
-      const total = firstPage.total;
-
-      // Calculate remaining pages
-      const totalPages = Math.ceil(total / pageSize);
-
-      // Fetch remaining pages in parallel
-      if (totalPages > 1) {
-        const remainingPages = Array.from(
-          { length: totalPages - 1 },
-          (_, i) => i + 2
-        );
-
-        const pagePromises = remainingPages.map(p =>
-          api.getMyConversations(p, status, pageSize)
-        );
-
-        const results = await Promise.all(pagePromises);
-        results.forEach(result => {
-          allItems = [...allItems, ...result.items];
-        });
-      }
-
+      const pageSize = 50;
+      const firstPage = await api.getConversations(1, status, pageSize, search, assignedTo);
       return {
-        items: allItems,
-        total,
+        items: firstPage.items,
+        total: firstPage.total,
         page: 1,
-        page_size: total,
-        total_pages: 1,
+        page_size: pageSize,
+        total_pages: firstPage.total_pages,
       };
     },
-    refetchInterval: 30000,
+    staleTime: 30000,
   });
 }
 
 /**
- * Fetches ALL unassigned conversations.
+ * Fetches my conversations with server-side search.
  */
-export function useAllUnassignedConversations() {
+export function useAllMyConversations(status?: string, search?: string) {
   return useQuery({
-    queryKey: ['all-unassigned-conversations'],
+    queryKey: ['all-my-conversations', status, search],
     queryFn: async () => {
-      const pageSize = 100;
-      let allItems: any[] = [];
-
-      // Fetch first page to get total count
-      const firstPage = await api.getUnassignedConversations(1, pageSize);
-      allItems = [...firstPage.items];
-      const total = firstPage.total;
-
-      // Calculate remaining pages
-      const totalPages = Math.ceil(total / pageSize);
-
-      // Fetch remaining pages in parallel
-      if (totalPages > 1) {
-        const remainingPages = Array.from(
-          { length: totalPages - 1 },
-          (_, i) => i + 2
-        );
-
-        const pagePromises = remainingPages.map(p =>
-          api.getUnassignedConversations(p, pageSize)
-        );
-
-        const results = await Promise.all(pagePromises);
-        results.forEach(result => {
-          allItems = [...allItems, ...result.items];
-        });
-      }
-
+      const pageSize = 50;
+      const firstPage = await api.getConversations(1, status, pageSize, search, 'me');
       return {
-        items: allItems,
-        total,
+        items: firstPage.items,
+        total: firstPage.total,
         page: 1,
-        page_size: total,
-        total_pages: 1,
+        page_size: pageSize,
+        total_pages: firstPage.total_pages,
       };
     },
-    refetchInterval: 30000,
+    staleTime: 30000,
+  });
+}
+
+/**
+ * Fetches unassigned conversations with server-side search.
+ */
+export function useAllUnassignedConversations(search?: string) {
+  return useQuery({
+    queryKey: ['all-unassigned-conversations', search],
+    queryFn: async () => {
+      const pageSize = 50;
+      const firstPage = await api.getConversations(1, undefined, pageSize, search, 'unassigned');
+      return {
+        items: firstPage.items,
+        total: firstPage.total,
+        page: 1,
+        page_size: pageSize,
+        total_pages: firstPage.total_pages,
+      };
+    },
+    staleTime: 30000,
   });
 }
 

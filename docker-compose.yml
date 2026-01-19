@@ -122,6 +122,11 @@ services:
 
       # Website API
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}
+
+      # Internal Service Communication (Claude Agent)
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      CLAUDE_AGENT_URL: http://claude-agent:8001
+      USE_CLAUDE_AGENT: ${USE_CLAUDE_AGENT:-false}
     volumes:
       - uploads_data:/app/uploads
       - ./logs/backend:/app/logs
@@ -292,6 +297,69 @@ services:
     networks:
       - carboncraft_network
 
+  # ===========================================
+  # Claude Agent Service (WhatsApp AI via Claude CLI - uses Claude Max subscription)
+  # ===========================================
+  claude-agent:
+    build:
+      context: ./claude-agent
+      dockerfile: Dockerfile
+    container_name: carboncraft_claude_agent
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      # Claude CLI Configuration (uses Claude Max subscription - no API costs)
+      CLAUDE_MODEL: sonnet
+      MCP_CONFIG_PATH: /app/mcp_config.json
+
+      # Database (read-only access to same DB)
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
+
+      # Redis for session management
+      REDIS_URL: redis://redis:6379
+
+      # Backend API for WhatsApp sending
+      BACKEND_URL: http://backend:8000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+
+      # Session management
+      SESSION_IDLE_TIMEOUT_MINUTES: 30
+      MAX_CONCURRENT_SESSIONS: 50
+      MESSAGE_BATCH_WAIT_MS: 3000
+      CLEANUP_INTERVAL_SECONDS: 60
+
+      # Self-Learning System
+      LEARNING_ENABLED: ${LEARNING_ENABLED:-true}
+      LEARNING_MIN_IMPACT_SCORE: 0.6
+      LEARNING_MAX_UPDATES_PER_WEEK: 3
+
+      # Logging
+      LOG_LEVEL: INFO
+    volumes:
+      - claude_agent_logs:/app/logs
+      - claude_agent_training:/app/training
+      - /root/.claude:/root/.claude  # Bind mount host's Claude CLI config
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 512M
+    networks:
+      - carboncraft_network
+
 # ===========================================
 # Volumes
 # ===========================================
@@ -312,6 +380,10 @@ volumes:
     name: carboncraft_nextjs_cache
   watchdog_logs:
     name: carboncraft_watchdog_logs
+  claude_agent_logs:
+    name: carboncraft_claude_agent_logs
+  claude_agent_training:
+    name: carboncraft_claude_agent_training
 
 # ===========================================
 # Networks

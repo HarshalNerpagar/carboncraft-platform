@@ -5,6 +5,7 @@
  * - Search input
  * - Virtualized list for performance
  * - Conversation item cards
+ * - Full-width on mobile with touch-optimized items
  */
 
 import { memo, useCallback, useRef } from 'react';
@@ -23,10 +24,17 @@ function ConversationList() {
     setSearchQuery,
     filteredConversations,
     selectedConversationId,
-    setSelectedConversationId,
     isLoading,
     agents,
     agent,
+    // Infinite scroll
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    totalConversations,
+    // Mobile state
+    isMobile,
+    navigateToChat,
   } = useInbox();
 
   // Parent ref for virtualization
@@ -42,13 +50,18 @@ function ConversationList() {
 
   const handleSelect = useCallback(
     (id: string) => {
-      setSelectedConversationId(id);
+      // Use navigateToChat which handles both selection and mobile view transition
+      navigateToChat(id);
     },
-    [setSelectedConversationId]
+    [navigateToChat]
   );
 
   return (
-    <div className="w-80 border-r border-gray-200 bg-white flex flex-col">
+    <div className={clsx(
+      "bg-white flex flex-col",
+      // Full width on mobile, fixed 320px on desktop
+      isMobile ? "w-full h-full" : "w-80 border-r border-gray-200"
+    )}>
       {/* Search Header */}
       <div className="p-3 border-b border-gray-200">
         <div className="relative">
@@ -58,13 +71,13 @@ function ConversationList() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by name, phone, or message..."
-            className="w-full pl-9 pr-4 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50"
+            className="w-full pl-9 pr-4 py-2 text-base sm:text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50"
           />
         </div>
       </div>
 
       {/* Conversation List */}
-      <div ref={parentRef} className="flex-1 overflow-y-auto">
+      <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix">
         {isLoading ? (
           <div className="flex items-center justify-center h-48">
             <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
@@ -72,38 +85,66 @@ function ConversationList() {
         ) : filteredConversations.length === 0 ? (
           <div className="p-8 text-center text-gray-500">No conversations found</div>
         ) : (
-          <div
-            style={{
-              height: `${virtualizer.getTotalSize()}px`,
-              width: '100%',
-              position: 'relative',
-            }}
-          >
-            {virtualizer.getVirtualItems().map((virtualItem) => {
-              const conv = filteredConversations[virtualItem.index];
-              return (
-                <div
-                  key={conv.id}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    height: `${virtualItem.size}px`,
-                    transform: `translateY(${virtualItem.start}px)`,
-                  }}
+          <>
+            <div
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {virtualizer.getVirtualItems().map((virtualItem) => {
+                const conv = filteredConversations[virtualItem.index];
+                return (
+                  <div
+                    key={conv.id}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: `${virtualItem.size}px`,
+                      transform: `translateY(${virtualItem.start}px)`,
+                    }}
+                  >
+                    <ConversationItem
+                      conversation={conv}
+                      isSelected={selectedConversationId === conv.id}
+                      onSelect={handleSelect}
+                      currentAgentId={agent?.id}
+                      agents={agents}
+                      isMobile={isMobile}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            {/* Load More Button */}
+            {hasNextPage && (
+              <div className="p-3 border-t border-gray-100">
+                <button
+                  onClick={fetchNextPage}
+                  disabled={isFetchingNextPage}
+                  className="w-full py-2 px-4 text-sm font-medium text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
-                  <ConversationItem
-                    conversation={conv}
-                    isSelected={selectedConversationId === conv.id}
-                    onSelect={handleSelect}
-                    currentAgentId={agent?.id}
-                    agents={agents}
-                  />
-                </div>
-              );
-            })}
-          </div>
+                  {isFetchingNextPage ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Loading...
+                    </>
+                  ) : (
+                    <>Load More ({filteredConversations.length} of {totalConversations})</>
+                  )}
+                </button>
+              </div>
+            )}
+            {/* Show total count when all loaded */}
+            {!hasNextPage && filteredConversations.length > 0 && (
+              <div className="p-3 text-center text-xs text-gray-400">
+                Showing all {filteredConversations.length} conversations
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -117,6 +158,7 @@ interface ConversationItemProps {
   onSelect: (id: string) => void;
   currentAgentId?: string;
   agents: { id: string; name: string }[];
+  isMobile?: boolean;
 }
 
 const ConversationItem = memo(function ConversationItem({
@@ -125,6 +167,7 @@ const ConversationItem = memo(function ConversationItem({
   onSelect,
   currentAgentId,
   agents,
+  isMobile = false,
 }: ConversationItemProps) {
   const handleClick = useCallback(() => {
     onSelect(conversation.id);
@@ -152,10 +195,10 @@ const ConversationItem = memo(function ConversationItem({
     <div
       onClick={handleClick}
       className={clsx(
-        'p-3 border-b border-gray-100 cursor-pointer transition-colors',
-        isSelected
-          ? 'bg-primary-50 border-l-2 border-l-primary-500'
-          : 'hover:bg-gray-50'
+        'border-b border-gray-100 cursor-pointer transition-colors',
+        // Touch-friendly padding on mobile
+        isMobile ? 'p-4 active:bg-gray-100' : 'p-3 hover:bg-gray-50',
+        isSelected && !isMobile && 'bg-primary-50 border-l-2 border-l-primary-500'
       )}
     >
       <div className="flex items-start gap-3">

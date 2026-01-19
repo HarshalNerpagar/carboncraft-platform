@@ -212,32 +212,32 @@ export default function MyStats() {
   }
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-6 gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white text-xl font-semibold shadow-lg">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 gap-4">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white text-lg sm:text-xl font-semibold shadow-lg flex-shrink-0">
             {agent?.name?.charAt(0) || 'U'}
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900">
               My Performance
             </h1>
-            <p className="text-gray-500">
-              Welcome back, {agent?.name || 'Agent'}
+            <p className="text-sm sm:text-base text-gray-500">
+              Welcome, {agent?.name?.split(' ')[0] || 'Agent'}
             </p>
           </div>
         </div>
 
         {/* Period Selector & Refresh */}
-        <div className="flex items-center gap-3">
-          <div className="flex bg-gray-100 rounded-lg p-1">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex bg-gray-100 rounded-lg p-1 flex-1 sm:flex-none">
             {(['today', 'week', 'month'] as const).map((period) => (
               <button
                 key={period}
                 onClick={() => setSelectedPeriod(period)}
                 className={clsx(
-                  'px-4 py-1.5 text-sm font-medium rounded-md transition-all',
+                  'flex-1 sm:flex-none px-3 sm:px-4 py-2 sm:py-1.5 text-xs sm:text-sm font-medium rounded-md transition-all touch-target',
                   selectedPeriod === period
                     ? 'bg-white text-gray-900 shadow-sm'
                     : 'text-gray-600 hover:text-gray-900'
@@ -249,7 +249,7 @@ export default function MyStats() {
           </div>
           <button
             onClick={handleRefresh}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+            className="p-2 hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors touch-target"
             title="Refresh stats"
           >
             <RefreshCw className="w-5 h-5 text-gray-500" />
@@ -258,25 +258,25 @@ export default function MyStats() {
       </div>
 
       {/* Main Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         {statsCards.map((stat) => (
           <div
             key={stat.label}
             className={clsx(
-              'bg-white rounded-xl p-5 border-2 transition-all hover:shadow-md',
+              'bg-white rounded-lg sm:rounded-xl p-3 sm:p-5 border-2 transition-all hover:shadow-md',
               stat.borderColor
             )}
           >
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-gray-500">{stat.label}</span>
-              <div className={`p-2 rounded-lg ${stat.bgColor}`}>
-                <stat.icon className={`w-5 h-5 ${stat.color}`} />
+            <div className="flex items-center justify-between mb-2 sm:mb-3">
+              <span className="text-xs sm:text-sm font-medium text-gray-500 truncate pr-2">{stat.label}</span>
+              <div className={`p-1.5 sm:p-2 rounded-lg flex-shrink-0 ${stat.bgColor}`}>
+                <stat.icon className={`w-4 h-4 sm:w-5 sm:h-5 ${stat.color}`} />
               </div>
             </div>
-            <p className="text-3xl font-bold text-gray-900">{stat.value}</p>
+            <p className="text-2xl sm:text-3xl font-bold text-gray-900">{stat.value}</p>
             {stat.subtext && (
               <p className={clsx(
-                'text-xs mt-1',
+                'text-xs mt-1 truncate',
                 stat.subtext === 'Great!' ? 'text-green-600' : 'text-gray-400'
               )}>
                 {stat.subtext}
@@ -287,19 +287,19 @@ export default function MyStats() {
       </div>
 
       {/* Secondary Stats & Activity Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 mb-6">
         {/* Performance Summary */}
-        <div className="lg:col-span-2 bg-white rounded-xl border border-gray-200 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-gray-900">Performance Summary</h2>
-            <span className="text-sm text-gray-500">Last 7 days</span>
+        <div className="lg:col-span-2 bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
+          <div className="flex items-center justify-between mb-3 sm:mb-4">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900">Performance Summary</h2>
+            <span className="text-xs sm:text-sm text-gray-500">Last 7 days</span>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             {secondaryStats.map((stat) => (
-              <div key={stat.label} className="text-center p-4 bg-gray-50 rounded-lg">
-                <stat.icon className="w-6 h-6 text-gray-400 mx-auto mb-2" />
-                <p className="text-2xl font-bold text-gray-900">{stat.value}</p>
+              <div key={stat.label} className="text-center p-3 sm:p-4 bg-gray-50 rounded-lg">
+                <stat.icon className="w-5 h-5 sm:w-6 sm:h-6 text-gray-400 mx-auto mb-1.5 sm:mb-2" />
+                <p className="text-xl sm:text-2xl font-bold text-gray-900">{stat.value}</p>
                 <p className="text-xs text-gray-500 mt-1">{stat.label}</p>
                 {stat.trendUp !== null && (
                   <div className={clsx(
@@ -379,29 +379,30 @@ export default function MyStats() {
 
       {/* Ranking & Quick Tips */}
       {myRanking && myRanking.rank && (
-        <div className="mb-6 bg-gradient-to-r from-primary-500 to-primary-600 rounded-xl p-5 text-white">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center">
-                <Trophy className="w-8 h-8 text-yellow-300" />
+        <div className="mb-6 bg-gradient-to-r from-primary-500 to-primary-600 rounded-xl p-4 sm:p-5 text-white">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-center gap-3 sm:gap-4">
+              <div className="w-12 h-12 sm:w-16 sm:h-16 bg-white/20 rounded-full flex items-center justify-center flex-shrink-0">
+                <Trophy className="w-6 h-6 sm:w-8 sm:h-8 text-yellow-300" />
               </div>
               <div>
-                <p className="text-white/80 text-sm">Your Team Ranking</p>
-                <p className="text-3xl font-bold">
-                  #{myRanking.rank} <span className="text-lg font-normal text-white/80">of {myRanking.total_agents}</span>
+                <p className="text-white/80 text-xs sm:text-sm">Your Team Ranking</p>
+                <p className="text-2xl sm:text-3xl font-bold">
+                  #{myRanking.rank} <span className="text-base sm:text-lg font-normal text-white/80">of {myRanking.total_agents}</span>
                 </p>
-                <p className="text-sm text-white/70 mt-1">
+                <p className="text-xs sm:text-sm text-white/70 mt-0.5 sm:mt-1">
                   Top {myRanking.percentile?.toFixed(0) || 0}% by conversations
                 </p>
               </div>
             </div>
-            <div className="hidden md:grid grid-cols-2 gap-4">
-              <div className="text-center px-4 py-2 bg-white/10 rounded-lg">
-                <p className="text-2xl font-bold">{myRanking.my_metrics?.conversations_handled || 0}</p>
+            {/* Mobile: Show metrics in row below */}
+            <div className="grid grid-cols-2 gap-3 sm:gap-4">
+              <div className="text-center px-3 sm:px-4 py-2 bg-white/10 rounded-lg">
+                <p className="text-xl sm:text-2xl font-bold">{myRanking.my_metrics?.conversations_handled || 0}</p>
                 <p className="text-xs text-white/70">Conversations</p>
               </div>
-              <div className="text-center px-4 py-2 bg-white/10 rounded-lg">
-                <p className="text-2xl font-bold">{myRanking.my_metrics?.messages_sent || 0}</p>
+              <div className="text-center px-3 sm:px-4 py-2 bg-white/10 rounded-lg">
+                <p className="text-xl sm:text-2xl font-bold">{myRanking.my_metrics?.messages_sent || 0}</p>
                 <p className="text-xs text-white/70">Messages</p>
               </div>
             </div>

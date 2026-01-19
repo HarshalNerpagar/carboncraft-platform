@@ -241,13 +241,14 @@ export default function Performance() {
   ];
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-6 gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Team Performance</h1>
-          <p className="text-gray-500 mt-1">
-            Monitor and analyze agent performance metrics
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Team Performance</h1>
+          <p className="text-sm sm:text-base text-gray-500 mt-1">
+            <span className="hidden sm:inline">Monitor and analyze agent performance metrics</span>
+            <span className="sm:hidden">Agent metrics overview</span>
           </p>
         </div>
 
@@ -300,27 +301,27 @@ export default function Performance() {
       </div>
 
       {/* Overview Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-6">
         {overviewCards.map((card) => (
           <div
             key={card.label}
-            className="bg-white rounded-xl p-4 border border-gray-200 hover:shadow-md transition-shadow"
+            className="bg-white rounded-lg sm:rounded-xl p-3 sm:p-4 border border-gray-200 hover:shadow-md transition-shadow"
           >
             {overviewLoading ? (
-              <div className="flex items-center justify-center h-16">
+              <div className="flex items-center justify-center h-14 sm:h-16">
                 <Loader2 className="w-5 h-5 text-gray-400 animate-spin" />
               </div>
             ) : (
               <>
                 <div className="flex items-center justify-between mb-2">
-                  <div className={clsx('p-2 rounded-lg', card.bgColor)}>
-                    <card.icon className={clsx('w-4 h-4', card.color)} />
+                  <div className={clsx('p-1.5 sm:p-2 rounded-lg', card.bgColor)}>
+                    <card.icon className={clsx('w-3.5 h-3.5 sm:w-4 sm:h-4', card.color)} />
                   </div>
                 </div>
-                <p className="text-2xl font-bold text-gray-900">{card.value}</p>
-                <p className="text-xs text-gray-500 mt-1">{card.label}</p>
+                <p className="text-xl sm:text-2xl font-bold text-gray-900">{card.value}</p>
+                <p className="text-xs text-gray-500 mt-1 truncate">{card.label}</p>
                 {card.subValue && (
-                  <p className="text-xs text-gray-400">{card.subValue}</p>
+                  <p className="text-xs text-gray-400 truncate">{card.subValue}</p>
                 )}
               </>
             )}
@@ -329,17 +330,17 @@ export default function Performance() {
       </div>
 
       {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Agents Table */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+        {/* Agents Table/Cards */}
         <div className="lg:col-span-2 bg-white rounded-xl border border-gray-200">
-          <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-gray-900">All Agents</h2>
+          <div className="p-3 sm:p-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900">All Agents</h2>
             <div className="flex items-center gap-2">
-              <span className="text-sm text-gray-500">Sort by:</span>
+              <span className="text-xs sm:text-sm text-gray-500">Sort:</span>
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                className="text-xs sm:text-sm border border-gray-200 rounded-lg px-2 sm:px-3 py-1.5 bg-white focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex-1 sm:flex-none"
               >
                 {sortOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -349,7 +350,7 @@ export default function Performance() {
               </select>
               <button
                 onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-                className="p-1.5 hover:bg-gray-100 rounded transition-colors"
+                className="p-1.5 hover:bg-gray-100 active:bg-gray-200 rounded transition-colors touch-target"
                 title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
               >
                 {sortOrder === 'desc' ? (
@@ -366,127 +367,45 @@ export default function Performance() {
               <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
             </div>
           ) : !agentsData || agentsData.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-64 text-gray-500">
+            <div className="flex flex-col items-center justify-center h-64 text-gray-500 px-4">
               <Users className="w-12 h-12 text-gray-300 mb-2" />
               <p>No agent data available</p>
-              <p className="text-sm text-gray-400">Agents will appear here once they start handling conversations</p>
+              <p className="text-sm text-gray-400 text-center">Agents will appear here once they start handling conversations</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="bg-gray-50 text-left">
-                    <th className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Agent
-                    </th>
-                    <th
-                      className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                      onClick={() => handleSort('conversations')}
-                    >
-                      Conversations
-                    </th>
-                    <th
-                      className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                      onClick={() => handleSort('resolution_rate')}
-                    >
-                      Resolution
-                    </th>
-                    <th
-                      className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                      onClick={() => handleSort('response_time')}
-                    >
-                      Avg Response
-                    </th>
-                    <th
-                      className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                      onClick={() => handleSort('satisfaction')}
-                    >
-                      Rating
-                    </th>
-                    <th className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Status
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {agentsData.map((agent: any, index: number) => (
-                    <tr
-                      key={agent.agent_id}
-                      className="hover:bg-gray-50 cursor-pointer transition-colors"
-                      onClick={() => handleAgentClick(agent.agent_id)}
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <div className="relative">
-                            <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
-                              {agent.agent?.name?.charAt(0) || '?'}
-                            </div>
-                            {agent.rank && agent.rank <= 3 && (
-                              <div
-                                className={clsx(
-                                  'absolute -top-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold',
-                                  agent.rank === 1
-                                    ? 'bg-yellow-400 text-yellow-900'
-                                    : agent.rank === 2
-                                    ? 'bg-gray-300 text-gray-700'
-                                    : 'bg-orange-300 text-orange-800'
-                                )}
-                              >
-                                {agent.rank}
-                              </div>
-                            )}
-                          </div>
-                          <div>
-                            <p className="text-sm font-medium text-gray-900">
-                              {agent.agent?.name || 'Unknown'}
-                            </p>
-                            <p className="text-xs text-gray-500">{agent.agent?.email || ''}</p>
-                          </div>
+            <>
+              {/* Mobile: Card View */}
+              <div className="sm:hidden divide-y divide-gray-100">
+                {agentsData.map((agent: any) => (
+                  <div
+                    key={agent.agent_id}
+                    className="p-4 hover:bg-gray-50 active:bg-gray-100 cursor-pointer transition-colors"
+                    onClick={() => handleAgentClick(agent.agent_id)}
+                  >
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="relative">
+                        <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
+                          {agent.agent?.name?.charAt(0) || '?'}
                         </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="text-sm font-medium text-gray-900">
-                          {agent.conversations_handled || 0}
-                        </div>
-                        <div className="text-xs text-gray-500">
-                          {agent.conversations_resolved || 0} resolved
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
+                        {agent.rank && agent.rank <= 3 && (
                           <div
                             className={clsx(
-                              'text-sm font-medium',
-                              (agent.resolution_rate || 0) >= 80
-                                ? 'text-green-600'
-                                : (agent.resolution_rate || 0) >= 60
-                                ? 'text-yellow-600'
-                                : 'text-red-600'
+                              'absolute -top-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold',
+                              agent.rank === 1
+                                ? 'bg-yellow-400 text-yellow-900'
+                                : agent.rank === 2
+                                ? 'bg-gray-300 text-gray-700'
+                                : 'bg-orange-300 text-orange-800'
                             )}
                           >
-                            {(agent.resolution_rate || 0).toFixed(1)}%
+                            {agent.rank}
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="text-sm text-gray-900">
-                          {agent.avg_response_time_formatted || '0s'}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1">
-                          <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />
-                          <span className="text-sm font-medium text-gray-900">
-                            {agent.avg_satisfaction?.toFixed(1) || '-'}
-                          </span>
-                          {agent.total_ratings > 0 && (
-                            <span className="text-xs text-gray-400">
-                              ({agent.total_ratings})
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate">
+                          {agent.agent?.name || 'Unknown'}
+                        </p>
                         <div className="flex items-center gap-2">
                           <div
                             className={clsx(
@@ -498,12 +417,178 @@ export default function Performance() {
                             {agent.agent?.is_online ? 'Online' : 'Offline'}
                           </span>
                         </div>
-                      </td>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 text-center">
+                      <div className="bg-gray-50 rounded-lg p-2">
+                        <p className="text-sm font-semibold text-gray-900">{agent.conversations_handled || 0}</p>
+                        <p className="text-xs text-gray-500">Chats</p>
+                      </div>
+                      <div className="bg-gray-50 rounded-lg p-2">
+                        <p className={clsx(
+                          'text-sm font-semibold',
+                          (agent.resolution_rate || 0) >= 80
+                            ? 'text-green-600'
+                            : (agent.resolution_rate || 0) >= 60
+                            ? 'text-yellow-600'
+                            : 'text-red-600'
+                        )}>
+                          {(agent.resolution_rate || 0).toFixed(0)}%
+                        </p>
+                        <p className="text-xs text-gray-500">Resolved</p>
+                      </div>
+                      <div className="bg-gray-50 rounded-lg p-2">
+                        <p className="text-sm font-semibold text-gray-900">{agent.avg_response_time_formatted || '0s'}</p>
+                        <p className="text-xs text-gray-500">Response</p>
+                      </div>
+                      <div className="bg-gray-50 rounded-lg p-2">
+                        <div className="flex items-center justify-center gap-0.5">
+                          <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
+                          <span className="text-sm font-semibold text-gray-900">
+                            {agent.avg_satisfaction?.toFixed(1) || '-'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500">Rating</p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop: Table View */}
+              <div className="hidden sm:block overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="bg-gray-50 text-left">
+                      <th className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Agent
+                      </th>
+                      <th
+                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
+                        onClick={() => handleSort('conversations')}
+                      >
+                        Conversations
+                      </th>
+                      <th
+                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
+                        onClick={() => handleSort('resolution_rate')}
+                      >
+                        Resolution
+                      </th>
+                      <th
+                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
+                        onClick={() => handleSort('response_time')}
+                      >
+                        Avg Response
+                      </th>
+                      <th
+                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
+                        onClick={() => handleSort('satisfaction')}
+                      >
+                        Rating
+                      </th>
+                      <th className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Status
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {agentsData.map((agent: any) => (
+                      <tr
+                        key={agent.agent_id}
+                        className="hover:bg-gray-50 cursor-pointer transition-colors"
+                        onClick={() => handleAgentClick(agent.agent_id)}
+                      >
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-3">
+                            <div className="relative">
+                              <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
+                                {agent.agent?.name?.charAt(0) || '?'}
+                              </div>
+                              {agent.rank && agent.rank <= 3 && (
+                                <div
+                                  className={clsx(
+                                    'absolute -top-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold',
+                                    agent.rank === 1
+                                      ? 'bg-yellow-400 text-yellow-900'
+                                      : agent.rank === 2
+                                      ? 'bg-gray-300 text-gray-700'
+                                      : 'bg-orange-300 text-orange-800'
+                                  )}
+                                >
+                                  {agent.rank}
+                                </div>
+                              )}
+                            </div>
+                            <div>
+                              <p className="text-sm font-medium text-gray-900">
+                                {agent.agent?.name || 'Unknown'}
+                              </p>
+                              <p className="text-xs text-gray-500">{agent.agent?.email || ''}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="text-sm font-medium text-gray-900">
+                            {agent.conversations_handled || 0}
+                          </div>
+                          <div className="text-xs text-gray-500">
+                            {agent.conversations_resolved || 0} resolved
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <div
+                              className={clsx(
+                                'text-sm font-medium',
+                                (agent.resolution_rate || 0) >= 80
+                                  ? 'text-green-600'
+                                  : (agent.resolution_rate || 0) >= 60
+                                  ? 'text-yellow-600'
+                                  : 'text-red-600'
+                              )}
+                            >
+                              {(agent.resolution_rate || 0).toFixed(1)}%
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="text-sm text-gray-900">
+                            {agent.avg_response_time_formatted || '0s'}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-1">
+                            <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />
+                            <span className="text-sm font-medium text-gray-900">
+                              {agent.avg_satisfaction?.toFixed(1) || '-'}
+                            </span>
+                            {agent.total_ratings > 0 && (
+                              <span className="text-xs text-gray-400">
+                                ({agent.total_ratings})
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <div
+                              className={clsx(
+                                'w-2 h-2 rounded-full',
+                                agent.agent?.is_online ? 'bg-green-500' : 'bg-gray-300'
+                              )}
+                            />
+                            <span className="text-xs text-gray-500">
+                              {agent.agent?.is_online ? 'Online' : 'Offline'}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
 

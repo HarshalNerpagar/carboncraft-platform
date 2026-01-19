@@ -199,7 +199,7 @@ function MessageInput({
             disabled={isDisabled}
             rows={1}
             className={clsx(
-              'w-full px-4 py-2.5 rounded-2xl border resize-none',
+              'w-full px-4 py-2.5 rounded-2xl border resize-none text-base',
               'focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent',
               isDisabled
                 ? 'bg-gray-50 border-gray-200 text-gray-400'

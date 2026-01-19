@@ -3,6 +3,7 @@
  *
  * Provides shared state management for all Inbox components.
  * Centralizes filters, selections, and actions.
+ * Includes mobile view state management for responsive design.
  */
 
 import {
@@ -11,6 +12,8 @@ import {
   useState,
   useCallback,
   useMemo,
+  useEffect,
+  useRef,
 } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -23,12 +26,25 @@ import type {
 } from '../types';
 import { TAG_DEFINITIONS } from '../types';
 import {
-  useAllConversations,
-  useAllMyConversations,
-  useAllUnassignedConversations,
+  useInfiniteConversations,
   useAgents,
+  useConversationCounts,
 } from '../../../hooks/useApi';
 import { useAuth } from '../../../contexts/AuthContext';
+import { useIsMobile } from '../../../hooks/useMediaQuery';
+
+// Debounce hook for search
+function useDebounce<T>(value: T, delay: number): T {
+  const [debouncedValue, setDebouncedValue] = useState<T>(value);
+  useEffect(() => {
+    const handler = setTimeout(() => setDebouncedValue(value), delay);
+    return () => clearTimeout(handler);
+  }, [value, delay]);
+  return debouncedValue;
+}
+
+// Mobile view types for navigation between panels
+export type MobileView = 'list' | 'chat';
 
 // Context State Interface
 interface InboxContextState {
@@ -55,6 +71,12 @@ interface InboxContextState {
   isLoading: boolean;
   error: Error | null;
 
+  // Infinite Scroll
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  fetchNextPage: () => void;
+  totalConversations: number;
+
   // Counts
   counts: {
     all: number;
@@ -67,6 +89,12 @@ interface InboxContextState {
     tagCounts: Record<string, number>;
   };
 
+  // Mobile State
+  isMobile: boolean;
+  mobileView: MobileView;
+  showCustomerSheet: boolean;
+  showFilterSheet: boolean;
+
   // Actions
   setSearchQuery: (query: string) => void;
   setSelectedFilter: (filter: StatusFilter) => void;
@@ -75,6 +103,13 @@ interface InboxContextState {
   setSelectedConversationId: (id: string | null) => void;
   toggleSection: (section: keyof ExpandedSections) => void;
   clearFilters: () => void;
+
+  // Mobile Actions
+  setMobileView: (view: MobileView) => void;
+  navigateToChat: (conversationId: string) => void;
+  navigateBackToList: () => void;
+  setShowCustomerSheet: (show: boolean) => void;
+  setShowFilterSheet: (show: boolean) => void;
 }
 
 const InboxContext = createContext<InboxContextState | undefined>(undefined);
@@ -86,6 +121,9 @@ interface InboxProviderProps {
 export function InboxProvider({ children }: InboxProviderProps) {
   const { agent, isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // Responsive detection
+  const isMobile = useIsMobile();
 
   // Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -102,27 +140,65 @@ export function InboxProvider({ children }: InboxProviderProps) {
   // Selection State
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
 
-  // Fetch ALL conversations (properly paginated to get all items)
-  const { data: allConvsData, isLoading: allLoading, error: allError } = useAllConversations();
-  const { data: myConvsData, isLoading: myLoading } = useAllMyConversations();
-  const { data: unassignedData, isLoading: unassignedLoading } = useAllUnassignedConversations();
-  const { data: agentsData } = useAgents();
+  // Mobile View State
+  const [mobileView, setMobileView] = useState<MobileView>('list');
+  const [showCustomerSheet, setShowCustomerSheet] = useState(false);
+  const [showFilterSheet, setShowFilterSheet] = useState(false);
 
-  // All conversations (always fetched for counts)
-  const allConversations = useMemo(
-    () => (allConvsData?.items || []) as Conversation[],
-    [allConvsData]
+  // Reset mobile view when switching between mobile/desktop
+  useEffect(() => {
+    if (!isMobile) {
+      setMobileView('list');
+      setShowCustomerSheet(false);
+      setShowFilterSheet(false);
+    }
+  }, [isMobile]);
+
+  // Debounce search query for server-side search (300ms delay)
+  const debouncedSearchQuery = useDebounce(searchQuery, 300);
+
+  // Map assignment filter to API parameter
+  const assignedToParam = useMemo(() => {
+    if (assignmentFilter === 'my') return 'me';
+    if (assignmentFilter === 'unassigned') return 'unassigned';
+    return undefined;
+  }, [assignmentFilter]);
+
+  // PERFORMANCE: Fetch counts from server (single query)
+  const { data: serverCounts } = useConversationCounts();
+
+  // Use infinite scroll for conversations with server-side search
+  const {
+    data: infiniteData,
+    isLoading: conversationsLoading,
+    error: conversationsError,
+    hasNextPage: hasNextPageRaw,
+    isFetchingNextPage,
+    fetchNextPage: fetchNextPageRaw,
+  } = useInfiniteConversations(
+    debouncedSearchQuery || undefined,
+    assignedToParam,
+    undefined, // status filter handled client-side for now
+    50 // page size
   );
 
-  // Get conversations based on assignment filter
-  const conversations = useMemo(() => {
-    if (assignmentFilter === 'my') return (myConvsData?.items || []) as Conversation[];
-    if (assignmentFilter === 'unassigned') return (unassignedData?.items || []) as Conversation[];
-    return allConversations;
-  }, [assignmentFilter, myConvsData, unassignedData, allConversations]);
+  const { data: agentsData } = useAgents();
 
-  // Calculate counts
+  // Flatten infinite scroll pages into single array
+  const allConversations = useMemo(() => {
+    if (!infiniteData?.pages) return [] as Conversation[];
+    return infiniteData.pages.flatMap((page) => page.items) as Conversation[];
+  }, [infiniteData]);
+
+  // Total from first page
+  const totalConversations = infiniteData?.pages?.[0]?.total ?? 0;
+
+  // Alias for compatibility
+  const conversations = allConversations;
+
+  // Use server-side counts for sidebar badges
   const counts = useMemo(() => {
+    // Calculate tag counts from loaded conversations (partial count)
     const tagCounts: Record<string, number> = {};
     TAG_DEFINITIONS.forEach((tag) => {
       tagCounts[tag.id] = allConversations.filter((c) =>
@@ -131,38 +207,23 @@ export function InboxProvider({ children }: InboxProviderProps) {
     });
 
     return {
-      all: allConvsData?.total || 0,
-      my: myConvsData?.total || 0,
-      unassigned: unassignedData?.total || 0,
-      active: allConversations.filter((c) => c.status === 'active').length,
-      waiting: allConversations.filter((c) => c.status === 'waiting' || c.needs_attention).length,
-      aiHandling: allConversations.filter((c) => c.ai_enabled).length,
-      unread: allConversations.filter((c) => c.status === 'unread' || (c.unread || 0) > 0).length,
+      all: serverCounts?.all ?? totalConversations,
+      my: serverCounts?.my ?? 0,
+      unassigned: serverCounts?.unassigned ?? 0,
+      active: serverCounts?.active ?? 0,
+      waiting: serverCounts?.waiting ?? 0,
+      aiHandling: serverCounts?.ai_handling ?? 0,
+      unread: serverCounts?.unread ?? 0,
       tagCounts,
     };
-  }, [allConversations, allConvsData, myConvsData, unassignedData]);
+  }, [serverCounts, totalConversations, allConversations]);
 
-  // Filter conversations
+  // Client-side filter for status and tags (server-side search already applied)
   const filteredConversations = useMemo(() => {
-    return conversations.filter((conv) => {
-      // Apply search filter first
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const customerName = (conv.customer?.name || '').toLowerCase();
-        const customerPhone = (conv.customer?.phone || '').toLowerCase();
-        const lastMessage = (conv.last_message || '').toLowerCase();
-        if (
-          !customerName.includes(query) &&
-          !customerPhone.includes(query) &&
-          !lastMessage.includes(query)
-        ) {
-          return false;
-        }
-      }
-
+    return allConversations.filter((conv) => {
       // Filter by selected tag
       if (selectedTag) {
-        return (conv.tags || []).includes(selectedTag);
+        if (!(conv.tags || []).includes(selectedTag)) return false;
       }
 
       // Filter by status
@@ -181,7 +242,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
 
       return true;
     });
-  }, [conversations, searchQuery, selectedTag, selectedFilter]);
+  }, [allConversations, selectedTag, selectedFilter]);
 
   // Selected conversation object
   const selectedConversation = useMemo(
@@ -189,12 +250,17 @@ export function InboxProvider({ children }: InboxProviderProps) {
     [conversations, selectedConversationId]
   );
 
-  // Loading state
-  const isLoading = useMemo(() => {
-    if (assignmentFilter === 'my') return myLoading;
-    if (assignmentFilter === 'unassigned') return unassignedLoading;
-    return allLoading;
-  }, [assignmentFilter, myLoading, unassignedLoading, allLoading]);
+  // Loading and error state
+  const isLoading = conversationsLoading;
+  const error = conversationsError as Error | null;
+
+  // Infinite scroll helpers
+  const hasNextPage = hasNextPageRaw ?? false;
+  const fetchNextPage = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage) {
+      fetchNextPageRaw();
+    }
+  }, [hasNextPage, isFetchingNextPage, fetchNextPageRaw]);
 
   // Agents list
   const agents = useMemo(
@@ -246,6 +312,20 @@ export function InboxProvider({ children }: InboxProviderProps) {
     }
   }, [searchParams, setSearchParams]);
 
+  // Mobile Navigation Actions
+  const navigateToChat = useCallback((conversationId: string) => {
+    setSelectedConversationId(conversationId);
+    if (isMobile) {
+      setMobileView('chat');
+    }
+  }, [isMobile]);
+
+  const navigateBackToList = useCallback(() => {
+    setMobileView('list');
+    // Optionally clear selection on mobile when going back
+    // setSelectedConversationId(null);
+  }, []);
+
   const value = useMemo<InboxContextState>(
     () => ({
       agent: agent as Agent | null,
@@ -262,8 +342,19 @@ export function InboxProvider({ children }: InboxProviderProps) {
       filteredConversations,
       agents,
       isLoading,
-      error: allError as Error | null,
+      error,
+      // Infinite scroll
+      hasNextPage,
+      isFetchingNextPage,
+      fetchNextPage,
+      totalConversations,
       counts,
+      // Mobile state
+      isMobile,
+      mobileView,
+      showCustomerSheet,
+      showFilterSheet,
+      // Actions
       setSearchQuery: handleSetSearchQuery,
       setSelectedFilter: handleSetSelectedFilter,
       setAssignmentFilter: handleSetAssignmentFilter,
@@ -271,6 +362,12 @@ export function InboxProvider({ children }: InboxProviderProps) {
       setSelectedConversationId: handleSetSelectedConversationId,
       toggleSection,
       clearFilters,
+      // Mobile actions
+      setMobileView,
+      navigateToChat,
+      navigateBackToList,
+      setShowCustomerSheet,
+      setShowFilterSheet,
     }),
     [
       agent,
@@ -287,8 +384,16 @@ export function InboxProvider({ children }: InboxProviderProps) {
       filteredConversations,
       agents,
       isLoading,
-      allError,
+      error,
+      hasNextPage,
+      isFetchingNextPage,
+      fetchNextPage,
+      totalConversations,
       counts,
+      isMobile,
+      mobileView,
+      showCustomerSheet,
+      showFilterSheet,
       handleSetSearchQuery,
       handleSetSelectedFilter,
       handleSetAssignmentFilter,
@@ -296,6 +401,8 @@ export function InboxProvider({ children }: InboxProviderProps) {
       handleSetSelectedConversationId,
       toggleSection,
       clearFilters,
+      navigateToChat,
+      navigateBackToList,
     ]
   );
 

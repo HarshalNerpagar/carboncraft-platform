@@ -45,7 +45,7 @@ function formatTimeAgo(dateString: string): string {
   return date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
 }
 
-// Stat card component - matches original style
+// Stat card component - matches original style with mobile optimizations
 function StatCard({
   label,
   value,
@@ -69,18 +69,18 @@ function StatCard({
 }) {
   const content = (
     <div className={clsx(
-      'bg-white rounded-2xl p-5 border border-gray-100 transition-all duration-300',
-      href && 'hover:shadow-lg hover:border-gray-200 hover:-translate-y-0.5 cursor-pointer'
+      'bg-white rounded-xl sm:rounded-2xl p-4 sm:p-5 border border-gray-100 transition-all duration-300',
+      href && 'hover:shadow-lg hover:border-gray-200 hover:-translate-y-0.5 cursor-pointer active:scale-[0.98]'
     )}>
       {loading ? (
-        <div className="flex items-center justify-center h-24">
+        <div className="flex items-center justify-center h-20 sm:h-24">
           <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
         </div>
       ) : (
         <>
-          <div className="flex items-start justify-between mb-4">
-            <div className={clsx('w-12 h-12 rounded-full flex items-center justify-center', iconBg)}>
-              <Icon className={clsx('w-5 h-5', iconColor)} />
+          <div className="flex items-start justify-between mb-3 sm:mb-4">
+            <div className={clsx('w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center', iconBg)}>
+              <Icon className={clsx('w-4 h-4 sm:w-5 sm:h-5', iconColor)} />
             </div>
             {change && (
               <div className={clsx(
@@ -91,12 +91,13 @@ function StatCard({
               )}>
                 {changeType === 'up' && <ArrowUpRight className="w-3 h-3" />}
                 {changeType === 'down' && <ArrowDownRight className="w-3 h-3" />}
-                {change}
+                <span className="hidden sm:inline">{change}</span>
+                <span className="sm:hidden">{change.replace(' today', '').replace(' waiting', '')}</span>
               </div>
             )}
           </div>
-          <p className="text-3xl font-bold text-gray-900 mb-1">{value}</p>
-          <p className="text-sm text-gray-500">{label}</p>
+          <p className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">{value}</p>
+          <p className="text-xs sm:text-sm text-gray-500">{label}</p>
         </>
       )}
     </div>
@@ -186,23 +187,25 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="p-6 min-h-screen bg-gray-50">
+    <div className="p-4 sm:p-6 min-h-screen bg-gray-50">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-8">
+      <div className="flex items-center justify-between mb-6 sm:mb-8">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-          <p className="text-gray-500 mt-1">
-            Overview of your business performance
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Dashboard</h1>
+          <p className="text-sm sm:text-base text-gray-500 mt-0.5 sm:mt-1">
+            <span className="hidden sm:inline">Overview of your business performance</span>
+            <span className="sm:hidden">Business overview</span>
           </p>
         </div>
-        <div className="flex items-center gap-3 mt-4 md:mt-0">
-          <div className="flex items-center gap-2 text-sm text-gray-500 bg-white px-3 py-2 rounded-lg border border-gray-200">
+        <div className="flex items-center gap-2 sm:gap-3">
+          {/* Calendar - hidden on small mobile */}
+          <div className="hidden sm:flex items-center gap-2 text-sm text-gray-500 bg-white px-3 py-2 rounded-lg border border-gray-200">
             <Calendar className="w-4 h-4" />
             <span>{new Date().toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric' })}</span>
           </div>
           <button
             onClick={handleRefresh}
-            className="p-2 bg-white rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors"
+            className="p-2 bg-white rounded-lg border border-gray-200 hover:bg-gray-50 active:bg-gray-100 transition-colors touch-target"
             title="Refresh data"
           >
             <RefreshCw className="w-5 h-5 text-gray-500" />
@@ -210,8 +213,8 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Key Metrics Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      {/* Key Metrics Row - 2 columns on mobile for better fit */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <StatCard
           label="Active Conversations"
           value={stats?.active_conversations || 0}
@@ -258,21 +261,23 @@ export default function Dashboard() {
       </div>
 
       {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* Left Column - 2/3 width */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="lg:col-span-2 space-y-4 sm:space-y-6">
           {/* Recent Conversations */}
-          <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+          <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-100 overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-gray-900">Recent Conversations</h2>
-                <p className="text-sm text-gray-500 mt-0.5">Latest customer interactions</p>
+                <h2 className="text-base sm:text-lg font-semibold text-gray-900">Recent Conversations</h2>
+                <p className="text-xs sm:text-sm text-gray-500 mt-0.5 hidden sm:block">Latest customer interactions</p>
               </div>
               <Link
                 to="/inbox"
                 className="text-sm text-primary-600 hover:text-primary-700 font-medium flex items-center gap-1"
               >
-                View all <ChevronRight className="w-4 h-4" />
+                <span className="hidden sm:inline">View all</span>
+                <span className="sm:hidden">All</span>
+                <ChevronRight className="w-4 h-4" />
               </Link>
             </div>
 
@@ -294,36 +299,36 @@ export default function Dashboard() {
                   <Link
                     key={conv.id}
                     to="/inbox"
-                    className="flex items-center gap-4 p-4 hover:bg-gray-50 transition-colors"
+                    className="flex items-center gap-3 sm:gap-4 p-3 sm:p-4 hover:bg-gray-50 active:bg-gray-100 transition-colors"
                   >
-                    <div className="relative">
+                    <div className="relative flex-shrink-0">
                       <div className={clsx(
-                        'w-12 h-12 rounded-full flex items-center justify-center text-white font-semibold text-lg bg-gradient-to-br',
+                        'w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-white font-semibold text-base sm:text-lg bg-gradient-to-br',
                         avatarGradients[index % avatarGradients.length]
                       )}>
                         {conv.customer?.name?.charAt(0)?.toUpperCase() || '?'}
                       </div>
                       {conv.status === 'active' && (
-                        <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-green-500 border-2 border-white rounded-full" />
+                        <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 sm:w-4 sm:h-4 bg-green-500 border-2 border-white rounded-full" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-medium text-gray-900 truncate">
+                      <div className="flex items-center gap-1.5 sm:gap-2 mb-0.5 sm:mb-1">
+                        <h3 className="font-medium text-gray-900 truncate text-sm sm:text-base">
                           {conv.customer?.name || 'Unknown Customer'}
                         </h3>
                         <StatusBadge status={conv.status} />
                         {conv.ai_enabled && (
-                          <span className="flex items-center gap-1 text-xs text-cyan-600 bg-cyan-50 px-1.5 py-0.5 rounded">
+                          <span className="hidden sm:flex items-center gap-1 text-xs text-cyan-600 bg-cyan-50 px-1.5 py-0.5 rounded">
                             <Bot className="w-3 h-3" /> AI
                           </span>
                         )}
                       </div>
-                      <p className="text-sm text-gray-500 truncate">
+                      <p className="text-xs sm:text-sm text-gray-500 truncate">
                         {conv.last_message || 'No messages yet'}
                       </p>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right flex-shrink-0">
                       <p className="text-xs text-gray-400">
                         {conv.last_message_at ? formatTimeAgo(conv.last_message_at) : '-'}
                       </p>
@@ -340,11 +345,11 @@ export default function Dashboard() {
           </div>
 
           {/* Sales Funnel & Performance Row */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
             {/* Sales Funnel */}
-            <div className="bg-white rounded-2xl border border-gray-100 p-5">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-gray-900">Sales Funnel</h2>
+            <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-100 p-4 sm:p-5">
+              <div className="flex items-center justify-between mb-3 sm:mb-4">
+                <h2 className="text-base sm:text-lg font-semibold text-gray-900">Sales Funnel</h2>
                 <Link to="/customers" className="text-sm text-primary-600 hover:text-primary-700">
                   Details
                 </Link>
@@ -374,9 +379,9 @@ export default function Dashboard() {
             </div>
 
             {/* Team Performance */}
-            <div className="bg-white rounded-2xl border border-gray-100 p-5">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-gray-900">Team Performance</h2>
+            <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-100 p-4 sm:p-5">
+              <div className="flex items-center justify-between mb-3 sm:mb-4">
+                <h2 className="text-base sm:text-lg font-semibold text-gray-900">Team Performance</h2>
                 <Link to="/performance" className="text-sm text-primary-600 hover:text-primary-700">
                   View all
                 </Link>
@@ -431,30 +436,30 @@ export default function Dashboard() {
         </div>
 
         {/* Right Column - 1/3 width */}
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6">
           {/* AI Performance Card */}
-          <div className="bg-gradient-to-br from-cyan-500 to-blue-600 rounded-2xl p-5 text-white">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center">
-                <Sparkles className="w-6 h-6" />
+          <div className="bg-gradient-to-br from-cyan-500 to-blue-600 rounded-xl sm:rounded-2xl p-4 sm:p-5 text-white">
+            <div className="flex items-center gap-3 mb-3 sm:mb-4">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white/20 rounded-lg sm:rounded-xl flex items-center justify-center">
+                <Sparkles className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div>
-                <h3 className="font-semibold">AI Assistant</h3>
-                <p className="text-sm text-white/80">Performance today</p>
+                <h3 className="font-semibold text-sm sm:text-base">AI Assistant</h3>
+                <p className="text-xs sm:text-sm text-white/80">Performance today</p>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-white/10 rounded-xl p-3">
-                <p className="text-2xl font-bold">{stats?.ai_handled_percentage || 0}%</p>
+            <div className="grid grid-cols-2 gap-3 sm:gap-4">
+              <div className="bg-white/10 rounded-lg sm:rounded-xl p-2.5 sm:p-3">
+                <p className="text-xl sm:text-2xl font-bold">{stats?.ai_handled_percentage || 0}%</p>
                 <p className="text-xs text-white/70">Handled by AI</p>
               </div>
-              <div className="bg-white/10 rounded-xl p-3">
-                <p className="text-2xl font-bold">{stats?.total_conversations || 0}</p>
+              <div className="bg-white/10 rounded-lg sm:rounded-xl p-2.5 sm:p-3">
+                <p className="text-xl sm:text-2xl font-bold">{stats?.total_conversations || 0}</p>
                 <p className="text-xs text-white/70">Total chats</p>
               </div>
             </div>
-            <div className="mt-4 pt-4 border-t border-white/20">
-              <div className="flex items-center justify-between text-sm">
+            <div className="mt-3 sm:mt-4 pt-3 sm:pt-4 border-t border-white/20">
+              <div className="flex items-center justify-between text-xs sm:text-sm">
                 <span className="text-white/80">Automation savings</span>
                 <span className="font-semibold">~{Math.round((stats?.ai_handled_percentage || 0) * 0.5)}hrs/day</span>
               </div>
@@ -462,9 +467,9 @@ export default function Dashboard() {
           </div>
 
           {/* Popular Products */}
-          <div className="bg-white rounded-2xl border border-gray-100 p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold text-gray-900">Popular Cards</h2>
+          <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-100 p-4 sm:p-5">
+            <div className="flex items-center justify-between mb-3 sm:mb-4">
+              <h2 className="text-base sm:text-lg font-semibold text-gray-900">Popular Cards</h2>
               <Link to="/orders" className="text-sm text-primary-600 hover:text-primary-700">
                 View orders
               </Link>
@@ -512,47 +517,47 @@ export default function Dashboard() {
           </div>
 
           {/* Quick Actions */}
-          <div className="bg-white rounded-2xl border border-gray-100 p-5">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h2>
-            <div className="space-y-2">
+          <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-100 p-4 sm:p-5">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-3 sm:mb-4">Quick Actions</h2>
+            <div className="space-y-1 sm:space-y-2">
               <Link
                 to="/inbox"
-                className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors group"
+                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-lg sm:rounded-xl hover:bg-gray-50 active:bg-gray-100 transition-colors group"
               >
-                <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center group-hover:bg-blue-200 transition-colors">
-                  <MessageSquare className="w-5 h-5 text-blue-600" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-blue-100 rounded-lg flex items-center justify-center group-hover:bg-blue-200 transition-colors">
+                  <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600" />
                 </div>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-900">Go to Inbox</p>
                   <p className="text-xs text-gray-500">{stats?.active_conversations || 0} active chats</p>
                 </div>
-                <ChevronRight className="w-5 h-5 text-gray-400" />
+                <ChevronRight className="w-5 h-5 text-gray-400 flex-shrink-0" />
               </Link>
               <Link
                 to="/customers"
-                className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors group"
+                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-lg sm:rounded-xl hover:bg-gray-50 active:bg-gray-100 transition-colors group"
               >
-                <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center group-hover:bg-purple-200 transition-colors">
-                  <UserPlus className="w-5 h-5 text-purple-600" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-purple-100 rounded-lg flex items-center justify-center group-hover:bg-purple-200 transition-colors">
+                  <UserPlus className="w-4 h-4 sm:w-5 sm:h-5 text-purple-600" />
                 </div>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-900">New Leads</p>
                   <p className="text-xs text-gray-500">{stats?.new_leads_today || 0} today</p>
                 </div>
-                <ChevronRight className="w-5 h-5 text-gray-400" />
+                <ChevronRight className="w-5 h-5 text-gray-400 flex-shrink-0" />
               </Link>
               <Link
                 to="/performance"
-                className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors group"
+                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-lg sm:rounded-xl hover:bg-gray-50 active:bg-gray-100 transition-colors group"
               >
-                <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center group-hover:bg-green-200 transition-colors">
-                  <Trophy className="w-5 h-5 text-green-600" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-green-100 rounded-lg flex items-center justify-center group-hover:bg-green-200 transition-colors">
+                  <Trophy className="w-4 h-4 sm:w-5 sm:h-5 text-green-600" />
                 </div>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-900">Team Performance</p>
                   <p className="text-xs text-gray-500">View agent stats</p>
                 </div>
-                <ChevronRight className="w-5 h-5 text-gray-400" />
+                <ChevronRight className="w-5 h-5 text-gray-400 flex-shrink-0" />
               </Link>
             </div>
           </div>

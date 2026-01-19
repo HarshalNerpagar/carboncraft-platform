@@ -80,37 +80,37 @@ export default function Tools() {
   const [editText, setEditText] = useState('');
 
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       {/* Header */}
-      <div className="mb-6">
+      <div className="mb-4 sm:mb-6">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-primary-100 rounded-lg">
-            <Wrench className="w-6 h-6 text-primary-600" />
+          <div className="p-1.5 sm:p-2 bg-primary-100 rounded-lg flex-shrink-0">
+            <Wrench className="w-5 h-5 sm:w-6 sm:h-6 text-primary-600" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold text-gray-900">Agent Tools</h1>
-            <p className="text-sm text-gray-500 mt-1">Manage tags and quick reply templates</p>
+            <h1 className="text-xl sm:text-2xl font-semibold text-gray-900">Agent Tools</h1>
+            <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Manage tags and quick reply templates</p>
           </div>
         </div>
       </div>
 
       {/* Two-column grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         {/* Tag Manager */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-indigo-100 rounded-lg">
-                <TagIcon className="w-5 h-5 text-indigo-600" />
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-0 mb-3 sm:mb-4">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="p-1.5 sm:p-2 bg-indigo-100 rounded-lg flex-shrink-0">
+                <TagIcon className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-600" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-gray-900">Tag Manager</h2>
-                <p className="text-sm text-gray-500">Manage conversation tags</p>
+                <h2 className="text-base sm:text-lg font-semibold text-gray-900">Tag Manager</h2>
+                <p className="text-xs sm:text-sm text-gray-500">Manage conversation tags</p>
               </div>
             </div>
             <button
               onClick={() => setShowTagForm(!showTagForm)}
-              className="flex items-center gap-1 px-3 py-1.5 text-sm bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1 px-3 py-2 sm:py-1.5 text-sm bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white rounded-lg transition-colors w-full sm:w-auto"
             >
               <Plus className="w-4 h-4" />
               Add Tag
@@ -119,8 +119,8 @@ export default function Tools() {
 
           {/* Add Tag Form */}
           {showTagForm && (
-            <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
-              <div className="grid grid-cols-2 gap-3 mb-3">
+            <div className="mb-3 sm:mb-4 p-3 sm:p-4 bg-gray-50 rounded-lg border border-gray-200">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-600 mb-1">Name (ID)</label>
                   <input
@@ -132,7 +132,7 @@ export default function Tools() {
                         name: e.target.value.toLowerCase().replace(/\s+/g, '_'),
                       }))
                     }
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     placeholder="tag_name"
                   />
                 </div>
@@ -142,7 +142,7 @@ export default function Tools() {
                     type="text"
                     value={newTag.label}
                     onChange={(e) => setNewTag((prev) => ({ ...prev, label: e.target.value }))}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     placeholder="Display Label"
                   />
                 </div>
@@ -154,7 +154,7 @@ export default function Tools() {
                     type="text"
                     value={newTag.emoji || ''}
                     onChange={(e) => setNewTag((prev) => ({ ...prev, emoji: e.target.value }))}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     placeholder="🏷️"
                     maxLength={4}
                   />
@@ -164,7 +164,7 @@ export default function Tools() {
                   <select
                     value={newTag.color}
                     onChange={(e) => setNewTag((prev) => ({ ...prev, color: e.target.value }))}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     {TAG_COLORS.map((c) => (
                       <option key={c.name} value={c.name}>
@@ -174,13 +174,13 @@ export default function Tools() {
                   </select>
                 </div>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
                 <button
                   onClick={() => {
                     setShowTagForm(false);
                     setNewTag({ name: '', label: '', emoji: '', color: 'gray' });
                   }}
-                  className="px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 rounded-lg"
+                  className="px-3 py-2 sm:py-1.5 text-sm text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg w-full sm:w-auto"
                 >
                   Cancel
                 </button>
@@ -196,7 +196,7 @@ export default function Tools() {
                     }
                   }}
                   disabled={!newTag.name || !newTag.label || createTag.isPending}
-                  className="px-3 py-1.5 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                  className="px-3 py-2 sm:py-1.5 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-50 w-full sm:w-auto"
                 >
                   {createTag.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Create'}
                 </button>
@@ -266,20 +266,20 @@ export default function Tools() {
         </div>
 
         {/* Quick Replies Management */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-cyan-100 rounded-lg">
-                <MessageSquare className="w-5 h-5 text-cyan-600" />
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-0 mb-3 sm:mb-4">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="p-1.5 sm:p-2 bg-cyan-100 rounded-lg flex-shrink-0">
+                <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-600" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-gray-900">Quick Replies</h2>
-                <p className="text-sm text-gray-500">Manage message templates</p>
+                <h2 className="text-base sm:text-lg font-semibold text-gray-900">Quick Replies</h2>
+                <p className="text-xs sm:text-sm text-gray-500">Manage message templates</p>
               </div>
             </div>
             <button
               onClick={() => setShowQuickReplyForm(!showQuickReplyForm)}
-              className="flex items-center gap-1 px-3 py-1.5 text-sm bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1 px-3 py-2 sm:py-1.5 text-sm bg-cyan-600 hover:bg-cyan-700 active:bg-cyan-800 text-white rounded-lg transition-colors w-full sm:w-auto"
             >
               <Plus className="w-4 h-4" />
               Add Reply
@@ -288,7 +288,7 @@ export default function Tools() {
 
           {/* Add Quick Reply Form */}
           {showQuickReplyForm && (
-            <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+            <div className="mb-3 sm:mb-4 p-3 sm:p-4 bg-gray-50 rounded-lg border border-gray-200">
               <div className="mb-3">
                 <label className="block text-xs font-medium text-gray-600 mb-1">Message Text</label>
                 <textarea
@@ -299,13 +299,13 @@ export default function Tools() {
                   rows={3}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3 mb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-600 mb-1">Category</label>
                   <select
                     value={newQuickReply.category}
                     onChange={(e) => setNewQuickReply((prev) => ({ ...prev, category: e.target.value }))}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                    className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
                   >
                     {(
                       categoriesData?.categories || [
@@ -334,17 +334,17 @@ export default function Tools() {
                     onChange={(e) =>
                       setNewQuickReply((prev) => ({ ...prev, display_order: parseInt(e.target.value) || 0 }))
                     }
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                    className="w-full px-3 py-2.5 sm:py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
                   />
                 </div>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
                 <button
                   onClick={() => {
                     setShowQuickReplyForm(false);
                     setNewQuickReply({ text: '', category: 'default', display_order: 0 });
                   }}
-                  className="px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-100 rounded-lg"
+                  className="px-3 py-2 sm:py-1.5 text-sm text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg w-full sm:w-auto"
                 >
                   Cancel
                 </button>
@@ -360,7 +360,7 @@ export default function Tools() {
                     }
                   }}
                   disabled={!newQuickReply.text.trim() || createQuickReply.isPending}
-                  className="px-3 py-1.5 text-sm bg-cyan-600 text-white rounded-lg hover:bg-cyan-700 disabled:opacity-50"
+                  className="px-3 py-2 sm:py-1.5 text-sm bg-cyan-600 text-white rounded-lg hover:bg-cyan-700 active:bg-cyan-800 disabled:opacity-50 w-full sm:w-auto"
                 >
                   {createQuickReply.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Create'}
                 </button>

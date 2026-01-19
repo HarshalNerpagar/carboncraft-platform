@@ -114,20 +114,20 @@ function StatCard({
     <button
       onClick={onClick}
       className={clsx(
-        'flex items-center gap-3 p-4 bg-white rounded-2xl border transition-all duration-200 text-left w-full',
+        'flex items-center gap-2 sm:gap-3 p-3 sm:p-4 bg-white rounded-xl sm:rounded-2xl border transition-all duration-200 text-left w-full active:scale-[0.98]',
         isActive
           ? 'border-primary-200 ring-2 ring-primary-100 shadow-md'
           : 'border-gray-100 hover:border-gray-200 hover:shadow-md'
       )}
     >
-      <div className={clsx('w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0', iconBg)}>
-        <Icon className={clsx('w-5 h-5', iconColor)} />
+      <div className={clsx('w-9 h-9 sm:w-12 sm:h-12 rounded-full flex items-center justify-center flex-shrink-0', iconBg)}>
+        <Icon className={clsx('w-4 h-4 sm:w-5 sm:h-5', iconColor)} />
       </div>
       <div className="min-w-0">
-        <p className="text-2xl font-bold text-gray-900">{value}</p>
-        <p className="text-sm text-gray-500 truncate">{label}</p>
+        <p className="text-lg sm:text-2xl font-bold text-gray-900">{value}</p>
+        <p className="text-xs sm:text-sm text-gray-500 truncate">{label}</p>
         {amount && (
-          <p className="text-sm font-semibold text-green-600">{amount}</p>
+          <p className="text-xs sm:text-sm font-semibold text-green-600">{amount}</p>
         )}
       </div>
     </button>
@@ -284,21 +284,21 @@ export default function Orders() {
   }
 
   return (
-    <div className="p-6 min-h-screen bg-gray-50">
+    <div className="p-4 sm:p-6 min-h-screen bg-gray-50">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Orders</h1>
-          <p className="text-gray-500 mt-1">Track and manage customer orders</p>
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Orders</h1>
+          <p className="text-sm text-gray-500 mt-0.5 sm:mt-1">Track and manage customer orders</p>
         </div>
-        <Button onClick={() => setIsCreateModalOpen(true)}>
+        <Button onClick={() => setIsCreateModalOpen(true)} className="self-start sm:self-auto">
           <Plus className="w-4 h-4 mr-2" />
           Create Order
         </Button>
       </div>
 
       {/* Stats Row */}
-      <div className="grid grid-cols-5 gap-4 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 mb-4 sm:mb-6">
         {stats.map((stat) => (
           <StatCard
             key={stat.label}
@@ -318,20 +318,20 @@ export default function Orders() {
       </div>
 
       {/* Search & Filters */}
-      <div className="bg-white rounded-2xl border border-gray-100 p-4 mb-6">
-        <div className="flex items-center gap-4">
-          <div className="relative flex-1 max-w-md">
+      <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-100 p-3 sm:p-4 mb-4 sm:mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+          <div className="relative flex-1 sm:max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
               type="text"
-              placeholder="Search orders by ID, customer or phone..."
+              placeholder="Search by ID, customer or phone..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent focus:bg-white transition-all"
             />
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl">
+          <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl overflow-x-auto scrollbar-hide -mx-1 px-1">
             {['all', 'pending', 'confirmed', 'in_production', 'shipped', 'delivered'].map((status) => (
               <button
                 key={status}
@@ -340,10 +340,10 @@ export default function Orders() {
                   setPage(1);
                 }}
                 className={clsx(
-                  'px-3 py-1.5 text-sm font-medium rounded-lg capitalize transition-all',
+                  'px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg capitalize transition-all whitespace-nowrap flex-shrink-0',
                   filterStatus === status
                     ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-500 hover:text-gray-700'
+                    : 'text-gray-500 hover:text-gray-700 active:bg-white/50'
                 )}
               >
                 {status.replace('_', ' ')}
@@ -354,7 +354,7 @@ export default function Orders() {
       </div>
 
       {/* Orders Table */}
-      <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
+      <div className="bg-white rounded-xl sm:rounded-2xl border border-gray-100 overflow-hidden">
         {isLoading ? (
           <div className="flex items-center justify-center h-64">
             <Loader2 className="w-8 h-8 text-primary-500 animate-spin" />
@@ -362,8 +362,8 @@ export default function Orders() {
         ) : filteredOrders.length === 0 ? (
           <div className="flex items-center justify-center h-64">
             <div className="text-center">
-              <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Package className="w-8 h-8 text-gray-400" />
+              <div className="w-14 h-14 sm:w-16 sm:h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Package className="w-7 h-7 sm:w-8 sm:h-8 text-gray-400" />
               </div>
               <h3 className="text-gray-900 font-medium mb-1">No orders found</h3>
               {(searchQuery || filterStatus !== 'all') && (
@@ -372,160 +372,224 @@ export default function Orders() {
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="bg-gray-50 border-b border-gray-100">
-                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                    Order
-                  </th>
-                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                    Customer
-                  </th>
-                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                    Amount
-                  </th>
-                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                    Paid
-                  </th>
-                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                    Balance
-                  </th>
-                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                    Created By
-                  </th>
-                  <th className="px-6 py-4 w-12"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {filteredOrders.map((order) => {
-                  const totalPaid = parseAmount(order.advance_paid) + parseAmount(order.balance_paid);
-                  const balance = parseAmount(order.balance_amount);
+          <>
+            {/* Mobile: Card View */}
+            <div className="sm:hidden divide-y divide-gray-100">
+              {filteredOrders.map((order) => {
+                const totalPaid = parseAmount(order.advance_paid) + parseAmount(order.balance_paid);
+                const balance = parseAmount(order.balance_amount);
 
-                  return (
-                    <tr
-                      key={order.id}
-                      className={clsx(
-                        'hover:bg-gray-50/80 transition-colors cursor-pointer group',
-                        selectedOrderId === order.id && 'bg-primary-50/50'
-                      )}
-                      onClick={() => setSelectedOrderId(order.id)}
-                    >
-                      <td className="px-6 py-4">
-                        <div>
-                          <span className="text-sm font-semibold text-primary-600">
-                            #{order.order_number || order.id.slice(0, 8)}
-                          </span>
-                          {order.service_type && (
-                            <p className="text-xs text-gray-400 capitalize mt-0.5">
-                              {order.service_type.replace('_', ' ')}
-                            </p>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div>
-                          <p className="text-sm font-medium text-gray-900">
-                            {order.customer?.name || 'Unknown'}
-                          </p>
-                          <p className="text-xs text-gray-500 mt-0.5">
-                            {order.customer?.phone || '—'}
-                          </p>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="text-sm font-semibold text-gray-900">
-                          {formatCurrency(parseAmount(order.amount))}
+                return (
+                  <div
+                    key={order.id}
+                    className={clsx(
+                      'p-4 active:bg-gray-50 transition-colors cursor-pointer',
+                      selectedOrderId === order.id && 'bg-primary-50/50'
+                    )}
+                    onClick={() => setSelectedOrderId(order.id)}
+                  >
+                    <div className="flex items-start justify-between gap-3 mb-3">
+                      <div>
+                        <span className="text-sm font-semibold text-primary-600">
+                          #{order.order_number || order.id.slice(0, 8)}
                         </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className={clsx(
-                          'text-sm font-medium',
+                        <p className="text-sm font-medium text-gray-900 mt-1">
+                          {order.customer?.name || 'Unknown'}
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          {order.customer?.phone || '—'}
+                        </p>
+                      </div>
+                      <StatusBadge status={order.status} />
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-center bg-gray-50 rounded-lg p-2">
+                      <div>
+                        <p className="text-xs text-gray-500">Amount</p>
+                        <p className="text-sm font-semibold text-gray-900">
+                          {formatCurrency(parseAmount(order.amount))}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-500">Paid</p>
+                        <p className={clsx(
+                          'text-sm font-semibold',
                           totalPaid > 0 ? 'text-green-600' : 'text-gray-400'
                         )}>
                           {totalPaid > 0 ? formatCurrency(totalPaid) : '—'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className={clsx(
-                          'text-sm font-medium',
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-500">Balance</p>
+                        <p className={clsx(
+                          'text-sm font-semibold',
                           balance === 0 ? 'text-green-600' : 'text-orange-600'
                         )}>
                           {balance === 0 ? '₹0' : formatCurrency(balance)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <StatusBadge status={order.status} />
-                      </td>
-                      <td className="px-6 py-4">
-                        <CreatedByBadge
-                          type={order.created_by_type}
-                          agent={order.created_by_agent}
-                        />
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="relative">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveRowMenu(activeRowMenu === order.id ? null : order.id);
-                            }}
-                            className="p-2 hover:bg-gray-100 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
-                          >
-                            <MoreVertical className="w-4 h-4 text-gray-500" />
-                          </button>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
-                          {activeRowMenu === order.id && (
-                            <div className="absolute right-0 mt-1 w-44 bg-white rounded-xl shadow-lg border border-gray-200 z-10 overflow-hidden">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedOrderId(order.id);
-                                  setActiveRowMenu(null);
-                                }}
-                                className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
-                              >
-                                <Eye className="w-4 h-4" />
-                                View Details
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+            {/* Desktop: Table View */}
+            <div className="hidden sm:block overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-gray-50 border-b border-gray-100">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Order
+                    </th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Customer
+                    </th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Amount
+                    </th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Paid
+                    </th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Balance
+                    </th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Status
+                    </th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Created By
+                    </th>
+                    <th className="px-6 py-4 w-12"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-50">
+                  {filteredOrders.map((order) => {
+                    const totalPaid = parseAmount(order.advance_paid) + parseAmount(order.balance_paid);
+                    const balance = parseAmount(order.balance_amount);
+
+                    return (
+                      <tr
+                        key={order.id}
+                        className={clsx(
+                          'hover:bg-gray-50/80 transition-colors cursor-pointer group',
+                          selectedOrderId === order.id && 'bg-primary-50/50'
+                        )}
+                        onClick={() => setSelectedOrderId(order.id)}
+                      >
+                        <td className="px-6 py-4">
+                          <div>
+                            <span className="text-sm font-semibold text-primary-600">
+                              #{order.order_number || order.id.slice(0, 8)}
+                            </span>
+                            {order.service_type && (
+                              <p className="text-xs text-gray-400 capitalize mt-0.5">
+                                {order.service_type.replace('_', ' ')}
+                              </p>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div>
+                            <p className="text-sm font-medium text-gray-900">
+                              {order.customer?.name || 'Unknown'}
+                            </p>
+                            <p className="text-xs text-gray-500 mt-0.5">
+                              {order.customer?.phone || '—'}
+                            </p>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="text-sm font-semibold text-gray-900">
+                            {formatCurrency(parseAmount(order.amount))}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className={clsx(
+                            'text-sm font-medium',
+                            totalPaid > 0 ? 'text-green-600' : 'text-gray-400'
+                          )}>
+                            {totalPaid > 0 ? formatCurrency(totalPaid) : '—'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className={clsx(
+                            'text-sm font-medium',
+                            balance === 0 ? 'text-green-600' : 'text-orange-600'
+                          )}>
+                            {balance === 0 ? '₹0' : formatCurrency(balance)}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <StatusBadge status={order.status} />
+                        </td>
+                        <td className="px-6 py-4">
+                          <CreatedByBadge
+                            type={order.created_by_type}
+                            agent={order.created_by_agent}
+                          />
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="relative">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveRowMenu(activeRowMenu === order.id ? null : order.id);
+                              }}
+                              className="p-2 hover:bg-gray-100 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
+                            >
+                              <MoreVertical className="w-4 h-4 text-gray-500" />
+                            </button>
+
+                            {activeRowMenu === order.id && (
+                              <div className="absolute right-0 mt-1 w-44 bg-white rounded-xl shadow-lg border border-gray-200 z-10 overflow-hidden">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedOrderId(order.id);
+                                    setActiveRowMenu(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                  View Details
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {/* Pagination */}
         {totalCount > 20 && (
-          <div className="flex items-center justify-between px-6 py-4 border-t border-gray-100 bg-gray-50/50">
-            <p className="text-sm text-gray-500">
-              Showing <span className="font-medium text-gray-700">{(page - 1) * 20 + 1}</span> to{' '}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-6 py-3 sm:py-4 border-t border-gray-100 bg-gray-50/50">
+            <p className="text-xs sm:text-sm text-gray-500 order-2 sm:order-1">
+              Showing <span className="font-medium text-gray-700">{(page - 1) * 20 + 1}</span>-
               <span className="font-medium text-gray-700">{Math.min(page * 20, totalCount)}</span> of{' '}
-              <span className="font-medium text-gray-700">{totalCount}</span> orders
+              <span className="font-medium text-gray-700">{totalCount}</span>
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 order-1 sm:order-2 w-full sm:w-auto">
               <button
                 disabled={page === 1}
                 onClick={() => setPage(p => p - 1)}
                 className={clsx(
-                  'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-lg transition-colors',
+                  'flex items-center justify-center gap-1 px-3 py-2 text-sm font-medium rounded-lg transition-colors flex-1 sm:flex-initial',
                   page === 1
                     ? 'text-gray-400 cursor-not-allowed'
-                    : 'text-gray-700 hover:bg-gray-100'
+                    : 'text-gray-700 hover:bg-gray-100 active:bg-gray-200'
                 )}
               >
                 <ChevronLeft className="w-4 h-4" />
-                Previous
+                <span className="hidden sm:inline">Previous</span>
+                <span className="sm:hidden">Prev</span>
               </button>
-              <div className="flex items-center gap-1">
+              <div className="hidden sm:flex items-center gap-1">
                 {Array.from({ length: Math.min(5, Math.ceil(totalCount / 20)) }, (_, i) => i + 1).map((p) => (
                   <button
                     key={p}
@@ -541,14 +605,17 @@ export default function Orders() {
                   </button>
                 ))}
               </div>
+              <span className="sm:hidden text-sm text-gray-600 font-medium">
+                {page} / {Math.ceil(totalCount / 20)}
+              </span>
               <button
                 disabled={page * 20 >= totalCount}
                 onClick={() => setPage(p => p + 1)}
                 className={clsx(
-                  'flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-lg transition-colors',
+                  'flex items-center justify-center gap-1 px-3 py-2 text-sm font-medium rounded-lg transition-colors flex-1 sm:flex-initial',
                   page * 20 >= totalCount
                     ? 'text-gray-400 cursor-not-allowed'
-                    : 'text-gray-700 hover:bg-gray-100'
+                    : 'text-gray-700 hover:bg-gray-100 active:bg-gray-200'
                 )}
               >
                 Next

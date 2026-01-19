@@ -2,6 +2,7 @@
  * CarbonCraft Inbox - Chat Header
  *
  * Header showing customer info, AI status, and assignment controls.
+ * On mobile: includes back button and customer info is tappable to show details.
  */
 
 import { memo } from 'react';
@@ -13,9 +14,12 @@ import {
   UserMinus,
   ArrowRightLeft,
   Inbox as InboxIcon,
+  ArrowLeft,
+  ChevronRight,
 } from 'lucide-react';
 import clsx from 'clsx';
 import Badge from '../../../../components/ui/Badge';
+import { useIsMobile } from '../../../../hooks/useMediaQuery';
 import type { Conversation, Agent } from '../../types';
 
 interface ChatHeaderProps {
@@ -26,6 +30,8 @@ interface ChatHeaderProps {
   onAssignToMe: () => void;
   onUnassign: () => void;
   onTransfer: () => void;
+  onShowCustomerPanel?: () => void;
+  onBack?: () => void;
   isAssigning: boolean;
   isUnassigning: boolean;
 }
@@ -38,9 +44,12 @@ function ChatHeader({
   onAssignToMe,
   onUnassign,
   onTransfer,
+  onShowCustomerPanel,
+  onBack,
   isAssigning,
   isUnassigning,
 }: ChatHeaderProps) {
+  const isMobile = useIsMobile();
   const isAssignedToMe = conversation.assigned_to_id === currentAgentId;
   const assignedAgentName = conversation.assigned_to_id
     ? isAssignedToMe
@@ -51,36 +60,67 @@ function ChatHeader({
   return (
     <div className="px-4 py-3 bg-white border-b border-gray-200">
       <div className="flex items-center justify-between">
-        {/* Customer Info */}
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white font-medium">
-            {conversation.customer?.name?.charAt(0) || '?'}
-          </div>
-          <div>
-            <p className="font-medium text-gray-900">
-              {conversation.customer?.name || 'Unknown'}
-            </p>
-            <p className="text-sm text-gray-500 flex items-center gap-1">
-              <Phone className="w-3 h-3" />
-              {conversation.customer?.phone || 'No phone'}
-            </p>
-          </div>
+        {/* Left side: Back button (mobile) + Customer Info */}
+        <div className="flex items-center gap-3 flex-1 min-w-0">
+          {/* Back button - Mobile only */}
+          {isMobile && onBack && (
+            <button
+              onClick={onBack}
+              className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors touch-target"
+              aria-label="Go back"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+
+          {/* Customer Info - Tappable on mobile to show customer panel */}
+          <button
+            onClick={isMobile && onShowCustomerPanel ? onShowCustomerPanel : undefined}
+            className={clsx(
+              "flex items-center gap-3 min-w-0",
+              isMobile && onShowCustomerPanel && "active:bg-gray-50 rounded-lg p-1 -m-1 transition-colors"
+            )}
+            disabled={!isMobile || !onShowCustomerPanel}
+          >
+            <div className="w-10 h-10 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white font-medium flex-shrink-0">
+              {conversation.customer?.name?.charAt(0) || '?'}
+            </div>
+            <div className="min-w-0 text-left">
+              <p className="font-medium text-gray-900 truncate">
+                {conversation.customer?.name || 'Unknown'}
+              </p>
+              <p className="text-sm text-gray-500 flex items-center gap-1">
+                <Phone className="w-3 h-3 flex-shrink-0" />
+                <span className="truncate">{conversation.customer?.phone || 'No phone'}</span>
+              </p>
+            </div>
+            {/* Chevron indicator on mobile */}
+            {isMobile && onShowCustomerPanel && (
+              <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+            )}
+          </button>
         </div>
 
         {/* Right side controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-shrink-0">
           <Badge variant={conversation.ai_enabled ? 'info' : 'default'}>
             <Bot className="w-3 h-3 mr-1" />
             {conversation.ai_enabled ? 'AI Active' : 'Manual'}
           </Badge>
-          <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-            <MoreVertical className="w-5 h-5 text-gray-500" />
-          </button>
+          {/* Hide more menu on mobile to reduce clutter */}
+          {!isMobile && (
+            <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+              <MoreVertical className="w-5 h-5 text-gray-500" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Assignment Bar */}
-      <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-100">
+      {/* Assignment Bar - Simplified on mobile */}
+      <div className={clsx(
+        "flex items-center justify-between mt-2 pt-2 border-t border-gray-100",
+        isMobile && "flex-wrap gap-2"
+      )}>
         <div className="flex items-center gap-2 text-sm">
           {assignedAgentName ? (
             <>
@@ -96,12 +136,18 @@ function ChatHeader({
         </div>
 
         {/* Assignment Actions */}
-        <div className="flex items-center gap-2">
+        <div className={clsx(
+          "flex items-center gap-2",
+          isMobile && "w-full mt-2"
+        )}>
           {!conversation.assigned_to_id ? (
             <button
               onClick={onAssignToMe}
               disabled={isAssigning}
-              className="flex items-center gap-1 px-3 py-1.5 text-sm bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50"
+              className={clsx(
+                "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50",
+                isMobile && "flex-1 py-2.5" // Larger touch target on mobile
+              )}
             >
               <UserPlus className="w-4 h-4" />
               Assign to Me
@@ -112,7 +158,10 @@ function ChatHeader({
                 <button
                   onClick={onUnassign}
                   disabled={isUnassigning}
-                  className="flex items-center gap-1 px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
+                  className={clsx(
+                    "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50",
+                    isMobile && "flex-1 py-2.5"
+                  )}
                 >
                   <UserMinus className="w-4 h-4" />
                   Unassign
@@ -121,7 +170,10 @@ function ChatHeader({
               {isAdmin && agents.length > 1 && (
                 <button
                   onClick={onTransfer}
-                  className="flex items-center gap-1 px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors"
+                  className={clsx(
+                    "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors",
+                    isMobile && "flex-1 py-2.5"
+                  )}
                 >
                   <ArrowRightLeft className="w-4 h-4" />
                   Transfer

@@ -266,6 +266,22 @@ class Settings(BaseSettings):
     )
 
     # ===========================================
+    # Internal Service Communication (Claude Agent)
+    # ===========================================
+    internal_api_key: str = Field(
+        default="",
+        description="API key for inter-service communication (e.g., claude-agent)",
+    )
+    claude_agent_url: str = Field(
+        default="http://claude-agent:8001",
+        description="URL for Claude Agent service",
+    )
+    use_claude_agent: bool = Field(
+        default=False,
+        description="Feature flag to route AI responses via Claude Agent service",
+    )
+
+    # ===========================================
     # Validators
     # ===========================================
     @field_validator("allowed_origins", mode="before")

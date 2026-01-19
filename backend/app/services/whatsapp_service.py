@@ -22,6 +22,7 @@ from app.models import (
     SenderType,
 )
 from app.schemas.message import WhatsAppMessage
+from app.services.settings_service import settings_service
 
 logger = structlog.get_logger(__name__)
 
@@ -259,12 +260,15 @@ class WhatsAppService:
             return conversation
 
         # Create new conversation (first time customer)
-        # ai_handled=False by default - agents handle manually until AI system is ready
+        # Check system settings to determine if AI should handle this conversation
+        ai_enabled = await settings_service.is_ai_enabled(db)
+        initial_status = ConversationStatus.AI_HANDLING if ai_enabled else ConversationStatus.ACTIVE
+
         conversation = Conversation(
             customer_id=customer_id,
             channel=channel,
-            status=ConversationStatus.ACTIVE,
-            ai_handled=False,
+            status=initial_status,
+            ai_handled=ai_enabled,
         )
         db.add(conversation)
         await db.commit()
@@ -274,6 +278,8 @@ class WhatsAppService:
             "Created new conversation",
             conversation_id=str(conversation.id),
             customer_id=str(customer_id),
+            ai_enabled=ai_enabled,
+            status=initial_status.value,
         )
 
         return conversation

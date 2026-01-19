@@ -156,16 +156,50 @@ export const getOrderStats = async () => {
 };
 
 // Conversations
+
+// Counts response type
+export interface ConversationCounts {
+  all: number;
+  my: number;
+  unassigned: number;
+  active: number;
+  waiting: number;
+  ai_handling: number;
+  unread: number;
+  needs_attention: number;
+}
+
+/**
+ * Get conversation counts in a single query.
+ * Use this instead of fetching all conversations just for badge counts.
+ */
+export const getConversationCounts = async (): Promise<ConversationCounts> => {
+  const { data } = await api.get('/conversations/counts');
+  return data;
+};
+
+export interface ConversationQueryParams {
+  page?: number;
+  pageSize?: number;
+  status?: string;
+  search?: string;
+  assignedTo?: 'me' | 'unassigned' | string;
+}
+
 export const getConversations = async (
   page = 1,
   status?: string,
-  pageSize = 100
+  pageSize = 50,
+  search?: string,
+  assignedTo?: string
 ): Promise<PaginatedResponse<Conversation>> => {
   const params = new URLSearchParams({
     page: String(page),
     page_size: String(pageSize),
   });
   if (status) params.append('status', status);
+  if (search?.trim()) params.append('search', search.trim());
+  if (assignedTo) params.append('assigned_to', assignedTo);
   const { data } = await api.get(`/conversations?${params}`);
   return data;
 };

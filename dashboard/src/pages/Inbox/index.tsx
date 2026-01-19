@@ -1,11 +1,18 @@
 /**
  * CarbonCraft Inbox - Main Component
  *
- * Modular inbox page with:
+ * Modular inbox page with responsive design:
+ *
+ * Desktop (4-column layout):
  * - FilterSidebar (left)
  * - ConversationList (left-center)
  * - ChatPanel (center)
  * - CustomerPanel (right)
+ *
+ * Mobile (single-view navigation):
+ * - ConversationList (full screen) → tap → ChatPanel (full screen)
+ * - FilterSidebar → Bottom sheet via FAB
+ * - CustomerPanel → Bottom sheet via header tap
  *
  * Uses InboxContext for shared state management.
  * Components are lazy-loaded for better performance.
@@ -13,12 +20,15 @@
 
 import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Loader2, AlertCircle } from 'lucide-react';
+import { Loader2, AlertCircle, Filter, SlidersHorizontal, Menu } from 'lucide-react';
+import clsx from 'clsx';
 import { InboxProvider, useInbox } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
 import CreateOrderModal from '../../components/orders/CreateOrderModal';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
+import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
+import { useLayout } from '../../components/layout/Layout';
 
 // Lazy-load components for code splitting
 const FilterSidebar = lazy(() => import('./components/FilterSidebar'));
@@ -50,15 +60,34 @@ function InboxContent() {
     setAssignmentFilter,
     setSelectedTag,
     clearFilters,
+    // Mobile state
+    isMobile,
+    mobileView,
+    showCustomerSheet,
+    showFilterSheet,
+    setShowCustomerSheet,
+    setShowFilterSheet,
+    navigateBackToList,
   } = useInbox();
+
+  // Get drawer control from Layout
+  const { openDrawer } = useLayout();
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  // Desktop-only panel visibility (mobile uses sheets)
   const [showCustomerPanel, setShowCustomerPanel] = useState(true);
   const [showFilterSidebar, setShowFilterSidebar] = useState(true);
   const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
+
+  // Count active filters for FAB badge
+  const activeFilterCount = [
+    selectedConversationId !== null ? 0 : 0, // selection doesn't count
+    searchQuery ? 1 : 0,
+    // Don't count 'all' as active filter
+  ].reduce((a, b) => a + b, 0);
 
   // Ref for composer focus management
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -239,38 +268,141 @@ function InboxContent() {
   }
 
   return (
-    <div className="h-screen flex">
-      {/* Filter Sidebar */}
-      {showFilterSidebar && (
-        <Suspense fallback={<div className="w-56 border-r border-gray-200 bg-white"><LoadingFallback /></div>}>
-          <FilterSidebar />
-        </Suspense>
+    <div className="h-screen flex relative overflow-hidden">
+      {/* ===== DESKTOP LAYOUT ===== */}
+      {!isMobile && (
+        <>
+          {/* Filter Sidebar - Desktop */}
+          {showFilterSidebar && (
+            <Suspense fallback={<div className="w-56 border-r border-gray-200 bg-white"><LoadingFallback /></div>}>
+              <FilterSidebar />
+            </Suspense>
+          )}
+
+          {/* Conversation List - Desktop */}
+          <Suspense fallback={<div className="w-80 border-r border-gray-200 bg-white"><LoadingFallback /></div>}>
+            <ConversationList />
+          </Suspense>
+
+          {/* Chat Panel - Desktop */}
+          <Suspense fallback={<div className="flex-1 bg-gray-50"><LoadingFallback /></div>}>
+            <ChatPanel
+              onShowTransferModal={() => setShowTransferModal(true)}
+              onShowCustomerPanel={() => setShowCustomerSheet(true)}
+              composerRef={composerRef}
+              pendingQuickReply={pendingQuickReply}
+              onQuickReplyApplied={() => setPendingQuickReply(null)}
+            />
+          </Suspense>
+
+          {/* Customer Panel - Desktop */}
+          {selectedConversation && showCustomerPanel && (
+            <Suspense fallback={<div className="w-72 border-l border-gray-200 bg-white"><LoadingFallback /></div>}>
+              <CustomerPanel
+                onCreateOrder={() => setShowCreateOrderModal(true)}
+                onSelectQuickReply={setPendingQuickReply}
+              />
+            </Suspense>
+          )}
+        </>
       )}
 
-      {/* Conversation List */}
-      <Suspense fallback={<div className="w-80 border-r border-gray-200 bg-white"><LoadingFallback /></div>}>
-        <ConversationList />
-      </Suspense>
+      {/* ===== MOBILE LAYOUT ===== */}
+      {isMobile && (
+        <>
+          {/* Conversation List View - Mobile */}
+          {mobileView === 'list' && (
+            <div className="flex-1 flex flex-col">
+              {/* Mobile Header with hamburger menu */}
+              <header className="sticky top-0 z-40 bg-white border-b border-gray-200 px-4 h-14 flex items-center gap-3">
+                <button
+                  onClick={openDrawer}
+                  className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors touch-target"
+                  aria-label="Open menu"
+                >
+                  <Menu className="w-5 h-5" />
+                </button>
+                <h1 className="flex-1 font-semibold text-gray-900">Inbox</h1>
+              </header>
 
-      {/* Chat Panel */}
-      <Suspense fallback={<div className="flex-1 bg-gray-50"><LoadingFallback /></div>}>
-        <ChatPanel
-          onShowTransferModal={() => setShowTransferModal(true)}
-          composerRef={composerRef}
-          pendingQuickReply={pendingQuickReply}
-          onQuickReplyApplied={() => setPendingQuickReply(null)}
-        />
-      </Suspense>
+              <Suspense fallback={<div className="flex-1 bg-white"><LoadingFallback /></div>}>
+                <ConversationList />
+              </Suspense>
 
-      {/* Customer Panel */}
-      {selectedConversation && showCustomerPanel && (
-        <Suspense fallback={<div className="w-72 border-l border-gray-200 bg-white"><LoadingFallback /></div>}>
-          <CustomerPanel
-            onCreateOrder={() => setShowCreateOrderModal(true)}
-            onSelectQuickReply={setPendingQuickReply}
-          />
-        </Suspense>
+              {/* Floating Action Button for Filters */}
+              <button
+                onClick={() => setShowFilterSheet(true)}
+                className={clsx(
+                  'fixed bottom-6 right-6 w-14 h-14 rounded-full shadow-lg',
+                  'bg-primary-600 text-white',
+                  'flex items-center justify-center',
+                  'hover:bg-primary-700 active:scale-95 transition-all',
+                  'z-40'
+                )}
+                aria-label="Open filters"
+              >
+                <SlidersHorizontal className="w-6 h-6" />
+                {activeFilterCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Chat View - Mobile */}
+          {mobileView === 'chat' && (
+            <div className="flex-1 min-h-0 flex flex-col">
+              <Suspense fallback={<div className="flex-1 bg-gray-50"><LoadingFallback /></div>}>
+                <ChatPanel
+                  onShowTransferModal={() => setShowTransferModal(true)}
+                  onShowCustomerPanel={() => setShowCustomerSheet(true)}
+                  onBack={navigateBackToList}
+                  composerRef={composerRef}
+                  pendingQuickReply={pendingQuickReply}
+                  onQuickReplyApplied={() => setPendingQuickReply(null)}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {/* Filter Sidebar - Mobile Bottom Sheet */}
+          <BottomSheet
+            open={showFilterSheet}
+            onClose={() => setShowFilterSheet(false)}
+            title="Filters"
+            maxHeight={85}
+          >
+            <Suspense fallback={<LoadingFallback />}>
+              <FilterSidebar onFilterSelect={() => setShowFilterSheet(false)} />
+            </Suspense>
+          </BottomSheet>
+
+          {/* Customer Panel - Mobile Bottom Sheet */}
+          <BottomSheet
+            open={showCustomerSheet}
+            onClose={() => setShowCustomerSheet(false)}
+            title="Customer Details"
+            maxHeight={85}
+          >
+            <Suspense fallback={<LoadingFallback />}>
+              <CustomerPanel
+                onCreateOrder={() => {
+                  setShowCustomerSheet(false);
+                  setShowCreateOrderModal(true);
+                }}
+                onSelectQuickReply={(text) => {
+                  setPendingQuickReply(text);
+                  setShowCustomerSheet(false);
+                }}
+              />
+            </Suspense>
+          </BottomSheet>
+        </>
       )}
+
+      {/* ===== MODALS (Shared) ===== */}
 
       {/* Transfer Modal */}
       <TransferModal

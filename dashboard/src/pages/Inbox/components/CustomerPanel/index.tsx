@@ -1,14 +1,17 @@
 /**
  * CarbonCraft Inbox - Customer Panel
  *
- * Right sidebar showing customer details:
+ * Right sidebar / bottom sheet showing customer details:
  * - Customer info (name, phone, lead status/score)
  * - Tags management
  * - Quick actions
  * - AI settings
+ *
+ * Responsive: Fixed width sidebar on desktop, full-width in bottom sheet on mobile.
  */
 
 import { memo } from 'react';
+import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import type { Conversation } from '../../types';
 import CustomerInfo from './CustomerInfo';
@@ -49,9 +52,19 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
   onCreateOrder,
   onSelectQuickReply,
 }: CustomerPanelContentProps) {
+  const { isMobile } = useInbox();
+
   return (
-    <div className="w-72 border-l border-gray-200 bg-white p-4 overflow-y-auto">
-      <h3 className="font-semibold text-gray-900 mb-4">Customer Details</h3>
+    <div className={clsx(
+      "bg-white p-4 overflow-y-auto",
+      // Desktop: fixed width with border
+      // Mobile: full width (bottom sheet provides container)
+      isMobile ? "w-full" : "w-72 border-l border-gray-200"
+    )}>
+      {/* Title hidden on mobile (bottom sheet has its own title) */}
+      {!isMobile && (
+        <h3 className="font-semibold text-gray-900 mb-4">Customer Details</h3>
+      )}
 
       <div className="space-y-4">
         {/* Customer Info */}
@@ -67,18 +80,21 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
 
         <hr className="border-gray-200" />
 
-        {/* Message Count */}
-        <div>
-          <label className="text-xs text-gray-500 uppercase tracking-wide">Message Count</label>
-          <p className="text-sm text-gray-900 mt-1">{conversation.message_count || 0} messages</p>
-        </div>
+        {/* Message Count & Channel - Side by side on mobile */}
+        <div className={clsx(
+          isMobile ? "flex gap-4" : "space-y-4"
+        )}>
+          <div className={isMobile ? "flex-1" : ""}>
+            <label className="text-xs text-gray-500 uppercase tracking-wide">Message Count</label>
+            <p className="text-sm text-gray-900 mt-1">{conversation.message_count || 0} messages</p>
+          </div>
 
-        {/* Channel */}
-        <div>
-          <label className="text-xs text-gray-500 uppercase tracking-wide">Channel</label>
-          <p className="text-sm text-gray-900 mt-1 capitalize">
-            {conversation.channel || 'whatsapp'}
-          </p>
+          <div className={isMobile ? "flex-1" : ""}>
+            <label className="text-xs text-gray-500 uppercase tracking-wide">Channel</label>
+            <p className="text-sm text-gray-900 mt-1 capitalize">
+              {conversation.channel || 'whatsapp'}
+            </p>
+          </div>
         </div>
 
         <hr className="border-gray-200" />

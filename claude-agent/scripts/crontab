@@ -1,0 +1,26 @@
+# Claude Agent Daily Learning System Cron Jobs
+#
+# This file should be installed in the Docker container.
+# 20:30 UTC = 2:00 AM IST (India Standard Time)
+#
+# To install manually:
+#   crontab /app/scripts/crontab
+#
+# Or copy to /etc/cron.d/ in Docker:
+#   COPY scripts/crontab /etc/cron.d/claude-learning
+
+# Environment variables needed
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin:/app/node_modules/.bin
+PYTHONPATH=/app
+# Note: ANTHROPIC_API_KEY is passed via Docker environment and loaded in startup script
+
+# Daily learning analysis at 2:00 AM IST (20:30 UTC)
+# The startup script exports environment variables before cron starts
+30 20 * * * root . /app/env.sh && cd /app && /opt/venv/bin/python scripts/run_daily_learning.py >> /app/logs/learning.log 2>&1
+
+# Cleanup old learning reports (keep last 90 days) - Weekly on Sunday
+0 21 * * 0 root find /app/training/learning_history -name "*.md" -mtime +90 -delete 2>/dev/null
+
+# Cleanup old CLAUDE.md backups (keep last 30) - Weekly on Sunday
+0 21 * * 0 root cd /app/training/claude_md_history && ls -t CLAUDE_*.md 2>/dev/null | tail -n +31 | xargs -r rm

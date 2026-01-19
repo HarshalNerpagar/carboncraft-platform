@@ -144,18 +144,18 @@ export default function Agents() {
   };
 
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       {/* Header */}
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 mb-4 sm:mb-6">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Agent Management</h1>
-          <p className="text-sm text-gray-500 mt-1">
+          <h1 className="text-xl sm:text-2xl font-semibold text-gray-900">Agent Management</h1>
+          <p className="text-sm text-gray-500 mt-0.5 sm:mt-1">
             Manage team members and their roles
           </p>
         </div>
         <button
           onClick={() => setShowCreateModal(true)}
-          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors"
+          className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-4 py-2.5 sm:py-2 rounded-lg transition-colors self-start sm:self-auto"
         >
           <Plus className="w-5 h-5" />
           Add Agent
@@ -167,35 +167,14 @@ export default function Agents() {
         {isLoading ? (
           <div className="p-8 text-center text-gray-500">Loading agents...</div>
         ) : (
-          <table className="w-full">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Agent
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Role
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Stats
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Last Login
-                </th>
-                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200">
+          <>
+            {/* Mobile: Card View */}
+            <div className="sm:hidden divide-y divide-gray-200">
               {data?.agents.map((agent) => (
-                <tr key={agent.id} className={!agent.is_active ? 'bg-gray-50' : ''}>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center">
-                      <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
+                <div key={agent.id} className={`p-4 ${!agent.is_active ? 'bg-gray-50' : ''}`}>
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium flex-shrink-0">
                         {agent.name
                           .split(' ')
                           .map((n) => n[0])
@@ -203,52 +182,56 @@ export default function Agents() {
                           .toUpperCase()
                           .slice(0, 2)}
                       </div>
-                      <div className="ml-3">
+                      <div>
                         <div className="font-medium text-gray-900">{agent.name}</div>
                         <div className="text-sm text-gray-500">{agent.email}</div>
                       </div>
                     </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 py-1 text-xs font-medium rounded-full ${roleColors[agent.role]}`}>
-                      {agent.role}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          agent.is_online ? 'bg-green-500' : 'bg-gray-300'
-                        }`}
-                      />
-                      <span className="text-sm text-gray-600">
-                        {agent.is_active ? (agent.is_online ? 'Online' : 'Offline') : 'Inactive'}
+                    <div className="flex flex-col items-end gap-1">
+                      <span className={`px-2 py-1 text-xs font-medium rounded-full ${roleColors[agent.role]}`}>
+                        {agent.role}
                       </span>
+                      <div className="flex items-center gap-1">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            agent.is_online ? 'bg-green-500' : 'bg-gray-300'
+                          }`}
+                        />
+                        <span className="text-xs text-gray-500">
+                          {agent.is_active ? (agent.is_online ? 'Online' : 'Offline') : 'Inactive'}
+                        </span>
+                      </div>
                     </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-gray-600">
-                      {agent.conversations_handled} convos / {agent.messages_sent} msgs
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center bg-gray-50 rounded-lg p-2 mb-3">
+                    <div>
+                      <p className="text-xs text-gray-500">Convos</p>
+                      <p className="text-sm font-medium text-gray-900">{agent.conversations_handled}</p>
                     </div>
-                    <div className="text-xs text-gray-400">
-                      Avg response: {agent.avg_response_time_seconds}s
+                    <div>
+                      <p className="text-xs text-gray-500">Messages</p>
+                      <p className="text-sm font-medium text-gray-900">{agent.messages_sent}</p>
                     </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {formatDate(agent.last_login)}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <div className="flex items-center justify-end gap-2">
+                    <div>
+                      <p className="text-xs text-gray-500">Avg Time</p>
+                      <p className="text-sm font-medium text-gray-900">{agent.avg_response_time_seconds}s</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-gray-500">
+                      Last login: {formatDate(agent.last_login)}
+                    </span>
+                    <div className="flex items-center gap-1">
                       <button
                         onClick={() => setEditingAgent(agent)}
-                        className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        className="p-2 text-gray-400 hover:text-blue-600 active:bg-blue-50 rounded-lg transition-colors"
                         title="Edit"
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
                       <button
                         onClick={() => setResetPasswordAgent(agent)}
-                        className="p-2 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition-colors"
+                        className="p-2 text-gray-400 hover:text-orange-600 active:bg-orange-50 rounded-lg transition-colors"
                         title="Reset Password"
                       >
                         <Key className="w-4 h-4" />
@@ -257,8 +240,8 @@ export default function Agents() {
                         onClick={() => toggleActiveStatus(agent)}
                         className={`p-2 rounded-lg transition-colors ${
                           agent.is_active
-                            ? 'text-gray-400 hover:text-red-600 hover:bg-red-50'
-                            : 'text-gray-400 hover:text-green-600 hover:bg-green-50'
+                            ? 'text-gray-400 hover:text-red-600 active:bg-red-50'
+                            : 'text-gray-400 hover:text-green-600 active:bg-green-50'
                         }`}
                         title={agent.is_active ? 'Deactivate' : 'Activate'}
                       >
@@ -269,31 +252,142 @@ export default function Agents() {
                         )}
                       </button>
                     </div>
-                  </td>
-                </tr>
+                  </div>
+                </div>
               ))}
-            </tbody>
-          </table>
+            </div>
+
+            {/* Desktop: Table View */}
+            <div className="hidden sm:block">
+              <table className="w-full">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Agent
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Role
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Status
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Stats
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Last Login
+                    </th>
+                    <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {data?.agents.map((agent) => (
+                    <tr key={agent.id} className={!agent.is_active ? 'bg-gray-50' : ''}>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <div className="flex items-center">
+                          <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
+                            {agent.name
+                              .split(' ')
+                              .map((n) => n[0])
+                              .join('')
+                              .toUpperCase()
+                              .slice(0, 2)}
+                          </div>
+                          <div className="ml-3">
+                            <div className="font-medium text-gray-900">{agent.name}</div>
+                            <div className="text-sm text-gray-500">{agent.email}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <span className={`px-2 py-1 text-xs font-medium rounded-full ${roleColors[agent.role]}`}>
+                          {agent.role}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-full ${
+                              agent.is_online ? 'bg-green-500' : 'bg-gray-300'
+                            }`}
+                          />
+                          <span className="text-sm text-gray-600">
+                            {agent.is_active ? (agent.is_online ? 'Online' : 'Offline') : 'Inactive'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <div className="text-sm text-gray-600">
+                          {agent.conversations_handled} convos / {agent.messages_sent} msgs
+                        </div>
+                        <div className="text-xs text-gray-400">
+                          Avg response: {agent.avg_response_time_seconds}s
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {formatDate(agent.last_login)}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={() => setEditingAgent(agent)}
+                            className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="Edit"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => setResetPasswordAgent(agent)}
+                            className="p-2 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition-colors"
+                            title="Reset Password"
+                          >
+                            <Key className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => toggleActiveStatus(agent)}
+                            className={`p-2 rounded-lg transition-colors ${
+                              agent.is_active
+                                ? 'text-gray-400 hover:text-red-600 hover:bg-red-50'
+                                : 'text-gray-400 hover:text-green-600 hover:bg-green-50'
+                            }`}
+                            title={agent.is_active ? 'Deactivate' : 'Activate'}
+                          >
+                            {agent.is_active ? (
+                              <UserX className="w-4 h-4" />
+                            ) : (
+                              <UserCheck className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {/* Tags & Quick Replies Management Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 mt-4 sm:mt-6">
         {/* Tags Management */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-indigo-100 rounded-lg">
-                <TagIcon className="w-5 h-5 text-indigo-600" />
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="p-1.5 sm:p-2 bg-indigo-100 rounded-lg flex-shrink-0">
+                <TagIcon className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-600" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-gray-900">Tag Manager</h2>
-                <p className="text-sm text-gray-500">Manage conversation tags</p>
+                <h2 className="text-base sm:text-lg font-semibold text-gray-900">Tag Manager</h2>
+                <p className="text-xs sm:text-sm text-gray-500">Manage conversation tags</p>
               </div>
             </div>
             <button
               onClick={() => setShowTagForm(!showTagForm)}
-              className="flex items-center gap-1 px-3 py-1.5 text-sm bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1 px-3 py-2 sm:py-1.5 text-sm bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white rounded-lg transition-colors self-start sm:self-auto"
             >
               <Plus className="w-4 h-4" />
               Add Tag
@@ -433,20 +527,20 @@ export default function Agents() {
         </div>
 
         {/* Quick Replies Management */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-cyan-100 rounded-lg">
-                <MessageSquare className="w-5 h-5 text-cyan-600" />
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="p-1.5 sm:p-2 bg-cyan-100 rounded-lg flex-shrink-0">
+                <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-600" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-gray-900">Quick Replies</h2>
-                <p className="text-sm text-gray-500">Manage message templates</p>
+                <h2 className="text-base sm:text-lg font-semibold text-gray-900">Quick Replies</h2>
+                <p className="text-xs sm:text-sm text-gray-500">Manage message templates</p>
               </div>
             </div>
             <button
               onClick={() => setShowQuickReplyForm(!showQuickReplyForm)}
-              className="flex items-center gap-1 px-3 py-1.5 text-sm bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1 px-3 py-2 sm:py-1.5 text-sm bg-cyan-600 hover:bg-cyan-700 active:bg-cyan-800 text-white rounded-lg transition-colors self-start sm:self-auto"
             >
               <Plus className="w-4 h-4" />
               Add Reply
