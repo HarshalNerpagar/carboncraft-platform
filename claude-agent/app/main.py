@@ -113,6 +113,7 @@ class IncomingMessage(BaseModel):
     conversation_id: UUID
     customer_name: Optional[str] = None
     whatsapp_message_id: str
+    media_url: Optional[str] = None  # For images/videos/audio - format: "local:filename.jpg"
 
 
 class MessageResponse(BaseModel):
@@ -170,13 +171,14 @@ async def handle_message(
         "Received message",
         phone=request.phone[-4:],
         content_length=len(request.content),
+        has_media=bool(request.media_url),
     )
 
     # Check if session is currently responding
     is_responding = session_manager.is_session_responding(request.phone)
 
     if is_responding:
-        # Queue message for batching
+        # Queue message for batching (note: media not queued, only text)
         await message_queue.queue_message(
             phone=request.phone,
             content=request.content,
@@ -192,6 +194,7 @@ async def handle_message(
         request.customer_id,
         request.conversation_id,
         request.customer_name,
+        request.media_url,
     )
 
     return MessageResponse(status="processing", message="Message being processed")
@@ -203,6 +206,7 @@ async def process_message(
     customer_id: UUID,
     conversation_id: UUID,
     customer_name: Optional[str],
+    media_url: Optional[str] = None,
 ):
     """Process message through Claude session."""
 
@@ -236,7 +240,7 @@ async def process_message(
 
         # Generate response
         full_response = ""
-        async for chunk in session_manager.send_message(phone, final_content):
+        async for chunk in session_manager.send_message(phone, final_content, media_url=media_url):
             full_response += chunk
 
         # Send response via backend

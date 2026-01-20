@@ -23,6 +23,11 @@ aiohttp==3.9.1
 
 # AI/ML
 anthropic>=0.40.0
+numpy>=1.24.0,<2.0  # Required for torch 2.1.2 compatibility (install first)
+sentence-transformers>=2.7.0,<3.0  # Local embedding model (no API needed, compatible with our stack)
+# torch and torchvision installed separately in Dockerfile (CPU-only to save space)
+transformers==4.35.2  # Compatible with torch 2.1.2 (pinned for stability)
+pgvector==0.2.4  # PostgreSQL vector extension driver
 
 # Scheduling
 apscheduler>=3.10.0

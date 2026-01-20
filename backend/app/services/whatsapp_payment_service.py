@@ -22,6 +22,7 @@ from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionS
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
 from app.models.message import Message, MessageType, SenderType
 from app.utils.phone import normalize_phone_for_db
+from app.services.order_service import OrderService
 
 logger = structlog.get_logger(__name__)
 
@@ -499,6 +500,9 @@ Please click "Review and Pay" to complete your order.""".strip()
         description: Optional[str] = None,
         expiry_minutes: int = 60,
         agent_id: Optional[uuid.UUID] = None,
+        discount_code: Optional[str] = None,
+        discount_reason: Optional[str] = None,
+        quote_verified: bool = False,
     ) -> Dict[str, Any]:
         """
         Create a payment order and send WhatsApp payment message.
@@ -511,6 +515,9 @@ Please click "Review and Pay" to complete your order.""".strip()
             description: Optional order description
             expiry_minutes: Payment link expiry time in minutes
             agent_id: Optional agent UUID who created the order
+            discount_code: Optional discount/coupon code applied
+            discount_reason: Optional reason for discount (e.g., "price_objection", "loyalty")
+            quote_verified: Whether agent verified conversation history before agreeing to price
 
         Returns:
             Order details including reference_id, whatsapp_message_id, etc.
@@ -540,7 +547,11 @@ Please click "Review and Pay" to complete your order.""".strip()
         # Calculate expiry
         expires_at = datetime.utcnow() + timedelta(minutes=expiry_minutes)
 
-        # Create order
+        # Calculate discount details for audit trail
+        catalog_price = Decimal(str(product["base_price"]))
+        discount_amount = catalog_price - amount if amount < catalog_price else Decimal("0.00")
+
+        # Create order with discount tracking
         order = Order(
             order_number=order_number,
             customer_id=customer.id,
@@ -551,6 +562,11 @@ Please click "Review and Pay" to complete your order.""".strip()
             amount=amount,
             subtotal=amount,
             advance_amount=amount,  # Full payment expected
+            original_price=catalog_price,
+            discount=discount_amount,
+            discount_code=discount_code,
+            discount_reason=discount_reason,
+            quote_verified=quote_verified,
             status=OrderStatus.PENDING,
             payment_status=PaymentStatus.PENDING,
             source=OrderSource.DASHBOARD,

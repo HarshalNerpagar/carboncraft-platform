@@ -77,9 +77,9 @@ def validate_startup_configuration() -> None:
     # Log warnings for missing optional but recommended config
     warnings = []
 
-    if not settings.sarvam_api_key and not settings.effective_claude_api_key:
+    if not settings.anthropic_api_key:
         if settings.is_development:
-            warnings.append("No AI API keys configured - AI features will use fallback responses")
+            warnings.append("ANTHROPIC_API_KEY not configured - CLI tools may not work")
 
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         if settings.is_production:
@@ -87,6 +87,9 @@ def validate_startup_configuration() -> None:
 
     if not settings.website_api_key:
         warnings.append("Website API key not configured - website integration disabled")
+
+    if not settings.use_claude_agent:
+        warnings.append("Claude Agent is disabled - AI responses will use legacy fallback")
 
     for warning in warnings:
         logger.warning(f"Configuration warning: {warning}")

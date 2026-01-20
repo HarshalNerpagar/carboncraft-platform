@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from pgvector.sqlalchemy import Vector
 
 from app.core.database import Base
 
@@ -101,6 +102,13 @@ class Message(Base):
         Text,
         nullable=True,
         comment="URL for media content (images, documents, etc.)",
+    )
+
+    # Vector Embedding for Semantic Search
+    content_embedding: Mapped[Optional[List[float]]] = mapped_column(
+        Vector(384),
+        nullable=True,
+        comment="384-dimensional embedding from sentence-transformers for semantic similarity search",
     )
 
     # Delivery Status Timestamps

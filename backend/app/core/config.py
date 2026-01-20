@@ -72,7 +72,6 @@ PLACEHOLDER_VALUES = {
     "your_phone_number_id",
     "your_custom_verify_token",
     "your_business_account_id",
-    "your_sarvam_api_key",
     "your_claude_api_key",
     "",
 }
@@ -150,47 +149,11 @@ class Settings(BaseSettings):
     )
 
     # ===========================================
-    # AI APIs (At least one REQUIRED)
+    # AI Configuration
     # ===========================================
-    sarvam_api_key: str = Field(
-        default="",
-        description="Sarvam AI API key for Hindi/Hinglish",
-    )
-    claude_api_key: str = Field(
-        default="",
-        description="Anthropic Claude API key for complex queries",
-    )
     anthropic_api_key: str = Field(
         default="",
-        description="Anthropic API key (alias for claude_api_key)",
-    )
-
-    # ===========================================
-    # Claude Model Configuration
-    # ===========================================
-    ai_provider: str = Field(
-        default="sarvam",
-        description="AI provider to use: 'claude', 'sarvam', or 'hybrid'",
-    )
-    claude_primary_model: str = Field(
-        default="claude-haiku-4-5-20251001",
-        description="Primary Claude model for simple queries",
-    )
-    claude_sales_model: str = Field(
-        default="claude-sonnet-4-5-20250929",
-        description="Claude model for complex sales queries",
-    )
-    claude_daily_cost_limit: float = Field(
-        default=20.0,
-        description="Daily cost limit for Claude API in USD",
-    )
-    use_claude_ai: bool = Field(
-        default=False,
-        description="Feature flag to enable Claude AI (set to true to use Claude)",
-    )
-    sarvam_fallback_enabled: bool = Field(
-        default=True,
-        description="Fall back to Sarvam if Claude fails",
+        description="Anthropic API key (for CLI tools if needed)",
     )
 
     # ===========================================
@@ -274,11 +237,11 @@ class Settings(BaseSettings):
     )
     claude_agent_url: str = Field(
         default="http://claude-agent:8001",
-        description="URL for Claude Agent service",
+        description="URL for Claude Agent service (always enabled)",
     )
     use_claude_agent: bool = Field(
-        default=False,
-        description="Feature flag to route AI responses via Claude Agent service",
+        default=True,
+        description="Feature flag to route AI responses via Claude Agent service (should always be True)",
     )
 
     # ===========================================
@@ -366,15 +329,6 @@ class Settings(BaseSettings):
             if not self.whatsapp_verify_token or self.whatsapp_verify_token in PLACEHOLDER_VALUES:
                 missing_vars.append("WHATSAPP_VERIFY_TOKEN")
 
-            # At least one AI API key required
-            has_ai_key = (
-                (self.sarvam_api_key and self.sarvam_api_key not in PLACEHOLDER_VALUES) or
-                (self.claude_api_key and self.claude_api_key not in PLACEHOLDER_VALUES) or
-                (self.anthropic_api_key and self.anthropic_api_key not in PLACEHOLDER_VALUES)
-            )
-            if not has_ai_key:
-                missing_vars.append("SARVAM_API_KEY or CLAUDE_API_KEY (at least one required)")
-
             # CORS origins required in production
             if not self.allowed_origins:
                 missing_vars.append("ALLOWED_ORIGINS")
@@ -444,11 +398,6 @@ class Settings(BaseSettings):
         """Check if running in development."""
         return self.environment.lower() == "development"
 
-    @property
-    def effective_claude_api_key(self) -> str:
-        """Get the effective Claude API key (supports both names)."""
-        return self.claude_api_key or self.anthropic_api_key
-
     def get_redacted_summary(self) -> dict:
         """
         Return a summary of configuration with sensitive values redacted.
@@ -469,8 +418,9 @@ class Settings(BaseSettings):
             "whatsapp_token": redact(self.whatsapp_token),
             "whatsapp_phone_number_id": redact(self.whatsapp_phone_number_id),
             "whatsapp_verify_token": "(set)" if self.whatsapp_verify_token else "(not set)",
-            "sarvam_api_key": "(set)" if self.sarvam_api_key else "(not set)",
-            "claude_api_key": "(set)" if self.effective_claude_api_key else "(not set)",
+            "anthropic_api_key": "(set)" if self.anthropic_api_key else "(not set)",
+            "claude_agent_url": self.claude_agent_url,
+            "use_claude_agent": self.use_claude_agent,
             "allowed_origins_count": len(self.allowed_origins_list),
             "secret_key_length": len(self.secret_key),
         }

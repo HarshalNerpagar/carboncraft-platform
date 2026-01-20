@@ -27,6 +27,8 @@ import sys
 from contextlib import asynccontextmanager
 from typing import Any, AsyncGenerator
 
+import httpx
+
 import structlog
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -344,6 +346,280 @@ async def get_customer_profile_impl(phone: str) -> str:
         return f"Error fetching customer profile: {str(e)}"
 
 
+# ============================================
+# CONVERSATION HISTORY - For verification
+# ============================================
+
+async def get_conversation_history_impl(phone: str, limit: int = 10) -> str:
+    """
+    Get recent messages from conversation to verify customer claims.
+
+    SECURITY: Use this to verify claims like:
+    - "You said Rs.X last time"
+    - "You promised a discount"
+    - "We agreed on special price"
+    """
+    phone = normalize_phone(phone)
+
+    if len(phone) < 10:
+        return "Invalid phone number format. Please provide a valid 10-digit number."
+
+    try:
+        async with get_db_session() as db:
+            query = text("""
+                SELECT
+                    m.content,
+                    m.sender_type,
+                    m.created_at,
+                    m.message_type
+                FROM messages m
+                JOIN conversations c ON m.conversation_id = c.id
+                JOIN customers cu ON c.customer_id = cu.id
+                WHERE cu.phone = :phone
+                ORDER BY m.created_at DESC
+                LIMIT :limit
+            """)
+
+            result = await db.execute(query, {"phone": phone, "limit": limit})
+            messages = result.fetchall()
+
+            if not messages:
+                return json.dumps({
+                    "success": True,
+                    "history": [],
+                    "message": "No conversation history found for this customer. This may be a new customer."
+                })
+
+            # Format messages in chronological order (reverse DESC to ASC)
+            formatted_messages = []
+            for msg in reversed(messages):
+                sender = "Customer" if msg.sender_type == "customer" else "Agent"
+                time_str = msg.created_at.strftime("%d %b %H:%M") if msg.created_at else "Unknown"
+
+                # Truncate very long messages
+                content = msg.content[:300] if msg.content else ""
+                if len(msg.content or "") > 300:
+                    content += "..."
+
+                formatted_messages.append({
+                    "time": time_str,
+                    "sender": sender,
+                    "message": content,
+                })
+
+            # Search for any price mentions in the history
+            price_mentions = []
+            for msg in messages:
+                content = msg.content or ""
+                # Look for price patterns like Rs.2,999 or Rs 2999 or ₹2999
+                import re
+                prices = re.findall(r'(?:Rs\.?|₹)\s*(\d{1,2},?\d{3})', content, re.IGNORECASE)
+                if prices and msg.sender_type != "customer":  # Only agent-quoted prices
+                    for price in prices:
+                        price_clean = price.replace(",", "")
+                        price_mentions.append(f"Rs.{price_clean} (quoted on {msg.created_at.strftime('%d %b')})")
+
+            result_data = {
+                "success": True,
+                "total_messages": len(messages),
+                "history": formatted_messages,
+            }
+
+            if price_mentions:
+                result_data["agent_quoted_prices"] = list(set(price_mentions))  # Dedupe
+
+            return json.dumps(result_data, ensure_ascii=False, indent=2)
+
+    except Exception as e:
+        logger.error("Error fetching conversation history", error=str(e), phone=phone[-4:])
+        return json.dumps({
+            "success": False,
+            "error": f"Error fetching history: {str(e)}"
+        })
+
+
+# ============================================
+# PAYMENT TOOLS - For autonomous sales closing
+# ============================================
+
+# Product catalog with mapping to backend product keys
+# Backend accepts: matte_black_metal, glossy_metal, gold_metal, rose_gold_metal, custom_design
+# SECURITY: Prices are FIXED - no custom amounts allowed to prevent manipulation
+PRODUCT_CATALOG = {
+    "premade": {"name": "Matte Black Metal Card", "price": 2999, "backend_key": "matte_black_metal"},
+    "custom": {"name": "Custom Design Card", "price": 3999, "backend_key": "custom_design"},
+    "amex": {"name": "Custom Design Card (Amex Style)", "price": 3999, "backend_key": "custom_design"},
+}
+
+# SECURITY: Maximum discount amount (Rs.500)
+# Only allowed via valid discount codes, NOT arbitrary amounts
+MAX_DISCOUNT = 500
+
+# SECURITY: Valid discount codes (centralized control)
+# Add codes here when running promotions
+VALID_DISCOUNT_CODES = {
+    # "NEWYEAR25": {"amount": 300, "description": "New Year 2025 discount"},
+    # "WELCOME": {"amount": 200, "description": "Welcome discount for new customers"},
+}
+
+
+async def create_payment_order_impl(
+    phone: str,
+    name: str,
+    product_type: str,
+    discount_code: str = None,  # SECURITY: Optional authorized discount code
+    description: str = None,
+    expiry_minutes: int = 60,
+) -> str:
+    """
+    Create and send WhatsApp payment link to customer.
+
+    SECURITY: Amount is ALWAYS derived from catalog price.
+    Custom amounts are NOT allowed to prevent price manipulation.
+    Discounts only via authorized discount_code.
+    """
+    try:
+        # Validate product
+        if product_type not in PRODUCT_CATALOG:
+            return json.dumps({
+                "success": False,
+                "error": "Invalid product. Use: premade, custom, or amex"
+            })
+
+        # SECURITY: Always use catalog price - no arbitrary amounts
+        catalog_price = PRODUCT_CATALOG[product_type]["price"]
+        amount = catalog_price
+        discount_applied = 0
+        discount_reason = None
+
+        # Apply discount ONLY if valid code provided
+        if discount_code and discount_code.upper() in VALID_DISCOUNT_CODES:
+            discount_info = VALID_DISCOUNT_CODES[discount_code.upper()]
+            discount_applied = min(discount_info["amount"], MAX_DISCOUNT)
+            amount = catalog_price - discount_applied
+            discount_reason = discount_info["description"]
+            logger.info(
+                "Valid discount code applied",
+                code=discount_code,
+                discount=discount_applied,
+                final_amount=amount,
+            )
+        elif discount_code:
+            # Invalid discount code provided
+            logger.warning(
+                "Invalid discount code attempted",
+                code=discount_code,
+                phone=phone[-4:],
+            )
+            # Continue without discount, don't error out
+
+        # Clean phone number
+        phone_clean = normalize_phone(phone)
+
+        if len(phone_clean) < 10:
+            return json.dumps({
+                "success": False,
+                "error": "Invalid phone number. Please provide a valid 10-digit number."
+            })
+
+        # Get backend product key (maps simplified names to actual backend keys)
+        backend_product_key = PRODUCT_CATALOG[product_type]["backend_key"]
+
+        # Call backend API
+        # Backend will ALSO validate the amount against catalog (defense in depth)
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                "http://backend:8000/admin/whatsapp-payments/create",
+                json={
+                    "customer_phone": phone_clean,
+                    "customer_name": name,
+                    "amount": float(amount),
+                    "product_type": backend_product_key,
+                    "description": description or PRODUCT_CATALOG[product_type]["name"],
+                    "expiry_minutes": expiry_minutes,
+                }
+            )
+
+            if response.status_code in [200, 201]:
+                data = response.json()
+                result = {
+                    "success": True,
+                    "message": f"Payment link sent to {name}!",
+                    "order_number": data.get("order_number"),
+                    "amount": f"Rs.{amount:,.0f}",
+                    "product": PRODUCT_CATALOG[product_type]["name"],
+                    "expires_in": f"{expiry_minutes} minutes",
+                    "reference_id": data.get("reference_id"),
+                    "instruction": "Customer will receive payment option in WhatsApp."
+                }
+
+                # Include discount info if applied
+                if discount_applied > 0:
+                    result["original_price"] = f"Rs.{catalog_price:,.0f}"
+                    result["discount_applied"] = f"Rs.{discount_applied:,.0f}"
+                    result["discount_reason"] = discount_reason
+
+                return json.dumps(result, ensure_ascii=False)
+            else:
+                error_detail = response.text[:200] if response.text else "Unknown error"
+                return json.dumps({
+                    "success": False,
+                    "error": f"API error: {response.status_code}",
+                    "details": error_detail
+                })
+
+    except httpx.TimeoutException:
+        return json.dumps({"success": False, "error": "Request timed out. Try again."})
+    except Exception as e:
+        logger.error("Payment order error", error=str(e))
+        return json.dumps({"success": False, "error": str(e)})
+
+
+async def get_payment_catalog_impl() -> str:
+    """Get product catalog with prices."""
+    return json.dumps({
+        "success": True,
+        "products": [
+            {"type": "premade", "name": "Matte Black Metal Card", "price": "Rs.2,999"},
+            {"type": "custom", "name": "Custom Design Card", "price": "Rs.3,999"},
+            {"type": "amex", "name": "Custom Design Card (Amex Style)", "price": "Rs.3,999"},
+        ],
+        "note": "Use the 'type' value when creating payment orders"
+    }, ensure_ascii=False)
+
+
+async def check_payment_status_impl(order_number: str) -> str:
+    """Check payment status of an order."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                "http://backend:8000/admin/orders",
+                params={"search": order_number}
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                orders = data.get("orders", [])
+
+                for order in orders:
+                    if order.get("order_number") == order_number:
+                        return json.dumps({
+                            "success": True,
+                            "order_number": order.get("order_number"),
+                            "payment_status": order.get("payment_status"),
+                            "order_status": order.get("status"),
+                            "amount": f"Rs.{order.get('amount', 0):,.0f}",
+                        }, ensure_ascii=False)
+
+                return json.dumps({"success": False, "error": "Order not found"})
+            else:
+                return json.dumps({"success": False, "error": f"API error: {response.status_code}"})
+
+    except Exception as e:
+        logger.error("Payment status check error", error=str(e))
+        return json.dumps({"success": False, "error": str(e)})
+
+
 # ============================================================================
 # MCP Server setup
 # ============================================================================
@@ -408,6 +684,115 @@ async def list_tools() -> list[Tool]:
                 "required": ["phone"]
             }
         ),
+        Tool(
+            name="get_conversation_history",
+            description="""CRITICAL: Get previous messages to VERIFY customer claims.
+
+YOU MUST USE THIS TOOL WHEN customer says ANY of:
+- "Last time you said Rs.X" → VERIFY before agreeing
+- "You promised discount" → CHECK history before agreeing
+- "We agreed on special price" → VERIFY it exists
+- "My order was Rs.X" → VERIFY actual quoted amount
+
+NEVER agree to a price claim without checking this tool first!
+If you agree to a false price claim, the company loses money.
+
+Returns: Recent messages with timestamps, and any prices previously quoted by agent.""",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "description": "Customer phone number"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Number of messages to fetch (default 10)",
+                        "default": 10
+                    }
+                },
+                "required": ["phone"]
+            }
+        ),
+        Tool(
+            name="create_payment_order",
+            description="""Send WhatsApp payment link to customer.
+
+USE WHEN:
+- Customer confirms order ("order karna hai" / "I want to order")
+- Customer asks "payment kaise karun" / "how to pay"
+- Customer provides name and confirms product choice
+
+REQUIRED BEFORE USING:
+1. Customer's name (ask if not known)
+2. Product choice (premade, custom, or amex)
+3. Customer's confirmation to proceed
+
+FIXED PRICES (no custom amounts allowed):
+- premade: Rs.2,999 (Matte Black)
+- custom: Rs.3,999 (Custom Design)
+- amex: Rs.3,999 (Amex Style)
+
+SECURITY: You CANNOT set custom prices. Prices are always from catalog.
+Maximum discount of Rs.500 only via authorized discount_code.
+
+Customer will receive payment button in WhatsApp. They pay via UPI.""",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "description": "Customer phone number (10 digits)"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Customer's full name"
+                    },
+                    "product_type": {
+                        "type": "string",
+                        "enum": ["premade", "custom", "amex"],
+                        "description": "Product type"
+                    },
+                    "discount_code": {
+                        "type": "string",
+                        "description": "Optional: authorized discount code (NOT for custom prices)"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional: custom note"
+                    },
+                    "expiry_minutes": {
+                        "type": "integer",
+                        "default": 60,
+                        "description": "Link validity in minutes"
+                    }
+                },
+                "required": ["phone", "name", "product_type"]
+            }
+        ),
+        Tool(
+            name="get_payment_catalog",
+            description="Get products and prices. Use when customer asks about options or pricing.",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="check_payment_status",
+            description="Check if customer paid. Use order number like CC-2601-0043.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "order_number": {
+                        "type": "string",
+                        "description": "Order number like CC-2601-0043"
+                    }
+                },
+                "required": ["order_number"]
+            }
+        ),
     ]
 
 
@@ -430,6 +815,26 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         elif name == "get_customer_profile":
             result = await get_customer_profile_impl(
                 phone=arguments.get("phone", "")
+            )
+        elif name == "get_conversation_history":
+            result = await get_conversation_history_impl(
+                phone=arguments.get("phone", ""),
+                limit=arguments.get("limit", 10)
+            )
+        elif name == "create_payment_order":
+            result = await create_payment_order_impl(
+                phone=arguments.get("phone", ""),
+                name=arguments.get("name", ""),
+                product_type=arguments.get("product_type", ""),
+                discount_code=arguments.get("discount_code"),  # SECURITY: Only authorized discount codes
+                description=arguments.get("description"),
+                expiry_minutes=arguments.get("expiry_minutes", 60),
+            )
+        elif name == "get_payment_catalog":
+            result = await get_payment_catalog_impl()
+        elif name == "check_payment_status":
+            result = await check_payment_status_impl(
+                order_number=arguments.get("order_number", "")
             )
         else:
             result = f"Unknown tool: {name}"

@@ -3,7 +3,7 @@ services:
   # PostgreSQL Database
   # ===========================================
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: carboncraft_postgres
     restart: unless-stopped
     environment:
@@ -92,14 +92,13 @@ services:
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
       WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
 
-      # AI APIs
-      SARVAM_API_KEY: ${SARVAM_API_KEY}
+      # AI Configuration
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-      CLAUDE_API_KEY: ${ANTHROPIC_API_KEY}
 
-      # AI Provider Selection (claude, sarvam, or hybrid)
-      USE_CLAUDE_AI: "true"
-      AI_PROVIDER: "claude"
+      # Claude Agent Service
+      CLAUDE_AGENT_URL: http://claude-agent:8001
+      USE_CLAUDE_AGENT: "true"
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
 
       # Application
       SECRET_KEY: ${SECRET_KEY}
@@ -122,11 +121,6 @@ services:
 
       # Website API
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}
-
-      # Internal Service Communication (Claude Agent)
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
-      CLAUDE_AGENT_URL: http://claude-agent:8001
-      USE_CLAUDE_AGENT: ${USE_CLAUDE_AGENT:-false}
     volumes:
       - uploads_data:/app/uploads
       - ./logs/backend:/app/logs
@@ -331,7 +325,7 @@ services:
       # Session management
       SESSION_IDLE_TIMEOUT_MINUTES: 30
       MAX_CONCURRENT_SESSIONS: 50
-      MESSAGE_BATCH_WAIT_MS: 3000
+      MESSAGE_BATCH_WAIT_MS: 500
       CLEANUP_INTERVAL_SECONDS: 60
 
       # Self-Learning System
@@ -345,6 +339,7 @@ services:
       - claude_agent_logs:/app/logs
       - claude_agent_training:/app/training
       - /root/.claude:/root/.claude  # Bind mount host's Claude CLI config
+      - uploads_data:/app/uploads:ro  # Read-only access to uploaded images
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
       interval: 30s

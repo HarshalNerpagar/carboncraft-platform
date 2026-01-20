@@ -249,6 +249,22 @@ class Order(Base):
         nullable=True,
         comment="Applied discount/coupon code",
     )
+    original_price: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2),
+        nullable=True,
+        comment="Original catalog price before any discount (for audit trail)",
+    )
+    discount_reason: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="Reason for discount: price_objection, loyalty, authorized_code, etc.",
+    )
+    quote_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Agent verified conversation history before agreeing to price claim",
+    )
     amount: Mapped[Decimal] = mapped_column(
         Numeric(10, 2),
         nullable=False,

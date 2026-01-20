@@ -1,0 +1,5 @@
+# Constraints to prevent incompatible package versions
+# This file is used with pip install --constraint to enforce version limits
+
+# NumPy MUST stay below 2.0 for PyTorch 2.1.2 compatibility
+numpy<2.0,>=1.24.0

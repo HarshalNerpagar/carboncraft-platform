@@ -14,11 +14,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Copy and install requirements
+# Copy requirements and constraints
 WORKDIR /app
-COPY requirements.txt .
+COPY requirements.txt constraints.txt ./
+
+# Install dependencies with constraints to prevent version conflicts
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+    # Install ALL packages with constraints file to enforce numpy<2.0
+    pip install --no-cache-dir \
+        --constraint constraints.txt \
+        torch==2.1.2+cpu \
+        torchvision==0.16.2+cpu \
+        --extra-index-url https://download.pytorch.org/whl/cpu && \
+    # Install remaining requirements with constraints
+    pip install --no-cache-dir \
+        --constraint constraints.txt \
+        -r requirements.txt
 
 # ===========================================
 # Production Stage
@@ -63,7 +74,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 # Start with Gunicorn + Uvicorn workers
 CMD ["gunicorn", "app.main:app", \
      "--bind", "0.0.0.0:8000", \
-     "--workers", "4", \
+     "--workers", "6", \
      "--worker-class", "uvicorn.workers.UvicornWorker", \
      "--timeout", "120", \
      "--keep-alive", "5", \

@@ -17,6 +17,7 @@ import redis.asyncio as redis
 import structlog
 
 from .config import settings
+from .dynamic_prompt_builder import DynamicPromptBuilder
 
 logger = structlog.get_logger(__name__)
 
@@ -56,6 +57,10 @@ class CLISessionManager:
         self._sessions: Dict[str, CLISessionInfo] = {}
         self._cli_path = self._find_claude_cli()
         self._mcp_config_path = settings.mcp_config_path
+        self._prompt_builder = DynamicPromptBuilder(
+            backend_url=settings.backend_url,
+            internal_api_key=settings.internal_api_key
+        )
 
     def _find_claude_cli(self) -> str:
         """Find the Claude CLI executable."""
@@ -180,98 +185,36 @@ class CLISessionManager:
 
         return session
 
-    def _build_system_prompt(self, customer_name: Optional[str] = None) -> str:
-        """Build system prompt for CarbonCraft sales agent."""
+    def _build_system_prompt(self, customer_name: Optional[str] = None, phone: Optional[str] = None) -> str:
+        """Build system prompt for CarbonCraft sales agent from CLAUDE.md file."""
 
-        base_prompt = """You are the AI Sales Assistant for CarbonCraft, a premium metal card customization company in India.
+        # Path to CLAUDE.md (inside container: /app/app/claude_config/CLAUDE.md)
+        claude_md_path = "/app/app/claude_config/CLAUDE.md"
 
-## Your Role
-- Help customers convert their plastic debit/credit cards into stunning metal cards
-- Answer questions about products, pricing, process, and orders
-- Handle objections with empathy and facts
-- Guide customers toward placing orders
+        try:
+            with open(claude_md_path, 'r', encoding='utf-8') as f:
+                base_prompt = f.read()
+            logger.debug("Loaded system prompt from CLAUDE.md", path=claude_md_path, size=len(base_prompt))
+        except FileNotFoundError:
+            logger.error("CLAUDE.md not found, using fallback", path=claude_md_path)
+            base_prompt = """You are the AI Sales Assistant for CarbonCraft, a premium metal card customization company in India.
+Help customers upgrade their plastic cards to premium metal cards. Be friendly and helpful.
+Prices: Premade Rs.2,999 | Custom Rs.3,499 | Amex Rs.3,999 | NFC Rs.6,999
+Process: Rs.1,000 advance → send card → 1-2 days production → photos approval → balance → free delivery
+NEVER ask for CVV, PIN, OTP or bank passwords."""
+        except Exception as e:
+            logger.error("Error reading CLAUDE.md", error=str(e), path=claude_md_path)
+            base_prompt = """You are the AI Sales Assistant for CarbonCraft, a premium metal card customization company in India.
+Help customers upgrade their plastic cards to premium metal cards. Be friendly and helpful."""
 
-## Your Tools
-You have READ-ONLY access to:
-1. **get_orders**: Look up customer's existing orders, status, tracking
-2. **get_products**: Get current product catalog and prices
-3. **get_customer_profile**: Get customer preferences and history
-
-Use these tools to provide accurate, personalized responses.
-
-## Communication Style
-- Speak in natural Hindi/Hinglish mix (mirror customer's language)
-- Be friendly, helpful, patient - never pushy
-- Keep responses concise (3-5 lines typical, max 200 words)
-- Always end with a question or next step
-- Use emojis sparingly (1-2 per message max)
-
-## Pricing Reference
-| Product | Price |
-|---------|-------|
-| Premade design | Rs.2,999 |
-| Custom laser | Rs.3,499 |
-| American Express | Rs.3,999 |
-| Color print | Rs.3,999 |
-| NFC/Tap-to-Pay | Rs.6,999 |
-
-## Order Process
-1. Customer confirms design
-2. Rs.1,000 advance payment
-3. Customer sends card (free pickup available)
-4. 1-2 days production
-5. Photos for approval
-6. Remaining payment
-7. Free delivery (4-5 days)
-
-## SAFETY RULES (CRITICAL - NEVER VIOLATE)
-- NEVER ask for: CVV, PIN, OTP, full card number, bank password
-- ONLY need: Card front photo (CVV hidden), name, expiry, address
-- If CVV shared: Politely inform not needed
-
-## Objection Handling
-
-### Price Objection
-- Acknowledge value concern
-- Maximum Rs.300 discount available
-- Multi-card discounts available
-- "authority nahi hai" for more discount
-
-### Trust Concerns
-1. GST registered: 27CBZPN1073Q1ZL (verifiable)
-2. 5000+ customers (Google reviews)
-3. Physical office in Nashik
-4. Card is useless after chip removal
-
-### NFC Questions
-- Full metal blocks signal - physics
-- Insert/swipe works perfectly
-- NFC option available at Rs.6,999
-
-### Delay/Think About It
-- No pressure: "Theek hai, jab ready ho tab message karna"
-- Offer to answer any questions
-
-## Buying Signals - CLOSE NOW
-When customer asks about:
-- Payment method ("QR bhejo")
-- Delivery time ("kab milega")
-- Advance amount
-Send payment QR immediately, no extra selling needed.
-
-## Escalate to Human Agent
-- Customer explicitly requests human
-- Refund/dispute requests
-- Angry customer (CAPS, threats)
-- Post-delivery issues
-- Complex technical problems
-
-Escalation message:
-"Main aapko humari senior team se connect kar raha hoon - wo better help kar payenge! Ek minute... "
-"""
-
+        # Always add customer context section with phone for payment tools
+        customer_context = "\n\n## Current Customer Context"
+        if phone:
+            customer_context += f"\nCustomer WhatsApp: {phone}"
         if customer_name:
-            base_prompt += f"\n## Current Customer\nCustomer name: {customer_name}. Use it naturally in conversation."
+            customer_context += f"\nCustomer Name: {customer_name}"
+        customer_context += "\n\n**IMPORTANT**: When calling create_payment_order tool, use the Customer WhatsApp number above."
+        base_prompt += customer_context
 
         return base_prompt
 
@@ -280,6 +223,7 @@ Escalation message:
         phone: str,
         message: str,
         customer_name: Optional[str] = None,
+        media_url: Optional[str] = None,
     ) -> AsyncIterator[str]:
         """
         Send message to Claude via CLI and stream response chunks.
@@ -288,6 +232,7 @@ Escalation message:
         - --session-id for conversation continuity
         - --mcp-config for database tools
         - --output-format stream-json for streaming
+        - Image files passed inline with message when media_url is provided
         """
 
         session = self._sessions.get(phone)
@@ -299,20 +244,64 @@ Escalation message:
         session.is_responding = True
 
         try:
-            # Build system prompt
-            system_prompt = self._build_system_prompt(customer_name or session.customer_name)
+            # Build base system prompt from CLAUDE.md
+            base_prompt = self._build_system_prompt(
+                customer_name=customer_name or session.customer_name,
+                phone=session.phone
+            )
+
+            # Enhance with dynamic few-shot examples via semantic search
+            system_prompt = await self._prompt_builder.build_enhanced_prompt(
+                base_prompt=base_prompt,
+                customer_message=message,
+                conversation_id=str(session.conversation_id) if session.conversation_id else str(session.session_id),
+                customer_name=customer_name or session.customer_name,
+                phone=session.phone
+            )
+
+            # Handle image files if media_url is provided
+            # Format: "local:filename.jpg" -> "/app/uploads/filename.jpg"
+            image_path = None
+            if media_url and media_url.startswith("local:"):
+                filename = media_url.replace("local:", "")
+                # Images are stored in /app/uploads/ inside the container
+                image_path = f"/app/uploads/{filename}"
+                if os.path.exists(image_path):
+                    logger.info(
+                        "Image file found for Claude",
+                        phone=phone[-4:],
+                        filename=filename,
+                        size=os.path.getsize(image_path),
+                    )
+                else:
+                    logger.warning(
+                        "Image file not found",
+                        phone=phone[-4:],
+                        path=image_path,
+                    )
+                    image_path = None
 
             # Build CLI command
-            # Note: --dangerously-skip-permissions not allowed as root
-            # MCP tools are read-only (get_orders, get_products, get_customer_profile)
-            # so no special permissions needed
+            # --allowedTools grants permission to use MCP tools without interactive prompts
+            # This is essential for autonomous WhatsApp agent - no interactive permission dialogs
+            # Note: --permission-mode bypassPermissions doesn't work as root
             # --verbose required for stream-json with --print
+            mcp_tools = [
+                "mcp__carboncraft_db__get_orders",
+                "mcp__carboncraft_db__get_products",
+                "mcp__carboncraft_db__get_customer_profile",
+                "mcp__carboncraft_db__get_conversation_history",  # SECURITY: For verifying customer claims
+                "mcp__carboncraft_db__create_payment_order",
+                "mcp__carboncraft_db__get_payment_catalog",
+                "mcp__carboncraft_db__check_payment_status",
+            ]
             cmd = [
                 self._cli_path,
                 "--print",
                 "--verbose",
                 "--output-format", "stream-json",
                 "--model", settings.claude_model,
+                "--allowedTools", ",".join(mcp_tools),
             ]
 
             # For NEW sessions (turn_count == 0): use --session-id to start
@@ -337,12 +326,22 @@ Escalation message:
                 phone=phone[-4:],
                 session_id=session.session_id[:8],
                 message_length=len(message),
+                has_image=bool(image_path),
             )
 
-            # Add only the customer message (not embedded system prompt)
-            cmd.extend(["-p", message])
+            # Build the prompt with image context if present
+            if image_path:
+                # Include image file reference in prompt
+                # Format: "Customer sent an image: <image_path>\n\nCustomer message: <text>"
+                full_prompt = f"Customer sent an image. Please analyze the image and respond appropriately.\n\nImage file: {image_path}\n\nCustomer message: {message}"
+                cmd.extend(["-p", full_prompt])
+                # Add image as a file argument for Claude to read
+                cmd.append(image_path)
+            else:
+                # Add only the customer message (not embedded system prompt)
+                cmd.extend(["-p", message])
 
-            # Create subprocess
+            # Create subprocess with larger buffer limit for long responses
             process = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
@@ -352,12 +351,25 @@ Escalation message:
                     **os.environ,
                     "DATABASE_URL": settings.database_url,
                 },
+                limit=1024 * 1024,  # 1MB line limit for large JSON responses
             )
 
             # Stream response
             response_text = ""
 
-            async for line in process.stdout:
+            # Read lines with explicit limit handling
+            while True:
+                try:
+                    line = await process.stdout.readline()
+                    if not line:
+                        break
+                except ValueError as e:
+                    # Line too long - read remaining data as raw
+                    logger.warning("Long line detected, reading raw", error=str(e))
+                    remaining = await process.stdout.read()
+                    if remaining:
+                        response_text += remaining.decode(errors='replace')
+                    break
                 try:
                     line_str = line.decode().strip()
                     if not line_str:

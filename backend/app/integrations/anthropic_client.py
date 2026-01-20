@@ -88,7 +88,7 @@ class AnthropicClient:
         Args:
             api_key: Anthropic API key. Defaults to settings.anthropic_api_key.
         """
-        self.api_key = api_key or settings.anthropic_api_key or settings.claude_api_key
+        self.api_key = api_key or settings.anthropic_api_key
         if not self.api_key:
             raise ValueError("ANTHROPIC_API_KEY not configured in settings or environment")
 

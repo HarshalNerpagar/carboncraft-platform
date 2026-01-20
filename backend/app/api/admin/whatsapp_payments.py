@@ -2,6 +2,9 @@
 CarbonCraft AI System - WhatsApp Payment API Endpoints
 
 Endpoints for creating and managing WhatsApp UPI payment orders.
+
+SECURITY: All payment amounts are validated against the product catalog.
+Maximum discount is Rs.500 per product to prevent price manipulation.
 """
 
 from decimal import Decimal
@@ -21,6 +24,25 @@ from app.services.whatsapp_payment_service import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# =============================================================================
+# SECURITY: Price Validation Catalog
+# All payment orders are validated against these prices.
+# Maximum discount is Rs.500 per product (enforced at API level).
+# =============================================================================
+
+VALID_PRODUCT_PRICES = {
+    "matte_black_metal": Decimal("2999"),
+    "glossy_metal": Decimal("3499"),
+    "gold_metal": Decimal("4999"),
+    "rose_gold_metal": Decimal("5999"),
+    "custom_design": Decimal("3999"),
+    "nfc_card": Decimal("6999"),
+}
+
+# Maximum allowed discount - Rs.500 absolute or 20% whichever is lower
+MAX_DISCOUNT_AMOUNT = Decimal("500")
+MAX_DISCOUNT_PERCENT = Decimal("0.20")  # 20%
 
 router = APIRouter(prefix="/whatsapp-payments", tags=["WhatsApp Payments"])
 
@@ -211,22 +233,91 @@ async def create_payment_order(
     Create a new payment order and send WhatsApp payment message.
 
     This will:
-    1. Create or lookup the customer
-    2. Create a new order with pending payment status
-    3. Send WhatsApp order_details message with UPI payment button
-    4. Return order details including reference_id for tracking
+    1. Validate amount against product catalog (SECURITY)
+    2. Create or lookup the customer
+    3. Create a new order with pending payment status
+    4. Send WhatsApp order_details message with UPI payment button
+    5. Return order details including reference_id for tracking
 
-    The customer will receive a WhatsApp message with a "Review and Pay" button
-    that opens their UPI app for payment.
+    SECURITY: Amount is validated against catalog price. Maximum discount is Rs.500.
     """
+    # ==========================================================================
+    # SECURITY: Price validation to prevent manipulation
+    # ==========================================================================
+
+    # Check if product exists in catalog
+    if data.product_type not in VALID_PRODUCT_PRICES:
+        logger.warning(
+            "Invalid product type in payment request",
+            product_type=data.product_type,
+            customer_phone=data.customer_phone[-4:],
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid product type: {data.product_type}. Valid products: {list(VALID_PRODUCT_PRICES.keys())}",
+        )
+
+    catalog_price = VALID_PRODUCT_PRICES[data.product_type]
+    requested_amount = Decimal(str(data.amount))
+
+    # Calculate discount amount
+    discount_amount = catalog_price - requested_amount
+    discount_percent = (discount_amount / catalog_price) if catalog_price > 0 else Decimal("0")
+
+    # Check if amount is above catalog price (suspicious)
+    if requested_amount > catalog_price:
+        logger.warning(
+            "Amount exceeds catalog price",
+            requested=float(requested_amount),
+            catalog=float(catalog_price),
+            customer_phone=data.customer_phone[-4:],
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Amount Rs.{requested_amount} exceeds catalog price Rs.{catalog_price} for {data.product_type}",
+        )
+
+    # Check if discount exceeds maximum allowed
+    # Use the stricter of: absolute Rs.500 or 20% of price
+    max_allowed_discount = min(MAX_DISCOUNT_AMOUNT, catalog_price * MAX_DISCOUNT_PERCENT)
+    minimum_allowed_amount = catalog_price - max_allowed_discount
+
+    if requested_amount < minimum_allowed_amount:
+        logger.warning(
+            "PRICE MANIPULATION ATTEMPT BLOCKED",
+            requested=float(requested_amount),
+            catalog=float(catalog_price),
+            discount_requested=float(discount_amount),
+            max_discount=float(max_allowed_discount),
+            minimum_allowed=float(minimum_allowed_amount),
+            customer_phone=data.customer_phone[-4:],
+            product_type=data.product_type,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Amount Rs.{requested_amount} is below minimum allowed. "
+                f"Product price: Rs.{catalog_price}, max discount: Rs.{max_allowed_discount}, "
+                f"minimum amount: Rs.{minimum_allowed_amount}"
+            ),
+        )
+
+    # Log valid order creation
     logger.info(
         "Creating WhatsApp payment order",
-        customer_phone=data.customer_phone,
+        customer_phone=data.customer_phone[-4:],
         amount=float(data.amount),
+        catalog_price=float(catalog_price),
+        discount=float(discount_amount) if discount_amount > 0 else 0,
         product_type=data.product_type,
     )
 
     service = WhatsAppPaymentService(db)
+
+    # Determine discount reason for audit trail
+    discount_reason = None
+    if discount_amount > 0:
+        discount_reason = "manual_discount_api"  # Manual discount via API (not verified)
 
     try:
         result = await service.create_payment_order(
@@ -236,6 +327,8 @@ async def create_payment_order(
             product_type=data.product_type,
             description=data.description,
             expiry_minutes=data.expiry_minutes,
+            discount_reason=discount_reason,
+            quote_verified=False,  # API orders are not verified against conversation history
         )
 
         return PaymentOrderResponse(**result)

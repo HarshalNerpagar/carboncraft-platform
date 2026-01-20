@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import ARRAY, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from pgvector.sqlalchemy import Vector
 
 from app.core.database import Base
 
@@ -160,6 +161,13 @@ class Conversation(Base):
         nullable=True,
         default=list,
         comment="Tags for conversation classification (converted, lost, objection_price, etc.)",
+    )
+
+    # Vector Embedding for Semantic Search
+    summary_embedding: Mapped[Optional[List[float]]] = mapped_column(
+        Vector(384),
+        nullable=True,
+        comment="384-dimensional embedding from sentence-transformers for semantic similarity search",
     )
 
     # Performance Tracking Fields

@@ -43,11 +43,8 @@ UPLOADS_DIR.mkdir(exist_ok=True)
 
 logger = structlog.get_logger(__name__)
 
-# Feature flag for Smart Context (set to True to enable)
+# Feature flag for Smart Context (deprecated - kept for legacy fallback)
 USE_SMART_CONTEXT = True
-
-# Check if Claude AI is enabled (from settings)
-USE_CLAUDE_AI = settings.use_claude_ai
 
 # Check if Claude Agent service is enabled (from settings)
 USE_CLAUDE_AGENT = settings.use_claude_agent
@@ -456,9 +453,10 @@ Namaste 🙏 Welcome to CarbonCraft
             # === AI RESPONSE IN BACKGROUND ===
             # Move AI response generation to background task for faster webhook response
             # This allows WebSocket broadcasts to happen immediately without waiting for AI
-            logger.info("Checking AI enabled status", ai_enabled=ai_enabled, use_smart_context=USE_SMART_CONTEXT)
-            if ai_enabled and content and not content.startswith("["):
+            logger.info("Checking AI enabled status", ai_enabled=ai_enabled, use_smart_context=USE_SMART_CONTEXT, has_media=bool(media_url))
+            if ai_enabled and content:
                 # Launch AI response generation in background (non-blocking)
+                # Include media_url so Claude can see images/videos
                 task = asyncio.create_task(
                     _generate_and_send_ai_response(
                         phone=phone,
@@ -467,25 +465,14 @@ Namaste 🙏 Welcome to CarbonCraft
                         conversation_id=conversation_id,
                         contact_name=contact_name,
                         message_type=parsed["message_type"].value,
+                        media_url=media_url,
                     )
                 )
                 # CRITICAL FIX: Add error callback to log background task failures
                 task.add_done_callback(_log_background_task_error)
-                logger.info("AI response generation started in background")
+                logger.info("AI response generation started in background", has_media=bool(media_url))
             elif not ai_enabled:
                 logger.info("AI handling disabled for this conversation, skipping auto-reply")
-            else:
-                # For media messages without text, send a quick acknowledgment
-                task = asyncio.create_task(
-                    _send_quick_acknowledgment(
-                        phone=phone,
-                        message_type=parsed["message_type"].value,
-                        conversation_id=conversation_id,
-                    )
-                )
-                # CRITICAL FIX: Add error callback to log background task failures
-                task.add_done_callback(_log_background_task_error)
-                logger.info("Quick acknowledgment started in background")
 
         except Exception as e:
             logger.error(
@@ -608,6 +595,7 @@ async def _send_to_claude_agent_service(
     customer_id,
     conversation_id,
     contact_name: str,
+    media_url: str = None,
 ) -> bool:
     """
     Send message to Claude Agent service for processing.
@@ -626,17 +614,23 @@ async def _send_to_claude_agent_service(
         # Normalize phone to 10-digit format
         phone_normalized = ''.join(c for c in phone if c.isdigit())[-10:]
 
+        payload = {
+            "phone": phone_normalized,
+            "content": content,
+            "customer_id": str(customer_id),
+            "conversation_id": str(conversation_id),
+            "customer_name": contact_name,
+            "whatsapp_message_id": f"wa_{datetime.now().timestamp()}",
+        }
+
+        # Include media_url if present (for image/video/audio messages)
+        if media_url:
+            payload["media_url"] = media_url
+
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
                 f"{settings.claude_agent_url}/api/message",
-                json={
-                    "phone": phone_normalized,
-                    "content": content,
-                    "customer_id": str(customer_id),
-                    "conversation_id": str(conversation_id),
-                    "customer_name": contact_name,
-                    "whatsapp_message_id": f"wa_{datetime.now().timestamp()}",
-                },
+                json=payload,
                 headers={"X-API-Key": settings.internal_api_key},
             )
 
@@ -678,6 +672,7 @@ async def _generate_and_send_ai_response(
     conversation_id,
     contact_name: str,
     message_type: str,
+    media_url: str = None,
 ) -> None:
     """
     Generate AI response and send to WhatsApp in background.
@@ -688,13 +683,14 @@ async def _generate_and_send_ai_response(
     try:
         # Check if Claude Agent service is enabled
         if USE_CLAUDE_AGENT and settings.internal_api_key:
-            logger.info("=== ROUTING TO CLAUDE AGENT SERVICE ===")
+            logger.info("=== ROUTING TO CLAUDE AGENT SERVICE ===", has_media=bool(media_url))
             success = await _send_to_claude_agent_service(
                 phone=phone,
                 content=content,
                 customer_id=customer_id,
                 conversation_id=conversation_id,
                 contact_name=contact_name,
+                media_url=media_url,
             )
             if success:
                 # Claude Agent service handles everything from here
@@ -706,41 +702,9 @@ async def _generate_and_send_ai_response(
         whatsapp = WhatsAppClient()
         ai_response = None
 
-        # Check which AI provider to use
-        if USE_CLAUDE_AI:
-            logger.info("=== GENERATING AI RESPONSE WITH CLAUDE (BACKGROUND) ===")
-            try:
-                async with async_session_maker() as ai_db:
-                    ai_response = await ai_service.generate_response_with_claude(
-                        db=ai_db,
-                        user_message=content,
-                        customer_id=customer_id,
-                        conversation_id=conversation_id,
-                        customer_name=contact_name,
-                        message_type=message_type,
-                    )
-                logger.info("AI response generated with Claude", response=ai_response[:100] if ai_response else None)
-
-                # Trigger background summary update if needed
-                asyncio.create_task(
-                    _update_summary_background(conversation_id, customer_id)
-                )
-            except Exception as e:
-                logger.error("Claude AI generation failed, trying Sarvam fallback", error=str(e), traceback=traceback.format_exc())
-                # Fallback to Sarvam
-                try:
-                    async with async_session_maker() as ai_db:
-                        ai_response = await ai_service.generate_response_with_smart_context(
-                            db=ai_db,
-                            user_message=content,
-                            customer_id=customer_id,
-                            conversation_id=conversation_id,
-                            customer_name=contact_name,
-                        )
-                except Exception as e2:
-                    logger.error("Sarvam fallback also failed", error=str(e2))
-                    ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
-        elif USE_SMART_CONTEXT:
+        # Legacy fallback path (deprecated - Claude Agent should handle all AI routing)
+        # This code path should not be reached in normal operation
+        if USE_SMART_CONTEXT:
             logger.info("=== GENERATING AI RESPONSE WITH SARVAM (BACKGROUND) ===")
             try:
                 async with async_session_maker() as ai_db:
