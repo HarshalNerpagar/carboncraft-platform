@@ -19,7 +19,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = 'add_performance_idx_20260120'
-down_revision = '20251218_learning'
+down_revision = '04d4024bd777'
 branch_labels = None
 depends_on = None
 

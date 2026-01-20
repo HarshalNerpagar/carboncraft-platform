@@ -24,7 +24,7 @@ from sqlalchemy import text
 
 # revision identifiers, used by Alembic.
 revision = '04d4024bd777'
-down_revision = 'f19adeaad1aa'
+down_revision = '20251218_learning'
 branch_labels = None
 depends_on = None
 
