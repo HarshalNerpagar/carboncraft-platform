@@ -21,7 +21,6 @@ from app.models import (
     Message,
     SenderType,
 )
-from app.integrations.sarvam_client import SarvamClient
 
 logger = structlog.get_logger(__name__)
 
@@ -61,7 +60,7 @@ class MemoryService:
 
     def __init__(self):
         """Initialize memory service with AI client."""
-        self.sarvam = SarvamClient()
+        # self.sarvam = SarvamClient()  # DEPRECATED - using Claude Agent
 
     async def get_customer_memory(
         self,

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message import Message, SenderType
 from app.models.rolling_summary import RollingSummary
-from app.integrations.sarvam_client import SarvamClient, SarvamAPIError
+# Sarvam client removed - using Claude Agent for all AI operations
 
 logger = structlog.get_logger(__name__)
 
@@ -66,7 +66,7 @@ class SummaryService:
 
     def __init__(self):
         """Initialize summary service with Sarvam client."""
-        self.sarvam = SarvamClient()
+        # self.sarvam = SarvamClient()  # DEPRECATED - using Claude Agent
 
     async def should_update_summary(
         self,
@@ -215,7 +215,7 @@ class SummaryService:
 
             return rolling_summary
 
-        except SarvamAPIError as e:
+        except Exception as e:  # Was SarvamAPIError
             logger.error(
                 "Sarvam API error generating summary",
                 error=e.message,
