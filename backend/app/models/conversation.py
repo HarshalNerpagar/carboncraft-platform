@@ -20,12 +20,14 @@ if TYPE_CHECKING:
     from app.models.agent import Agent
     from app.models.agent_performance import ConversationRating
     from app.models.call import Call
+    from app.models.conversation_analysis import ProductionConversationAnalysis
     from app.models.conversation_lock import ConversationLock
     from app.models.customer import Customer
     from app.models.lead_score import LeadScoreHistory
     from app.models.message import Message
     from app.models.order import Order
     from app.models.rolling_summary import RollingSummary
+    from app.models.rubric_score import RubricScore
 
 
 class ConversationStatus(str, enum.Enum):
@@ -163,6 +165,14 @@ class Conversation(Base):
         comment="Tags for conversation classification (converted, lost, objection_price, etc.)",
     )
 
+    # ULTRATHINK+ Regional A/B Testing
+    customer_region: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+        index=True,
+        comment="Customer region for A/B testing: delhi_ncr, mumbai, bangalore, etc.",
+    )
+
     # Vector Embedding for Semantic Search
     summary_embedding: Mapped[Optional[List[float]]] = mapped_column(
         Vector(384),
@@ -250,6 +260,22 @@ class Conversation(Base):
         back_populates="conversation",
         uselist=False,
         lazy="selectin",
+    )
+
+    # Teacher AI analysis for this conversation
+    analysis: Mapped[Optional["ProductionConversationAnalysis"]] = relationship(
+        "ProductionConversationAnalysis",
+        back_populates="conversation",
+        uselist=False,
+        lazy="selectin",
+    )
+
+    # Rubric scores from LLM-as-a-Judge evaluation
+    rubric_scores: Mapped[List["RubricScore"]] = relationship(
+        "RubricScore",
+        back_populates="conversation",
+        lazy="selectin",
+        order_by="RubricScore.scored_at.desc()",
     )
 
     def __repr__(self) -> str:

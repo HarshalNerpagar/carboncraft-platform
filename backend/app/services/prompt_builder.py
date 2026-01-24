@@ -17,7 +17,9 @@ The prompts are designed to:
 from typing import Dict, List, Optional
 import logging
 
-from app.services.sarvam_config import MAX_PATTERNS_IN_PROMPT, MAX_CONVERSATION_HISTORY
+# Constants for prompt building (previously from sarvam_config)
+MAX_PATTERNS_IN_PROMPT = 10  # Maximum patterns to include in system prompt
+MAX_CONVERSATION_HISTORY = 15  # Maximum messages to keep in history
 
 logger = logging.getLogger(__name__)
 

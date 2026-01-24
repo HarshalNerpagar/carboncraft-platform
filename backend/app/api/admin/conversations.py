@@ -1313,6 +1313,27 @@ async def update_conversation(
     await db.commit()
     await db.refresh(conv)
 
+    # Broadcast WebSocket update to all connected clients
+    try:
+        ws_event = ConversationUpdateEvent.create(
+            conversation_id=str(conv.id),
+            status=conv.status.value if request.status else None,
+            ai_enabled=conv.ai_handled if request.ai_enabled is not None else None,
+            update_type="ai_toggled" if request.ai_enabled is not None else "status_updated",
+        )
+        await connection_manager.broadcast_to_all(ws_event)
+        logger.info(
+            "Broadcasted conversation update via WebSocket",
+            conversation_id=str(conv.id),
+            ai_enabled=conv.ai_handled,
+        )
+    except Exception as e:
+        # Don't fail the request if WebSocket broadcast fails
+        logger.warning(
+            "Failed to broadcast conversation update via WebSocket",
+            error=str(e),
+        )
+
     # Auto-summarize when conversation is closed
     if is_closing:
         logger.info(

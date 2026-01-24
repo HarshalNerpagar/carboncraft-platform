@@ -20,6 +20,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.core.pii_redactor import redact_pii, redact_phone
 from app.core.database import async_session_maker
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppAPIError
 from app.models import SenderType, MessageType
@@ -29,6 +30,7 @@ from app.schemas.message import WhatsAppWebhookPayload
 from app.services.whatsapp_service import WhatsAppService
 from app.services.ai_service import ai_service
 from app.services.summary_service import summary_service
+from app.services.message_batch_service import message_batch_service
 from app.services.customer_profile_service import customer_profile_service
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
@@ -97,10 +99,10 @@ async def receive_webhook(
     """
     logger.info("=== WEBHOOK POST RECEIVED ===")
 
-    # Get raw body for logging
+    # Get raw body for logging (PII redacted for security/compliance)
     try:
         body = await request.json()
-        logger.info("Webhook body parsed", body=json.dumps(body, indent=2)[:500])
+        logger.info("Webhook body parsed", body=json.dumps(redact_pii(body), indent=2)[:500])
     except Exception as e:
         logger.error("Failed to parse webhook body", error=str(e))
         return {"status": "error", "message": "Invalid JSON"}
@@ -168,8 +170,8 @@ async def process_incoming_messages(
 
             logger.info(
                 "Message details",
-                phone=phone,
-                contact_name=contact_name,
+                phone=redact_phone(phone),
+                contact_name=contact_name[0] + "***" if contact_name else None,
                 message_type=message.type,
                 message_id=message.id,
             )
@@ -180,7 +182,7 @@ async def process_incoming_messages(
 
             logger.info(
                 "Parsed content",
-                content=content,
+                content_length=len(content) if content else 0,
                 message_type=str(parsed["message_type"]),
             )
 
@@ -450,27 +452,70 @@ Namaste 🙏 Welcome to CarbonCraft
                         phone=phone[-4:],
                     )
 
-            # === AI RESPONSE IN BACKGROUND ===
-            # Move AI response generation to background task for faster webhook response
-            # This allows WebSocket broadcasts to happen immediately without waiting for AI
+            # === AI RESPONSE VIA MESSAGE BATCHING ===
+            # Instead of immediate AI response, queue message for batching.
+            # This handles rapid customer messages by waiting for a brief debounce
+            # period before sending all messages as a single batch to Claude.
+            # WebSocket broadcasts happen immediately above, so dashboard updates are real-time.
             logger.info("Checking AI enabled status", ai_enabled=ai_enabled, use_smart_context=USE_SMART_CONTEXT, has_media=bool(media_url))
             if ai_enabled and content:
-                # Launch AI response generation in background (non-blocking)
-                # Include media_url so Claude can see images/videos
-                task = asyncio.create_task(
-                    _generate_and_send_ai_response(
+                # Check if batching is enabled
+                if message_batch_service.is_enabled:
+                    # Add message to batch queue
+                    batch_status = await message_batch_service.add_message(
+                        conversation_id=conversation_id,
                         phone=phone,
                         content=content,
                         customer_id=customer_id,
-                        conversation_id=conversation_id,
-                        contact_name=contact_name,
+                        customer_name=contact_name or "",
                         message_type=parsed["message_type"].value,
                         media_url=media_url,
                     )
-                )
-                # CRITICAL FIX: Add error callback to log background task failures
-                task.add_done_callback(_log_background_task_error)
-                logger.info("AI response generation started in background", has_media=bool(media_url))
+                    if batch_status.queued:
+                        logger.info(
+                            "Message added to batch queue",
+                            queue_length=batch_status.queue_length,
+                            has_media=bool(media_url),
+                        )
+                        # If should process immediately (e.g., content too long), trigger now
+                        if batch_status.should_process_immediately:
+                            logger.info(
+                                "Triggering immediate batch processing",
+                                reason=batch_status.reason,
+                            )
+                    else:
+                        # Batching failed, fall back to immediate processing
+                        logger.warning(
+                            "Batching failed, using immediate processing",
+                            reason=batch_status.reason,
+                        )
+                        task = asyncio.create_task(
+                            _generate_and_send_ai_response(
+                                phone=phone,
+                                content=content,
+                                customer_id=customer_id,
+                                conversation_id=conversation_id,
+                                contact_name=contact_name,
+                                message_type=parsed["message_type"].value,
+                                media_url=media_url,
+                            )
+                        )
+                        task.add_done_callback(_log_background_task_error)
+                else:
+                    # Batching disabled, use immediate processing
+                    task = asyncio.create_task(
+                        _generate_and_send_ai_response(
+                            phone=phone,
+                            content=content,
+                            customer_id=customer_id,
+                            conversation_id=conversation_id,
+                            contact_name=contact_name,
+                            message_type=parsed["message_type"].value,
+                            media_url=media_url,
+                        )
+                    )
+                    task.add_done_callback(_log_background_task_error)
+                    logger.info("AI response generation started in background (batching disabled)", has_media=bool(media_url))
             elif not ai_enabled:
                 logger.info("AI handling disabled for this conversation, skipping auto-reply")
 
@@ -493,7 +538,7 @@ async def process_payment_status_update(payment_data: dict) -> None:
     try:
         logger.info(
             "Processing payment status update",
-            payment_data=json.dumps(payment_data, indent=2)[:500],
+            payment_data=json.dumps(redact_pii(payment_data), indent=2)[:500],
         )
 
         reference_id = payment_data.get("reference_id")
@@ -696,60 +741,36 @@ async def _generate_and_send_ai_response(
                 # Claude Agent service handles everything from here
                 return
             else:
-                logger.warning("Claude Agent failed, falling back to API")
+                # CLI-Only Mode: No API fallback - fail gracefully
+                # Send a friendly error message instead of calling deprecated ai_service
+                logger.error(
+                    "Claude Agent failed - no fallback available (CLI-only mode)",
+                    phone=redact_phone(phone),
+                    conversation_id=str(conversation_id),
+                )
+
+                # Send graceful error message to customer
+                whatsapp = WhatsAppClient()
+                graceful_error = "Thoda technical issue ho gaya. Please ek minute baad try karein ya +91-XXXXXXXXXX pe call kar sakte ho!"
+                try:
+                    await whatsapp.send_text_message(to=phone, message=graceful_error)
+                    logger.info("Sent graceful error message to customer", phone=redact_phone(phone))
+                except Exception as send_err:
+                    logger.error("Failed to send error message", error=str(send_err))
+                return
+
+        # NOTE: The code below is legacy API fallback - should never be reached
+        # when Claude Agent is properly configured (USE_CLAUDE_AGENT=True + INTERNAL_API_KEY set)
+        # Keeping for development/debug scenarios only
+        logger.warning(
+            "Reached legacy AI path - Claude Agent not configured",
+            use_claude_agent=USE_CLAUDE_AGENT,
+            has_internal_api_key=bool(settings.internal_api_key),
+        )
 
         service = WhatsAppService()
         whatsapp = WhatsAppClient()
-        ai_response = None
-
-        # Legacy fallback path (deprecated - Claude Agent should handle all AI routing)
-        # This code path should not be reached in normal operation
-        if USE_SMART_CONTEXT:
-            logger.info("=== GENERATING AI RESPONSE WITH SARVAM (BACKGROUND) ===")
-            try:
-                async with async_session_maker() as ai_db:
-                    ai_response = await ai_service.generate_response_with_smart_context(
-                        db=ai_db,
-                        user_message=content,
-                        customer_id=customer_id,
-                        conversation_id=conversation_id,
-                        customer_name=contact_name,
-                    )
-                logger.info("AI response generated with Sarvam smart context", response=ai_response[:100] if ai_response else None)
-
-                # Trigger background summary update if needed
-                asyncio.create_task(
-                    _update_summary_background(conversation_id, customer_id)
-                )
-            except Exception as e:
-                logger.error("Smart context AI generation failed, trying legacy", error=str(e), traceback=traceback.format_exc())
-                try:
-                    async with async_session_maker() as ai_db:
-                        ai_response = await ai_service.generate_response_with_memory(
-                            db=ai_db,
-                            user_message=content,
-                            customer_id=customer_id,
-                            conversation_id=conversation_id,
-                            customer_name=contact_name,
-                        )
-                except Exception as e2:
-                    logger.error("Legacy AI also failed", error=str(e2))
-                    ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
-        else:
-            logger.info("=== GENERATING AI RESPONSE WITH SARVAM LEGACY (BACKGROUND) ===")
-            try:
-                async with async_session_maker() as ai_db:
-                    ai_response = await ai_service.generate_response_with_memory(
-                        db=ai_db,
-                        user_message=content,
-                        customer_id=customer_id,
-                        conversation_id=conversation_id,
-                        customer_name=contact_name,
-                    )
-                logger.info("AI response generated with Sarvam legacy", response=ai_response[:100] if ai_response else None)
-            except Exception as e:
-                logger.error("AI generation failed, using fallback", error=str(e), traceback=traceback.format_exc())
-                ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon. 🙏"
+        ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon."
 
         # Send AI response if generated
         if ai_response:

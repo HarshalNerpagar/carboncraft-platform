@@ -23,6 +23,8 @@ from app.api.admin import (
     settings,
     tags,
     quick_replies,
+    llm_judge,
+    learning_monitoring,
 )
 
 admin_router = APIRouter()
@@ -43,3 +45,5 @@ admin_router.include_router(analytics.router)
 admin_router.include_router(settings.router)
 admin_router.include_router(tags.router)
 admin_router.include_router(quick_replies.router)
+admin_router.include_router(llm_judge.router, prefix="/llm-judge", tags=["llm-judge"])
+admin_router.include_router(learning_monitoring.router)

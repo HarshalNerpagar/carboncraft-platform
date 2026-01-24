@@ -19,16 +19,12 @@ WORKDIR /app
 COPY requirements.txt constraints.txt ./
 
 # Install dependencies with constraints to prevent version conflicts
+# Use extra-index-url to get PyTorch from CPU-only index while allowing
+# dependencies like networkx to be resolved from standard PyPI
 RUN pip install --no-cache-dir --upgrade pip && \
-    # Install ALL packages with constraints file to enforce numpy<2.0
     pip install --no-cache-dir \
         --constraint constraints.txt \
-        torch==2.1.2+cpu \
-        torchvision==0.16.2+cpu \
-        --extra-index-url https://download.pytorch.org/whl/cpu && \
-    # Install remaining requirements with constraints
-    pip install --no-cache-dir \
-        --constraint constraints.txt \
+        --extra-index-url https://download.pytorch.org/whl/cpu \
         -r requirements.txt
 
 # ===========================================
@@ -36,10 +32,18 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # ===========================================
 FROM python:3.11-slim as production
 
-# Install runtime dependencies
+# Install runtime dependencies including Node.js for Claude CLI
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     curl \
+    ca-certificates \
+    gnupg \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
+    && npm install -g @anthropic-ai/claude-code \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
@@ -72,9 +76,10 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
 # Start with Gunicorn + Uvicorn workers
+# Workers optimized for 8 CPU cores: (2 * cores) + 1 = 9 workers
 CMD ["gunicorn", "app.main:app", \
      "--bind", "0.0.0.0:8000", \
-     "--workers", "6", \
+     "--workers", "9", \
      "--worker-class", "uvicorn.workers.UvicornWorker", \
      "--timeout", "120", \
      "--keep-alive", "5", \

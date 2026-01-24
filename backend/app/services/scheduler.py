@@ -2,26 +2,35 @@
 CarbonCraft AI System - Scheduler Service
 
 Manages scheduled tasks including:
-- Weekly learning cycles (Sunday 2 AM IST)
-- Automatic pattern extraction
-- Prompt optimization checks
+- Weekly learning cycles (Sunday 2 AM IST) - uses unified orchestrator
+- Daily pattern extraction - uses unified orchestrator
+- Daily metrics collection
 
 Uses APScheduler for reliable task scheduling with timezone support.
+All learning tasks now use the unified training_orchestrator pipeline.
 """
 
+import asyncio
 import logging
+import subprocess
+import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.jobstores.base import JobLookupError
 
 from app.core.database import async_session_maker
-from app.services.teacher_service import TeacherService
 from app.services.training_metrics_service import TrainingMetricsService
+from app.services.training_reaper_service import TrainingReaperService
 
 logger = logging.getLogger(__name__)
+
+# Path to orchestrator script
+ORCHESTRATOR_PATH = Path(__file__).parent.parent.parent / "scripts" / "training_orchestrator.py"
 
 # Global scheduler instance
 scheduler: Optional[AsyncIOScheduler] = None
@@ -29,30 +38,68 @@ scheduler: Optional[AsyncIOScheduler] = None
 
 async def weekly_learning_cycle():
     """
-    Run the weekly learning cycle.
+    Run the weekly learning cycle using the unified orchestrator.
 
-    This task runs every Sunday at 2 AM IST and:
-    1. Collects all pending conversations from the past week
-    2. Summarizes them using Haiku (cheap)
-    3. Analyzes them using Opus (best quality)
-    4. Extracts and consolidates patterns
-    5. Checks for drift
-    6. Updates the Student prompt if needed
+    This task runs every Sunday at 2 AM IST and uses the unified
+    training_orchestrator.py which provides:
+    - Full coverage (paginated pattern extraction)
+    - Window-based conversion attribution
+    - Automatic retry queue for failed analyses
+    - Comprehensive observability metrics
+
+    $0 API cost (CLI-based via claude-agent proxy).
     """
-    logger.info("Starting scheduled weekly learning cycle")
+    logger.info("Starting scheduled weekly learning cycle (unified orchestrator)")
 
     try:
-        async with async_session_maker() as session:
-            teacher = TeacherService(session)
-            cycle = await teacher.run_learning_cycle(cycle_type="weekly")
+        # Import orchestrator functions dynamically to avoid circular imports
+        sys.path.insert(0, str(ORCHESTRATOR_PATH.parent))
+        from scripts.training_orchestrator import (
+            sync_conversations,
+            analyze_conversations,
+            process_retry_queue,
+            extract_patterns_paginated,
+            optimize_prompt,
+            record_learning_cycle,
+        )
+
+        async with async_session_maker() as db:
+            # Step 1: Sync last 7 days
+            conversations, sync_metrics = await sync_conversations(db, days_back=7, dry_run=False)
+            logger.info(f"Synced {sync_metrics['total']} conversations")
+
+            # Step 2: Analyze conversations with retry queue
+            analyses, analysis_metrics = await analyze_conversations(
+                db, conversations, max_retries=3, dry_run=False
+            )
+            logger.info(f"Analyzed {analysis_metrics['succeeded']}/{analysis_metrics['total']} conversations")
+
+            # Step 3: Process retry queue
+            retry_metrics = await process_retry_queue(db, batch_size=10, dry_run=False)
+            logger.info(f"Retry queue: {retry_metrics['succeeded']} succeeded")
+
+            # Step 4: Extract patterns (paginated - full coverage)
+            pattern_metrics = await extract_patterns_paginated(db, dry_run=False)
+            logger.info(f"Extracted {pattern_metrics['created']} new patterns across {pattern_metrics['pages']} pages")
+
+            # Step 5: Optimize prompt
+            new_prompt, prompt_metrics = await optimize_prompt(db, dry_run=False)
+
+            # Step 6: Record learning cycle
+            cycle = await record_learning_cycle(
+                db, "weekly",
+                sync_metrics, analysis_metrics, retry_metrics,
+                pattern_metrics, prompt_metrics, dry_run=False
+            )
 
             logger.info(
-                "Weekly learning cycle completed",
-                cycle_number=cycle.cycle_number,
-                conversations_analyzed=cycle.conversations_analyzed,
-                patterns_discovered=cycle.new_patterns_discovered,
-                prompt_updated=cycle.prompt_updated,
-                cost_usd=cycle.total_cost_usd
+                "Weekly learning cycle completed (unified orchestrator)",
+                cycle_id=str(cycle.id) if cycle else None,
+                conversations_analyzed=analysis_metrics['succeeded'],
+                patterns_created=pattern_metrics['created'],
+                prompt_updated=prompt_metrics.get('updated', False),
+                coverage_percentage=float(cycle.coverage_percentage) if cycle and cycle.coverage_percentage else 0,
+                cost_usd=0.0
             )
 
     except Exception as e:
@@ -61,23 +108,55 @@ async def weekly_learning_cycle():
 
 async def daily_pattern_check():
     """
-    Daily check for new patterns.
+    Daily lightweight analysis using unified orchestrator.
 
     Runs every day at 3 AM IST to:
-    1. Check for any new analyzed conversations
-    2. Extract patterns from new analyses
-    3. Does NOT update the prompt (that's weekly)
+    1. Sync today's conversations
+    2. Analyze new conversations
+    3. Process retry queue
+    4. Does NOT extract patterns or update prompt (that's weekly)
+
+    $0 API cost (CLI-based via claude-agent proxy).
     """
-    logger.info("Starting daily pattern check")
+    logger.info("Starting daily pattern check (unified orchestrator)")
 
     try:
-        async with async_session_maker() as session:
-            teacher = TeacherService(session)
-            new_patterns = await teacher.extract_patterns_from_analyses()
+        # Import orchestrator functions dynamically
+        sys.path.insert(0, str(ORCHESTRATOR_PATH.parent))
+        from scripts.training_orchestrator import (
+            sync_conversations,
+            analyze_conversations,
+            process_retry_queue,
+            record_learning_cycle,
+        )
+
+        async with async_session_maker() as db:
+            # Step 1: Sync last 1 day
+            conversations, sync_metrics = await sync_conversations(db, days_back=1, dry_run=False)
+            logger.info(f"Synced {sync_metrics['total']} conversations for today")
+
+            # Step 2: Analyze new conversations
+            analyses, analysis_metrics = await analyze_conversations(
+                db, conversations, max_retries=3, dry_run=False
+            )
+
+            # Step 3: Process retry queue
+            retry_metrics = await process_retry_queue(db, batch_size=10, dry_run=False)
+
+            # Step 4: Record as daily cycle (no pattern extraction)
+            cycle = await record_learning_cycle(
+                db, "daily",
+                sync_metrics, analysis_metrics, retry_metrics,
+                {"pages": 0, "created": 0, "reinforced": 0, "deprecated": 0},
+                {"updated": False},
+                dry_run=False
+            )
 
             logger.info(
-                "Daily pattern check completed",
-                new_patterns_found=new_patterns
+                "Daily pattern check completed (unified orchestrator)",
+                cycle_id=str(cycle.id) if cycle else None,
+                conversations_analyzed=analysis_metrics['succeeded'],
+                retries_succeeded=retry_metrics['succeeded']
             )
 
     except Exception as e:
@@ -144,6 +223,30 @@ async def startup_metrics_backfill():
         logger.error(f"Startup metrics backfill failed: {e}", exc_info=True)
 
 
+async def reset_stuck_training():
+    """
+    Reset stuck PROCESSING training conversations.
+
+    Runs every 5 minutes to detect and reset conversations that:
+    1. Have been in PROCESSING state too long (>15 min)
+    2. Have no recent heartbeat from a worker
+
+    This prevents rows from being stuck forever when workers crash.
+    """
+    logger.debug("Running stuck training conversation check")
+
+    try:
+        async with async_session_maker() as db:
+            reaper = TrainingReaperService()
+            reset_count = await reaper.reset_stuck_processing(db)
+
+            if reset_count > 0:
+                logger.info(f"Reaper reset {reset_count} stuck PROCESSING conversations")
+
+    except Exception as e:
+        logger.error(f"Stuck training reset failed: {e}", exc_info=True)
+
+
 def start_scheduler():
     """
     Initialize and start the scheduler.
@@ -153,6 +256,7 @@ def start_scheduler():
     - Daily pattern check: 3 AM IST (9:30 PM UTC previous day)
     - Daily metrics collection: Midnight IST
     - Startup metrics backfill: One-time on startup
+    - Stuck training reaper: Every 5 minutes
     """
     global scheduler
 
@@ -216,15 +320,24 @@ def start_scheduler():
         replace_existing=True
     )
 
+    # Stuck training reaper - Run every 5 minutes
+    # Detects and resets conversations stuck in PROCESSING state
+    scheduler.add_job(
+        reset_stuck_training,
+        IntervalTrigger(minutes=5),
+        id='reset_stuck_training',
+        name='Reset Stuck Training Conversations',
+        replace_existing=True,
+        max_instances=1
+    )
+
     scheduler.start()
 
-    logger.info(
-        "Scheduler started",
-        jobs=[
-            {"id": job.id, "name": job.name, "next_run": str(job.next_run_time)}
-            for job in scheduler.get_jobs()
-        ]
-    )
+    jobs_info = [
+        {"id": job.id, "name": job.name, "next_run": str(job.next_run_time)}
+        for job in scheduler.get_jobs()
+    ]
+    logger.info(f"Scheduler started with jobs: {jobs_info}")
 
 
 def stop_scheduler():

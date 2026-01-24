@@ -139,25 +139,51 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # TODO: Initialize Redis connection pool
 
     # Start the scheduler for weekly learning cycles
-    try:
-        from app.services.scheduler import start_scheduler
-        start_scheduler()
-        logger.info("Scheduler started for weekly learning cycles")
-    except Exception as e:
-        logger.warning(f"Failed to start scheduler: {e}")
+    # Only start if DISABLE_SCHEDULER is not set (allows dedicated scheduler container)
+    import os
+    if os.getenv("DISABLE_SCHEDULER", "false").lower() != "true":
+        try:
+            from app.services.scheduler import start_scheduler
+            start_scheduler()
+            logger.info("Scheduler started for weekly learning cycles")
+        except Exception as e:
+            logger.warning(f"Failed to start scheduler: {e}")
+    else:
+        logger.info("Scheduler disabled - running in dedicated container mode")
+
+    # Start the message batch processor worker
+    if settings.message_batch_enabled:
+        try:
+            from app.workers.batch_processor_worker import batch_processor_worker
+            await batch_processor_worker.start()
+            logger.info("Message batch processor started")
+        except Exception as e:
+            logger.warning(f"Failed to start message batch processor: {e}")
+    else:
+        logger.info("Message batching disabled - immediate processing mode")
 
     yield
 
     # Shutdown
     logger.info("Shutting down CarbonCraft API")
 
-    # Stop the scheduler
-    try:
-        from app.services.scheduler import stop_scheduler
-        stop_scheduler()
-        logger.info("Scheduler stopped")
-    except Exception as e:
-        logger.warning(f"Failed to stop scheduler: {e}")
+    # Stop the message batch processor worker
+    if settings.message_batch_enabled:
+        try:
+            from app.workers.batch_processor_worker import batch_processor_worker
+            await batch_processor_worker.stop()
+            logger.info("Message batch processor stopped")
+        except Exception as e:
+            logger.warning(f"Failed to stop message batch processor: {e}")
+
+    # Stop the scheduler (only if it was started)
+    if os.getenv("DISABLE_SCHEDULER", "false").lower() != "true":
+        try:
+            from app.services.scheduler import stop_scheduler
+            stop_scheduler()
+            logger.info("Scheduler stopped")
+        except Exception as e:
+            logger.warning(f"Failed to stop scheduler: {e}")
 
     # TODO: Close database connections
     # TODO: Close Redis connections

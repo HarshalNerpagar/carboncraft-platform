@@ -318,7 +318,10 @@ class MemoryService:
 
     async def _generate_summary(self, conversation_text: str) -> Dict:
         """
-        Generate summary using AI.
+        Generate summary using local analysis.
+
+        Note: Sarvam AI integration removed. Using basic local extraction.
+        For AI-powered summaries, use the Claude Agent or Teacher AI service.
 
         Args:
             conversation_text: Formatted conversation
@@ -326,33 +329,31 @@ class MemoryService:
         Returns:
             Dict with summary data
         """
-        prompt = SUMMARY_PROMPT + conversation_text
+        # Basic local analysis (Sarvam AI removed)
+        # Extract simple features from conversation text
+        text_lower = conversation_text.lower()
 
-        response = await self.sarvam.chat_completion(
-            messages=[{"role": "user", "content": prompt}],
-            system_prompt="You are a helpful assistant that analyzes conversations and extracts key information. Always respond in valid JSON.",
-            temperature=0.3,
-            max_tokens=500,
-        )
+        # Detect basic intent
+        intent = "general"
+        if any(w in text_lower for w in ["price", "kitna", "cost", "rate"]):
+            intent = "pricing_question"
+        elif any(w in text_lower for w in ["order", "buy", "lena", "chahiye"]):
+            intent = "purchase_inquiry"
+        elif any(w in text_lower for w in ["safe", "trust", "fraud"]):
+            intent = "trust_concern"
 
-        # Parse JSON response
-        try:
-            # Try to extract JSON from response
-            response = response.strip()
-            if response.startswith("```json"):
-                response = response[7:]
-            if response.startswith("```"):
-                response = response[3:]
-            if response.endswith("```"):
-                response = response[:-3]
+        # Count messages
+        lines = conversation_text.strip().split("\n")
+        message_count = len([l for l in lines if l.strip()])
 
-            return json.loads(response.strip())
-        except json.JSONDecodeError:
-            logger.warning("Failed to parse summary JSON", response=response[:200])
-            return {
-                "summary": response[:500] if response else "Summary generation failed",
-                "sentiment_score": 0,
-            }
+        return {
+            "summary": f"Conversation with {message_count} messages. Intent: {intent}.",
+            "customer_preferences": None,
+            "discussed_products": None,
+            "issues_mentioned": None,
+            "action_items": None,
+            "sentiment_score": 0,
+        }
 
     async def get_recent_messages_context(
         self,

@@ -1473,7 +1473,26 @@ Learning Cycle #{cycle_number} Complete:
         Returns:
             Dict with extracted thinking patterns
         """
-        from app.services.sarvam_config import LanguageDistribution
+        # Local language analysis function (replaces removed sarvam_config.LanguageDistribution)
+        def analyze_language_distribution(text: str) -> Dict[str, float]:
+            """Simple language distribution analysis for Hindi/English/Hinglish."""
+            if not text:
+                return {"hinglish": 1.0}
+
+            text_lower = text.lower()
+            hindi_indicators = ["hai", "nahi", "kya", "mein", "ke", "ki", "ho", "bhai", "sir", "ji", "aap"]
+            english_indicators = ["the", "is", "are", "you", "we", "can", "will", "how", "what", "please"]
+
+            hindi_count = sum(1 for w in hindi_indicators if f" {w} " in f" {text_lower} ")
+            english_count = sum(1 for w in english_indicators if f" {w} " in f" {text_lower} ")
+            total = hindi_count + english_count + 1  # +1 to avoid division by zero
+
+            if hindi_count > english_count * 2:
+                return {"hindi": 0.7, "hinglish": 0.2, "english": 0.1}
+            elif english_count > hindi_count * 2:
+                return {"english": 0.7, "hinglish": 0.2, "hindi": 0.1}
+            else:
+                return {"hinglish": 0.6, "hindi": 0.2, "english": 0.2}
 
         # Get conversation
         result = await self.db.execute(
@@ -1529,7 +1548,7 @@ Learning Cycle #{cycle_number} Complete:
             # Analyze language distribution
             example = pattern_data.get("example", {})
             response_text = example.get("response", "")
-            lang_dist = LanguageDistribution.analyze_text(response_text)
+            lang_dist = analyze_language_distribution(response_text)
 
             # Create pattern with Think Mode fields
             pattern = ExtractedPattern(

@@ -110,6 +110,9 @@ services:
       # Rate Limiting
       RATE_LIMIT_PER_MINUTE: 100
 
+      # Scheduler runs in dedicated container
+      DISABLE_SCHEDULER: "true"
+
       # Payment
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
@@ -124,6 +127,7 @@ services:
     volumes:
       - uploads_data:/app/uploads
       - ./logs/backend:/app/logs
+      - /root/.claude:/home/appuser/.claude  # Claude CLI config shared from host
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -340,6 +344,7 @@ services:
       - claude_agent_training:/app/training
       - /root/.claude:/root/.claude  # Bind mount host's Claude CLI config
       - uploads_data:/app/uploads:ro  # Read-only access to uploaded images
+      - ./claude-agent/app/claude_config:/app/app/claude_config  # CLAUDE.md for learning updates
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
       interval: 30s
@@ -352,6 +357,118 @@ services:
           memory: 2G
         reservations:
           memory: 512M
+    networks:
+      - carboncraft_network
+
+  # ===========================================
+  # Training Worker (Durable Training Job Processor)
+  # ===========================================
+  training-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    # Note: No container_name because replicas > 1
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.training_worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      claude-agent:
+        condition: service_healthy
+    environment:
+      # Database
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
+      REDIS_URL: redis://redis:6379
+
+      # Claude Agent Service (for Teacher AI analysis)
+      CLAUDE_AGENT_URL: http://claude-agent:8001
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+
+      # Required application settings
+      SECRET_KEY: ${SECRET_KEY}
+      ENVIRONMENT: production
+      LOG_LEVEL: INFO
+
+      # Minimal WhatsApp config (required by Settings model)
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
+      WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
+
+      # AI
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      USE_CLAUDE_AGENT: "true"
+
+      # CORS (not used by worker but required by config)
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+    volumes:
+      - /root/.claude:/home/appuser/.claude  # Claude CLI config shared from host
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "training_worker"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      replicas: 2  # Run 2 workers for parallelism
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 256M
+    networks:
+      - carboncraft_network
+
+  # ===========================================
+  # Scheduler (Dedicated APScheduler Process)
+  # ===========================================
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: carboncraft_scheduler
+    restart: unless-stopped
+    command: ["python", "-m", "app.scheduler_runner"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # Database
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
+      REDIS_URL: redis://redis:6379
+
+      # Claude Agent (for teacher AI)
+      CLAUDE_AGENT_URL: http://claude-agent:8001
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+
+      # Required application settings
+      SECRET_KEY: ${SECRET_KEY}
+      ENVIRONMENT: production
+      LOG_LEVEL: INFO
+
+      # Minimal WhatsApp config (required by Settings model)
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
+      WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
+
+      # AI (for teacher service)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      USE_CLAUDE_AGENT: "true"
+
+      # CORS (not used by scheduler but required by config)
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+    deploy:
+      replicas: 1  # CRITICAL: Only ONE scheduler instance
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 128M
     networks:
       - carboncraft_network
 

@@ -444,11 +444,33 @@ async def get_conversation_history_impl(phone: str, limit: int = 10) -> str:
 
 # Product catalog with mapping to backend product keys
 # Backend accepts: matte_black_metal, glossy_metal, gold_metal, rose_gold_metal, custom_design
-# SECURITY: Prices are FIXED - no custom amounts allowed to prevent manipulation
+# Prices aligned with Claude prompt (CLAUDE.md) - the AI's source of truth
+# min_price is the absolute minimum allowed (prevents excessive discounts)
 PRODUCT_CATALOG = {
-    "premade": {"name": "Matte Black Metal Card", "price": 2999, "backend_key": "matte_black_metal"},
-    "custom": {"name": "Custom Design Card", "price": 3999, "backend_key": "custom_design"},
-    "amex": {"name": "Custom Design Card (Amex Style)", "price": 3999, "backend_key": "custom_design"},
+    "premade": {
+        "name": "Matte Black Metal Card",
+        "base_price": 2999,
+        "min_price": 2499,  # Max Rs.500 discount allowed
+        "backend_key": "matte_black_metal"
+    },
+    "custom": {
+        "name": "Custom Design Card",
+        "base_price": 3499,  # Fixed: was 3999, now matches CLAUDE.md
+        "min_price": 3499,   # NO discount allowed on custom
+        "backend_key": "custom_design"
+    },
+    "amex": {
+        "name": "American Express Style Card",
+        "base_price": 3999,
+        "min_price": 3499,  # Max Rs.500 discount
+        "backend_key": "custom_design"
+    },
+    "nfc": {
+        "name": "NFC Metal Card",
+        "base_price": 6999,
+        "min_price": 6499,  # Max Rs.500 discount
+        "backend_key": "nfc_card"
+    },
 }
 
 # SECURITY: Maximum discount amount (Rs.500)
@@ -467,6 +489,7 @@ async def create_payment_order_impl(
     phone: str,
     name: str,
     product_type: str,
+    amount: int = None,  # NEW: Optional quoted amount (for negotiated prices)
     discount_code: str = None,  # SECURITY: Optional authorized discount code
     description: str = None,
     expiry_minutes: int = 60,
@@ -474,36 +497,79 @@ async def create_payment_order_impl(
     """
     Create and send WhatsApp payment link to customer.
 
-    SECURITY: Amount is ALWAYS derived from catalog price.
-    Custom amounts are NOT allowed to prevent price manipulation.
-    Discounts only via authorized discount_code.
+    Amount handling:
+    - If 'amount' is provided: Use that exact amount (validated against min/max)
+    - If 'amount' is None: Use base_price from catalog
+    - discount_code can still apply additional discount on top
+
+    This allows AI to honor negotiated prices while preventing manipulation.
     """
     try:
         # Validate product
         if product_type not in PRODUCT_CATALOG:
+            valid_products = list(PRODUCT_CATALOG.keys())
             return json.dumps({
                 "success": False,
-                "error": "Invalid product. Use: premade, custom, or amex"
+                "error": f"Invalid product. Use: {', '.join(valid_products)}"
             })
 
-        # SECURITY: Always use catalog price - no arbitrary amounts
-        catalog_price = PRODUCT_CATALOG[product_type]["price"]
-        amount = catalog_price
+        product = PRODUCT_CATALOG[product_type]
+        base_price = product["base_price"]
+        min_price = product["min_price"]
         discount_applied = 0
         discount_reason = None
 
-        # Apply discount ONLY if valid code provided
+        # Determine final amount
+        if amount is not None:
+            # SECURITY: Validate quoted amount is within allowed range
+            if amount > base_price:
+                return json.dumps({
+                    "success": False,
+                    "error": f"Amount Rs.{amount} exceeds base price Rs.{base_price} for {product_type}"
+                })
+            if amount < min_price:
+                return json.dumps({
+                    "success": False,
+                    "error": f"Amount Rs.{amount} is below minimum Rs.{min_price} for {product_type}. Cannot discount below minimum."
+                })
+            final_amount = amount
+            discount_applied = base_price - amount
+            if discount_applied > 0:
+                discount_reason = "negotiated_price"
+            logger.info(
+                "Using quoted amount",
+                quoted=amount,
+                base_price=base_price,
+                discount=discount_applied,
+                product=product_type,
+            )
+        else:
+            # No amount specified - use base price
+            final_amount = base_price
+
+        # Apply discount code on top (if valid and amount allows)
         if discount_code and discount_code.upper() in VALID_DISCOUNT_CODES:
             discount_info = VALID_DISCOUNT_CODES[discount_code.upper()]
-            discount_applied = min(discount_info["amount"], MAX_DISCOUNT)
-            amount = catalog_price - discount_applied
-            discount_reason = discount_info["description"]
-            logger.info(
-                "Valid discount code applied",
-                code=discount_code,
-                discount=discount_applied,
-                final_amount=amount,
-            )
+            code_discount = min(discount_info["amount"], MAX_DISCOUNT)
+            potential_amount = final_amount - code_discount
+
+            if potential_amount >= min_price:
+                final_amount = potential_amount
+                discount_applied += code_discount
+                discount_reason = discount_info["description"]
+                logger.info(
+                    "Discount code applied",
+                    code=discount_code,
+                    additional_discount=code_discount,
+                    final_amount=final_amount,
+                )
+            else:
+                logger.warning(
+                    "Discount code would exceed minimum price, not applied",
+                    code=discount_code,
+                    current_amount=final_amount,
+                    min_price=min_price,
+                )
         elif discount_code:
             # Invalid discount code provided
             logger.warning(
@@ -523,7 +589,7 @@ async def create_payment_order_impl(
             })
 
         # Get backend product key (maps simplified names to actual backend keys)
-        backend_product_key = PRODUCT_CATALOG[product_type]["backend_key"]
+        backend_product_key = product["backend_key"]
 
         # Call backend API
         # Backend will ALSO validate the amount against catalog (defense in depth)
@@ -533,9 +599,9 @@ async def create_payment_order_impl(
                 json={
                     "customer_phone": phone_clean,
                     "customer_name": name,
-                    "amount": float(amount),
+                    "amount": float(final_amount),
                     "product_type": backend_product_key,
-                    "description": description or PRODUCT_CATALOG[product_type]["name"],
+                    "description": description or product["name"],
                     "expiry_minutes": expiry_minutes,
                 }
             )
@@ -546,8 +612,8 @@ async def create_payment_order_impl(
                     "success": True,
                     "message": f"Payment link sent to {name}!",
                     "order_number": data.get("order_number"),
-                    "amount": f"Rs.{amount:,.0f}",
-                    "product": PRODUCT_CATALOG[product_type]["name"],
+                    "amount": f"Rs.{final_amount:,.0f}",
+                    "product": product["name"],
                     "expires_in": f"{expiry_minutes} minutes",
                     "reference_id": data.get("reference_id"),
                     "instruction": "Customer will receive payment option in WhatsApp."
@@ -555,7 +621,7 @@ async def create_payment_order_impl(
 
                 # Include discount info if applied
                 if discount_applied > 0:
-                    result["original_price"] = f"Rs.{catalog_price:,.0f}"
+                    result["original_price"] = f"Rs.{base_price:,.0f}"
                     result["discount_applied"] = f"Rs.{discount_applied:,.0f}"
                     result["discount_reason"] = discount_reason
 
@@ -577,14 +643,19 @@ async def create_payment_order_impl(
 
 async def get_payment_catalog_impl() -> str:
     """Get product catalog with prices."""
+    products = []
+    for product_type, info in PRODUCT_CATALOG.items():
+        products.append({
+            "type": product_type,
+            "name": info["name"],
+            "base_price": f"Rs.{info['base_price']:,}",
+            "min_price": f"Rs.{info['min_price']:,}",
+        })
+
     return json.dumps({
         "success": True,
-        "products": [
-            {"type": "premade", "name": "Matte Black Metal Card", "price": "Rs.2,999"},
-            {"type": "custom", "name": "Custom Design Card", "price": "Rs.3,999"},
-            {"type": "amex", "name": "Custom Design Card (Amex Style)", "price": "Rs.3,999"},
-        ],
-        "note": "Use the 'type' value when creating payment orders"
+        "products": products,
+        "note": "Use 'type' value when creating payment orders. Use 'amount' param to specify negotiated price (must be >= min_price)."
     }, ensure_ascii=False)
 
 
@@ -725,16 +796,19 @@ USE WHEN:
 
 REQUIRED BEFORE USING:
 1. Customer's name (ask if not known)
-2. Product choice (premade, custom, or amex)
+2. Product choice (premade, custom, amex, or nfc)
 3. Customer's confirmation to proceed
 
-FIXED PRICES (no custom amounts allowed):
-- premade: Rs.2,999 (Matte Black)
-- custom: Rs.3,999 (Custom Design)
-- amex: Rs.3,999 (Amex Style)
+PRICING (with allowed discount range):
+- premade: Rs.2,999 (min Rs.2,499) - Matte Black
+- custom: Rs.3,499 (NO discount) - Custom Design
+- amex: Rs.3,999 (min Rs.3,499) - Amex Style
+- nfc: Rs.6,999 (min Rs.6,499) - NFC Metal Card
 
-SECURITY: You CANNOT set custom prices. Prices are always from catalog.
-Maximum discount of Rs.500 only via authorized discount_code.
+IMPORTANT: Pass the 'amount' parameter with the EXACT price you quoted!
+- Quoted Rs.2,999? -> amount=2999
+- Negotiated Rs.2,699? -> amount=2699
+- This ensures payment matches what you told the customer.
 
 Customer will receive payment button in WhatsApp. They pay via UPI.""",
             inputSchema={
@@ -750,12 +824,16 @@ Customer will receive payment button in WhatsApp. They pay via UPI.""",
                     },
                     "product_type": {
                         "type": "string",
-                        "enum": ["premade", "custom", "amex"],
+                        "enum": ["premade", "custom", "amex", "nfc"],
                         "description": "Product type"
+                    },
+                    "amount": {
+                        "type": "integer",
+                        "description": "EXACT amount you quoted to customer (e.g., 2999, 2699). ALWAYS pass this to ensure payment matches your quote. Must be between min_price and base_price for the product."
                     },
                     "discount_code": {
                         "type": "string",
-                        "description": "Optional: authorized discount code (NOT for custom prices)"
+                        "description": "Optional: authorized discount code for additional discount"
                     },
                     "description": {
                         "type": "string",
@@ -826,7 +904,8 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 phone=arguments.get("phone", ""),
                 name=arguments.get("name", ""),
                 product_type=arguments.get("product_type", ""),
-                discount_code=arguments.get("discount_code"),  # SECURITY: Only authorized discount codes
+                amount=arguments.get("amount"),  # Optional: quoted amount
+                discount_code=arguments.get("discount_code"),
                 description=arguments.get("description"),
                 expiry_minutes=arguments.get("expiry_minutes", 60),
             )

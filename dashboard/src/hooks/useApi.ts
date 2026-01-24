@@ -884,3 +884,215 @@ export function useInboxAgentsAnalytics(timeRangeHours = 24) {
     staleTime: 30000,
   });
 }
+
+// ================================
+// Learning System Hooks
+// ================================
+
+export function useLearningOverview() {
+  return useQuery({
+    queryKey: ['learning', 'overview'],
+    queryFn: api.getLearningOverview,
+    refetchInterval: 60000, // Refresh every minute
+    staleTime: 30000,
+  });
+}
+
+export function usePromptVariants(params?: {
+  limit?: number;
+  offset?: number;
+  activeOnly?: boolean;
+}) {
+  return useQuery({
+    queryKey: ['learning', 'variants', params],
+    queryFn: () => api.getPromptVariants(params),
+    staleTime: 60000, // Cache for 1 minute
+  });
+}
+
+export function usePatternPerformance(params?: {
+  limit?: number;
+  offset?: number;
+  patternType?: string;
+  minSuccessRate?: number;
+  sortBy?: 'success_rate' | 'times_observed' | 'partial_reward_score';
+  activeOnly?: boolean;
+}) {
+  return useQuery({
+    queryKey: ['learning', 'patterns', params],
+    queryFn: () => api.getPatternPerformance(params),
+    staleTime: 60000,
+  });
+}
+
+export function useLearningCycles(params?: {
+  limit?: number;
+  offset?: number;
+  cycleType?: string;
+  status?: string;
+}) {
+  return useQuery({
+    queryKey: ['learning', 'cycles', params],
+    queryFn: () => api.getLearningCycles(params),
+    staleTime: 60000,
+  });
+}
+
+export function usePatternTypeSummary() {
+  return useQuery({
+    queryKey: ['learning', 'pattern-types'],
+    queryFn: api.getPatternTypeSummary,
+    staleTime: 300000, // Cache for 5 minutes
+  });
+}
+
+export function useConversionTrend(params?: { days?: number }) {
+  return useQuery({
+    queryKey: ['learning', 'conversion-trend', params],
+    queryFn: () => api.getConversionTrend(params),
+    refetchInterval: 60000, // Refresh every minute
+    staleTime: 30000,
+  });
+}
+
+export function useLearningHealth() {
+  return useQuery({
+    queryKey: ['learning', 'health'],
+    queryFn: api.getLearningHealth,
+    refetchInterval: 60000, // Refresh every minute
+    staleTime: 30000,
+  });
+}
+
+export function useTriggerLearningCycle() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (cycleType: 'manual' | 'triggered' = 'manual') =>
+      api.triggerLearningCycle(cycleType),
+    onSuccess: () => {
+      // Invalidate all learning-related queries to refetch fresh data
+      queryClient.invalidateQueries({ queryKey: ['learning'] });
+    },
+  });
+}
+
+// ============================================================================
+// ULTRATHINK+ Hooks
+// ============================================================================
+
+/**
+ * Get hard negatives for contrastive learning (Step 7)
+ */
+export function useHardNegatives(params?: {
+  limit?: number;
+  patternType?: string;
+  failureType?: string;
+  minPlausibility?: number;
+}) {
+  return useQuery({
+    queryKey: ['learning', 'hard-negatives', params],
+    queryFn: () => api.getHardNegatives(params),
+    staleTime: 60000,
+  });
+}
+
+/**
+ * Get contrastive training pairs
+ */
+export function useContrastivePairs(params?: {
+  limit?: number;
+  patternType?: string;
+  failureType?: string;
+}) {
+  return useQuery({
+    queryKey: ['learning', 'contrastive-pairs', params],
+    queryFn: () => api.getContrastivePairs(params),
+    staleTime: 60000,
+  });
+}
+
+/**
+ * Get reasoning traces (Step 8)
+ */
+export function useReasoningTraces(params?: {
+  limit?: number;
+  patternId?: string;
+  principle?: string;
+  validatedOnly?: boolean;
+}) {
+  return useQuery({
+    queryKey: ['learning', 'reasoning-traces', params],
+    queryFn: () => api.getReasoningTraces(params),
+    staleTime: 60000,
+  });
+}
+
+/**
+ * Validate a reasoning trace
+ */
+export function useValidateReasoningTrace() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ traceId, validated }: { traceId: string; validated: boolean }) =>
+      api.validateReasoningTrace(traceId, validated),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['learning', 'reasoning-traces'] });
+    },
+  });
+}
+
+/**
+ * Get regional performance metrics
+ */
+export function useRegionalPerformance(days = 30) {
+  return useQuery({
+    queryKey: ['learning', 'regional', 'performance', days],
+    queryFn: () => api.getRegionalPerformance(days),
+    staleTime: 60000,
+  });
+}
+
+/**
+ * Get regional variants
+ */
+export function useRegionalVariants(region?: string) {
+  return useQuery({
+    queryKey: ['learning', 'regional', 'variants', region],
+    queryFn: () => api.getRegionalVariants(region),
+    staleTime: 60000,
+  });
+}
+
+/**
+ * Get all available regions
+ */
+export function useAllRegions() {
+  return useQuery({
+    queryKey: ['learning', 'regional', 'regions'],
+    queryFn: api.getAllRegions,
+    staleTime: 120000,
+  });
+}
+
+/**
+ * Create a regional variant
+ */
+export function useCreateRegionalVariant() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (data: {
+      prompt_version_id: string;
+      variant_name: string;
+      variant_content: string;
+      regional_segment: string;
+      description?: string;
+      hypothesis?: string;
+    }) => api.createRegionalVariant(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['learning', 'regional', 'variants'] });
+    },
+  });
+}

@@ -7,8 +7,10 @@ Export all models for easy importing throughout the application.
 from app.models.agent import Agent, AgentRole
 from app.models.agent_performance import AgentPerformanceSnapshot, AgentTarget, ConversationRating
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
+from app.models.conversation_analysis import ProductionConversationAnalysis
 from app.models.conversation_lock import ConversationLock, LockType
 from app.models.conversation_summary import ConversationSummary
+from app.models.conversation_value import ConversationValue, ValueEventType
 from app.models.customer import Customer, CustomerSource, LeadStatus
 from app.models.lead_score import LeadScoreAlert, LeadScoreHistory, ScoreEventType, ScoringPattern
 from app.models.message import Message, MessageType, SenderType
@@ -22,6 +24,7 @@ from app.models.rolling_summary import RollingSummary
 from app.models.settings import SystemSettings
 from app.models.tag import Tag
 from app.models.quick_reply import QuickReply
+from app.models.rubric_score import RubricScore
 from app.models.training import (
     AnalysisStatus,
     ConversationAnalysis,
@@ -33,6 +36,18 @@ from app.models.training import (
     TrainingConversation,
     TrainingSession,
 )
+from app.models.prompt_variant import PromptVariant
+from app.models.learning_alert import (
+    AlertChannel,
+    AlertSeverity,
+    AlertStatus,
+    AlertType,
+    LearningAlert,
+)
+from app.models.error_log import ErrorLog
+from app.models.analysis_retry_queue import AnalysisRetryQueue, RetryStatus
+from app.models.hard_negative import HardNegative, FailureType
+from app.models.reasoning_trace import ReasoningTrace, PsychologicalPrinciple, Transferability
 
 __all__ = [
     # Agent
@@ -53,8 +68,13 @@ __all__ = [
     # Conversation Lock
     "ConversationLock",
     "LockType",
+    # Conversation Analysis (Teacher AI - production conversations)
+    "ProductionConversationAnalysis",
     # Conversation Summary (Memory - on close)
     "ConversationSummary",
+    # Conversation Value (Credit Assignment)
+    "ConversationValue",
+    "ValueEventType",
     # Rolling Summary (Smart Context - progressive)
     "RollingSummary",
     # Lead Scoring
@@ -96,6 +116,7 @@ __all__ = [
     "ConversationAnalysis",
     "ExtractedPattern",
     "PromptVersion",
+    "PromptVariant",
     "LearningCycle",
     "ConversationOutcome",
     "AnalysisStatus",
@@ -108,4 +129,24 @@ __all__ = [
     "Tag",
     # Quick Replies
     "QuickReply",
+    # Rubric Scoring
+    "RubricScore",
+    # Learning Alerts
+    "LearningAlert",
+    "AlertType",
+    "AlertSeverity",
+    "AlertStatus",
+    "AlertChannel",
+    # Error Logging
+    "ErrorLog",
+    # Retry Queue
+    "AnalysisRetryQueue",
+    "RetryStatus",
+    # ULTRATHINK+ Hard Negatives
+    "HardNegative",
+    "FailureType",
+    # ULTRATHINK+ Reasoning Traces
+    "ReasoningTrace",
+    "PsychologicalPrinciple",
+    "Transferability",
 ]

@@ -41,36 +41,49 @@ class WhatsAppPaymentError(Exception):
 
 
 # Product type mapping
+# Prices aligned with Claude prompt (CLAUDE.md) - the AI's source of truth
 PRODUCT_CATALOG = {
     "matte_black_metal": {
         "id": "MATTE_BLACK_001",
         "name": "Matte Black Metal Card",
         "base_price": 2999,
+        "min_price": 2499,  # Max Rs.500 discount
         "card_type": CardType.MATTE_BLACK,
     },
     "glossy_metal": {
         "id": "GLOSSY_001",
         "name": "Glossy Finish Metal Card",
         "base_price": 2999,
+        "min_price": 2499,
         "card_type": CardType.GLOSSY,
     },
     "gold_metal": {
         "id": "GOLD_001",
         "name": "Gold Metal Card",
         "base_price": 4999,
+        "min_price": 4499,
         "card_type": CardType.GOLD,
     },
     "rose_gold_metal": {
         "id": "ROSE_GOLD_001",
         "name": "Rose Gold Metal Card",
         "base_price": 4999,
+        "min_price": 4499,
         "card_type": CardType.ROSE_GOLD,
     },
     "custom_design": {
         "id": "CUSTOM_001",
         "name": "Custom Design Card",
-        "base_price": 3999,
+        "base_price": 3499,  # Fixed: was 3999, now matches CLAUDE.md
+        "min_price": 3499,   # NO discount allowed on custom
         "card_type": CardType.CUSTOM,
+    },
+    "nfc_card": {
+        "id": "NFC_001",
+        "name": "NFC Metal Card",
+        "base_price": 6999,
+        "min_price": 6499,  # Max Rs.500 discount
+        "card_type": CardType.NFC,
     },
 }
 

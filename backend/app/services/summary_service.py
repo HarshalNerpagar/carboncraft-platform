@@ -137,6 +137,9 @@ class SummaryService:
         """
         Generate or update rolling summary for conversation.
 
+        Note: Sarvam AI integration removed. Using basic local analysis.
+        For AI-powered summaries, use the Claude Agent or Teacher AI service.
+
         Args:
             db: Database session
             conversation_id: Conversation UUID
@@ -160,77 +163,9 @@ class SummaryService:
             )
             return None
 
-        # Build conversation text for summarization
-        conversation_text = self._format_messages_for_summary(messages)
-
-        # Generate summary using AI
-        summary_prompt = ROLLING_SUMMARY_PROMPT.format(conversation=conversation_text)
-
-        try:
-            response = await self.sarvam.chat_completion(
-                messages=[{"role": "user", "content": summary_prompt}],
-                system_prompt="You are a conversation analyzer. Output only valid JSON, no other text.",
-                temperature=0.3,
-                max_tokens=600,
-            )
-
-            # Parse JSON response
-            summary_data = self._parse_summary_response(response)
-
-            # Get or create rolling summary
-            existing_result = await db.execute(
-                select(RollingSummary).where(
-                    RollingSummary.conversation_id == conversation_id
-                )
-            )
-            rolling_summary = existing_result.scalar_one_or_none()
-
-            if not rolling_summary:
-                rolling_summary = RollingSummary(conversation_id=conversation_id)
-                db.add(rolling_summary)
-
-            # Update summary fields
-            rolling_summary.summary_text = summary_data.get("summary", "")
-            rolling_summary.customer_intent = summary_data.get("customer_intent", "general")
-            rolling_summary.interested_products = summary_data.get("interested_products", [])
-            rolling_summary.mentioned_objections = summary_data.get("mentioned_objections", [])
-            rolling_summary.resolved_objections = summary_data.get("resolved_objections", [])
-            rolling_summary.customer_preferences = summary_data.get("customer_preferences", {})
-            rolling_summary.stage = summary_data.get("stage", "inquiry")
-            rolling_summary.sentiment_trend = float(summary_data.get("sentiment", 0.5))
-            rolling_summary.key_points = summary_data.get("key_points", [])
-            rolling_summary.messages_summarized = len(messages)
-            rolling_summary.last_message_id = messages[-1].id
-
-            await db.commit()
-            await db.refresh(rolling_summary)
-
-            logger.info(
-                "Rolling summary updated",
-                conversation_id=str(conversation_id),
-                messages_summarized=len(messages),
-                stage=rolling_summary.stage,
-                intent=rolling_summary.customer_intent,
-            )
-
-            return rolling_summary
-
-        except Exception as e:  # Was SarvamAPIError
-            logger.error(
-                "Sarvam API error generating summary",
-                error=e.message,
-                status_code=e.status_code,
-                conversation_id=str(conversation_id),
-            )
-            return await self._create_basic_summary(db, conversation_id, messages)
-
-        except Exception as e:
-            logger.error(
-                "Error generating summary",
-                error=str(e),
-                conversation_id=str(conversation_id),
-            )
-            return await self._create_basic_summary(db, conversation_id, messages)
+        # Use basic local analysis (Sarvam AI removed)
+        # For AI-powered summaries, the Claude Agent handles this via MCP tools
+        return await self._create_basic_summary(db, conversation_id, list(messages))
 
     def _format_messages_for_summary(self, messages: List[Message]) -> str:
         """Format messages for the summary prompt."""

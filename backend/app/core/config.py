@@ -12,7 +12,9 @@ IMPORTANT: This module follows the NO PATCH FIX rule:
 
 from functools import lru_cache
 from typing import List, Optional
+import os
 import re
+import warnings
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -245,6 +247,54 @@ class Settings(BaseSettings):
     )
 
     # ===========================================
+    # Message Batching Configuration
+    # ===========================================
+    message_batch_enabled: bool = Field(
+        default=True,
+        description="Enable message batching for rapid customer messages",
+    )
+    message_batch_debounce_seconds: int = Field(
+        default=10,
+        description="Wait time after last message before processing batch",
+    )
+    message_batch_max_wait_seconds: int = Field(
+        default=30,
+        description="Maximum wait time from first message (hard cap)",
+    )
+
+    # ===========================================
+    # Alert Service Configuration
+    # ===========================================
+    admin_email: str = Field(
+        default="",
+        description="Admin email for critical alerts",
+    )
+    slack_webhook_url: str = Field(
+        default="",
+        description="Slack webhook URL for team notifications",
+    )
+    smtp_host: str = Field(
+        default="",
+        description="SMTP server hostname",
+    )
+    smtp_port: str = Field(
+        default="587",
+        description="SMTP server port",
+    )
+    smtp_username: str = Field(
+        default="",
+        description="SMTP username",
+    )
+    smtp_password: str = Field(
+        default="",
+        description="SMTP password",
+    )
+    smtp_from_email: str = Field(
+        default="alerts@carboncraft.in",
+        description="Email address to send alerts from",
+    )
+
+    # ===========================================
     # Validators
     # ===========================================
     @field_validator("allowed_origins", mode="before")
@@ -334,6 +384,24 @@ class Settings(BaseSettings):
                 missing_vars.append("ALLOWED_ORIGINS")
             elif "localhost" in self.allowed_origins:
                 invalid_vars["ALLOWED_ORIGINS"] = "Should not include localhost in production"
+
+            # Internal API key required for Claude Agent communication
+            if not self.internal_api_key:
+                missing_vars.append("INTERNAL_API_KEY")
+            elif len(self.internal_api_key) < 32:
+                invalid_vars["INTERNAL_API_KEY"] = f"Must be at least 32 characters for security (current: {len(self.internal_api_key)})"
+
+            # CLI-Only Mode: Warn if ANTHROPIC_API_KEY is set
+            # We use Claude CLI via claude-agent service now ($0 cost with Claude Max)
+            # Having API key set risks accidental API calls
+            if os.getenv("ANTHROPIC_API_KEY"):
+                warnings.warn(
+                    "ANTHROPIC_API_KEY is set but CLI-only mode is active. "
+                    "Consider removing from .env to prevent accidental API costs. "
+                    "All AI calls now route through Claude CLI via claude-agent service.",
+                    UserWarning,
+                    stacklevel=2
+                )
 
         # ===== DEVELOPMENT VALIDATION =====
         if self.is_development:

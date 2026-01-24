@@ -125,6 +125,69 @@ class CLISessionManager:
 
         await self.redis.setex(key, ttl, json.dumps(session_data))
 
+    # ===========================================
+    # Distributed Session Lock (Redis-based)
+    # ===========================================
+
+    def _redis_responding_key(self, phone: str) -> str:
+        """Get Redis key for distributed responding lock."""
+        return f"claude:responding:{phone}"
+
+    async def acquire_responding_lock(self, phone: str, ttl: int = 900) -> bool:
+        """
+        Acquire distributed responding lock for a session.
+
+        Uses Redis SETNX for atomic lock acquisition. This prevents
+        multiple workers from processing the same session concurrently.
+
+        Args:
+            phone: Customer phone number
+            ttl: Lock TTL in seconds (default 15 minutes for long responses)
+
+        Returns:
+            True if lock acquired, False if session is already responding
+        """
+        key = self._redis_responding_key(phone)
+        # SETNX - only sets if key doesn't exist (atomic lock)
+        result = await self.redis.set(key, "1", ex=ttl, nx=True)
+        if result:
+            logger.debug("Acquired responding lock", phone=phone[-4:])
+        else:
+            logger.debug("Lock already held", phone=phone[-4:])
+        return result is not None
+
+    async def release_responding_lock(self, phone: str) -> bool:
+        """
+        Release distributed responding lock for a session.
+
+        Args:
+            phone: Customer phone number
+
+        Returns:
+            True if lock was released, False otherwise
+        """
+        key = self._redis_responding_key(phone)
+        result = await self.redis.delete(key)
+        if result:
+            logger.debug("Released responding lock", phone=phone[-4:])
+        return result > 0
+
+    async def is_session_responding_distributed(self, phone: str) -> bool:
+        """
+        Check if session is responding using distributed Redis lock.
+
+        This is the distributed version of is_session_responding() that
+        works correctly across multiple workers/instances.
+
+        Args:
+            phone: Customer phone number
+
+        Returns:
+            True if session is currently responding (lock held)
+        """
+        key = self._redis_responding_key(phone)
+        return await self.redis.exists(key) > 0
+
     async def get_or_create_session(
         self,
         phone: str,
@@ -240,7 +303,18 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             logger.warning("No session found, creating new", phone=phone[-4:])
             session = await self.get_or_create_session(phone, customer_name=customer_name)
 
-        # Mark as responding
+        # Acquire distributed responding lock (prevents race conditions across workers)
+        lock_acquired = await self.acquire_responding_lock(phone)
+        if not lock_acquired:
+            logger.warning(
+                "Session is already responding (distributed lock held)",
+                phone=phone[-4:]
+            )
+            # Still yield a message so caller doesn't hang
+            yield "[Session busy - message will be queued]"
+            return
+
+        # Mark local state as responding (for backward compatibility)
         session.is_responding = True
 
         try:
@@ -414,8 +488,20 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                 except Exception as e:
                     logger.warning("Error parsing CLI output", error=str(e))
 
-            # Wait for process to complete
-            await process.wait()
+            # Wait for process to complete (with timeout to prevent hanging)
+            try:
+                await asyncio.wait_for(process.wait(), timeout=900)  # 15 minutes for ULTRATHINK
+            except asyncio.TimeoutError:
+                logger.error(
+                    "Process timeout - killing subprocess",
+                    phone=phone[-4:],
+                    timeout_seconds=900
+                )
+                process.kill()
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    logger.error("Failed to kill process within 5 seconds", phone=phone[-4:])
 
             # Check for errors
             if process.returncode != 0:
@@ -438,7 +524,34 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             await self._save_session_to_redis(session)
 
         finally:
+            # Release local state
             session.is_responding = False
+
+            # Release distributed lock (CRITICAL - prevents session starvation)
+            try:
+                await self.release_responding_lock(phone)
+            except Exception as e:
+                logger.error(
+                    "Failed to release distributed lock",
+                    phone=phone[-4:],
+                    error=str(e)
+                )
+
+            # Ensure subprocess is properly terminated to prevent zombie processes
+            if 'process' in locals() and process and process.returncode is None:
+                try:
+                    logger.warning(
+                        "Killing orphaned subprocess in finally block",
+                        phone=phone[-4:]
+                    )
+                    process.kill()
+                    await asyncio.wait_for(process.wait(), timeout=2)
+                except Exception as e:
+                    logger.error(
+                        "Failed to kill subprocess in finally",
+                        phone=phone[-4:],
+                        error=str(e)
+                    )
 
     def is_session_responding(self, phone: str) -> bool:
         """Check if a session is currently generating a response."""

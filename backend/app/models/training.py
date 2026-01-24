@@ -22,6 +22,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     Text,
 )
@@ -41,9 +42,21 @@ class ConversationOutcome(str, enum.Enum):
 
 
 class AnalysisStatus(str, enum.Enum):
-    """Status of conversation analysis"""
+    """Status of conversation analysis.
+
+    IMPORTANT: Values must be UPPERCASE to match PostgreSQL enum values.
+    The database enum was created with UPPERCASE labels (PENDING, PROCESSING, etc.)
+    """
+    PENDING = "PENDING"
+    PROCESSING = "PROCESSING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class LearningCycleStatus(str, enum.Enum):
+    """Status of a learning cycle - standardized vocabulary"""
     PENDING = "pending"
-    PROCESSING = "processing"
+    RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -83,6 +96,12 @@ class TrainingConversation(Base):
     )
     order_value = Column(Float, nullable=True)
 
+    # Window-based attribution fields (added by extend_training_20260121)
+    order_id = Column(UUID(as_uuid=True), nullable=True, index=True)  # Link to attributed order
+    order_created_at = Column(DateTime(timezone=True), nullable=True)  # When order was created
+    conversion_window_days = Column(Integer, default=7, nullable=True)  # Attribution window used
+    attributed_value = Column(Numeric(10, 2), nullable=True)  # Order value attributed to this conversation
+
     # Processing status
     analysis_status = Column(
         SQLEnum(AnalysisStatus),
@@ -95,6 +114,11 @@ class TrainingConversation(Base):
     # Timestamps
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     analyzed_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Processing heartbeat fields (for stuck PROCESSING detection)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
+    last_heartbeat_at = Column(DateTime(timezone=True), nullable=True)
+    processing_worker_id = Column(String(64), nullable=True)
 
     # Relationships
     analysis = relationship(
@@ -129,12 +153,13 @@ class ConversationAnalysis(Base):
     )
 
     # Customer profile extracted
-    customer_intent = Column(String(100), nullable=True)
-    customer_budget = Column(String(50), nullable=True)
-    budget_flexibility = Column(String(20), nullable=True)  # high, medium, low
-    urgency_level = Column(String(20), nullable=True)
-    language_preference = Column(String(20), nullable=True)
-    communication_style = Column(String(50), nullable=True)
+    # NOTE: Column sizes expanded in migration fix_analysis_column_sizes to prevent truncation
+    customer_intent = Column(String(500), nullable=True)  # Was String(200)
+    customer_budget = Column(String(100), nullable=True)
+    budget_flexibility = Column(Text, nullable=True)  # Was String(200) - TEXT for detailed explanations
+    urgency_level = Column(String(100), nullable=True)  # Was String(50)
+    language_preference = Column(String(200), nullable=True)  # Was String(50)
+    communication_style = Column(String(100), nullable=True)
 
     # Journey analysis
     journey_stages = Column(JSONB, default=list)  # [{stage, timestamp, trigger, response, effectiveness}]
@@ -150,8 +175,9 @@ class ConversationAnalysis(Base):
     losing_patterns = Column(JSONB, default=list)
 
     # Psychological insights
-    customer_psychology = Column(Text, nullable=True)
-    trust_progression = Column(Text, nullable=True)
+    # NOTE: Column sizes expanded in migration fix_analysis_column_sizes to prevent truncation
+    customer_psychology = Column(Text, nullable=True)  # Was String(500) - TEXT for detailed analysis
+    trust_progression = Column(Text, nullable=True)  # Was String(500) - TEXT for detailed analysis
     decision_factors = Column(ARRAY(String), default=list)
     missed_opportunities = Column(ARRAY(String), default=list)
 
@@ -164,16 +190,28 @@ class ConversationAnalysis(Base):
     urgency_score = Column(Float, nullable=True)
     trust_score = Column(Float, nullable=True)
     engagement_score = Column(Float, nullable=True)
-    handling_quality = Column(Float, nullable=True)
+    handling_quality = Column(Float, nullable=True)  # Numeric score (0.0 - 1.0)
+    # NOTE: Column sizes expanded in migration fix_analysis_column_sizes to prevent truncation
+    handling_quality_notes = Column(Text, nullable=True)  # Was String(500) - TEXT for detailed notes
 
     # Conversion analysis
-    conversion_reason = Column(Text, nullable=True)
-    key_turning_point = Column(Text, nullable=True)
+    # NOTE: Column sizes expanded in migration fix_analysis_column_sizes to prevent truncation
+    conversion_reason = Column(Text, nullable=True)  # Was String(500) - TEXT for detailed analysis
+    key_turning_point = Column(Text, nullable=True)  # Was String(500) - TEXT for detailed analysis
     conversion_blockers = Column(ARRAY(String), default=list)
     conversion_drivers = Column(ARRAY(String), default=list)
 
     # Token tracking
     analysis_tokens_used = Column(Integer, default=0)
+
+    # ULTRATHINK MODE: Extended reasoning and deep analysis
+    ultrathink_analysis = Column(JSONB, nullable=True)  # Deep multi-layered analysis with chain-of-thought
+
+    # ULTRATHINK+ Step 7: Hard Negatives for contrastive learning
+    hard_negatives = Column(JSONB, default=list)  # [{negative_response, why_fails, failure_type, ...}]
+
+    # ULTRATHINK+ Step 8: Reasoning Traces for causal understanding
+    reasoning_traces = Column(JSONB, default=list)  # [{reasoning_chain, causal_mechanism, principle, ...}]
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -200,7 +238,10 @@ class ExtractedPattern(Base):
     pattern_name = Column(String(200), nullable=False)
     description = Column(Text, nullable=True)
 
-    # Pattern content
+    # Pattern content - simple text representation
+    pattern_text = Column(Text, nullable=True)  # Human-readable text version of the pattern
+
+    # Pattern content - structured
     trigger_phrases = Column(ARRAY(String), default=list)  # What customer says to trigger this
     trigger_intents = Column(ARRAY(String), default=list)  # Detected intents that trigger this
     response_template = Column(Text, nullable=True)
@@ -211,10 +252,11 @@ class ExtractedPattern(Base):
     source_conversation_ids = Column(ARRAY(UUID(as_uuid=True)), default=list)
 
     # Effectiveness tracking
-    times_observed = Column(Integer, default=1)
+    times_observed = Column(Integer, default=1)  # Same as times_used in requirements
     success_count = Column(Integer, default=0)
     success_rate = Column(Float, nullable=True)
     avg_effectiveness_score = Column(Float, nullable=True)
+    confidence_score = Column(Float, nullable=True)  # Statistical confidence in this pattern (0.0-1.0)
 
     # Partial reward scoring (RLVR-style)
     # These enable graduated scoring instead of binary success/fail
@@ -235,6 +277,18 @@ class ExtractedPattern(Base):
 
     # Embedding for similarity search (future: vector similarity for pattern deduplication)
     embedding = Column(ARRAY(Float), nullable=True)
+
+    # Flexible metadata storage (renamed from 'metadata' to avoid SQLAlchemy conflict)
+    extra_metadata = Column(JSONB, nullable=True)  # {customer_sentiment, product_context, urgency_level, etc.}
+
+    # ULTRATHINK+ Step 8: Reasoning trace explaining WHY this pattern works
+    reasoning_trace = Column(Text, nullable=True)  # Causal explanation
+
+    # ULTRATHINK+ Step 7: Hard negative examples for this pattern
+    hard_negative_examples = Column(JSONB, default=list)  # [{negative, why_fails, ...}]
+
+    # Regional A/B: Effectiveness by region
+    regional_effectiveness = Column(JSONB, default=dict)  # {"delhi_ncr": 0.85, "mumbai": 0.72, ...}
 
     # Status
     is_active = Column(Boolean, default=True, index=True)
@@ -298,6 +352,13 @@ class PromptVersion(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     activated_at = Column(DateTime(timezone=True), nullable=True)
     deactivated_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Relationships
+    variants = relationship(
+        "PromptVariant",
+        back_populates="prompt_version",
+        cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<PromptVersion v{self.version} active={self.is_active}>"
@@ -420,22 +481,33 @@ class TrainingSession(Base):
 
 class LearningCycle(Base):
     """
-    Tracks weekly learning cycles.
+    Tracks weekly learning cycle executions.
 
     Each cycle:
-    1. Collects new conversations
-    2. Summarizes and analyzes them
-    3. Extracts patterns
-    4. Detects drift
-    5. Decides whether to update the Student prompt
+    1. Collects new conversations from the past week
+    2. Summarizes and analyzes them with Teacher AI
+    3. Extracts patterns and consolidates them
+    4. Detects drift in customer behavior or AI performance
+    5. Generates A/B test variants for Student AI optimization
+    6. Decides whether to update the Student prompt
+
+    Status values:
+    - pending: Cycle scheduled but not started
+    - running: Cycle is actively processing conversations
+    - completed: Cycle finished successfully
+    - failed: Cycle encountered errors and stopped
     """
     __tablename__ = "learning_cycles"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Cycle identification
-    cycle_number = Column(Integer, unique=True, nullable=False)
+    cycle_number = Column(Integer, unique=True, nullable=False, index=True)
     cycle_type = Column(String(20), default="weekly")  # initial, weekly, triggered
+
+    # Timing
+    started_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
 
     # Input metrics
     conversations_analyzed = Column(Integer, default=0)
@@ -443,10 +515,24 @@ class LearningCycle(Base):
     lost_count = Column(Integer, default=0)
     total_messages = Column(Integer, default=0)
 
-    # Processing
-    status = Column(String(20), default="pending", index=True)  # pending, processing, completed, failed
-    started_at = Column(DateTime(timezone=True), nullable=True)
-    completed_at = Column(DateTime(timezone=True), nullable=True)
+    # Pattern extraction results
+    patterns_extracted = Column(Integer, default=0)  # Total patterns found this cycle
+    variants_generated = Column(Integer, default=0)  # Number of A/B test variants created
+
+    # Performance comparison (before vs after)
+    success_rate_before = Column(Float, nullable=True)  # Baseline success rate (0.0-1.0)
+    success_rate_after = Column(Float, nullable=True)  # Post-cycle success rate (0.0-1.0)
+
+    # Processing status
+    status = Column(
+        String(20),
+        default="pending",
+        index=True,
+        nullable=False
+    )  # pending, running, completed, failed
+
+    # Error tracking
+    error_message = Column(Text, nullable=True)  # Error details if status=failed
 
     # Results
     new_patterns_discovered = Column(Integer, default=0)
@@ -472,7 +558,29 @@ class LearningCycle(Base):
     cycle_summary = Column(Text, nullable=True)
     key_insights = Column(JSONB, nullable=True)
 
+    # Extensible metadata for future tracking needs (renamed from 'metadata' to avoid SQLAlchemy conflict)
+    extra_metadata = Column(JSONB, nullable=True)  # Additional cycle-specific data
+
+    # ULTRATHINK MODE: Extended reasoning enabled for this cycle
+    ultrathink_enabled = Column(Boolean, default=True, nullable=False)  # Enable deep multi-layered analysis
+
+    # Coverage observability metrics (added by extend_training_20260121)
+    total_pending = Column(Integer, default=0, nullable=True)  # Conversations pending at cycle start
+    total_failed = Column(Integer, default=0, nullable=True)  # Conversations that failed analysis
+    retries_attempted = Column(Integer, default=0, nullable=True)  # Number of retry attempts
+    retries_succeeded = Column(Integer, default=0, nullable=True)  # Successful retries
+    pattern_pages_processed = Column(Integer, default=0, nullable=True)  # Pages in paginated extraction
+    coverage_percentage = Column(Float, nullable=True)  # % of valid conversations analyzed
+
+    # Timestamps
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # Relationships
+    alerts = relationship(
+        "LearningAlert",
+        back_populates="learning_cycle",
+        foreign_keys="LearningAlert.learning_cycle_id",
+    )
 
     def __repr__(self) -> str:
         return f"<LearningCycle #{self.cycle_number} - {self.status}>"

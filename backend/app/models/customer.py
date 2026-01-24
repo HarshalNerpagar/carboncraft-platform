@@ -6,7 +6,7 @@ Stores customer information, lead scoring, and contact details.
 
 import enum
 from datetime import datetime
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, Enum, Float, Integer, String, func
@@ -229,6 +229,41 @@ class Customer(Base):
         DateTime(timezone=True),
         nullable=True,
         comment="When profile was last updated from conversation data",
+    )
+
+    # ===== ULTRATHINK+ CUSTOMER PROFILING =====
+    # Language Matrix: Tracks language usage patterns across conversations
+    # Format: {"hindi": 0.4, "english": 0.3, "hinglish": 0.3, "dominant": "hindi", "messages_analyzed": 50}
+    language_matrix: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+        JSONB,
+        default=dict,
+        nullable=True,
+        comment="Language usage patterns: hindi, english, hinglish percentages",
+    )
+
+    # Buying Temperature: Purchase momentum indicator (0.0 = cold, 1.0 = hot)
+    # Calculated from: recency of engagement, frequency, intent signals
+    buying_temperature: Mapped[Optional[float]] = mapped_column(
+        Float,
+        default=0.0,
+        nullable=True,
+        comment="Purchase momentum: 0.0 (cold) to 1.0 (hot)",
+    )
+
+    # Regional Classification for A/B testing
+    # Values: "delhi_ncr", "mumbai", "bangalore", "chennai", "kolkata", "tier2", "tier3"
+    regional_classification: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+        index=True,
+        comment="Regional segment for A/B testing",
+    )
+
+    # When language matrix was last analyzed
+    language_matrix_updated_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When language matrix was last updated",
     )
 
     # Timestamps

@@ -31,10 +31,11 @@ from app.models.training import (
     ConversationOutcome,
     ExtractedPattern,
     LearningCycle,
+    LearningCycleStatus,
     PromptVersion,
     TrainingConversation,
 )
-from app.services.teacher_service import TeacherService
+from app.services.teacher_ai_service import TeacherAIService  # CLI-based (no API cost)
 from app.services.training_export_service import TrainingExportService
 from app.services.training_import_service import TrainingImportService
 from app.services.training_metrics_service import TrainingMetricsService
@@ -215,6 +216,57 @@ async def get_training_stats(
     }
 
 
+@router.get("/progress", summary="Get training progress by status")
+async def get_training_progress(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """
+    Get detailed training progress metrics grouped by analysis status.
+
+    Returns:
+    - Count per status (PENDING, PROCESSING, COMPLETED, FAILED)
+    - Oldest PROCESSING timestamp (to detect stuck jobs)
+    - Average processing time for current PROCESSING jobs
+    - Active worker IDs currently processing
+    """
+    from sqlalchemy import text
+
+    # IMPORTANT: Use UPPERCASE to match PostgreSQL enum values
+    result = await db.execute(text('''
+        SELECT
+            analysis_status,
+            COUNT(*) as count,
+            MIN(processing_started_at) as oldest_processing,
+            AVG(EXTRACT(EPOCH FROM (NOW() - processing_started_at)))
+                FILTER (WHERE analysis_status = 'PROCESSING') as avg_processing_seconds,
+            ARRAY_AGG(DISTINCT processing_worker_id)
+                FILTER (WHERE processing_worker_id IS NOT NULL) as workers
+        FROM training_conversations
+        GROUP BY analysis_status
+    '''))
+
+    statuses = {}
+    all_workers = set()
+
+    for row in result.fetchall():
+        status = row[0]
+        workers = row[4] if row[4] else []
+        all_workers.update([w for w in workers if w])
+
+        statuses[status] = {
+            "count": row[1],
+            "oldest_processing": row[2].isoformat() if row[2] else None,
+            "avg_processing_seconds": round(row[3], 2) if row[3] else None,
+        }
+
+    return {
+        "statuses": statuses,
+        "active_workers": list(all_workers),
+        "total_workers": len(all_workers),
+    }
+
+
 # ============================================================================
 # Conversations Endpoints
 # ============================================================================
@@ -327,7 +379,7 @@ async def import_conversations(
     if not file_contents:
         raise HTTPException(status_code=400, detail="No valid .txt files provided")
 
-    teacher = TeacherService(db)
+    teacher = TeacherAIService(db)
     batch_id = await teacher.import_conversations(
         file_contents=file_contents,
         outcomes={},
@@ -512,7 +564,7 @@ async def analyze_batch(
     # Run in background
     async def run_analysis():
         async with async_session_maker() as session:
-            teacher = TeacherService(session)
+            teacher = TeacherAIService(session)
             await teacher.summarize_conversations_batch(batch_id)
             await teacher.analyze_conversations_batch(batch_id)
             await teacher.extract_patterns_from_analyses()
@@ -605,7 +657,7 @@ async def run_learning_cycle(
     # Check for already running cycles
     running_result = await db.execute(
         select(LearningCycle)
-        .where(LearningCycle.status.in_(["pending", "processing"]))
+        .where(LearningCycle.status.in_(["pending", "running"]))
         .limit(1)
     )
     running_cycle = running_result.scalar_one_or_none()
@@ -651,7 +703,7 @@ async def run_learning_cycle(
 
     async def run_cycle():
         async with async_session_maker() as session:
-            teacher = TeacherService(session)
+            teacher = TeacherAIService(session)
             await teacher.run_learning_cycle(
                 cycle_type=request.cycle_type,
                 batch_id=request.batch_id,
@@ -1107,7 +1159,7 @@ async def trigger_prompt_optimization(
     """
     async def optimize():
         async with async_session_maker() as session:
-            teacher = TeacherService(session)
+            teacher = TeacherAIService(session)
             await teacher.optimize_student_prompt(force_update=force)
 
     background_tasks.add_task(optimize)
@@ -1948,7 +2000,7 @@ async def get_training_mode_status(
     # Count converted
     converted_result = await db.execute(
         select(func.count(TrainingConversation.id))
-        .where(TrainingConversation.marked_outcome == ConversationOutcome.CONVERTED)
+        .where(TrainingConversation.outcome == ConversationOutcome.CONVERTED)
     )
     converted_conversations = converted_result.scalar() or 0
 

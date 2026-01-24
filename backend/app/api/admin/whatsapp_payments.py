@@ -28,21 +28,20 @@ logger = structlog.get_logger(__name__)
 # =============================================================================
 # SECURITY: Price Validation Catalog
 # All payment orders are validated against these prices.
-# Maximum discount is Rs.500 per product (enforced at API level).
+# Prices aligned with Claude prompt (CLAUDE.md) - the AI's source of truth.
 # =============================================================================
 
 VALID_PRODUCT_PRICES = {
-    "matte_black_metal": Decimal("2999"),
-    "glossy_metal": Decimal("3499"),
-    "gold_metal": Decimal("4999"),
-    "rose_gold_metal": Decimal("5999"),
-    "custom_design": Decimal("3999"),
-    "nfc_card": Decimal("6999"),
+    "matte_black_metal": {"base": Decimal("2999"), "min": Decimal("2499")},
+    "glossy_metal": {"base": Decimal("2999"), "min": Decimal("2499")},
+    "gold_metal": {"base": Decimal("4999"), "min": Decimal("4499")},
+    "rose_gold_metal": {"base": Decimal("4999"), "min": Decimal("4499")},
+    "custom_design": {"base": Decimal("3499"), "min": Decimal("3499")},  # NO discount
+    "nfc_card": {"base": Decimal("6999"), "min": Decimal("6499")},
 }
 
-# Maximum allowed discount - Rs.500 absolute or 20% whichever is lower
+# Maximum allowed discount - used as fallback for legacy validation
 MAX_DISCOUNT_AMOUNT = Decimal("500")
-MAX_DISCOUNT_PERCENT = Decimal("0.20")  # 20%
 
 router = APIRouter(prefix="/whatsapp-payments", tags=["WhatsApp Payments"])
 
@@ -257,48 +256,43 @@ async def create_payment_order(
             detail=f"Invalid product type: {data.product_type}. Valid products: {list(VALID_PRODUCT_PRICES.keys())}",
         )
 
-    catalog_price = VALID_PRODUCT_PRICES[data.product_type]
+    price_info = VALID_PRODUCT_PRICES[data.product_type]
+    base_price = price_info["base"]
+    min_price = price_info["min"]
     requested_amount = Decimal(str(data.amount))
 
     # Calculate discount amount
-    discount_amount = catalog_price - requested_amount
-    discount_percent = (discount_amount / catalog_price) if catalog_price > 0 else Decimal("0")
+    discount_amount = base_price - requested_amount
 
     # Check if amount is above catalog price (suspicious)
-    if requested_amount > catalog_price:
+    if requested_amount > base_price:
         logger.warning(
             "Amount exceeds catalog price",
             requested=float(requested_amount),
-            catalog=float(catalog_price),
+            base_price=float(base_price),
             customer_phone=data.customer_phone[-4:],
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Amount Rs.{requested_amount} exceeds catalog price Rs.{catalog_price} for {data.product_type}",
+            detail=f"Amount Rs.{requested_amount} exceeds catalog price Rs.{base_price} for {data.product_type}",
         )
 
-    # Check if discount exceeds maximum allowed
-    # Use the stricter of: absolute Rs.500 or 20% of price
-    max_allowed_discount = min(MAX_DISCOUNT_AMOUNT, catalog_price * MAX_DISCOUNT_PERCENT)
-    minimum_allowed_amount = catalog_price - max_allowed_discount
-
-    if requested_amount < minimum_allowed_amount:
+    # Check if amount is below minimum allowed
+    if requested_amount < min_price:
         logger.warning(
             "PRICE MANIPULATION ATTEMPT BLOCKED",
             requested=float(requested_amount),
-            catalog=float(catalog_price),
+            base_price=float(base_price),
+            min_price=float(min_price),
             discount_requested=float(discount_amount),
-            max_discount=float(max_allowed_discount),
-            minimum_allowed=float(minimum_allowed_amount),
             customer_phone=data.customer_phone[-4:],
             product_type=data.product_type,
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                f"Amount Rs.{requested_amount} is below minimum allowed. "
-                f"Product price: Rs.{catalog_price}, max discount: Rs.{max_allowed_discount}, "
-                f"minimum amount: Rs.{minimum_allowed_amount}"
+                f"Amount Rs.{requested_amount} is below minimum allowed Rs.{min_price} for {data.product_type}. "
+                f"Base price: Rs.{base_price}."
             ),
         )
 
@@ -307,7 +301,8 @@ async def create_payment_order(
         "Creating WhatsApp payment order",
         customer_phone=data.customer_phone[-4:],
         amount=float(data.amount),
-        catalog_price=float(catalog_price),
+        base_price=float(base_price),
+        min_price=float(min_price),
         discount=float(discount_amount) if discount_amount > 0 else 0,
         product_type=data.product_type,
     )

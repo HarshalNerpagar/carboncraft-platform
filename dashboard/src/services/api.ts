@@ -1207,6 +1207,372 @@ export const toggleAI = async (): Promise<{ ai_enabled: boolean; message: string
 };
 
 // ================================
+// Learning System API
+// ================================
+
+export interface LearningOverview {
+  current_conversion_rate: number | null;
+  previous_conversion_rate: number | null;
+  conversion_trend: 'up' | 'down' | 'stable';
+  active_prompt_version: string | null;
+  total_prompt_versions: number;
+  total_patterns: number;
+  active_patterns: number;
+  high_performing_patterns: number;
+  total_cycles: number;
+  last_cycle_date: string | null;
+  last_cycle_status: string | null;
+  total_conversations_analyzed: number;
+  converted_conversations: number;
+  lost_conversations: number;
+  ai_handle_rate: number | null;
+  avg_response_quality: number | null;
+  total_training_cost_usd: number;
+  avg_cost_per_cycle: number;
+}
+
+export interface PromptVariant {
+  id: string;
+  version: string;
+  version_type: string | null;
+  is_active: boolean;
+  is_baseline: boolean;
+  conversations_handled: number;
+  conversion_rate: number | null;
+  avg_customer_satisfaction: number | null;
+  avg_response_quality: number | null;
+  change_summary: string | null;
+  generated_by: string | null;
+  patterns_added_count: number;
+  patterns_removed_count: number;
+  created_at: string;
+  activated_at: string | null;
+  deactivated_at: string | null;
+}
+
+export interface PatternPerformance {
+  id: string;
+  pattern_type: string;
+  pattern_name: string;
+  description: string | null;
+  success_rate: number | null;
+  times_observed: number;
+  success_count: number;
+  conversion_count: number;
+  positive_response_count: number;
+  engagement_rate: number;
+  partial_reward_score: number | null;
+  avg_effectiveness_score: number | null;
+  trigger_phrases: string[];
+  response_template: string | null;
+  example_exchange: any | null;
+  is_active: boolean;
+  first_observed_at: string | null;
+  last_observed_at: string | null;
+}
+
+export interface LearningCycleHistory {
+  id: string;
+  cycle_number: number;
+  cycle_type: string;
+  status: string;
+  conversations_analyzed: number;
+  converted_count: number;
+  lost_count: number;
+  new_patterns_discovered: number;
+  patterns_reinforced: number;
+  patterns_deprecated: number;
+  drift_detected: boolean;
+  drift_severity: string | null;
+  prompt_updated: boolean;
+  old_prompt_version: string | null;
+  new_prompt_version: string | null;
+  total_tokens_used: number;
+  total_cost_usd: number;
+  cycle_summary: string | null;
+  key_insights: any | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface ConversionTrendData {
+  trend: Array<{
+    date: string;
+    conversion_rate: number;
+    total_conversations: number;
+    converted: number;
+    lost: number;
+    ai_handled: number;
+    total_order_value: number;
+  }>;
+  days: number;
+  date_range: {
+    start: string | null;
+    end: string | null;
+  };
+}
+
+export interface PatternTypeSummary {
+  pattern_types: Array<{
+    pattern_type: string;
+    count: number;
+    avg_success_rate: number;
+    avg_partial_reward: number;
+    total_observations: number;
+    total_conversions: number;
+  }>;
+  total_types: number;
+}
+
+export interface LearningHealth {
+  status: 'excellent' | 'good' | 'fair' | 'needs_attention';
+  health_score: number;
+  warnings: string[];
+  recommendations: string[];
+  checks: {
+    active_prompt: boolean;
+    recent_learning_cycle: boolean;
+    sufficient_patterns: boolean;
+    conversion_rate_acceptable: boolean;
+  };
+}
+
+export const getLearningOverview = async (): Promise<LearningOverview> => {
+  const { data } = await api.get('/learning/overview');
+  return data;
+};
+
+export const getPromptVariants = async (params?: {
+  limit?: number;
+  offset?: number;
+  activeOnly?: boolean;
+}): Promise<PromptVariant[]> => {
+  const queryParams = new URLSearchParams();
+  if (params?.limit) queryParams.append('limit', String(params.limit));
+  if (params?.offset) queryParams.append('offset', String(params.offset));
+  if (params?.activeOnly) queryParams.append('active_only', 'true');
+  const { data } = await api.get(`/learning/variants?${queryParams}`);
+  return data;
+};
+
+export const getPatternPerformance = async (params?: {
+  limit?: number;
+  offset?: number;
+  patternType?: string;
+  minSuccessRate?: number;
+  sortBy?: 'success_rate' | 'times_observed' | 'partial_reward_score';
+  activeOnly?: boolean;
+}): Promise<PatternPerformance[]> => {
+  const queryParams = new URLSearchParams();
+  if (params?.limit) queryParams.append('limit', String(params.limit));
+  if (params?.offset) queryParams.append('offset', String(params.offset));
+  if (params?.patternType) queryParams.append('pattern_type', params.patternType);
+  if (params?.minSuccessRate !== undefined) queryParams.append('min_success_rate', String(params.minSuccessRate));
+  if (params?.sortBy) queryParams.append('sort_by', params.sortBy);
+  if (params?.activeOnly !== undefined) queryParams.append('active_only', String(params.activeOnly));
+  const { data } = await api.get(`/learning/patterns?${queryParams}`);
+  return data;
+};
+
+export const getLearningCycles = async (params?: {
+  limit?: number;
+  offset?: number;
+  cycleType?: string;
+  status?: string;
+}): Promise<LearningCycleHistory[]> => {
+  const queryParams = new URLSearchParams();
+  if (params?.limit) queryParams.append('limit', String(params.limit));
+  if (params?.offset) queryParams.append('offset', String(params.offset));
+  if (params?.cycleType) queryParams.append('cycle_type', params.cycleType);
+  if (params?.status) queryParams.append('status', params.status);
+  const { data } = await api.get(`/learning/cycles?${queryParams}`);
+  return data;
+};
+
+export const getPatternTypeSummary = async (): Promise<PatternTypeSummary> => {
+  const { data } = await api.get('/learning/patterns/types');
+  return data;
+};
+
+export const getConversionTrend = async (params?: {
+  days?: number;
+}): Promise<ConversionTrendData> => {
+  const queryParams = new URLSearchParams();
+  if (params?.days) queryParams.append('days', String(params.days));
+  const { data } = await api.get(`/learning/metrics/trend?${queryParams}`);
+  return data;
+};
+
+export const getLearningHealth = async (): Promise<LearningHealth> => {
+  const { data } = await api.get('/learning/health');
+  return data;
+};
+
+export const triggerLearningCycle = async (cycleType: 'manual' | 'triggered' = 'manual'): Promise<any> => {
+  const { data } = await api.post('/learning/trigger', { cycle_type: cycleType });
+  return data;
+};
+
+// ================================
+// ULTRATHINK+ API (Steps 7 & 8)
+// ================================
+
+// Hard Negatives (Step 7)
+export interface HardNegative {
+  id: string;
+  pattern_id: string | null;
+  analysis_id: string | null;
+  negative_response: string;
+  why_fails: string;
+  failure_type: string | null;
+  trigger_context: string | null;
+  correct_response: string | null;
+  plausibility_score: number;
+  contrastiveness_score: number;
+  is_active: boolean;
+  used_in_training_count: number;
+  created_at: string;
+}
+
+export interface HardNegativesListResponse {
+  items: HardNegative[];
+  total: number;
+  failure_type_stats: Record<string, number>;
+}
+
+export const getHardNegatives = async (params?: {
+  limit?: number;
+  patternType?: string;
+  failureType?: string;
+  minPlausibility?: number;
+}): Promise<HardNegativesListResponse> => {
+  const urlParams = new URLSearchParams();
+  if (params?.limit) urlParams.append('limit', params.limit.toString());
+  if (params?.patternType) urlParams.append('pattern_type', params.patternType);
+  if (params?.failureType) urlParams.append('failure_type', params.failureType);
+  if (params?.minPlausibility) urlParams.append('min_plausibility', params.minPlausibility.toString());
+
+  const { data } = await api.get(`/learning/hard-negatives?${urlParams.toString()}`);
+  return data;
+};
+
+export const getContrastivePairs = async (params?: {
+  limit?: number;
+  patternType?: string;
+  failureType?: string;
+}): Promise<{ pairs: any[]; count: number }> => {
+  const urlParams = new URLSearchParams();
+  if (params?.limit) urlParams.append('limit', params.limit.toString());
+  if (params?.patternType) urlParams.append('pattern_type', params.patternType);
+  if (params?.failureType) urlParams.append('failure_type', params.failureType);
+
+  const { data } = await api.get(`/learning/hard-negatives/contrastive-pairs?${urlParams.toString()}`);
+  return data;
+};
+
+// Reasoning Traces (Step 8)
+export interface ReasoningTrace {
+  id: string;
+  pattern_id: string | null;
+  analysis_id: string | null;
+  reasoning_chain: { step: number; element: string; content: string }[];
+  causal_mechanism: string;
+  psychological_principle: string | null;
+  context_conditions: string[];
+  counter_indications: string[];
+  confidence_score: number;
+  validated: boolean;
+  transferability: string | null;
+  created_at: string;
+}
+
+export interface ReasoningTracesListResponse {
+  items: ReasoningTrace[];
+  total: number;
+  principle_stats: Record<string, number>;
+  transferability_stats: Record<string, number>;
+}
+
+export const getReasoningTraces = async (params?: {
+  limit?: number;
+  patternId?: string;
+  principle?: string;
+  validatedOnly?: boolean;
+}): Promise<ReasoningTracesListResponse> => {
+  const urlParams = new URLSearchParams();
+  if (params?.limit) urlParams.append('limit', params.limit.toString());
+  if (params?.patternId) urlParams.append('pattern_id', params.patternId);
+  if (params?.principle) urlParams.append('principle', params.principle);
+  if (params?.validatedOnly) urlParams.append('validated_only', 'true');
+
+  const { data } = await api.get(`/learning/reasoning-traces?${urlParams.toString()}`);
+  return data;
+};
+
+export const validateReasoningTrace = async (traceId: string, validated: boolean): Promise<any> => {
+  const { data } = await api.post(`/learning/reasoning-traces/${traceId}/validate?validated=${validated}`);
+  return data;
+};
+
+// Regional A/B Testing
+export interface RegionalPerformance {
+  region: string;
+  total_conversations: number;
+  closed_conversations: number;
+  close_rate: number;
+}
+
+export interface RegionalVariant {
+  id: string;
+  prompt_version_id: string;
+  variant_name: string;
+  regional_segment: string | null;
+  description: string | null;
+  hypothesis: string | null;
+  success_count: number;
+  failure_count: number;
+  total_uses: number;
+  conversion_rate: number | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export const getRegionalPerformance = async (days = 30): Promise<{
+  regions: RegionalPerformance[];
+  total_regions: number;
+  days_analyzed: number;
+}> => {
+  const { data } = await api.get(`/learning/regional/performance?days=${days}`);
+  return data;
+};
+
+export const getRegionalVariants = async (region?: string): Promise<{
+  variants: RegionalVariant[];
+  total: number;
+}> => {
+  const urlParams = region ? `?region=${region}` : '';
+  const { data } = await api.get(`/learning/regional/variants${urlParams}`);
+  return data;
+};
+
+export const getAllRegions = async (): Promise<{ regions: string[]; count: number }> => {
+  const { data } = await api.get('/learning/regional/regions');
+  return data;
+};
+
+export const createRegionalVariant = async (variant: {
+  prompt_version_id: string;
+  variant_name: string;
+  variant_content: string;
+  regional_segment: string;
+  description?: string;
+  hypothesis?: string;
+}): Promise<RegionalVariant> => {
+  const { data } = await api.post('/learning/regional/variants', variant);
+  return data;
+};
+
+// ================================
 // Quick Replies API
 // ================================
 

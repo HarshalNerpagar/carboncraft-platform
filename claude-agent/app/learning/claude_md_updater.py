@@ -24,8 +24,11 @@ logger = structlog.get_logger(__name__)
 class ClaudeMDUpdater:
     """Automatically update CLAUDE.md with learnings."""
 
-    CLAUDE_MD_PATH = Path("/opt/carboncraft/claude-agent/app/claude_config/CLAUDE.md")
-    HISTORY_DIR = Path("/opt/carboncraft/claude-agent/training/claude_md_history")
+    # Container paths (volume-mounted from host)
+    # Host: ./claude-agent/app/claude_config -> Container: /app/app/claude_config
+    # Host: ./claude-agent/training -> Container: /app/training (via claude_agent_training volume)
+    CLAUDE_MD_PATH = Path("/app/app/claude_config/CLAUDE.md")
+    HISTORY_DIR = Path("/app/training/claude_md_history")
 
     # Rate limiting
     MAX_UPDATES_PER_WEEK = 3
