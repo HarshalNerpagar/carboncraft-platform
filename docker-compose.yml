@@ -354,9 +354,12 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G
+          # INCREASED: 4G to handle concurrent sessions (~200MB each)
+          # With MAX_CONCURRENT_SESSIONS=50, this supports ~20 active CLI sessions
+          # For higher concurrency, reduce MAX_CONCURRENT_SESSIONS in config
+          memory: 4G
         reservations:
-          memory: 512M
+          memory: 1G
     networks:
       - carboncraft_network
 

@@ -12,6 +12,7 @@ import redis.asyncio as redis
 import structlog
 from fastapi import BackgroundTasks, Body, FastAPI, Header, HTTPException
 from pydantic import BaseModel
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 
 from .cleanup_worker import CleanupWorker
 from .config import settings
@@ -368,48 +369,68 @@ async def process_queued_messages_callback(
         )
 
 
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=1, max=10),
+    retry=retry_if_exception_type((httpx.ConnectError, httpx.TimeoutException)),
+    reraise=True,
+)
+async def _send_whatsapp_request(
+    url: str,
+    phone: str,
+    message: str,
+    conversation_id: UUID,
+    customer_id: UUID,
+) -> httpx.Response:
+    """Internal retry-able request to backend."""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        return await client.post(
+            url,
+            json={
+                "phone": phone,
+                "message": message,
+                "conversation_id": str(conversation_id),
+                "customer_id": str(customer_id),
+                "is_ai_generated": True,
+            },
+            headers={"X-API-Key": settings.internal_api_key},
+        )
+
+
 async def send_whatsapp_via_backend(
     phone: str,
     message: str,
     conversation_id: UUID,
     customer_id: UUID,
 ):
-    """Send WhatsApp message via backend internal API."""
+    """Send WhatsApp message via backend internal API with retry logic."""
 
     url = f"{settings.backend_url}/api/internal/send-whatsapp"
 
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                url,
-                json={
-                    "phone": phone,
-                    "message": message,
-                    "conversation_id": str(conversation_id),
-                    "customer_id": str(customer_id),
-                    "is_ai_generated": True,
-                },
-                headers={"X-API-Key": settings.internal_api_key},
-            )
+        response = await _send_whatsapp_request(
+            url, phone, message, conversation_id, customer_id
+        )
 
-            if response.status_code != 200:
-                logger.error(
-                    "Backend send failed",
-                    status=response.status_code,
-                    body=response.text[:500],
-                )
-            else:
-                logger.info(
-                    "WhatsApp message sent",
-                    phone=phone[-4:],
-                    message_length=len(message),
-                )
+        if response.status_code != 200:
+            logger.error(
+                "Backend send failed",
+                status=response.status_code,
+                body=response.text[:500],
+            )
+        else:
+            logger.info(
+                "WhatsApp message sent",
+                phone=phone[-4:],
+                message_length=len(message),
+            )
 
     except Exception as e:
         logger.error(
-            "Failed to send via backend",
+            "Failed to send via backend after retries",
             phone=phone[-4:],
             error=str(e),
+            error_type=type(e).__name__,
         )
 
 
@@ -475,8 +496,10 @@ async def health_check():
 
 
 @app.get("/metrics", response_model=MetricsResponse)
-async def get_metrics():
-    """Get service metrics."""
+async def get_metrics(x_api_key: str = Header(..., alias="X-API-Key")):
+    """Get service metrics. Requires API key authentication."""
+    await verify_api_key(x_api_key)
+
     active_count = await session_manager.get_active_session_count() if session_manager else 0
 
     return MetricsResponse(
@@ -487,15 +510,18 @@ async def get_metrics():
 
 
 @app.get("/metrics/teacher-ai")
-async def get_teacher_ai_metrics():
+async def get_teacher_ai_metrics(x_api_key: str = Header(..., alias="X-API-Key")):
     """
     Get Teacher AI specific metrics including concurrency status.
+    Requires API key authentication.
 
     Returns:
         - limit: Maximum concurrent Claude CLI calls allowed
         - available: Number of available slots
         - in_use: Number of slots currently in use
     """
+    await verify_api_key(x_api_key)
+
     if _teacher_ai_semaphore is None:
         return {"error": "Service not ready"}
 

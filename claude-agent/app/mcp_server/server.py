@@ -51,6 +51,10 @@ logger = structlog.get_logger(__name__)
 # Database configuration from environment
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql+asyncpg://carboncraft:carboncraft@postgres:5432/carboncraft_db")
 
+# Backend API authentication
+INTERNAL_API_KEY = os.environ.get("INTERNAL_API_KEY", "")
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://backend:8000")
+
 # Create async engine
 engine = create_async_engine(
     DATABASE_URL,
@@ -83,6 +87,14 @@ def normalize_phone(phone: str) -> str:
     """Normalize phone to 10-digit Indian format."""
     digits = ''.join(c for c in phone if c.isdigit())
     return digits[-10:] if len(digits) >= 10 else digits
+
+
+def get_backend_headers() -> dict:
+    """Get headers for backend API calls."""
+    headers = {"Content-Type": "application/json"}
+    if INTERNAL_API_KEY:
+        headers["X-API-Key"] = INTERNAL_API_KEY
+    return headers
 
 
 # ============================================================================
@@ -595,7 +607,7 @@ async def create_payment_order_impl(
         # Backend will ALSO validate the amount against catalog (defense in depth)
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
-                "http://backend:8000/admin/whatsapp-payments/create",
+                f"{BACKEND_URL}/admin/whatsapp-payments/create",
                 json={
                     "customer_phone": phone_clean,
                     "customer_name": name,
@@ -603,7 +615,8 @@ async def create_payment_order_impl(
                     "product_type": backend_product_key,
                     "description": description or product["name"],
                     "expiry_minutes": expiry_minutes,
-                }
+                },
+                headers=get_backend_headers(),
             )
 
             if response.status_code in [200, 201]:
@@ -696,6 +709,41 @@ async def create_advance_payment_impl(
                 "error": f"Invalid product type: {product_type}. Use: premade, custom, amex, nfc"
             })
 
+        # SECURITY: Validate total_amount against PRODUCT_CATALOG
+        # Prevents AI from passing arbitrary total_amount values
+        product_type_normalized = product_type.lower()
+        # Map to canonical product type for catalog lookup
+        canonical_type = {
+            "premade": "premade",
+            "matte_black_metal": "premade",
+            "custom": "custom",
+            "custom_design": "custom",
+            "amex": "amex",
+            "nfc": "nfc",
+            "nfc_card": "nfc",
+        }.get(product_type_normalized)
+
+        if canonical_type and canonical_type in PRODUCT_CATALOG:
+            expected_base = PRODUCT_CATALOG[canonical_type]["base_price"]
+            min_price = PRODUCT_CATALOG[canonical_type]["min_price"]
+            if total_amount < min_price:
+                return json.dumps({
+                    "success": False,
+                    "error": f"Invalid total_amount Rs.{total_amount}. Minimum for {canonical_type} is Rs.{min_price}"
+                })
+            if total_amount > expected_base:
+                return json.dumps({
+                    "success": False,
+                    "error": f"Invalid total_amount Rs.{total_amount}. Base price for {canonical_type} is Rs.{expected_base}"
+                })
+            logger.info(
+                "Advance payment total validated",
+                product=canonical_type,
+                total=total_amount,
+                base=expected_base,
+                min_price=min_price,
+            )
+
         # Validate amounts
         if advance_amount < 100:
             return json.dumps({
@@ -720,7 +768,7 @@ async def create_advance_payment_impl(
         # Call backend API
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
-                "http://backend:8000/admin/whatsapp-payments/create-advance",
+                f"{BACKEND_URL}/admin/whatsapp-payments/create-advance",
                 json={
                     "customer_phone": phone_clean,
                     "customer_name": name,
@@ -729,7 +777,8 @@ async def create_advance_payment_impl(
                     "product_type": backend_product,
                     "description": description,
                     "expiry_minutes": expiry_minutes,
-                }
+                },
+                headers=get_backend_headers(),
             )
 
             if response.status_code in [200, 201]:
@@ -766,8 +815,9 @@ async def check_payment_status_impl(order_number: str) -> str:
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(
-                "http://backend:8000/admin/orders",
-                params={"search": order_number}
+                f"{BACKEND_URL}/admin/orders",
+                params={"search": order_number},
+                headers=get_backend_headers(),
             )
 
             if response.status_code == 200:

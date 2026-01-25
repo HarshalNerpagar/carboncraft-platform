@@ -470,6 +470,10 @@ class CLISessionManager:
         key = self._redis_responding_key(phone)
         return await self.redis.exists(key) > 0
 
+    def _redis_session_lock_key(self, phone: str) -> str:
+        """Get Redis key for session creation lock."""
+        return f"claude:cli:session:lock:{phone}"
+
     async def get_or_create_session(
         self,
         phone: str,
@@ -477,7 +481,12 @@ class CLISessionManager:
         conversation_id: Optional[UUID] = None,
         customer_name: Optional[str] = None,
     ) -> CLISessionInfo:
-        """Get existing session or create new one."""
+        """
+        Get existing session or create new one.
+
+        Uses Redis SETNX for atomic session creation to prevent race conditions
+        when multiple messages arrive simultaneously for a new customer.
+        """
 
         # Check memory cache first
         if phone in self._sessions:
@@ -510,25 +519,70 @@ class CLISessionManager:
             )
             return session
 
-        # Create new session
-        session_id = str(uuid4())
-        session = CLISessionInfo(
-            phone=phone,
-            session_id=session_id,
-            customer_id=customer_id,
-            conversation_id=conversation_id,
-            customer_name=customer_name,
-        )
-        self._sessions[phone] = session
-        await self._save_session_to_redis(session)
+        # ATOMIC SESSION CREATION: Use Redis lock to prevent race conditions
+        # when multiple messages arrive simultaneously for a new customer
+        lock_key = self._redis_session_lock_key(phone)
+        lock_ttl = 10  # 10 second lock timeout
 
-        logger.info(
-            "Created new CLI session",
-            phone=phone[-4:],
-            session_id=session_id[:8],
-        )
+        # Try to acquire lock atomically using SETNX
+        lock_acquired = await self.redis.set(lock_key, "1", nx=True, ex=lock_ttl)
 
-        return session
+        if not lock_acquired:
+            # Another process is creating session, wait and retry
+            logger.info(
+                "Session creation race detected, waiting",
+                phone=phone[-4:],
+            )
+            await asyncio.sleep(0.5)  # Wait 500ms
+            # Try loading from Redis again (other process should have created it)
+            session = await self._load_session_from_redis(phone)
+            if session:
+                if customer_id:
+                    session.customer_id = customer_id
+                if conversation_id:
+                    session.conversation_id = conversation_id
+                if customer_name:
+                    session.customer_name = customer_name
+                self._sessions[phone] = session
+                return session
+            # If still not found, another attempt will retry
+
+        try:
+            # Double-check after acquiring lock (another process might have created it)
+            session = await self._load_session_from_redis(phone)
+            if session:
+                if customer_id:
+                    session.customer_id = customer_id
+                if conversation_id:
+                    session.conversation_id = conversation_id
+                if customer_name:
+                    session.customer_name = customer_name
+                self._sessions[phone] = session
+                return session
+
+            # Create new session
+            session_id = str(uuid4())
+            session = CLISessionInfo(
+                phone=phone,
+                session_id=session_id,
+                customer_id=customer_id,
+                conversation_id=conversation_id,
+                customer_name=customer_name,
+            )
+            self._sessions[phone] = session
+            await self._save_session_to_redis(session)
+
+            logger.info(
+                "Created new CLI session",
+                phone=phone[-4:],
+                session_id=session_id[:8],
+            )
+
+            return session
+        finally:
+            # Release lock
+            if lock_acquired:
+                await self.redis.delete(lock_key)
 
     def _build_system_prompt(self, customer_name: Optional[str] = None, phone: Optional[str] = None) -> str:
         """Build system prompt for CarbonCraft sales agent from CLAUDE.md file."""
@@ -662,7 +716,17 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             # Format: "local:filename.jpg" -> "/app/uploads/filename.jpg"
             image_path = None
             if media_url and media_url.startswith("local:"):
-                filename = media_url.replace("local:", "")
+                # SECURITY: Use basename to prevent path traversal attacks
+                # e.g., "local:../../../etc/passwd" would be sanitized to just "passwd"
+                raw_filename = media_url.replace("local:", "")
+                filename = os.path.basename(raw_filename)
+                if filename != raw_filename:
+                    logger.warning(
+                        "Path traversal attempt blocked",
+                        phone=phone[-4:],
+                        raw_path=raw_filename,
+                        sanitized=filename,
+                    )
                 # Images are stored in /app/uploads/ inside the container
                 image_path = f"/app/uploads/{filename}"
                 if os.path.exists(image_path):
