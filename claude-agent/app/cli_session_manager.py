@@ -691,6 +691,7 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                 "mcp__carboncraft_db__get_customer_profile",
                 "mcp__carboncraft_db__get_conversation_history",  # SECURITY: For verifying customer claims
                 "mcp__carboncraft_db__create_payment_order",
+                "mcp__carboncraft_db__create_advance_payment",  # For Rs.1000 advance payments
                 "mcp__carboncraft_db__get_payment_catalog",
                 "mcp__carboncraft_db__check_payment_status",
             ]
