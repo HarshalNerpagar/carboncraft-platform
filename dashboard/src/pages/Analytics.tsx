@@ -69,28 +69,28 @@ export default function Analytics() {
     { label: 'Total Orders', value: stats?.total_orders?.toLocaleString() || '0', icon: MessageSquare, color: 'text-purple-600' },
   ];
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-gray-900">Analytics</h1>
-        <p className="text-gray-500 mt-1">Track performance and insights</p>
+      <div className="mb-4 sm:mb-6">
+        <h1 className="text-xl sm:text-2xl font-semibold text-gray-900">Analytics</h1>
+        <p className="text-sm sm:text-base text-gray-500 mt-0.5 sm:mt-1">Track performance and insights</p>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4 sm:mb-6">
         {statCards.map((stat) => (
           <Card key={stat.label}>
             {statsLoading ? (
-              <div className="flex items-center justify-center h-16">
+              <div className="flex items-center justify-center h-12 sm:h-16">
                 <Loader2 className="w-5 h-5 text-gray-400 animate-spin" />
               </div>
             ) : (
               <div className="flex items-start justify-between">
                 <div>
-                  <p className="text-sm text-gray-500">{stat.label}</p>
-                  <p className="text-2xl font-semibold text-gray-900 mt-1">{stat.value}</p>
+                  <p className="text-xs sm:text-sm text-gray-500">{stat.label}</p>
+                  <p className="text-xl sm:text-2xl font-semibold text-gray-900 mt-1">{stat.value}</p>
                 </div>
-                <stat.icon className={`w-6 h-6 ${stat.color}`} />
+                <stat.icon className={`w-5 h-5 sm:w-6 sm:h-6 ${stat.color}`} />
               </div>
             )}
           </Card>
@@ -98,21 +98,21 @@ export default function Analytics() {
       </div>
 
       {/* Charts Row 1 */}
-      <div className="grid grid-cols-2 gap-6 mb-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 mb-4 sm:mb-6">
         {/* Conversations Chart */}
         <Card>
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Conversations (Last 7 Days)</h3>
+          <h3 className="text-base sm:text-lg font-medium text-gray-900 mb-3 sm:mb-4">Conversations (Last 7 Days)</h3>
           {metricsLoading ? (
-            <div className="flex items-center justify-center h-64">
+            <div className="flex items-center justify-center h-48 sm:h-64">
               <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
             </div>
           ) : conversationData.length === 0 ? (
-            <div className="flex items-center justify-center h-64 text-gray-400">
+            <div className="flex items-center justify-center h-48 sm:h-64 text-gray-400">
               No conversation data available
             </div>
           ) : (
             <>
-              <div className="h-64">
+              <div className="h-48 sm:h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={conversationData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
@@ -130,14 +130,14 @@ export default function Analytics() {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="flex items-center gap-6 mt-4">
+              <div className="flex items-center gap-3 sm:gap-6 mt-3 sm:mt-4">
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 bg-cyan-500 rounded" />
-                  <span className="text-sm text-gray-600">AI Handled</span>
+                  <span className="text-xs sm:text-sm text-gray-600">AI Handled</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 bg-purple-500 rounded" />
-                  <span className="text-sm text-gray-600">Human Handled</span>
+                  <span className="text-xs sm:text-sm text-gray-600">Human Handled</span>
                 </div>
               </div>
             </>
@@ -146,17 +146,17 @@ export default function Analytics() {
 
         {/* Revenue Chart */}
         <Card>
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Revenue Trend (Last 6 Months)</h3>
+          <h3 className="text-base sm:text-lg font-medium text-gray-900 mb-3 sm:mb-4">Revenue Trend (Last 6 Months)</h3>
           {revenueLoading ? (
-            <div className="flex items-center justify-center h-64">
+            <div className="flex items-center justify-center h-48 sm:h-64">
               <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
             </div>
           ) : revenueData.length === 0 ? (
-            <div className="flex items-center justify-center h-64 text-gray-400">
+            <div className="flex items-center justify-center h-48 sm:h-64 text-gray-400">
               No revenue data available
             </div>
           ) : (
-            <div className="h-64">
+            <div className="h-48 sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={revenueData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
@@ -189,29 +189,29 @@ export default function Analytics() {
       </div>
 
       {/* Charts Row 2 */}
-      <div className="grid grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* Lead Status Pie Chart */}
         <Card>
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Lead Distribution</h3>
+          <h3 className="text-base sm:text-lg font-medium text-gray-900 mb-3 sm:mb-4">Lead Distribution</h3>
           {leadsLoading ? (
-            <div className="flex items-center justify-center h-64">
+            <div className="flex items-center justify-center h-48 sm:h-64">
               <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
             </div>
           ) : leadStatusData.length === 0 || leadStatusData.every(d => d.value === 0) ? (
-            <div className="flex items-center justify-center h-64 text-gray-400">
+            <div className="flex items-center justify-center h-48 sm:h-64 text-gray-400">
               No lead data available
             </div>
           ) : (
             <>
-              <div className="h-64">
+              <div className="h-48 sm:h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
                       data={leadStatusData}
                       cx="50%"
                       cy="50%"
-                      innerRadius={60}
-                      outerRadius={80}
+                      innerRadius="40%"
+                      outerRadius="60%"
                       paddingAngle={2}
                       dataKey="value"
                     >
@@ -229,7 +229,7 @@ export default function Analytics() {
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              <div className="flex flex-wrap gap-3 mt-4 justify-center">
+              <div className="flex flex-wrap gap-2 sm:gap-3 mt-3 sm:mt-4 justify-center">
                 {leadStatusData.map((item) => (
                   <div key={item.name} className="flex items-center gap-1">
                     <div className="w-2 h-2 rounded-full" style={{ backgroundColor: item.color }} />
@@ -242,51 +242,78 @@ export default function Analytics() {
         </Card>
 
         {/* Card Type Performance */}
-        <Card className="col-span-2">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Card Type Performance</h3>
+        <Card className="md:col-span-1 lg:col-span-2">
+          <h3 className="text-base sm:text-lg font-medium text-gray-900 mb-3 sm:mb-4">Card Type Performance</h3>
           {cardTypesLoading ? (
-            <div className="flex items-center justify-center h-48">
+            <div className="flex items-center justify-center h-40 sm:h-48">
               <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
             </div>
           ) : !cardTypeData?.items?.length ? (
-            <div className="flex items-center justify-center h-48 text-gray-400">
+            <div className="flex items-center justify-center h-40 sm:h-48 text-gray-400">
               No card type data available
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-gray-200">
-                    <th className="pb-3 text-left text-xs font-medium text-gray-500 uppercase">Card Type</th>
-                    <th className="pb-3 text-right text-xs font-medium text-gray-500 uppercase">Sales</th>
-                    <th className="pb-3 text-right text-xs font-medium text-gray-500 uppercase">Revenue</th>
-                    <th className="pb-3 text-left text-xs font-medium text-gray-500 uppercase">Share</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {cardTypeData.items.map((card: any) => (
-                    <tr key={card.card_type}>
-                      <td className="py-3 text-sm font-medium text-gray-900">{card.display_name}</td>
-                      <td className="py-3 text-sm text-gray-600 text-right">{card.count}</td>
-                      <td className="py-3 text-sm font-medium text-gray-900 text-right">
-                        ₹{card.revenue.toLocaleString()}
-                      </td>
-                      <td className="py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="w-20 h-2 bg-gray-200 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-primary-500 rounded-full"
-                              style={{ width: `${card.percentage}%` }}
-                            />
-                          </div>
-                          <span className="text-xs text-gray-500">{card.percentage}%</span>
+            <>
+              {/* Mobile: Card Layout */}
+              <div className="block md:hidden space-y-3">
+                {cardTypeData.items.map((card: any) => (
+                  <div key={card.card_type} className="bg-gray-50 rounded-lg p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="font-medium text-gray-900 text-sm">{card.display_name}</span>
+                      <span className="text-xs text-gray-600">{card.count} sales</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium text-gray-900">₹{card.revenue.toLocaleString()}</span>
+                      <div className="flex items-center gap-2">
+                        <div className="w-16 h-2 bg-gray-200 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-primary-500 rounded-full"
+                            style={{ width: `${card.percentage}%` }}
+                          />
                         </div>
-                      </td>
+                        <span className="text-xs text-gray-500">{card.percentage}%</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop: Table Layout */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b border-gray-200">
+                      <th className="pb-3 text-left text-xs font-medium text-gray-500 uppercase">Card Type</th>
+                      <th className="pb-3 text-right text-xs font-medium text-gray-500 uppercase">Sales</th>
+                      <th className="pb-3 text-right text-xs font-medium text-gray-500 uppercase">Revenue</th>
+                      <th className="pb-3 text-left text-xs font-medium text-gray-500 uppercase">Share</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {cardTypeData.items.map((card: any) => (
+                      <tr key={card.card_type}>
+                        <td className="py-3 text-sm font-medium text-gray-900">{card.display_name}</td>
+                        <td className="py-3 text-sm text-gray-600 text-right">{card.count}</td>
+                        <td className="py-3 text-sm font-medium text-gray-900 text-right">
+                          ₹{card.revenue.toLocaleString()}
+                        </td>
+                        <td className="py-3">
+                          <div className="flex items-center gap-2">
+                            <div className="w-20 h-2 bg-gray-200 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-primary-500 rounded-full"
+                                style={{ width: `${card.percentage}%` }}
+                              />
+                            </div>
+                            <span className="text-xs text-gray-500">{card.percentage}%</span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Card>
       </div>

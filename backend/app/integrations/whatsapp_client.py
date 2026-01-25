@@ -642,6 +642,67 @@ class WhatsAppClient:
             )
             return False
 
+    async def send_typing_indicator(
+        self,
+        whatsapp_message_id: str,
+    ) -> bool:
+        """
+        Send typing indicator to customer and mark message as read.
+
+        Shows "typing..." animation for up to 25 seconds or until
+        a response is sent. Also marks the message as read (blue checkmarks).
+
+        Uses the official Meta WhatsApp Cloud API typing_indicator feature.
+
+        Args:
+            whatsapp_message_id: The WhatsApp message ID we're responding to
+
+        Returns:
+            True if successful, False otherwise
+        """
+        payload = {
+            "messaging_product": "whatsapp",
+            "status": "read",
+            "message_id": whatsapp_message_id,
+            "typing_indicator": {"type": "text"},
+        }
+
+        logger.debug(
+            "Sending typing indicator",
+            message_id=whatsapp_message_id[:20] if whatsapp_message_id else None,
+        )
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    f"{self.base_url}/messages",
+                    headers=self._get_headers(),
+                    json=payload,
+                )
+
+            await self._handle_response(response)
+            logger.debug(
+                "Typing indicator sent",
+                message_id=whatsapp_message_id[:20] if whatsapp_message_id else None,
+            )
+            return True
+        except WhatsAppAPIError as e:
+            # Non-critical - don't fail if typing indicator fails
+            logger.warning(
+                "Failed to send typing indicator",
+                message_id=whatsapp_message_id[:20] if whatsapp_message_id else None,
+                error=str(e),
+            )
+            return False
+        except Exception as e:
+            # Catch any unexpected errors - typing indicator is non-critical
+            logger.warning(
+                "Unexpected error sending typing indicator",
+                message_id=whatsapp_message_id[:20] if whatsapp_message_id else None,
+                error=str(e),
+            )
+            return False
+
     @retry(
         retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
         stop=stop_after_attempt(3),

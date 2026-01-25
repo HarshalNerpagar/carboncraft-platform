@@ -36,7 +36,8 @@ from app.services.lead_scoring_service import LeadScoringService
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
 from app.services.deduplication_service import deduplication_service
 from app.websocket.manager import connection_manager
-from app.websocket.events import NewMessageEvent
+from app.websocket.events import NewMessageEvent, MessageReactionEvent
+from app.services.reaction_service import reaction_service
 
 # Directory for storing uploaded/downloaded files
 # Path: backend/uploads/ (same as conversations.py uses)
@@ -178,6 +179,54 @@ async def process_incoming_messages(
 
             # Parse message content
             parsed = service.parse_incoming_message(message)
+
+            # === LAYER 0: HANDLE REACTIONS ===
+            # Reactions are processed separately - they update existing messages
+            if parsed is None:
+                logger.info(
+                    "Skipping non-message type",
+                    phone=redact_phone(phone),
+                    message_type=message.type,
+                )
+                continue
+
+            # Check if this is a reaction
+            if parsed.get("is_reaction"):
+                logger.info(
+                    "Processing customer reaction",
+                    phone=redact_phone(phone),
+                    reacted_message_id=parsed.get("reacted_message_id"),
+                    emoji=parsed.get("emoji"),
+                )
+                # Process reaction in database and broadcast via WebSocket
+                async with async_session_maker() as db:
+                    result = await reaction_service.process_reaction(
+                        db=db,
+                        reacted_message_whatsapp_id=parsed["reacted_message_id"],
+                        emoji=parsed["emoji"],
+                    )
+                    if result:
+                        # Broadcast reaction update to all connected agents
+                        try:
+                            ws_event = MessageReactionEvent.create(
+                                message_id=str(result["message_id"]),
+                                conversation_id=str(result["conversation_id"]),
+                                emoji=result["emoji"],
+                                removed=result["removed"],
+                            )
+                            await connection_manager.broadcast_to_all(ws_event)
+                            logger.debug(
+                                "WebSocket broadcast sent for reaction",
+                                message_id=str(result["message_id"]),
+                            )
+                        except Exception as e:
+                            logger.warning(
+                                "Failed to broadcast reaction via WebSocket",
+                                error=str(e),
+                            )
+                # Skip the rest of the message processing loop
+                continue
+
             content = parsed["content"]
 
             logger.info(
@@ -400,57 +449,14 @@ async def process_incoming_messages(
             # This prevents blue ticks from appearing before an agent actually sees the message.
             # Blue ticks should only appear when an agent opens the conversation or replies.
 
-            # === SEND GREETING TEMPLATE FOR FIRST-TIME CUSTOMERS ===
+            # === GREETING TEMPLATE DISABLED ===
+            # Claude Agent now handles all greetings directly for a single, personalized response
+            # Previously: Sent WhatsApp template greeting for first-time customers
             if is_new_customer:
-                logger.info("=== SENDING GREETING TEMPLATE TO NEW CUSTOMER ===", phone=phone)
-                try:
-                    greeting_result = await whatsapp.send_greeting_template(to=phone)
-                    logger.info(
-                        "Greeting template sent successfully",
-                        result=greeting_result,
-                        phone=phone[-4:],
-                    )
-
-                    # Save greeting template to database so it appears in inbox
-                    greeting_whatsapp_id = greeting_result.get("messages", [{}])[0].get("id") if greeting_result else None
-                    greeting_content = """🎯 *India's #1 Metal Card Customization Brand*
-
-Namaste 🙏 Welcome to CarbonCraft
-
-✅ Govt Registered & GST Verified
-✅ Uses Patented Technology & Premium Machinery
-✅ 100% Legal – We don't clone, we Customize!
-✅ Trusted by 6000+ Happy Clients Across India
-
-🚚 Free Delivery Pan India
-
-[Template: greeting_message]"""
-
-                    async with async_session_maker() as db:
-                        await service.save_message(
-                            db=db,
-                            conversation_id=conversation_id,
-                            content=greeting_content,
-                            sender_type=SenderType.AI,
-                            message_type=MessageType.TEXT,
-                            whatsapp_message_id=greeting_whatsapp_id,
-                        )
-                        logger.info("Greeting template saved to inbox")
-
-                except WhatsAppAPIError as e:
-                    # Don't fail the entire flow if greeting template fails
-                    logger.warning(
-                        "Failed to send greeting template",
-                        error=str(e),
-                        error_code=e.error_code,
-                        phone=phone[-4:],
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "Unexpected error sending greeting template",
-                        error=str(e),
-                        phone=phone[-4:],
-                    )
+                logger.info(
+                    "New customer detected - Claude Agent will handle greeting",
+                    phone=phone[-4:],
+                )
 
             # === AI RESPONSE VIA MESSAGE BATCHING ===
             # Instead of immediate AI response, queue message for batching.
@@ -470,6 +476,7 @@ Namaste 🙏 Welcome to CarbonCraft
                         customer_name=contact_name or "",
                         message_type=parsed["message_type"].value,
                         media_url=media_url,
+                        whatsapp_message_id=message.id,  # For typing indicator
                     )
                     if batch_status.queued:
                         logger.info(
@@ -498,6 +505,7 @@ Namaste 🙏 Welcome to CarbonCraft
                                 contact_name=contact_name,
                                 message_type=parsed["message_type"].value,
                                 media_url=media_url,
+                                whatsapp_message_id=message.id,  # For typing indicator
                             )
                         )
                         task.add_done_callback(_log_background_task_error)
@@ -512,6 +520,7 @@ Namaste 🙏 Welcome to CarbonCraft
                             contact_name=contact_name,
                             message_type=parsed["message_type"].value,
                             media_url=media_url,
+                            whatsapp_message_id=message.id,  # For typing indicator
                         )
                     )
                     task.add_done_callback(_log_background_task_error)
@@ -641,6 +650,7 @@ async def _send_to_claude_agent_service(
     conversation_id,
     contact_name: str,
     media_url: str = None,
+    whatsapp_message_id: str = None,
 ) -> bool:
     """
     Send message to Claude Agent service for processing.
@@ -650,6 +660,15 @@ async def _send_to_claude_agent_service(
     - Message batching
     - AI response generation
     - Sending response back via internal API
+
+    Args:
+        phone: Customer phone number
+        content: Message content
+        customer_id: Customer UUID
+        conversation_id: Conversation UUID
+        contact_name: Customer name
+        media_url: Optional media URL
+        whatsapp_message_id: Actual Meta WhatsApp message ID (wamid.xxx) for typing indicator
 
     Returns True if successfully sent, False otherwise.
     """
@@ -671,6 +690,10 @@ async def _send_to_claude_agent_service(
         # Include media_url if present (for image/video/audio messages)
         if media_url:
             payload["media_url"] = media_url
+
+        # Include actual WhatsApp message ID for typing indicator
+        if whatsapp_message_id:
+            payload["last_whatsapp_message_id"] = whatsapp_message_id
 
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
@@ -718,12 +741,23 @@ async def _generate_and_send_ai_response(
     contact_name: str,
     message_type: str,
     media_url: str = None,
+    whatsapp_message_id: str = None,
 ) -> None:
     """
     Generate AI response and send to WhatsApp in background.
 
     This runs as a background task to avoid blocking the webhook response.
     WebSocket broadcasts happen before this, so dashboard sees messages instantly.
+
+    Args:
+        phone: Customer phone number
+        content: Message content
+        customer_id: Customer UUID
+        conversation_id: Conversation UUID
+        contact_name: Customer name
+        message_type: Type of message (text, image, etc.)
+        media_url: Optional media URL
+        whatsapp_message_id: Actual Meta WhatsApp message ID (wamid.xxx) for typing indicator
     """
     try:
         # Check if Claude Agent service is enabled
@@ -736,6 +770,7 @@ async def _generate_and_send_ai_response(
                 conversation_id=conversation_id,
                 contact_name=contact_name,
                 media_url=media_url,
+                whatsapp_message_id=whatsapp_message_id,
             )
             if success:
                 # Claude Agent service handles everything from here

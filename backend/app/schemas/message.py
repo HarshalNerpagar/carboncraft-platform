@@ -125,19 +125,27 @@ class WhatsAppContext(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class WhatsAppReaction(BaseModel):
+    """WhatsApp reaction payload."""
+
+    message_id: str = Field(description="ID of message being reacted to")
+    emoji: str = Field(description="Reaction emoji, empty string means remove reaction")
+
+
 class WhatsAppMessage(BaseModel):
     """Individual WhatsApp message from webhook."""
 
     from_: str = Field(alias="from", description="Sender phone number")
     id: str = Field(description="Message ID")
     timestamp: str
-    type: str = Field(description="Message type: text, image, audio, etc.")
+    type: str = Field(description="Message type: text, image, audio, reaction, etc.")
     text: Optional[WhatsAppTextMessage] = None
     image: Optional[WhatsAppImageMessage] = None
     audio: Optional[WhatsAppAudioMessage] = None
     video: Optional[WhatsAppVideoMessage] = None
     document: Optional[WhatsAppDocumentMessage] = None
     context: Optional[WhatsAppContext] = Field(None, description="Reply context - present when message is a reply")
+    reaction: Optional[WhatsAppReaction] = Field(None, description="Reaction payload - present when type is 'reaction'")
 
     model_config = {"populate_by_name": True}
 

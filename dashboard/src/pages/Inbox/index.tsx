@@ -159,7 +159,7 @@ function InboxContent() {
           setSelectedTag(null);
           break;
         case ShortcutAction.FILTER_UNREAD:
-          setSelectedFilter('unread');
+          setSelectedFilter('needs_escalation');
           break;
         case ShortcutAction.FILTER_AI_OFF:
           setSelectedFilter('ai_handling');

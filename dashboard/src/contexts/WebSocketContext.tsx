@@ -14,6 +14,7 @@ import { config } from '../config';
 export const EventType = {
   NEW_MESSAGE: 'new_message',
   MESSAGE_STATUS_UPDATE: 'message_status_update',
+  MESSAGE_REACTION: 'message_reaction',
   CONVERSATION_UPDATE: 'conversation_update',
   CONVERSATION_ASSIGNED: 'conversation_assigned',
   CONVERSATION_UNASSIGNED: 'conversation_unassigned',
@@ -158,6 +159,32 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
           queryClient.invalidateQueries({ queryKey: ['conversations'] });
           queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
           queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+          break;
+
+        case EventType.MESSAGE_REACTION:
+          // Customer reacted to a message - update the message in cache
+          console.log('[WebSocket] Message reaction:', data.data.message_id, data.data.emoji);
+          if (data.data.conversation_id && data.data.message_id) {
+            // Update the specific message in the cache
+            queryClient.setQueriesData(
+              { queryKey: ['conversation', data.data.conversation_id, 'messages'] },
+              (oldData: any) => {
+                if (!oldData?.items) return oldData;
+                return {
+                  ...oldData,
+                  items: oldData.items.map((msg: any) =>
+                    msg.id === data.data.message_id
+                      ? {
+                          ...msg,
+                          customer_reaction_emoji: data.data.removed ? null : data.data.emoji,
+                          customer_reaction_at: data.data.removed ? null : new Date().toISOString(),
+                        }
+                      : msg
+                  ),
+                };
+              }
+            );
+          }
           break;
 
         case EventType.CONVERSATION_UPDATE:

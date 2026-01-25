@@ -211,6 +211,10 @@ export interface DashboardStats {
   ai_handled_percentage: number;
   total_orders: number;
   revenue_this_month: string;
+  // New fields for dashboard restructure
+  conversations_today: number;
+  conversations_last_7_days: number;
+  revenue_last_7_days: string;
 }
 
 export interface ConversationMetrics {

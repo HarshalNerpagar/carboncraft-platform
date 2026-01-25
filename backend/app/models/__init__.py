@@ -48,6 +48,7 @@ from app.models.error_log import ErrorLog
 from app.models.analysis_retry_queue import AnalysisRetryQueue, RetryStatus
 from app.models.hard_negative import HardNegative, FailureType
 from app.models.reasoning_trace import ReasoningTrace, PsychologicalPrinciple, Transferability
+from app.models.conversation_scratchpad import ConversationScratchpad, MarkerType, ComplexityLevel
 
 __all__ = [
     # Agent
@@ -149,4 +150,8 @@ __all__ = [
     "ReasoningTrace",
     "PsychologicalPrinciple",
     "Transferability",
+    # Conversation Scratchpad (Extended Thinking Storage)
+    "ConversationScratchpad",
+    "MarkerType",
+    "ComplexityLevel",
 ]

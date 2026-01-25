@@ -5,7 +5,7 @@
  */
 
 // Filter and Status Types
-export type StatusFilter = 'all' | 'active' | 'ai_handling' | 'waiting' | 'unread';
+export type StatusFilter = 'all' | 'ai_handling' | 'human_handling' | 'needs_escalation';
 export type AssignmentFilter = 'all' | 'my' | 'unassigned';
 
 // Expanded Sections State
@@ -85,6 +85,9 @@ export interface Message {
   } | null;
   // WhatsApp message ID for reply context
   whatsapp_message_id?: string | null;
+  // Customer reaction on outbound messages
+  customer_reaction_emoji?: string | null;
+  customer_reaction_at?: string | null;
 }
 
 // Agent (from API)
@@ -129,10 +132,9 @@ export interface InboxCounts {
   allChatsCount: number;
   myChatsCount: number;
   unassignedCount: number;
-  activeCount: number;
-  waitingCount: number;
   aiHandlingCount: number;
-  unreadCount: number;
+  humanHandlingCount: number;
+  needsEscalationCount: number;
   tagCounts: Record<string, number>;
 }
 

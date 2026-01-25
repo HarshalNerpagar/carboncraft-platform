@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from app.models.call import Call
     from app.models.conversation_analysis import ProductionConversationAnalysis
     from app.models.conversation_lock import ConversationLock
+    from app.models.conversation_scratchpad import ConversationScratchpad
     from app.models.customer import Customer
     from app.models.lead_score import LeadScoreHistory
     from app.models.message import Message
@@ -276,6 +277,14 @@ class Conversation(Base):
         back_populates="conversation",
         lazy="selectin",
         order_by="RubricScore.scored_at.desc()",
+    )
+
+    # Extended thinking scratchpads for reasoning storage
+    scratchpads: Mapped[List["ConversationScratchpad"]] = relationship(
+        "ConversationScratchpad",
+        back_populates="conversation",
+        lazy="selectin",
+        order_by="ConversationScratchpad.created_at",
     )
 
     def __repr__(self) -> str:

@@ -7,9 +7,10 @@ be exposed to the public internet. They use API key authentication.
 
 from fastapi import APIRouter
 
-from . import examples, whatsapp
+from . import context, examples, whatsapp
 
 internal_router = APIRouter(tags=["Internal"])
 
 internal_router.include_router(whatsapp.router)
 internal_router.include_router(examples.router)
+internal_router.include_router(context.router)

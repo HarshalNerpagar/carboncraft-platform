@@ -112,15 +112,16 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
         </button>
       )}
 
-      <div
-        className={clsx(
-          'max-w-md rounded-2xl overflow-hidden',
-          isOutbound
-            ? 'bg-primary-600 text-white rounded-br-md'
-            : 'bg-white text-gray-900 rounded-bl-md shadow-sm border border-gray-100',
-          !isMedia && 'px-4 py-2.5'
-        )}
-      >
+      <div className="relative">
+        <div
+          className={clsx(
+            'max-w-md rounded-2xl overflow-hidden',
+            isOutbound
+              ? 'bg-primary-600 text-white rounded-br-md'
+              : 'bg-white text-gray-900 rounded-bl-md shadow-sm border border-gray-100',
+            !isMedia && 'px-4 py-2.5'
+          )}
+        >
         {/* Quoted message preview (when this is a reply) */}
         {quotedMessage && (
           <div
@@ -210,6 +211,17 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
               : ''}
           </span>
         </div>
+        </div>
+
+        {/* Customer reaction emoji - shown on outbound messages */}
+        {isOutbound && message.customer_reaction_emoji && (
+          <div
+            className="absolute -bottom-2.5 right-2 bg-white rounded-full px-1.5 py-0.5 shadow-sm border border-gray-100 text-sm"
+            title={message.customer_reaction_at ? `Reacted ${new Date(message.customer_reaction_at).toLocaleString()}` : 'Customer reaction'}
+          >
+            {message.customer_reaction_emoji}
+          </div>
+        )}
       </div>
 
       {/* Reply button - appears on right for outbound messages */}

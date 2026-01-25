@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import AsyncIterator, Dict, List, Optional, Any
 from uuid import UUID, uuid4
 
+import httpx
 import redis.asyncio as redis
 import structlog
 
@@ -37,6 +38,7 @@ from .reasoning import (
     EthicalGuardrails,
     ReasoningCache,
 )
+from .utils.sanitizer import sanitize_internal_tags, sanitize_message
 
 logger = structlog.get_logger(__name__)
 
@@ -348,6 +350,136 @@ class CLISessionManager:
             )
 
         return "\n\n".join(context_parts)
+
+    # ===========================================
+    # Conversation Context Fetching (Database)
+    # ===========================================
+
+    async def _fetch_conversation_context(
+        self,
+        session: CLISessionInfo,
+        message: str,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Fetch conversation context from backend for returning users.
+
+        Provides continuity across session timeouts by retrieving:
+        - Rolling summary of previous conversation
+        - Recent message history from database
+        - Customer profile and order history
+
+        This enables the AI to continue conversations naturally without
+        re-greeting or asking information it already knows.
+
+        Args:
+            session: Current CLI session info
+            message: Current customer message
+
+        Returns:
+            Dict with context if available, None otherwise
+        """
+        if not session.conversation_id:
+            return None
+
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.post(
+                    f"{settings.backend_url}/api/internal/get-context",
+                    json={
+                        "conversation_id": str(session.conversation_id),
+                        "customer_id": str(session.customer_id) if session.customer_id else None,
+                        "phone": session.phone,
+                        "current_message": message,
+                        "max_messages": 10,
+                        "include_orders": True,
+                    },
+                    headers={"X-API-Key": settings.internal_api_key},
+                )
+
+                if response.status_code == 200:
+                    data = response.json()
+                    if data.get("success") and data.get("context"):
+                        logger.info(
+                            "Conversation context fetched",
+                            phone=session.phone[-4:],
+                            is_returning=data["context"].get("is_returning_user", False),
+                            message_count=data["context"].get("message_count", 0),
+                            token_estimate=data.get("token_estimate", 0),
+                        )
+                        return data["context"]
+                else:
+                    logger.warning(
+                        "Context fetch returned non-200",
+                        phone=session.phone[-4:],
+                        status_code=response.status_code,
+                    )
+        except httpx.TimeoutException:
+            logger.warning(
+                "Context fetch timeout - proceeding without context",
+                phone=session.phone[-4:],
+            )
+        except Exception as e:
+            logger.warning(
+                "Failed to fetch conversation context",
+                phone=session.phone[-4:],
+                error=str(e),
+            )
+        return None
+
+    def _format_context_for_prompt(self, context: Dict[str, Any]) -> str:
+        """
+        Format conversation context for system prompt injection.
+
+        Transforms the structured context from the backend into a text
+        format suitable for Claude's system prompt.
+
+        Args:
+            context: Context dict from _fetch_conversation_context
+
+        Returns:
+            Formatted string for prompt injection
+        """
+        if not context:
+            return ""
+
+        parts = []
+
+        # Customer profile
+        customer_formatted = context.get("customer_formatted", "")
+        if customer_formatted and customer_formatted not in ("New customer", "New customer - no history"):
+            parts.append(f"## Returning Customer Profile\n{customer_formatted}")
+
+        # Conversation summary
+        conv_formatted = context.get("conversation_formatted", "")
+        if conv_formatted and conv_formatted not in ("New conversation - no history yet", "Ongoing conversation"):
+            parts.append(f"## Previous Conversation Summary\n{conv_formatted}")
+
+        # Recent messages (last 5 for context)
+        recent_messages = context.get("recent_messages", [])
+        if recent_messages:
+            messages_text = []
+            for msg in recent_messages[-5:]:  # Last 5 messages
+                role = "Customer" if msg.get("role") == "user" else "You"
+                content = msg.get("content", "")[:200]  # Truncate long messages
+                messages_text.append(f"{role}: {content}")
+            if messages_text:
+                parts.append(f"## Recent Messages (for context)\n" + "\n".join(messages_text))
+
+        # Order history
+        order_formatted = context.get("order_history_formatted", "")
+        if order_formatted and order_formatted != "No previous orders":
+            parts.append(f"## Order History\n{order_formatted}")
+
+        # Critical instruction for returning users
+        if context.get("is_returning_user") and context.get("message_count", 0) > 0:
+            parts.append(
+                "\n## IMPORTANT: Returning Customer\n"
+                "This customer has messaged before. Continue the conversation naturally "
+                "without re-greeting or asking information you already know from above context. "
+                "If they ask 'yaad hai?' or similar, acknowledge the previous conversation."
+            )
+
+        return "\n\n".join(parts) if parts else ""
 
     async def _check_guardrails(
         self,
@@ -690,6 +822,24 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             )
 
             # ===========================================
+            # Fetch Conversation Context from Database
+            # ===========================================
+            # This provides continuity for returning users by fetching
+            # previous conversation history, customer profile, and order history
+
+            conversation_context = await self._fetch_conversation_context(
+                session=session,
+                message=message,
+            )
+
+            if conversation_context and conversation_context.get("is_returning_user"):
+                logger.info(
+                    "Conversation context loaded for returning user",
+                    phone=phone[-4:],
+                    message_count=conversation_context.get("message_count", 0),
+                )
+
+            # ===========================================
             # Build Enhanced System Prompt
             # ===========================================
 
@@ -698,6 +848,13 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                 customer_name=customer_name or session.customer_name,
                 phone=session.phone
             )
+
+            # Inject conversation context from database (for returning users)
+            # This goes BEFORE reasoning context so Claude has full history
+            if conversation_context:
+                context_text = self._format_context_for_prompt(conversation_context)
+                if context_text:
+                    base_prompt += f"\n\n---\n## Conversation Context (from database)\n{context_text}\n---"
 
             # Inject reasoning context into prompt
             if self._reasoning_enabled and reasoning_context:
@@ -934,17 +1091,43 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
 
                 except Exception as e:
                     logger.error(
-                        "Scratchpad processing error - sending raw response",
+                        "Scratchpad processing error - using sanitizer fallback",
                         phone=phone[-4:],
                         error=str(e)
                     )
-                    # Fallback: manually strip internal_analysis tags
-                    visible_response = re.sub(
-                        r'<internal_analysis>.*?</internal_analysis>',
-                        '',
+                    # Fallback: use comprehensive sanitizer (handles mismatched tags)
+                    visible_response = sanitize_internal_tags(
                         response_text,
-                        flags=re.DOTALL
-                    ).strip()
+                        log_context=f"fallback:{phone[-4:]}"
+                    )
+
+            # FINAL SAFETY CHECK: Always sanitize before sending to customer
+            # This is the last line of defense against:
+            # 1. Internal tag leakage (tagged reasoning)
+            # 2. Meta-commentary leakage (untagged reasoning)
+            if visible_response:
+                final_response = sanitize_message(
+                    visible_response,
+                    log_context=f"final:{phone[-4:]}"
+                )
+
+                # Check if message was blocked due to meta-commentary
+                if not final_response:
+                    logger.error(
+                        "CRITICAL: Response blocked - meta-commentary detected",
+                        phone=phone[-4:],
+                        original_preview=visible_response[:100] if visible_response else "",
+                    )
+                    # Don't yield anything - the message is blocked
+                    visible_response = ""
+                elif final_response != visible_response:
+                    logger.warning(
+                        "Final safety check caught leaked internal content",
+                        phone=phone[-4:],
+                        original_length=len(visible_response),
+                        sanitized_length=len(final_response),
+                    )
+                    visible_response = final_response
 
             # YIELD THE FILTERED RESPONSE (not raw response_text!)
             if visible_response:

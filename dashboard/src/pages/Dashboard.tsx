@@ -216,10 +216,8 @@ export default function Dashboard() {
       {/* Key Metrics Row - 2 columns on mobile for better fit */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <StatCard
-          label="Active Conversations"
-          value={stats?.active_conversations || 0}
-          change={lifecycleCounts?.waiting ? `${lifecycleCounts.waiting} waiting` : undefined}
-          changeType="neutral"
+          label="Conversations Today"
+          value={stats?.conversations_today || 0}
           icon={MessageSquare}
           iconBg="bg-blue-100"
           iconColor="text-blue-600"
@@ -227,34 +225,29 @@ export default function Dashboard() {
           href="/inbox"
         />
         <StatCard
-          label="Total Customers"
-          value={stats?.total_customers?.toLocaleString() || '0'}
-          change={stats?.new_leads_today ? `+${stats.new_leads_today} today` : undefined}
-          changeType="up"
-          icon={Users}
+          label="Conversations (7 Days)"
+          value={stats?.conversations_last_7_days || 0}
+          icon={MessageSquare}
           iconBg="bg-purple-100"
           iconColor="text-purple-600"
           loading={statsLoading}
-          href="/customers"
+          href="/inbox"
         />
         <StatCard
-          label="AI Automation"
-          value={stats?.ai_handled_percentage ? `${stats.ai_handled_percentage}%` : '0%'}
-          change="of conversations"
-          changeType="neutral"
-          icon={Bot}
-          iconBg="bg-cyan-100"
-          iconColor="text-cyan-600"
+          label="Revenue (7 Days)"
+          value={stats?.revenue_last_7_days || '₹0'}
+          icon={IndianRupee}
+          iconBg="bg-green-100"
+          iconColor="text-green-600"
           loading={statsLoading}
+          href="/orders"
         />
         <StatCard
           label="Revenue (Month)"
           value={stats?.revenue_this_month || '₹0'}
-          change="+18%"
-          changeType="up"
           icon={IndianRupee}
-          iconBg="bg-green-100"
-          iconColor="text-green-600"
+          iconBg="bg-cyan-100"
+          iconColor="text-cyan-600"
           loading={statsLoading}
           href="/orders"
         />

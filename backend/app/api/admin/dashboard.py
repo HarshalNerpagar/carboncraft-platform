@@ -37,6 +37,10 @@ class DashboardStats(BaseModel):
     ai_handled_percentage: float
     total_orders: int
     revenue_this_month: str
+    # New fields for dashboard restructure
+    conversations_today: int
+    conversations_last_7_days: int
+    revenue_last_7_days: str
 
 
 class ConversationMetric(BaseModel):
@@ -136,6 +140,39 @@ async def get_dashboard_stats(
     else:
         revenue_str = f"₹{revenue:.0f}"
 
+    # Get conversations started today
+    conversations_today_query = select(func.count()).select_from(Conversation).where(
+        Conversation.started_at >= today_start
+    )
+    conversations_today_result = await db.execute(conversations_today_query)
+    conversations_today = conversations_today_result.scalar() or 0
+
+    # Get conversations started in last 7 days
+    seven_days_ago = datetime.now() - timedelta(days=7)
+    conversations_7d_query = select(func.count()).select_from(Conversation).where(
+        Conversation.started_at >= seven_days_ago
+    )
+    conversations_7d_result = await db.execute(conversations_7d_query)
+    conversations_last_7_days = conversations_7d_result.scalar() or 0
+
+    # Get revenue for last 7 days
+    revenue_7d_query = select(func.sum(Order.amount)).where(
+        and_(
+            Order.created_at >= seven_days_ago,
+            Order.status.notin_(REVENUE_EXCLUDED_STATUSES)
+        )
+    )
+    revenue_7d_result = await db.execute(revenue_7d_query)
+    revenue_7d = revenue_7d_result.scalar() or 0
+
+    # Format 7-day revenue
+    if revenue_7d >= 100000:
+        revenue_7d_str = f"₹{revenue_7d/100000:.2f}L"
+    elif revenue_7d >= 1000:
+        revenue_7d_str = f"₹{revenue_7d/1000:.0f}K"
+    else:
+        revenue_7d_str = f"₹{revenue_7d:.0f}"
+
     return DashboardStats(
         total_conversations=total_conversations,
         active_conversations=active_conversations,
@@ -145,6 +182,9 @@ async def get_dashboard_stats(
         ai_handled_percentage=round(ai_handled_percentage, 1),
         total_orders=total_orders,
         revenue_this_month=revenue_str,
+        conversations_today=conversations_today,
+        conversations_last_7_days=conversations_last_7_days,
+        revenue_last_7_days=revenue_7d_str,
     )
 
 

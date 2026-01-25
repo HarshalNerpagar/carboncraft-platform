@@ -233,6 +233,10 @@ class BatchProcessorWorker:
             if batch.first_media_url:
                 payload["media_url"] = batch.first_media_url
 
+            # Include first WhatsApp message ID for typing indicator
+            if batch.first_whatsapp_message_id:
+                payload["last_whatsapp_message_id"] = batch.first_whatsapp_message_id
+
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(
                     f"{settings.claude_agent_url}/api/message",

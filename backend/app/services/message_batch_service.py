@@ -34,6 +34,7 @@ class QueuedMessage:
     timestamp: str
     message_type: str
     media_url: Optional[str] = None
+    whatsapp_message_id: Optional[str] = None  # Actual Meta WhatsApp message ID for typing indicator
 
 
 @dataclass
@@ -78,6 +79,13 @@ class MessageBatch:
         for msg in self.messages:
             if msg.media_url:
                 return msg.media_url
+        return None
+
+    @property
+    def first_whatsapp_message_id(self) -> Optional[str]:
+        """Get first WhatsApp message ID for typing indicator."""
+        if self.messages:
+            return self.messages[0].whatsapp_message_id
         return None
 
 
@@ -175,6 +183,7 @@ class MessageBatchService:
         customer_name: str,
         message_type: str,
         media_url: Optional[str] = None,
+        whatsapp_message_id: Optional[str] = None,
     ) -> BatchStatus:
         """
         Add a message to the batch queue.
@@ -187,6 +196,7 @@ class MessageBatchService:
             customer_name: Customer name for context
             message_type: Type of message (text, image, etc.)
             media_url: Optional media URL
+            whatsapp_message_id: Actual Meta WhatsApp message ID (wamid.xxx) for typing indicator
 
         Returns:
             BatchStatus with queue information
@@ -217,6 +227,7 @@ class MessageBatchService:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "message_type": message_type,
             "media_url": media_url,
+            "whatsapp_message_id": whatsapp_message_id,
         }
 
         try:
@@ -432,6 +443,7 @@ class MessageBatchService:
                     timestamp=data.get("timestamp", ""),
                     message_type=data.get("message_type", "text"),
                     media_url=data.get("media_url"),
+                    whatsapp_message_id=data.get("whatsapp_message_id"),
                 ))
 
             # Clear the queue and cleanup

@@ -17,6 +17,7 @@ class EventType(str, Enum):
     # Message events
     NEW_MESSAGE = "new_message"
     MESSAGE_STATUS_UPDATE = "message_status_update"
+    MESSAGE_REACTION = "message_reaction"
 
     # Conversation events
     CONVERSATION_UPDATE = "conversation_update"
@@ -247,5 +248,27 @@ class ConnectionEstablishedEvent(WebSocketEvent):
                 "agent_name": agent_name,
                 "connection_id": connection_id,
                 "message": "WebSocket connection established",
+            }
+        )
+
+
+class MessageReactionEvent(WebSocketEvent):
+    """Event for customer reactions on messages."""
+    type: EventType = EventType.MESSAGE_REACTION
+
+    @classmethod
+    def create(
+        cls,
+        message_id: str,
+        conversation_id: str,
+        emoji: Optional[str],
+        removed: bool = False,
+    ) -> "MessageReactionEvent":
+        return cls(
+            data={
+                "message_id": message_id,
+                "conversation_id": conversation_id,
+                "emoji": emoji,
+                "removed": removed,
             }
         )

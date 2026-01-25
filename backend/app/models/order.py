@@ -58,6 +58,7 @@ class CardType(str, enum.Enum):
     AMERICAN_EXPRESS = "american_express"
     WEBSITE_DESIGN = "website_design"
     CUSTOM_DESIGN = "custom_design"
+    NFC = "nfc"
 
 
 class ServiceType(str, enum.Enum):

@@ -1260,6 +1260,201 @@ class TeacherAIService:
             return closing[0].get("when_used")
         return None
 
+    # ========================================================================
+    # Reasoning Pattern Extraction (Extended Thinking Analysis)
+    # ========================================================================
+
+    async def extract_reasoning_patterns(
+        self,
+        analysis: Dict[str, Any],
+        outcome: str = "converted"
+    ) -> List[Dict[str, Any]]:
+        """
+        Extract successful reasoning patterns from scratchpads.
+
+        This method analyzes the hidden reasoning (scratchpad content)
+        from successful conversations to identify effective reasoning chains
+        that led to conversions.
+
+        Args:
+            analysis: ConversationAnalysis data with scratchpad content
+            outcome: Conversation outcome (converted, lost, etc.)
+
+        Returns:
+            List of extracted reasoning patterns with:
+            - complexity_level: Query complexity
+            - psychological_principles_used: Cialdini principles applied
+            - reasoning_chain: Step-by-step reasoning content
+            - effectiveness_score: How well it worked (0-1)
+        """
+        patterns = []
+
+        # Get scratchpads from analysis
+        scratchpads = analysis.get("scratchpads", [])
+        if not scratchpads:
+            # Try to get from ultrathink analysis
+            ultrathink = analysis.get("ultrathink_analysis", {})
+            if ultrathink:
+                scratchpads = [ultrathink]
+
+        for scratchpad in scratchpads:
+            # Only extract from successful outcomes
+            if outcome != "converted":
+                continue
+
+            # Extract complexity level
+            complexity = scratchpad.get("complexity", "moderate")
+            if isinstance(complexity, dict):
+                complexity = complexity.get("level", "moderate")
+
+            # Extract psychological principles used
+            principles = []
+            psych_data = scratchpad.get("psychology", {})
+            if isinstance(psych_data, dict):
+                # From step2_psychology in ultrathink
+                principles = psych_data.get("persuasion_techniques_used", [])
+            elif isinstance(psych_data, list):
+                principles = psych_data
+
+            # Also check step8 reasoning traces
+            reasoning_traces = analysis.get("step8_reasoning_traces", [])
+            for trace in reasoning_traces:
+                principle = trace.get("psychological_principle")
+                if principle and principle not in principles:
+                    principles.append(principle)
+
+            # Extract reasoning chain
+            reasoning_chain = ""
+            if isinstance(scratchpad, str):
+                reasoning_chain = scratchpad
+            elif isinstance(scratchpad, dict):
+                reasoning_chain = scratchpad.get("content", "")
+                if not reasoning_chain:
+                    # Try to build from ultrathink steps
+                    steps = []
+                    for key in ["step1_observations", "step2_psychology",
+                               "step3_linguistics", "step4_counterfactual",
+                               "step5_pattern_extraction", "step6_meta_reflection"]:
+                        step_content = scratchpad.get(key)
+                        if step_content:
+                            if isinstance(step_content, dict):
+                                step_content = json.dumps(step_content)
+                            steps.append(f"{key}: {step_content}")
+                    reasoning_chain = "\n".join(steps)
+
+            # Calculate effectiveness score
+            conversion_quality = analysis.get("handling_quality", 0.5)
+            if isinstance(conversion_quality, str):
+                try:
+                    conversion_quality = float(conversion_quality)
+                except ValueError:
+                    conversion_quality = 0.5
+
+            # Build pattern
+            pattern = {
+                "complexity_level": complexity,
+                "psychological_principles_used": principles[:5],  # Limit to top 5
+                "reasoning_chain": reasoning_chain[:2000],  # Limit length
+                "effectiveness_score": min(1.0, max(0.0, conversion_quality)),
+                "outcome": outcome,
+                "conversation_id": str(analysis.get("conversation_id", "")),
+            }
+
+            # Add cognitive roles if available
+            roles = scratchpad.get("cognitive_roles_used", [])
+            if roles:
+                pattern["cognitive_roles"] = roles
+
+            # Add emotional state analysis
+            emotion = scratchpad.get("detected_emotion") or psych_data.get("emotional_journey", [])
+            if emotion:
+                pattern["emotional_journey"] = emotion if isinstance(emotion, list) else [emotion]
+
+            patterns.append(pattern)
+
+        logger.info(
+            f"Extracted {len(patterns)} reasoning patterns from analysis",
+            outcome=outcome,
+            has_scratchpads=len(scratchpads) > 0
+        )
+
+        return patterns
+
+    async def consolidate_reasoning_patterns(
+        self,
+        patterns: List[Dict[str, Any]],
+        min_effectiveness: float = 0.7
+    ) -> Dict[str, Any]:
+        """
+        Consolidate reasoning patterns to identify common successful strategies.
+
+        Args:
+            patterns: List of extracted reasoning patterns
+            min_effectiveness: Minimum effectiveness score to include
+
+        Returns:
+            Consolidated analysis with:
+            - top_principles: Most effective psychological principles
+            - common_reasoning_chains: Frequently successful reasoning patterns
+            - complexity_distribution: How complexity affects success
+        """
+        if not patterns:
+            return {"top_principles": [], "common_reasoning_chains": [], "complexity_distribution": {}}
+
+        # Filter by effectiveness
+        effective_patterns = [
+            p for p in patterns
+            if p.get("effectiveness_score", 0) >= min_effectiveness
+        ]
+
+        # Count principle usage
+        principle_counts: Dict[str, int] = {}
+        for pattern in effective_patterns:
+            for principle in pattern.get("psychological_principles_used", []):
+                principle_counts[principle] = principle_counts.get(principle, 0) + 1
+
+        # Sort by frequency
+        top_principles = sorted(
+            principle_counts.items(),
+            key=lambda x: x[1],
+            reverse=True
+        )[:10]
+
+        # Analyze complexity distribution
+        complexity_dist: Dict[str, Dict[str, float]] = {}
+        for pattern in patterns:
+            complexity = pattern.get("complexity_level", "moderate")
+            if complexity not in complexity_dist:
+                complexity_dist[complexity] = {"count": 0, "total_score": 0}
+            complexity_dist[complexity]["count"] += 1
+            complexity_dist[complexity]["total_score"] += pattern.get("effectiveness_score", 0)
+
+        # Calculate average effectiveness per complexity
+        for level, data in complexity_dist.items():
+            if data["count"] > 0:
+                data["avg_effectiveness"] = data["total_score"] / data["count"]
+
+        # Extract common reasoning chain keywords
+        chain_keywords: Dict[str, int] = {}
+        for pattern in effective_patterns:
+            chain = pattern.get("reasoning_chain", "").lower()
+            for keyword in ["empathy", "value", "trust", "urgency", "social proof",
+                          "commitment", "objection", "closing", "reciprocity"]:
+                if keyword in chain:
+                    chain_keywords[keyword] = chain_keywords.get(keyword, 0) + 1
+
+        return {
+            "top_principles": top_principles,
+            "common_reasoning_chains": sorted(
+                chain_keywords.items(),
+                key=lambda x: x[1],
+                reverse=True
+            )[:10],
+            "complexity_distribution": complexity_dist,
+            "total_patterns_analyzed": len(patterns),
+            "effective_patterns_count": len(effective_patterns),
+        }
+
     def _increment_version(self, current: str, change_type: str) -> str:
         """Increment semantic version"""
         parts = current.split(".")

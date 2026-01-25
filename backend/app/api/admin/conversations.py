@@ -148,11 +148,9 @@ class ConversationCountsResponse(BaseModel):
     all: int
     my: int
     unassigned: int
-    active: int
-    waiting: int
     ai_handling: int
-    unread: int
-    needs_attention: int
+    human_handling: int
+    needs_escalation: int
 
 
 @router.get("/counts", response_model=ConversationCountsResponse)
@@ -178,26 +176,25 @@ async def get_conversation_counts(
             Conversation.status != ConversationStatus.CLOSED
         ).label('unassigned_count'),
         func.count().filter(
-            Conversation.status == ConversationStatus.ACTIVE
-        ).label('active_count'),
-        func.count().filter(
-            or_(
-                Conversation.status == ConversationStatus.WAITING,
-                Conversation.status == ConversationStatus.ESCALATED
-            )
-        ).label('waiting_count'),
-        func.count().filter(
             or_(
                 Conversation.status == ConversationStatus.AI_HANDLING,
                 Conversation.ai_handled == True
             )
         ).label('ai_handling_count'),
+        # Human Handling: ai_handled = FALSE AND assigned_to_id IS NOT NULL AND status != CLOSED
         func.count().filter(
-            Conversation.status == ConversationStatus.UNREAD
-        ).label('unread_count'),
+            Conversation.ai_handled == False,
+            Conversation.assigned_to_id.isnot(None),
+            Conversation.status != ConversationStatus.CLOSED
+        ).label('human_handling_count'),
+        # Needs Escalation: status = ESCALATED OR needs_attention = TRUE AND status != CLOSED
         func.count().filter(
-            Conversation.needs_attention == True
-        ).label('needs_attention_count'),
+            or_(
+                Conversation.status == ConversationStatus.ESCALATED,
+                Conversation.needs_attention == True
+            ),
+            Conversation.status != ConversationStatus.CLOSED
+        ).label('needs_escalation_count'),
     ).select_from(Conversation)
 
     result = await db.execute(counts_query)
@@ -207,11 +204,9 @@ async def get_conversation_counts(
         all=row.all_count,
         my=row.my_count,
         unassigned=row.unassigned_count,
-        active=row.active_count,
-        waiting=row.waiting_count,
         ai_handling=row.ai_handling_count,
-        unread=row.unread_count,
-        needs_attention=row.needs_attention_count,
+        human_handling=row.human_handling_count,
+        needs_escalation=row.needs_escalation_count,
     )
 
 
@@ -853,6 +848,9 @@ async def get_conversation_messages(
             "whatsapp_message_id": msg.whatsapp_message_id,
             "reply_to_message_id": str(msg.reply_to_message_id) if msg.reply_to_message_id else None,
             "reply_to_message": reply_to_message_data,
+            # Customer reaction on this message (for outbound messages)
+            "customer_reaction_emoji": msg.customer_reaction_emoji,
+            "customer_reaction_at": msg.customer_reaction_at.isoformat() if msg.customer_reaction_at else None,
         })
 
     return PaginatedResponse(

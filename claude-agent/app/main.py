@@ -137,6 +137,7 @@ class IncomingMessage(BaseModel):
     customer_name: Optional[str] = None
     whatsapp_message_id: str
     media_url: Optional[str] = None  # For images/videos/audio - format: "local:filename.jpg"
+    last_whatsapp_message_id: Optional[str] = None  # Actual Meta WhatsApp message ID for typing indicator
 
 
 class MessageResponse(BaseModel):
@@ -221,6 +222,7 @@ async def handle_message(
         request.conversation_id,
         request.customer_name,
         request.media_url,
+        request.last_whatsapp_message_id,
     )
 
     return MessageResponse(status="processing", message="Message being processed")
@@ -233,10 +235,19 @@ async def process_message(
     conversation_id: UUID,
     customer_name: Optional[str],
     media_url: Optional[str] = None,
+    last_whatsapp_message_id: Optional[str] = None,
 ):
     """Process message through Claude session."""
 
     try:
+        # Send typing indicator BEFORE AI processing starts
+        # This shows "typing..." animation to the customer while AI generates response
+        if last_whatsapp_message_id:
+            # Fire-and-forget - don't wait for result, don't block processing
+            asyncio.create_task(
+                send_typing_indicator_via_backend(last_whatsapp_message_id)
+            )
+
         # Get or create session
         session = await session_manager.get_or_create_session(
             phone=phone,
@@ -432,6 +443,51 @@ async def send_whatsapp_via_backend(
             error=str(e),
             error_type=type(e).__name__,
         )
+
+
+async def send_typing_indicator_via_backend(
+    whatsapp_message_id: str,
+) -> bool:
+    """
+    Send typing indicator via backend internal API.
+
+    This shows "typing..." animation to the customer while AI is
+    generating a response. Non-blocking and failure-tolerant.
+
+    Args:
+        whatsapp_message_id: The actual Meta WhatsApp message ID (wamid.xxx)
+
+    Returns:
+        True if successful, False otherwise
+    """
+    url = f"{settings.backend_url}/api/internal/typing-indicator"
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(
+                url,
+                json={"whatsapp_message_id": whatsapp_message_id},
+                headers={"X-API-Key": settings.internal_api_key},
+            )
+            if response.status_code == 200:
+                logger.debug(
+                    "Typing indicator sent",
+                    message_id=whatsapp_message_id[:20] if whatsapp_message_id else None,
+                )
+                return True
+            else:
+                logger.debug(
+                    "Typing indicator request failed",
+                    status=response.status_code,
+                )
+                return False
+    except Exception as e:
+        # Non-critical - don't log as error
+        logger.debug(
+            "Typing indicator request failed",
+            error=str(e),
+        )
+        return False
 
 
 @app.get("/api/session/{phone}", response_model=SessionStatus)

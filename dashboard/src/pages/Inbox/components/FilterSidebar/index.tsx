@@ -15,13 +15,12 @@ import { memo, useMemo, useCallback } from 'react';
 import {
   Inbox as InboxIcon,
   User,
-  Users,
   Bot,
-  Star,
   Tag,
   ChevronDown,
   ChevronRight,
   Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
@@ -138,14 +137,6 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
                 isMobile={isMobile}
               />
               <FilterButton
-                icon={<User className="w-4 h-4" />}
-                label="Active"
-                count={counts.active}
-                isActive={selectedFilter === 'active' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('active')}
-                isMobile={isMobile}
-              />
-              <FilterButton
                 icon={<Bot className="w-4 h-4" />}
                 label="AI Handling"
                 count={counts.aiHandling}
@@ -155,21 +146,21 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
                 isMobile={isMobile}
               />
               <FilterButton
-                icon={<Users className="w-4 h-4" />}
-                label="Waiting"
-                count={counts.waiting}
-                isActive={selectedFilter === 'waiting' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('waiting')}
-                countVariant={counts.waiting > 0 ? 'orange' : 'default'}
+                icon={<User className="w-4 h-4" />}
+                label="Human Handling"
+                count={counts.humanHandling}
+                isActive={selectedFilter === 'human_handling' && assignmentFilter === 'all'}
+                onClick={() => handleSetSelectedFilter('human_handling')}
+                countVariant={counts.humanHandling > 0 ? 'primary' : 'default'}
                 isMobile={isMobile}
               />
               <FilterButton
-                icon={<Star className="w-4 h-4" />}
-                label="Unread"
-                count={counts.unread}
-                isActive={selectedFilter === 'unread' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('unread')}
-                countVariant={counts.unread > 0 ? 'red' : 'default'}
+                icon={<AlertTriangle className="w-4 h-4" />}
+                label="Needs Escalation"
+                count={counts.needsEscalation}
+                isActive={selectedFilter === 'needs_escalation' && assignmentFilter === 'all'}
+                onClick={() => handleSetSelectedFilter('needs_escalation')}
+                countVariant={counts.needsEscalation > 0 ? 'red' : 'default'}
                 isMobile={isMobile}
               />
             </div>

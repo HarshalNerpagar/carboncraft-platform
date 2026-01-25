@@ -107,7 +107,9 @@
         "atm_withdrawal": true
       },
       "description_en": "We send kit - you transfer chip at home. Only insert works, no swipe.",
-      "description_hi": "Hum kit bhejte hain - ghar pe chip transfer karo. Sirf insert chalega, swipe nahi."
+      "description_hi": "Hum kit bhejte hain - ghar pe chip transfer karo. Sirf insert chalega, swipe nahi.",
+      "tutorial_video_url": "https://youtu.be/swekIad2vmk?si=3yl7aCJ698Y2lTE2",
+      "tutorial_video_description": "EMV Chip Self Transfer Video Tutorial - Step by step guide"
     }
   ],
   "order_process": {

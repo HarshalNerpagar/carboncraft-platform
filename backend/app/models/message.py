@@ -18,6 +18,7 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.conversation import Conversation
+    from app.models.conversation_scratchpad import ConversationScratchpad
 
 
 class SenderType(str, enum.Enum):
@@ -121,6 +122,18 @@ class Message(Base):
         nullable=True,
     )
 
+    # Customer Reaction (on outbound messages)
+    customer_reaction_emoji: Mapped[Optional[str]] = mapped_column(
+        String(10),
+        nullable=True,
+        comment="Emoji the customer reacted with (e.g., thumbs up, heart)",
+    )
+    customer_reaction_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Timestamp when the customer reacted",
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -141,6 +154,14 @@ class Message(Base):
         remote_side=[id],
         foreign_keys=[reply_to_message_id],
         uselist=False,
+    )
+
+    # Extended thinking scratchpad for this message
+    scratchpad: Mapped[Optional["ConversationScratchpad"]] = relationship(
+        "ConversationScratchpad",
+        back_populates="message",
+        uselist=False,
+        lazy="selectin",
     )
 
     def __repr__(self) -> str:

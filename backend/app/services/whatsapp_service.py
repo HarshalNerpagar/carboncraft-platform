@@ -80,8 +80,26 @@ class WhatsAppService:
             content = "[Location shared]"
             message_type = MessageType.LOCATION
 
+        elif message.type == "reaction":
+            # Reactions should NOT trigger AI responses or create new messages
+            # Instead, return reaction data so it can be processed separately
+            if message.reaction:
+                logger.info(
+                    "Reaction message received",
+                    reacted_message_id=message.reaction.message_id,
+                    emoji=message.reaction.emoji,
+                )
+                return {
+                    "is_reaction": True,
+                    "reacted_message_id": message.reaction.message_id,
+                    "emoji": message.reaction.emoji,
+                }
+            logger.warning("Reaction message without reaction payload")
+            return None
+
         else:
             content = f"[Unsupported message type: {message.type}]"
+            message_type = MessageType.TEXT
             logger.warning("Unsupported message type", message_type=message.type)
 
         return {

@@ -135,6 +135,23 @@ class ScratchpadStreamProcessor:
         ('<observation>', '</observation>'),
         ('<reflection>', '</reflection>'),
         ('<plan>', '</plan>'),
+        ('<thinking>', '</thinking>'),
+        ('<reasoning>', '</reasoning>'),
+        ('<analysis>', '</analysis>'),
+    ]
+
+    # ALL possible closing tags (for fuzzy matching mismatched pairs)
+    # CRITICAL: Claude sometimes opens with <internal_analysis> but closes with </analysis>
+    ALL_CLOSING_TAGS = [
+        '</internal_analysis>',
+        '</analysis>',
+        '</thinking>',
+        '</thought>',
+        '</observation>',
+        '</reflection>',
+        '</plan>',
+        '</reasoning>',
+        '</internal>',
     ]
 
     # Map markers to types
@@ -227,14 +244,19 @@ class ScratchpadStreamProcessor:
 
         while True:
             if self._in_internal_block:
-                # Look for closing marker
+                # Look for ANY closing marker (fuzzy matching for mismatched tags)
+                # CRITICAL: Claude sometimes opens with <internal_analysis> but closes
+                # with </analysis> - we must catch ALL possible closing tags
                 end_marker = None
                 end_pos = -1
 
-                for start, end in self.INTERNAL_MARKERS:
-                    pos = self._buffer.find(end)
+                # Search case-insensitively for any closing tag
+                buffer_lower = self._buffer.lower()
+                for closing_tag in self.ALL_CLOSING_TAGS:
+                    pos = buffer_lower.find(closing_tag.lower())
                     if pos != -1 and (end_pos == -1 or pos < end_pos):
-                        end_marker = end
+                        # Find the actual tag in original case for proper length
+                        end_marker = closing_tag
                         end_pos = pos
 
                 if end_pos != -1:
@@ -260,15 +282,18 @@ class ScratchpadStreamProcessor:
                     self._buffer = ""
                     break
             else:
-                # Look for opening marker
+                # Look for opening marker (case-insensitive)
                 start_marker = None
                 start_pos = -1
+                actual_marker_len = 0
 
+                buffer_lower = self._buffer.lower()
                 for start, end in self.INTERNAL_MARKERS:
-                    pos = self._buffer.find(start)
+                    pos = buffer_lower.find(start.lower())
                     if pos != -1 and (start_pos == -1 or pos < start_pos):
                         start_marker = start
                         start_pos = pos
+                        actual_marker_len = len(start)
 
                 if start_pos != -1:
                     # Found opening marker - emit visible content before it
@@ -281,7 +306,7 @@ class ScratchpadStreamProcessor:
                         start_marker,
                         ScratchpadMarkerType.INTERNAL_ANALYSIS
                     )
-                    self._buffer = self._buffer[start_pos + len(start_marker):]
+                    self._buffer = self._buffer[start_pos + actual_marker_len:]
                 else:
                     # No marker found, emit all as visible
                     visible_parts.append(self._buffer)
@@ -294,6 +319,9 @@ class ScratchpadStreamProcessor:
         """
         Process a complete (non-streaming) response.
 
+        CRITICAL: Uses fuzzy matching to catch mismatched tags.
+        Claude sometimes opens with <internal_analysis> but closes with </analysis>.
+
         Args:
             response: Complete response text from Claude
 
@@ -305,34 +333,91 @@ class ScratchpadStreamProcessor:
         visible_text = response
         scratchpads = []
 
-        # Extract all internal blocks
-        for start_marker, end_marker in self.INTERNAL_MARKERS:
-            marker_type = self.MARKER_TYPE_MAP.get(
-                start_marker,
-                ScratchpadMarkerType.INTERNAL_ANALYSIS
+        # Track extraction iterations to prevent infinite loops
+        max_iterations = 100
+        iteration = 0
+
+        # Keep extracting blocks until no more are found
+        while iteration < max_iterations:
+            iteration += 1
+
+            # Find the earliest opening marker (case-insensitive)
+            visible_lower = visible_text.lower()
+            best_start_pos = -1
+            best_start_marker = None
+            best_marker_type = None
+
+            for start_marker, _ in self.INTERNAL_MARKERS:
+                pos = visible_lower.find(start_marker.lower())
+                if pos != -1 and (best_start_pos == -1 or pos < best_start_pos):
+                    best_start_pos = pos
+                    best_start_marker = start_marker
+                    best_marker_type = self.MARKER_TYPE_MAP.get(
+                        start_marker,
+                        ScratchpadMarkerType.INTERNAL_ANALYSIS
+                    )
+
+            if best_start_pos == -1:
+                # No more opening markers found
+                break
+
+            # Find ANY closing marker after this opening (fuzzy matching)
+            search_start = best_start_pos + len(best_start_marker)
+            best_end_pos = -1
+            best_end_marker = None
+
+            for closing_tag in self.ALL_CLOSING_TAGS:
+                pos = visible_lower.find(closing_tag.lower(), search_start)
+                if pos != -1 and (best_end_pos == -1 or pos < best_end_pos):
+                    best_end_pos = pos
+                    best_end_marker = closing_tag
+
+            if best_end_pos == -1:
+                # No closing marker found - remove the orphan opening tag
+                logger.warning(
+                    "Orphan opening tag found, removing",
+                    tag=best_start_marker,
+                )
+                visible_text = (
+                    visible_text[:best_start_pos] +
+                    visible_text[best_start_pos + len(best_start_marker):]
+                )
+                continue
+
+            # Extract internal content
+            internal_content = visible_text[search_start:best_end_pos]
+
+            scratchpad = ScratchpadContent(
+                raw_content=internal_content.strip(),
+                marker_type=best_marker_type
+            )
+            scratchpad.parse()
+            scratchpads.append(scratchpad)
+
+            # Log if we detected a mismatched tag pair
+            expected_close = None
+            for start, end in self.INTERNAL_MARKERS:
+                if start == best_start_marker:
+                    expected_close = end
+                    break
+
+            if expected_close and best_end_marker.lower() != expected_close.lower():
+                logger.warning(
+                    "Mismatched tag pair detected and handled",
+                    open_tag=best_start_marker,
+                    expected_close=expected_close,
+                    actual_close=best_end_marker,
+                )
+
+            # Remove the entire block from visible text
+            visible_text = (
+                visible_text[:best_start_pos] +
+                visible_text[best_end_pos + len(best_end_marker):]
             )
 
-            while True:
-                start_pos = visible_text.find(start_marker)
-                if start_pos == -1:
-                    break
-
-                end_pos = visible_text.find(end_marker, start_pos)
-                if end_pos == -1:
-                    break
-
-                # Extract internal content
-                internal_content = visible_text[start_pos + len(start_marker):end_pos]
-
-                scratchpad = ScratchpadContent(
-                    raw_content=internal_content.strip(),
-                    marker_type=marker_type
-                )
-                scratchpad.parse()
-                scratchpads.append(scratchpad)
-
-                # Remove from visible text
-                visible_text = visible_text[:start_pos] + visible_text[end_pos + len(end_marker):]
+        # Final cleanup: remove any orphan standalone tags
+        orphan_pattern = r'</?(?:internal_analysis|thought|observation|reflection|plan|thinking|reasoning|analysis|internal)>'
+        visible_text = re.sub(orphan_pattern, '', visible_text, flags=re.IGNORECASE)
 
         # Clean up extra whitespace
         visible_text = re.sub(r'\n{3,}', '\n\n', visible_text).strip()

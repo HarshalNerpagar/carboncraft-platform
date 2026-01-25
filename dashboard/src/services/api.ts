@@ -162,11 +162,9 @@ export interface ConversationCounts {
   all: number;
   my: number;
   unassigned: number;
-  active: number;
-  waiting: number;
   ai_handling: number;
-  unread: number;
-  needs_attention: number;
+  human_handling: number;
+  needs_escalation: number;
 }
 
 /**

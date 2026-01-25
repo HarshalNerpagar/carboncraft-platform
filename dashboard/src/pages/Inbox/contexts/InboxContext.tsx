@@ -82,10 +82,9 @@ interface InboxContextState {
     all: number;
     my: number;
     unassigned: number;
-    active: number;
-    waiting: number;
     aiHandling: number;
-    unread: number;
+    humanHandling: number;
+    needsEscalation: number;
     tagCounts: Record<string, number>;
   };
 
@@ -210,10 +209,9 @@ export function InboxProvider({ children }: InboxProviderProps) {
       all: serverCounts?.all ?? totalConversations,
       my: serverCounts?.my ?? 0,
       unassigned: serverCounts?.unassigned ?? 0,
-      active: serverCounts?.active ?? 0,
-      waiting: serverCounts?.waiting ?? 0,
       aiHandling: serverCounts?.ai_handling ?? 0,
-      unread: serverCounts?.unread ?? 0,
+      humanHandling: serverCounts?.human_handling ?? 0,
+      needsEscalation: serverCounts?.needs_escalation ?? 0,
       tagCounts,
     };
   }, [serverCounts, totalConversations, allConversations]);
@@ -227,17 +225,14 @@ export function InboxProvider({ children }: InboxProviderProps) {
       }
 
       // Filter by status
-      if (selectedFilter === 'unread') {
-        return conv.status === 'unread' || (conv.unread || 0) > 0;
-      }
-      if (selectedFilter === 'waiting') {
-        return conv.status === 'waiting' || conv.needs_attention;
-      }
       if (selectedFilter === 'ai_handling') {
         return conv.ai_enabled;
       }
-      if (selectedFilter !== 'all') {
-        return conv.status === selectedFilter;
+      if (selectedFilter === 'human_handling') {
+        return !conv.ai_enabled && conv.assigned_to_id !== null;
+      }
+      if (selectedFilter === 'needs_escalation') {
+        return conv.status === 'escalated' || conv.needs_attention;
       }
 
       return true;
