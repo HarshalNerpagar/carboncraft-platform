@@ -3,14 +3,22 @@ CLI-based Session Manager for Claude Agent.
 
 Uses Claude Code CLI (free with Claude Max subscription) instead of claude-agent-sdk.
 Manages sessions via Redis mapping phone numbers to CLI session UUIDs.
+
+Enhanced with Reasoning-First Architecture:
+- Extended thinking with scratchpad processing
+- Query complexity analysis for token budget allocation
+- Multi-agent cognitive roles
+- ReAct framework integration
+- Psychological reasoning with ethical guardrails
 """
 
 import asyncio
 import json
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import AsyncIterator, Dict, Optional
+from typing import AsyncIterator, Dict, List, Optional, Any
 from uuid import UUID, uuid4
 
 import redis.asyncio as redis
@@ -18,6 +26,17 @@ import structlog
 
 from .config import settings
 from .dynamic_prompt_builder import DynamicPromptBuilder
+
+# Reasoning module imports
+from .reasoning import (
+    ScratchpadStreamProcessor,
+    QueryComplexityAnalyzer,
+    ComplexityLevel,
+    CognitiveRoleManager,
+    PsychologyEngine,
+    EthicalGuardrails,
+    ReasoningCache,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -35,21 +54,41 @@ class CLISessionInfo:
     turn_count: int = 0
     is_responding: bool = False
 
+    # Reasoning state (preserved across turns)
+    rejection_count: int = 0
+    last_complexity_level: Optional[str] = None
+    last_emotional_state: Optional[str] = None
+    conversation_history: List[Dict] = field(default_factory=list)
+
     def __post_init__(self):
         if self.created_at is None:
             self.created_at = datetime.now(timezone.utc)
         if self.last_activity is None:
             self.last_activity = datetime.now(timezone.utc)
 
+    def add_to_history(self, sender: str, content: str):
+        """Add message to conversation history (for reasoning context)."""
+        self.conversation_history.append({
+            "sender": sender,
+            "content": content[:500],  # Limit stored content
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
+        # Keep only last 10 messages for memory efficiency
+        if len(self.conversation_history) > 10:
+            self.conversation_history = self.conversation_history[-10:]
+
 
 class CLISessionManager:
     """
     Manages Claude CLI sessions for WhatsApp conversations.
 
-    Key differences from SDK-based SessionManager:
+    Enhanced with Reasoning-First Architecture:
     - Uses subprocess calls to `claude` CLI instead of SDK client
     - Session state persisted via CLI's built-in session management
     - Redis maps phone numbers to CLI session UUIDs
+    - Extended thinking with scratchpad processing
+    - Query complexity analysis for token budget allocation
+    - Psychological reasoning with ethical guardrails
     """
 
     def __init__(self, redis_client: redis.Redis):
@@ -61,6 +100,17 @@ class CLISessionManager:
             backend_url=settings.backend_url,
             internal_api_key=settings.internal_api_key
         )
+
+        # Initialize reasoning components
+        self._scratchpad_processor = ScratchpadStreamProcessor()
+        self._complexity_analyzer = QueryComplexityAnalyzer()
+        self._role_manager = CognitiveRoleManager()
+        self._psychology_engine = PsychologyEngine()
+        self._ethical_guardrails = EthicalGuardrails()
+        self._reasoning_cache: Optional[ReasoningCache] = None
+
+        # Feature flag for reasoning pipeline (can be disabled via config)
+        self._reasoning_enabled = getattr(settings, 'reasoning_enabled', True)
 
     def _find_claude_cli(self) -> str:
         """Find the Claude CLI executable."""
@@ -124,6 +174,238 @@ class CLISessionManager:
         }
 
         await self.redis.setex(key, ttl, json.dumps(session_data))
+
+    # ===========================================
+    # Reasoning-First Architecture Components
+    # ===========================================
+
+    async def _analyze_message_complexity(
+        self,
+        message: str,
+        session: CLISessionInfo,
+        customer_profile: Optional[Dict] = None
+    ) -> Dict[str, Any]:
+        """
+        Analyze message complexity to determine token budget and reasoning approach.
+
+        Returns:
+            Dict with complexity analysis including:
+            - level: simple/moderate/complex/critical
+            - token_budget: recommended token limit
+            - requires_extended_thinking: bool
+            - suggested_roles: list of cognitive roles
+        """
+        if not self._reasoning_enabled:
+            return {"level": "moderate", "token_budget": 4096, "requires_extended_thinking": False}
+
+        result = self._complexity_analyzer.analyze(
+            message=message,
+            conversation_history=session.conversation_history,
+            customer_profile=customer_profile
+        )
+
+        session.last_complexity_level = result.level.value
+
+        logger.debug(
+            "Complexity analyzed",
+            phone=session.phone[-4:],
+            level=result.level.value,
+            token_budget=result.token_budget,
+            signals=result.signals.total_signal_count
+        )
+
+        return {
+            "level": result.level.value,
+            "token_budget": result.token_budget,
+            "requires_extended_thinking": result.requires_extended_thinking,
+            "suggested_roles": result.suggested_roles,
+            "confidence": result.confidence,
+            "reasoning": result.reasoning
+        }
+
+    async def _analyze_psychology(
+        self,
+        message: str,
+        session: CLISessionInfo,
+        customer_profile: Optional[Dict] = None
+    ) -> Dict[str, Any]:
+        """
+        Analyze customer psychology for influence strategy.
+
+        Returns:
+            Dict with psychology analysis including:
+            - emotional_state: detected emotional state
+            - decision_stage: where in buying journey
+            - recommended_principles: Cialdini principles to use
+            - approach: recommended communication approach
+        """
+        if not self._reasoning_enabled:
+            return {"emotional_state": "neutral", "approach": "helpful"}
+
+        analysis = self._psychology_engine.analyze(
+            message=message,
+            conversation_history=session.conversation_history,
+            customer_profile=customer_profile
+        )
+
+        session.last_emotional_state = analysis.emotional_analysis.primary_state.value
+
+        # Check for rejection signals
+        if self._ethical_guardrails.detect_rejection(message):
+            session.rejection_count += 1
+            logger.info(
+                "Rejection detected",
+                phone=session.phone[-4:],
+                rejection_count=session.rejection_count
+            )
+
+        return {
+            "emotional_state": analysis.emotional_analysis.primary_state.value,
+            "decision_stage": analysis.decision_stage.value,
+            "recommended_principles": [p.value for p in analysis.recommended_principles],
+            "blocked_principles": [p.value for p in analysis.blocked_principles],
+            "approach": analysis.approach_recommendation,
+            "tone": analysis.tone_recommendation,
+            "engagement_level": analysis.emotional_analysis.engagement_level,
+            "trust_level": analysis.emotional_analysis.trust_level,
+            "region": analysis.detected_region.value if analysis.detected_region else None
+        }
+
+    def _build_reasoning_context(
+        self,
+        complexity: Dict[str, Any],
+        psychology: Dict[str, Any],
+        session: CLISessionInfo
+    ) -> str:
+        """
+        Build reasoning context to inject into system prompt.
+
+        This provides the AI with pre-analyzed context about the customer
+        to enable better reasoning without re-analyzing.
+        """
+        context_parts = []
+
+        # Turn-based discount authority (CRITICAL for pricing discipline)
+        turn_count = session.turn_count
+        if turn_count < 4:
+            discount_authority = "NONE"
+            discount_instruction = "⚠️ DISCOUNT GATING ACTIVE: Defend value first, NO discounts allowed yet!"
+        elif turn_count == 4:
+            discount_authority = "₹200 max"
+            discount_instruction = "Authority scarcity phase - can offer up to ₹200 with price breakdown"
+        else:
+            discount_authority = "₹300 max"
+            discount_instruction = "Final authority - can offer up to ₹300 with price breakdown"
+
+        context_parts.append(
+            f"## Discount Authority (Turn {turn_count})\n"
+            f"Current Authority: {discount_authority}\n"
+            f"{discount_instruction}"
+        )
+
+        # Complexity context
+        if complexity.get("requires_extended_thinking"):
+            context_parts.append(
+                f"## Message Analysis\n"
+                f"Complexity: {complexity.get('level', 'moderate').upper()}\n"
+                f"Use extended thinking for this response.\n"
+                f"Suggested approach: {complexity.get('reasoning', 'Standard response')}"
+            )
+
+        # Psychology context
+        context_parts.append(
+            f"## Customer Psychology\n"
+            f"Emotional State: {psychology.get('emotional_state', 'neutral')}\n"
+            f"Decision Stage: {psychology.get('decision_stage', 'unknown')}\n"
+            f"Engagement Level: {psychology.get('engagement_level', 0.5):.1f}/1.0\n"
+            f"Trust Level: {psychology.get('trust_level', 0.5):.1f}/1.0\n"
+            f"Recommended Approach: {psychology.get('approach', 'Be helpful')}\n"
+            f"Tone: {psychology.get('tone', 'professional')}"
+        )
+
+        # Influence principles
+        recommended = psychology.get('recommended_principles', [])
+        if recommended:
+            context_parts.append(
+                f"## Influence Principles (Use Ethically)\n"
+                f"Recommended: {', '.join(recommended[:3])}"
+            )
+
+        blocked = psychology.get('blocked_principles', [])
+        if blocked:
+            context_parts.append(f"Blocked: {', '.join(blocked)}")
+
+        # Regional adaptation
+        region = psychology.get('region')
+        if region:
+            context_parts.append(f"Detected Region: {region}")
+
+        # Rejection context
+        if session.rejection_count > 0:
+            context_parts.append(
+                f"\n## ⚠️ Customer has rejected {session.rejection_count} time(s)\n"
+                f"{'STOP SELLING - Use graceful exit' if session.rejection_count >= 2 else 'Be gentle, address underlying concern'}"
+            )
+
+        return "\n\n".join(context_parts)
+
+    async def _check_guardrails(
+        self,
+        response: str,
+        session: CLISessionInfo,
+        customer_profile: Optional[Dict] = None
+    ) -> Dict[str, Any]:
+        """
+        Check response against ethical guardrails.
+
+        Returns:
+            Dict with:
+            - passed: bool
+            - violations: list of violation details
+            - modified_response: optional safer alternative
+            - blocked: bool (if response should be blocked)
+        """
+        if not self._reasoning_enabled:
+            return {"passed": True, "violations": [], "blocked": False}
+
+        from .reasoning.ethical_guardrails import CustomerContext, CustomerVulnerability
+
+        # Build customer context
+        ctx = CustomerContext(
+            rejection_count=session.rejection_count,
+            order_count=customer_profile.get("order_count", 0) if customer_profile else 0,
+            is_first_time=customer_profile.get("order_count", 0) == 0 if customer_profile else True,
+        )
+
+        # Detect vulnerabilities from last message
+        if session.conversation_history:
+            last_msg = session.conversation_history[-1].get("content", "")
+            ctx.detected_vulnerabilities = self._ethical_guardrails.detect_vulnerability(
+                last_msg, customer_profile
+            )
+
+        check = self._ethical_guardrails.check_response(
+            proposed_response=response,
+            customer_context=ctx,
+            conversation_history=session.conversation_history
+        )
+
+        if check.violations:
+            logger.warning(
+                "Guardrail violations",
+                phone=session.phone[-4:],
+                count=len(check.violations),
+                types=[v.violation_type.value for v in check.violations],
+                blocked=check.blocked
+            )
+
+        return {
+            "passed": check.passed,
+            "violations": [v.to_dict() for v in check.violations],
+            "modified_response": check.modified_response,
+            "blocked": check.blocked,
+            "block_reason": check.block_reason
+        }
 
     # ===========================================
     # Distributed Session Lock (Redis-based)
@@ -317,12 +599,55 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
         # Mark local state as responding (for backward compatibility)
         session.is_responding = True
 
+        # Store customer message in history for reasoning context
+        session.add_to_history("customer", message)
+
         try:
+            # ===========================================
+            # Reasoning-First Analysis (Pre-processing)
+            # ===========================================
+
+            # Analyze message complexity for token budget allocation
+            complexity_analysis = await self._analyze_message_complexity(
+                message=message,
+                session=session
+            )
+
+            # Analyze customer psychology for influence strategy
+            psychology_analysis = await self._analyze_psychology(
+                message=message,
+                session=session
+            )
+
+            # Build reasoning context to inject into prompt
+            reasoning_context = self._build_reasoning_context(
+                complexity=complexity_analysis,
+                psychology=psychology_analysis,
+                session=session
+            )
+
+            logger.info(
+                "Reasoning analysis complete",
+                phone=phone[-4:],
+                complexity=complexity_analysis.get("level"),
+                emotion=psychology_analysis.get("emotional_state"),
+                stage=psychology_analysis.get("decision_stage"),
+                rejections=session.rejection_count
+            )
+
+            # ===========================================
+            # Build Enhanced System Prompt
+            # ===========================================
+
             # Build base system prompt from CLAUDE.md
             base_prompt = self._build_system_prompt(
                 customer_name=customer_name or session.customer_name,
                 phone=session.phone
             )
+
+            # Inject reasoning context into prompt
+            if self._reasoning_enabled and reasoning_context:
+                base_prompt += f"\n\n---\n{reasoning_context}\n---"
 
             # Enhance with dynamic few-shot examples via semantic search
             system_prompt = await self._prompt_builder.build_enhanced_prompt(
@@ -460,7 +785,7 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                             if block.get("type") == "text":
                                 text = block.get("text", "")
                                 response_text += text
-                                yield text
+                                # NOTE: Don't yield here - buffer first to filter scratchpad
 
                     elif chunk.get("type") == "result":
                         # Final message - extract metadata and result text
@@ -470,7 +795,7 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                         # If we haven't captured text yet, get from result
                         if not response_text and chunk.get("result"):
                             response_text = chunk["result"]
-                            yield response_text
+                            # NOTE: Don't yield here - buffer first to filter scratchpad
 
                         logger.info(
                             "Claude CLI response complete",
@@ -484,7 +809,7 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                     text = line.decode().strip()
                     if text:
                         response_text += text
-                        yield text
+                        # NOTE: Don't yield here - buffer first to filter scratchpad
                 except Exception as e:
                     logger.warning("Error parsing CLI output", error=str(e))
 
@@ -517,6 +842,66 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                 # If no response was generated, yield error message
                 if not response_text:
                     yield "Kuch technical issue ho gaya. Please ek minute baad try karein."
+
+            # ===========================================
+            # Post-Processing: Scratchpad & Guardrails
+            # ===========================================
+
+            # CRITICAL: Filter scratchpad content BEFORE sending to customer
+            # This removes <internal_analysis> blocks from the response
+            visible_response = response_text
+
+            if response_text:
+                try:
+                    processed = self._scratchpad_processor.process_complete_response(response_text)
+                    visible_response = processed.visible_response
+
+                    # Log scratchpad extraction for debugging/learning
+                    if processed.scratchpad_contents:
+                        logger.info(
+                            "Scratchpad filtered from response",
+                            phone=phone[-4:],
+                            scratchpad_count=len(processed.scratchpad_contents),
+                            raw_length=len(response_text),
+                            visible_length=len(visible_response),
+                            psych_signals=processed.psychological_summary
+                        )
+
+                except Exception as e:
+                    logger.error(
+                        "Scratchpad processing error - sending raw response",
+                        phone=phone[-4:],
+                        error=str(e)
+                    )
+                    # Fallback: manually strip internal_analysis tags
+                    visible_response = re.sub(
+                        r'<internal_analysis>.*?</internal_analysis>',
+                        '',
+                        response_text,
+                        flags=re.DOTALL
+                    ).strip()
+
+            # YIELD THE FILTERED RESPONSE (not raw response_text!)
+            if visible_response:
+                yield visible_response
+
+            # Check guardrails on visible response (what customer sees)
+            if self._reasoning_enabled and visible_response:
+                guardrail_result = await self._check_guardrails(
+                    response=visible_response,
+                    session=session
+                )
+
+                if guardrail_result.get("violations"):
+                    logger.warning(
+                        "Response had guardrail issues (post-hoc)",
+                        phone=phone[-4:],
+                        violations=[v.get("type") for v in guardrail_result.get("violations", [])]
+                    )
+
+            # Store VISIBLE response in history (not raw with scratchpad)
+            if visible_response:
+                session.add_to_history("ai", visible_response[:500])
 
             # Update session
             session.turn_count += 1
