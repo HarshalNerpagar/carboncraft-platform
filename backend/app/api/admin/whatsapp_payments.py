@@ -429,6 +429,231 @@ async def cancel_payment_order(
 
 
 # =============================================================================
+# Advance Payment Endpoint (for AI agent)
+# =============================================================================
+
+
+class CreateAdvancePaymentRequest(BaseModel):
+    """Request schema for creating an order with advance payment."""
+
+    customer_phone: str = Field(
+        ...,
+        description="Customer phone number (10 digits)",
+        examples=["9876543210"],
+    )
+    customer_name: str = Field(
+        ...,
+        min_length=2,
+        max_length=100,
+        description="Customer name",
+    )
+    advance_amount: Decimal = Field(
+        ...,
+        ge=100,
+        le=10000,
+        description="Advance amount to collect (e.g., 1000)",
+    )
+    total_amount: Decimal = Field(
+        ...,
+        ge=1000,
+        le=50000,
+        description="Total order amount",
+    )
+    product_type: str = Field(
+        ...,
+        description="Product type key",
+        examples=["matte_black_metal", "custom_design"],
+    )
+    description: Optional[str] = Field(
+        None,
+        max_length=500,
+        description="Order description",
+    )
+    expiry_minutes: int = Field(
+        60,
+        ge=15,
+        le=1440,
+        description="Payment link expiry in minutes",
+    )
+
+    @field_validator("customer_phone")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        """Validate Indian phone number format."""
+        cleaned = "".join(filter(str.isdigit, v))
+        if len(cleaned) == 10:
+            if not cleaned[0] in "6789":
+                raise ValueError("Indian mobile numbers must start with 6, 7, 8, or 9")
+            return cleaned
+        elif len(cleaned) == 12 and cleaned.startswith("91"):
+            if not cleaned[2] in "6789":
+                raise ValueError("Indian mobile numbers must start with 6, 7, 8, or 9")
+            return cleaned
+        else:
+            raise ValueError("Phone number must be 10 digits (or 12 with 91 prefix)")
+
+
+@router.post("/create-advance", response_model=PaymentOrderResponse, status_code=status.HTTP_201_CREATED)
+async def create_advance_payment_order(
+    data: CreateAdvancePaymentRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Create an order and send ADVANCE payment request via WhatsApp.
+
+    This is used when:
+    - Customer wants to pay Rs.1,000 advance first
+    - Balance will be collected after production
+
+    Flow:
+    1. Create order with total_amount
+    2. Send WhatsApp payment link for advance_amount only
+    3. Balance collected later via send_balance_payment_request
+
+    Unlike /create, this does NOT validate advance_amount against product catalog.
+    The total_amount should match catalog pricing.
+    """
+    # Validate product type exists
+    if data.product_type not in VALID_PRODUCT_PRICES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid product type: {data.product_type}",
+        )
+
+    # Validate total_amount is reasonable for product
+    price_info = VALID_PRODUCT_PRICES[data.product_type]
+    min_total = price_info["min"]
+    if data.total_amount < min_total:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Total amount Rs.{data.total_amount} is below minimum Rs.{min_total} for {data.product_type}",
+        )
+
+    # Validate advance is less than total
+    if data.advance_amount >= data.total_amount:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Advance amount must be less than total amount",
+        )
+
+    logger.info(
+        "Creating order with advance payment",
+        customer_phone=data.customer_phone[-4:],
+        advance_amount=float(data.advance_amount),
+        total_amount=float(data.total_amount),
+        product_type=data.product_type,
+    )
+
+    service = WhatsAppPaymentService(db)
+
+    try:
+        # Step 1: Create the order (without sending payment - we'll send advance separately)
+        # We need to create order manually here
+        from app.models.customer import Customer, CustomerSource
+        from app.models.order import Order, OrderStatus, PaymentStatus, OrderSource, ServiceType
+        from app.services.order_service import OrderService
+        from app.utils.phone import normalize_phone_for_db
+        from sqlalchemy import select
+
+        # Get or create customer
+        normalized_phone = normalize_phone_for_db(data.customer_phone)
+        result = await db.execute(
+            select(Customer).where(Customer.phone == normalized_phone)
+        )
+        customer = result.scalar_one_or_none()
+
+        if not customer:
+            customer = Customer(
+                phone=normalized_phone,
+                name=data.customer_name,
+                source=CustomerSource.WHATSAPP,
+            )
+            db.add(customer)
+            await db.flush()
+        elif customer.name != data.customer_name:
+            customer.name = data.customer_name
+
+        # Get product info
+        product = VALID_PRODUCT_PRICES[data.product_type]
+        from app.models.order import CardType
+        card_type_map = {
+            "matte_black_metal": CardType.MATTE_BLACK,
+            "glossy_metal": CardType.GLOSSY,
+            "gold_metal": CardType.GOLD,
+            "rose_gold_metal": CardType.ROSE_GOLD,
+            "custom_design": CardType.CUSTOM,
+            "nfc_card": CardType.NFC,
+        }
+        card_type = card_type_map.get(data.product_type, CardType.MATTE_BLACK)
+
+        # Generate order number
+        order_service = OrderService(db)
+        order_number = await order_service.generate_order_number()
+
+        # Create order with total amount
+        order = Order(
+            order_number=order_number,
+            customer_id=customer.id,
+            card_type=card_type,
+            card_design=data.description or f"{data.product_type} card",
+            service_type=ServiceType.FULL_SERVICE,
+            amount=data.total_amount,
+            subtotal=data.total_amount,
+            advance_amount=data.advance_amount,  # Expected advance
+            original_price=product["base"],
+            status=OrderStatus.PENDING,
+            payment_status=PaymentStatus.PENDING,
+            source=OrderSource.WHATSAPP,
+        )
+        db.add(order)
+        await db.flush()
+
+        # Step 2: Send advance payment request
+        result = await service.send_advance_payment_request(
+            order_id=order.id,
+            advance_amount=float(data.advance_amount),
+            product_type=data.product_type,
+            expiry_minutes=data.expiry_minutes,
+        )
+
+        await db.commit()
+
+        return PaymentOrderResponse(
+            success=True,
+            order_id=str(order.id),
+            order_number=order.order_number,
+            reference_id=result.get("reference_id", ""),
+            whatsapp_message_id=result.get("whatsapp_message_id"),
+            status="pending",
+            amount=float(data.advance_amount),
+            currency="INR",
+            product=data.product_type,
+            customer_phone=data.customer_phone,
+            customer_name=data.customer_name,
+            payment_id=result.get("payment_id"),
+        )
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    except WhatsAppPaymentError as e:
+        logger.error(
+            "WhatsApp advance payment error",
+            error=e.message,
+            error_code=e.error_code,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "message": e.message,
+                "error_code": e.error_code,
+            },
+        )
+
+
+# =============================================================================
 # Webhook Endpoint
 # =============================================================================
 

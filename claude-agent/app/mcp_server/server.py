@@ -659,6 +659,108 @@ async def get_payment_catalog_impl() -> str:
     }, ensure_ascii=False)
 
 
+async def create_advance_payment_impl(
+    phone: str,
+    name: str,
+    product_type: str,
+    advance_amount: int,
+    total_amount: int,
+    description: str = None,
+    expiry_minutes: int = 60,
+) -> str:
+    """
+    Create order with ADVANCE payment link.
+
+    Use this when customer wants to pay advance first (e.g., Rs.1,000).
+    Balance will be collected after production.
+    """
+    try:
+        # Map simplified product types to backend keys
+        product_mapping = {
+            "premade": "matte_black_metal",
+            "custom": "custom_design",
+            "amex": "custom_design",
+            "nfc": "nfc_card",
+            "matte_black_metal": "matte_black_metal",
+            "glossy_metal": "glossy_metal",
+            "gold_metal": "gold_metal",
+            "rose_gold_metal": "rose_gold_metal",
+            "custom_design": "custom_design",
+            "nfc_card": "nfc_card",
+        }
+
+        backend_product = product_mapping.get(product_type.lower())
+        if not backend_product:
+            return json.dumps({
+                "success": False,
+                "error": f"Invalid product type: {product_type}. Use: premade, custom, amex, nfc"
+            })
+
+        # Validate amounts
+        if advance_amount < 100:
+            return json.dumps({
+                "success": False,
+                "error": "Minimum advance amount is Rs.100"
+            })
+
+        if advance_amount >= total_amount:
+            return json.dumps({
+                "success": False,
+                "error": "Advance must be less than total. For full payment, use create_payment_order instead."
+            })
+
+        # Clean phone number
+        phone_clean = normalize_phone(phone)
+        if len(phone_clean) < 10:
+            return json.dumps({
+                "success": False,
+                "error": "Invalid phone number. Please provide a valid 10-digit number."
+            })
+
+        # Call backend API
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                "http://backend:8000/admin/whatsapp-payments/create-advance",
+                json={
+                    "customer_phone": phone_clean,
+                    "customer_name": name,
+                    "advance_amount": float(advance_amount),
+                    "total_amount": float(total_amount),
+                    "product_type": backend_product,
+                    "description": description,
+                    "expiry_minutes": expiry_minutes,
+                }
+            )
+
+            if response.status_code in [200, 201]:
+                data = response.json()
+                balance = total_amount - advance_amount
+                return json.dumps({
+                    "success": True,
+                    "message": f"Advance payment link sent to {name}!",
+                    "order_number": data.get("order_number"),
+                    "advance_amount": f"Rs.{advance_amount:,}",
+                    "total_amount": f"Rs.{total_amount:,}",
+                    "balance_due": f"Rs.{balance:,} (after production)",
+                    "reference_id": data.get("reference_id"),
+                    "expires_in": f"{expiry_minutes} minutes",
+                    "instruction": "Customer will receive advance payment button in WhatsApp. Balance collected after card is ready.",
+                }, ensure_ascii=False)
+            else:
+                error_detail = response.text[:200] if response.text else "Unknown error"
+                return json.dumps({
+                    "success": False,
+                    "error": f"API error: {response.status_code}",
+                    "details": error_detail
+                })
+
+    except httpx.TimeoutException:
+        return json.dumps({"success": False, "error": "Request timed out. Try again."})
+    except Exception as e:
+        logger.error("Advance payment order error", error=str(e))
+        return json.dumps({"success": False, "error": str(e)})
+
+
 async def check_payment_status_impl(order_number: str) -> str:
     """Check payment status of an order."""
     try:
@@ -871,6 +973,68 @@ Customer will receive payment button in WhatsApp. They pay via UPI.""",
                 "required": ["order_number"]
             }
         ),
+        Tool(
+            name="create_advance_payment",
+            description="""Send ADVANCE payment link (e.g., Rs.1,000) for new order.
+
+USE WHEN customer says:
+- "Pehle Rs.1,000 advance dena hai"
+- "Advance payment karna hai"
+- "Part payment pehle"
+- Any request for partial/advance payment
+
+This is DIFFERENT from create_payment_order:
+- create_payment_order: Full product price payment
+- create_advance_payment: Advance payment first, balance later
+
+FLOW:
+1. Customer confirms order + provides name
+2. YOU CALL create_advance_payment with:
+   - advance_amount: Rs.1,000 (or whatever customer agreed)
+   - total_amount: Full product price (e.g., Rs.2,999)
+3. Customer pays advance via WhatsApp
+4. Balance collected after production (use send_balance_payment later)
+
+EXAMPLE:
+Customer: "₹1,000 advance dena hai, baaki baad mein"
+→ create_advance_payment(phone, name, "premade", advance_amount=1000, total_amount=2999)""",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "description": "Customer phone number (10 digits)"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Customer's full name"
+                    },
+                    "product_type": {
+                        "type": "string",
+                        "enum": ["premade", "custom", "amex", "nfc"],
+                        "description": "Product type"
+                    },
+                    "advance_amount": {
+                        "type": "integer",
+                        "description": "Advance amount to collect now (e.g., 1000)"
+                    },
+                    "total_amount": {
+                        "type": "integer",
+                        "description": "Total order amount (e.g., 2999, 5599)"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional: order description"
+                    },
+                    "expiry_minutes": {
+                        "type": "integer",
+                        "default": 60,
+                        "description": "Link validity in minutes"
+                    }
+                },
+                "required": ["phone", "name", "product_type", "advance_amount", "total_amount"]
+            }
+        ),
     ]
 
 
@@ -914,6 +1078,16 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         elif name == "check_payment_status":
             result = await check_payment_status_impl(
                 order_number=arguments.get("order_number", "")
+            )
+        elif name == "create_advance_payment":
+            result = await create_advance_payment_impl(
+                phone=arguments.get("phone", ""),
+                name=arguments.get("name", ""),
+                product_type=arguments.get("product_type", ""),
+                advance_amount=arguments.get("advance_amount", 1000),
+                total_amount=arguments.get("total_amount", 2999),
+                description=arguments.get("description"),
+                expiry_minutes=arguments.get("expiry_minutes", 60),
             )
         else:
             result = f"Unknown tool: {name}"
