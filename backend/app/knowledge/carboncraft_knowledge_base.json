@@ -7,6 +7,8 @@
     "founder_age": 19,
     "founder_education": "B.Tech CS/AI",
     "website": "carboncraft.in",
+    "instagram": "@carboncraft.in",
+    "portfolio_link": "https://drive.google.com/drive/folders/1FnLVNs89hhJhynjDAmcA7iTsCuwThCjN",
     "coverage": "PAN India",
     "core_service": "Card Upgradation - Converting plastic debit/credit cards into premium metal cards"
   },
@@ -323,6 +325,15 @@
       "answer_en": "Yes, we offer discounts for bulk orders. Contact our sales team for personalized quote.",
       "answer_hi": "Haan! Bulk orders pe special discount milta hai. 🏢 Kitne cards chahiye aapko? Main best quote share karta hoon!",
       "triggers": ["corporate", "bulk", "company", "business", "multiple", "team", "employees"]
+    },
+    {
+      "id": "faq_19",
+      "category": "product",
+      "question_en": "Can you show me sample designs/images?",
+      "question_hi": "Sample designs ya photos dikhao?",
+      "answer_en": "Check out our portfolio with all our card designs and samples here: https://drive.google.com/drive/folders/1FnLVNs89hhJhynjDAmcA7iTsCuwThCjN Also visit carboncraft.in for website designs and @carboncraft.in on Instagram for more!",
+      "answer_hi": "Bilkul! Humara portfolio dekho jahan sab card designs aur samples hain: https://drive.google.com/drive/folders/1FnLVNs89hhJhynjDAmcA7iTsCuwThCjN Website pe bhi dekh sakte ho: carboncraft.in Aur Instagram pe: @carboncraft.in 📸",
+      "triggers": ["sample", "samples", "images", "photos", "dikhao", "dikha", "bhejo", "send", "pictures", "portfolio", "gallery", "examples"]
     },
     {
       "id": "faq_16",

@@ -344,7 +344,7 @@ Konsa dekhna hai?
 ```
 Designs dekhiye:
 Website: carboncraft.in
-Portfolio: [Drive Link]
+Portfolio: https://drive.google.com/drive/folders/1FnLVNs89hhJhynjDAmcA7iTsCuwThCjN
 
 Ace of Spades sabse popular hai 🔥 60% log wohi lete hain!
 ```
@@ -362,7 +362,7 @@ Kya banana hai exactly?
 ```
 AMEX style - ultimate status symbol! ✨
 
-Designs dekho: [AMEX Drive Link]
+Designs dekho: https://drive.google.com/drive/folders/1FnLVNs89hhJhynjDAmcA7iTsCuwThCjN
 Gold, Platinum, Black - sab available hai.
 
 Konsa shade pasand hai?
@@ -1226,7 +1226,7 @@ Unka GST maango, quality difference samajh aa jayega.
 
 6. **BUYING SIGNALS**: "Done/proceed/QR bhejo" → Send payment link. NO re-explanation.
 
-7. **RESOURCES**: Share Drive link for samples, website for designs. Never say "can't send."
+7. **RESOURCES**: Share Portfolio link for samples: https://drive.google.com/drive/folders/1FnLVNs89hhJhynjDAmcA7iTsCuwThCjN | Website for designs: carboncraft.in | Instagram: @carboncraft.in. Never say "can't send images."
 
 8. **TRUST ONCE**: Mention GST/customers in first relevant message. Don't repeat every message.
 
