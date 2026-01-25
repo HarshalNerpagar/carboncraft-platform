@@ -3,10 +3,7 @@
     "carboncraft_db": {
       "command": "/opt/venv/bin/python",
       "args": ["-m", "app.mcp_server.server"],
-      "cwd": "/app",
-      "env": {
-        "DATABASE_URL": "${DATABASE_URL}"
-      }
+      "cwd": "/app"
     }
   }
 }
