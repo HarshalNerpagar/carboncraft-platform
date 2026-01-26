@@ -82,6 +82,16 @@ META_COMMENTARY_PATTERNS = [
     r'^Since (they|the customer|he|she)\s',
     r'^Let me (think|analyze|consider)\s',
 
+    # NEW: Catch "I'm" and "I'll" variations (thinking phrases)
+    r"^I'm (thinking|analyzing|looking|reading|trying|going to)\s",
+    r"^I'll (need to|have to|analyze|read|look|check)\s",
+
+    # NEW: Catch image analysis thinking
+    r'^(First|Let me|I need to)\s.*(read|see|analyze|look at).*(image|photo|picture)',
+
+    # NEW: Catch concatenated thinking (no space before Hindi/English response)
+    r'^I need to.*\.(Bilkul|Haan|Ji|Okay|Sure|Great|Hey|Hi)',
+
     # Numbered guidelines/steps (Claude listing what it "should" do)
     r'^\d+\.\s+(Not push|Respect|Leave|Stay|Be|Don\'t|Acknowledge)',
 
@@ -144,11 +154,11 @@ def contains_meta_commentary(message: str) -> bool:
     if total_non_empty_lines == 0:
         return False
 
-    # If >50% of lines are meta-commentary, flag it
-    # This threshold avoids false positives on messages that happen to
-    # contain one meta-like phrase but are otherwise customer-facing
+    # If >30% of lines are meta-commentary, flag it
+    # Lowered from 50% to catch more edge cases like thinking leaking
+    # with customer response on same line (e.g., "I need to read...Bilkul!")
     meta_ratio = meta_line_count / total_non_empty_lines
-    return meta_ratio > 0.5
+    return meta_ratio > 0.3
 
 
 def sanitize_internal_tags(message: str, log_context: str = "unknown") -> str:
