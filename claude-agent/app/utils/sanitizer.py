@@ -107,7 +107,7 @@ META_COMMENTARY_PATTERNS = [
 _COMPILED_META_PATTERNS = [re.compile(p, re.IGNORECASE) for p in META_COMMENTARY_PATTERNS]
 
 
-def contains_meta_commentary(message: str) -> bool:
+def contains_meta_commentary(message: str, has_image: bool = False) -> bool:
     """
     Detect if message contains meta-commentary/reasoning instead of customer response.
 
@@ -124,6 +124,7 @@ def contains_meta_commentary(message: str) -> bool:
 
     Args:
         message: The message to check
+        has_image: Whether the context includes an image (more lenient threshold)
 
     Returns:
         True if message appears to be meta-commentary, False otherwise
@@ -154,11 +155,14 @@ def contains_meta_commentary(message: str) -> bool:
     if total_non_empty_lines == 0:
         return False
 
-    # If >30% of lines are meta-commentary, flag it
-    # Lowered from 50% to catch more edge cases like thinking leaking
-    # with customer response on same line (e.g., "I need to read...Bilkul!")
+    # Adjust threshold based on context:
+    # - Image responses: 50% threshold (more lenient, allows "Let me look at the image...")
+    # - Text-only: 30% threshold (strict, catches thinking leaks)
+    # Reasoning: Legitimate image analysis may use phrases like "I see in the image"
+    # which overlap with meta-commentary patterns, but in image context it's valid.
+    threshold = 0.5 if has_image else 0.3
     meta_ratio = meta_line_count / total_non_empty_lines
-    return meta_ratio > 0.3
+    return meta_ratio > threshold
 
 
 def sanitize_internal_tags(message: str, log_context: str = "unknown") -> str:
@@ -242,7 +246,7 @@ def contains_internal_tags(message: str) -> bool:
     return False
 
 
-def sanitize_message(message: str, log_context: str = "unknown") -> str:
+def sanitize_message(message: str, log_context: str = "unknown", has_image: bool = False) -> str:
     """
     Full message sanitization: tags + meta-commentary detection.
 
@@ -256,6 +260,7 @@ def sanitize_message(message: str, log_context: str = "unknown") -> str:
     Args:
         message: The message to sanitize
         log_context: Context string for logging (e.g., phone number suffix)
+        has_image: Whether the context includes an image (passed to meta-commentary detector)
 
     Returns:
         Sanitized message, or empty string if meta-commentary detected
@@ -273,13 +278,14 @@ def sanitize_message(message: str, log_context: str = "unknown") -> str:
     # Step 1: Remove any tagged internal content
     result = sanitize_internal_tags(message, log_context)
 
-    # Step 2: Check for untagged meta-commentary
-    if contains_meta_commentary(result):
+    # Step 2: Check for untagged meta-commentary (context-aware with image flag)
+    if contains_meta_commentary(result, has_image=has_image):
         logger.error(
             "CRITICAL: Meta-commentary detected in response - BLOCKING MESSAGE",
             context=log_context,
             preview=result[:200] if result else "",
             message_length=len(result),
+            has_image=has_image,
         )
         # Return empty string to block the message from being sent
         return ""

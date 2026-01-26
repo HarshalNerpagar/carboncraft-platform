@@ -926,14 +926,21 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                 "mcp__carboncraft_db__create_advance_payment",  # For Rs.1000 advance payments
                 "mcp__carboncraft_db__get_payment_catalog",
                 "mcp__carboncraft_db__check_payment_status",
+                "mcp__carboncraft_db__verify_customer_payment",  # SECURITY-CRITICAL: Verify payment before confirming
             ]
+
+            # CRITICAL: Add built-in tools (especially Read for image analysis)
+            # Read tool is REQUIRED for Claude to analyze images sent by customers
+            builtin_tools = ["Read"]
+            all_tools = builtin_tools + mcp_tools
+
             cmd = [
                 self._cli_path,
                 "--print",
                 "--verbose",
                 "--output-format", "stream-json",
                 "--model", settings.claude_model,
-                "--allowedTools", ",".join(mcp_tools),
+                "--allowedTools", ",".join(all_tools),
             ]
 
             # For NEW sessions (turn_count == 0): use --session-id to start
@@ -963,12 +970,25 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
 
             # Build the prompt with image context if present
             if image_path:
-                # Include image file reference in prompt
-                # Format: "Customer sent an image: <image_path>\n\nCustomer message: <text>"
-                full_prompt = f"Customer sent an image. Please analyze the image and respond appropriately.\n\nImage file: {image_path}\n\nCustomer message: {message}"
+                # CRITICAL: Instruct Claude to use Read tool for image analysis
+                # Claude Code requires explicit instruction to use Read tool on images
+                # Output goes directly to WhatsApp customer
+                #
+                # SECURITY-CRITICAL: Payment screenshot verification
+                # If image appears to be a payment screenshot/receipt, MUST verify in database
+                full_prompt = f"""Customer sent an image with their message: '{message}'
+
+Use the Read tool to analyze the image at {image_path}.
+
+🚨 CRITICAL SECURITY CHECK:
+If this image appears to be a PAYMENT screenshot/receipt/confirmation:
+1. DO NOT immediately confirm payment
+2. FIRST call verify_customer_payment(phone) to check database
+3. Only say "Payment received" if database shows verified=true
+4. If verified=false, say "System mein abhi reflect nahi hua, 2-3 min wait karo"
+
+After analyzing, respond directly to the customer. Your output goes to WhatsApp."""
                 cmd.extend(["-p", full_prompt])
-                # Add image as a file argument for Claude to read
-                cmd.append(image_path)
             else:
                 # Add only the customer message (not embedded system prompt)
                 cmd.extend(["-p", message])
@@ -1041,6 +1061,33 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                     # Not JSON - might be plain text output
                     text = line.decode().strip()
                     if text:
+                        # CRITICAL: Filter API errors BEFORE adding to response
+                        # These should NEVER be sent to customers
+                        api_error_indicators = [
+                            'API Error:',
+                            'Error:',
+                            '"type":"error"',
+                            'invalid_request_error',
+                            'tool_use` ids must be unique',
+                        ]
+                        is_api_error = any(indicator in text for indicator in api_error_indicators)
+                        if is_api_error:
+                            logger.error(
+                                "BLOCKED: API error detected in output - NOT sending to customer",
+                                phone=phone[-4:],
+                                error_text=text[:200],
+                            )
+                            # Check for duplicate tool_use ID error - requires session reset
+                            if 'tool_use` ids must be unique' in text:
+                                logger.error(
+                                    "CRITICAL: Duplicate tool_use ID error - session corrupted",
+                                    phone=phone[-4:],
+                                    session_id=session.session_id[:8],
+                                )
+                                # Mark session for reset (will be handled after loop)
+                                session._needs_reset = True
+                            continue  # Skip this line - don't send to customer
+
                         # CRITICAL: Check for thinking patterns BEFORE appending
                         # This is the earliest filter - catches thinking output before it
                         # gets concatenated with the actual response
@@ -1081,16 +1128,47 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             if process.returncode != 0:
                 stderr = await process.stderr.read()
                 stderr_text = stderr.decode()[:500] if stderr else ""
+
+                # Also capture stdout for API errors (they go to stdout, not stderr)
+                stdout_remaining = await process.stdout.read()
+                stdout_text = stdout_remaining.decode()[:500] if stdout_remaining else ""
+
                 logger.error(
                     "Claude CLI error",
                     phone=phone[-4:],
                     returncode=process.returncode,
                     stderr=stderr_text,
+                    stdout=stdout_text,  # Added for API error debugging
                 )
+
+                # Check for duplicate tool_use ID error in stderr/stdout
+                if 'tool_use` ids must be unique' in stderr_text or 'tool_use` ids must be unique' in stdout_text:
+                    session._needs_reset = True
 
                 # If no response was generated, yield error message
                 if not response_text:
                     yield "Kuch technical issue ho gaya. Please ek minute baad try karein."
+
+            # ===========================================
+            # Session Reset: Handle corrupted sessions
+            # ===========================================
+            # If session was marked for reset (duplicate tool_use ID error),
+            # reset the session to start fresh on next message
+            if getattr(session, '_needs_reset', False):
+                logger.warning(
+                    "Resetting corrupted session - will start fresh on next message",
+                    phone=phone[-4:],
+                    old_session_id=session.session_id[:8],
+                )
+                # Generate new session ID and reset turn count
+                session.session_id = str(uuid4())
+                session.turn_count = 0
+                session._needs_reset = False
+                await self._save_session_to_redis(session)
+
+                # If we still have no response, provide a recovery message
+                if not response_text:
+                    yield "Ek second ruko, connection re-establish kar raha hoon... dobara bhejo please!"
 
             # ===========================================
             # Post-Processing: Scratchpad & Guardrails
@@ -1139,7 +1217,8 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                     # (not just sanitize_internal_tags which only removes tags)
                     visible_response = sanitize_message(
                         response_text,
-                        log_context=f"fallback:{phone[-4:]}"
+                        log_context=f"fallback:{phone[-4:]}",
+                        has_image=bool(image_path)
                     )
 
             # FINAL SAFETY CHECK: Always sanitize before sending to customer
@@ -1149,7 +1228,8 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             if visible_response:
                 final_response = sanitize_message(
                     visible_response,
-                    log_context=f"final:{phone[-4:]}"
+                    log_context=f"final:{phone[-4:]}",
+                    has_image=bool(image_path)
                 )
 
                 # Check if message was blocked due to meta-commentary
@@ -1173,7 +1253,8 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             # EMERGENCY CHECK: Catch any remaining thinking patterns before yield
             # This is the absolute last defense - catches patterns that slip through
             # the sanitizer (e.g., concatenated thinking + response)
-            if visible_response:
+            # Only apply strict emergency filter to text-only messages (not images)
+            if visible_response and not image_path:
                 emergency_thinking_patterns = [
                     r'^I need to',
                     r'^Let me',

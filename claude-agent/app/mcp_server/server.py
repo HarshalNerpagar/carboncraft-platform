@@ -843,6 +843,144 @@ async def check_payment_status_impl(order_number: str) -> str:
         return json.dumps({"success": False, "error": str(e)})
 
 
+# ============================================
+# PAYMENT VERIFICATION - SECURITY CRITICAL
+# ============================================
+
+async def verify_customer_payment_impl(phone: str) -> str:
+    """
+    SECURITY-CRITICAL: Verify if customer has actually paid.
+
+    Use this BEFORE accepting any payment claims/screenshots.
+    Returns: Recent payments for phone number with verification status.
+
+    INCIDENT CONTEXT (2026-01-26):
+    Customer sent fake payment screenshot, AI said "Payment successful!" without
+    database verification. This tool prevents that fraud by checking actual payment
+    status in database before confirming to customer.
+    """
+    try:
+        # Normalize phone number to 10-digit format
+        normalized = normalize_phone(phone)
+
+        if len(normalized) < 10:
+            return json.dumps({
+                "success": False,
+                "verified": False,
+                "error": "Invalid phone number format. Please provide valid 10-digit number."
+            })
+
+        logger.info(
+            "Verifying customer payment",
+            phone_last4=normalized[-4:],
+        )
+
+        async with get_db_session() as db:
+            # Get customer's recent orders with payment status
+            query = text("""
+                SELECT
+                    o.order_number,
+                    o.status as order_status,
+                    o.amount,
+                    o.advance_paid,
+                    o.balance_paid,
+                    o.created_at,
+                    o.confirmed_at,
+                    CASE
+                        WHEN o.advance_paid > 0 AND o.advance_paid >= o.amount THEN 'fully_paid'
+                        WHEN o.advance_paid > 0 THEN 'advance_paid'
+                        WHEN o.confirmed_at IS NOT NULL THEN 'confirmed_pending'
+                        ELSE 'pending'
+                    END as payment_status
+                FROM orders o
+                JOIN customers c ON o.customer_id = c.id
+                WHERE c.phone = :phone
+                ORDER BY o.created_at DESC
+                LIMIT 5
+            """)
+
+            result = await db.execute(query, {"phone": normalized})
+            orders = result.fetchall()
+
+            if not orders:
+                logger.info(
+                    "No orders found for customer",
+                    phone_last4=normalized[-4:],
+                )
+                return json.dumps({
+                    "success": True,
+                    "verified": False,
+                    "message": "No orders found for this customer. Payment NOT verified. If customer claims to have paid, ask for order number or check if they used correct payment link.",
+                    "payments": []
+                }, ensure_ascii=False)
+
+            payments = []
+            has_confirmed_payment = False
+
+            for order in orders:
+                amount = float(order.amount) if order.amount else 0
+                advance_paid = float(order.advance_paid) if order.advance_paid else 0
+                balance_paid = float(order.balance_paid) if order.balance_paid else 0
+                total_paid = advance_paid + balance_paid
+                balance_due = amount - total_paid
+
+                payment_status = order.payment_status
+                is_paid = payment_status in ("advance_paid", "fully_paid")
+
+                if is_paid:
+                    has_confirmed_payment = True
+
+                payments.append({
+                    "order_number": order.order_number or "N/A",
+                    "order_status": order.order_status,
+                    "total_amount": f"Rs.{amount:,.0f}",
+                    "paid": f"Rs.{total_paid:,.0f}",
+                    "balance_due": f"Rs.{balance_due:,.0f}" if balance_due > 0 else "Fully paid",
+                    "payment_verified": is_paid,
+                    "payment_status": payment_status,
+                    "created_at": order.created_at.strftime("%d %b %Y %H:%M") if order.created_at else None,
+                    "confirmed_at": order.confirmed_at.strftime("%d %b %Y %H:%M") if order.confirmed_at else None,
+                })
+
+            # Build verification message
+            if has_confirmed_payment:
+                verified_orders = [p for p in payments if p["payment_verified"]]
+                message = f"Payment VERIFIED in database! Found {len(verified_orders)} paid order(s). You can confirm payment to customer."
+            else:
+                message = (
+                    "Payment NOT verified in database. Orders exist but payment status is pending/failed. "
+                    "DO NOT confirm payment. Tell customer: 'System mein payment abhi reflect nahi hua. "
+                    "2-3 minutes wait karo, ya payment link se dobara try karo.'"
+                )
+
+            logger.info(
+                "Payment verification complete",
+                phone_last4=normalized[-4:],
+                verified=has_confirmed_payment,
+                order_count=len(payments),
+            )
+
+            return json.dumps({
+                "success": True,
+                "verified": has_confirmed_payment,
+                "message": message,
+                "payments": payments,
+                "instruction": "ONLY confirm payment if verified=true. If verified=false, DO NOT say 'Payment received' or 'Payment successful'."
+            }, ensure_ascii=False, indent=2)
+
+    except Exception as e:
+        logger.error(
+            "Payment verification error",
+            error=str(e),
+            phone_last4=phone[-4:] if len(phone) >= 4 else "???",
+        )
+        return json.dumps({
+            "success": False,
+            "verified": False,
+            "error": f"Error verifying payment: {str(e)}. Ask customer to wait 2-3 minutes and check again."
+        })
+
+
 # ============================================================================
 # MCP Server setup
 # ============================================================================
@@ -1085,6 +1223,40 @@ Customer: "₹1,000 advance dena hai, baaki baad mein"
                 "required": ["phone", "name", "product_type", "advance_amount", "total_amount"]
             }
         ),
+        Tool(
+            name="verify_customer_payment",
+            description="""🚨 SECURITY-CRITICAL: Verify if customer has actually paid.
+
+USE THIS TOOL BEFORE confirming ANY payment claims!
+
+⚠️ MANDATORY WHEN customer:
+- Sends payment screenshot/receipt image
+- Says "Payment ho gaya" / "Already paid"
+- Shows UPI confirmation image
+- Claims "Check karein, payment ho gaya"
+
+🔒 WORKFLOW:
+1. Customer claims payment → YOU CALL verify_customer_payment(phone)
+2. Check "verified" field in response
+3. ONLY IF verified=true → Confirm payment to customer
+4. IF verified=false → Tell customer "System mein abhi reflect nahi hua, 2-3 min wait karo"
+
+❌ NEVER say "Payment received!" or "Payment successful!" without calling this tool first.
+
+⚡ WHY THIS EXISTS:
+On 2026-01-26, AI confirmed "Payment successful! 🎉" based on a screenshot without
+database verification. Payment was actually failed/pending. This tool prevents fraud.""",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "description": "Customer's phone number (10 digits or with +91)"
+                    }
+                },
+                "required": ["phone"]
+            }
+        ),
     ]
 
 
@@ -1138,6 +1310,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 total_amount=arguments.get("total_amount", 2999),
                 description=arguments.get("description"),
                 expiry_minutes=arguments.get("expiry_minutes", 60),
+            )
+        elif name == "verify_customer_payment":
+            result = await verify_customer_payment_impl(
+                phone=arguments.get("phone", "")
             )
         else:
             result = f"Unknown tool: {name}"
