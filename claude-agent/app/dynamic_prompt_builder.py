@@ -5,13 +5,35 @@ Fetches dynamic few-shot examples from backend and enhances system prompts
 for improved conversion rates through semantic similarity search.
 
 Zero API costs - uses sentence-transformers locally and Claude CLI (Max subscription).
+
+Defense-in-depth: Validates examples against CLAUDE.md rules before injection
+to prevent bad patterns from being learned.
 """
 
+import re
 import httpx
 import structlog
-from typing import Optional
+from typing import Optional, List
 
 logger = structlog.get_logger(__name__)
+
+
+# Pronoun patterns that violate CLAUDE.md rules
+# Examples containing these should not be injected into prompts
+FORBIDDEN_PRONOUN_PATTERNS = [
+    r'\btumhara\b',
+    r'\btumhare\b',
+    r'\btumhari\b',
+    r'\btera\b',
+    r'\btere\b',
+    r'\bteri\b',
+    r'\btu\b',
+    r'\btum\b',
+    r'\btujhe\b',
+    r'\btujhse\b',
+    r'\btumse\b',
+    r'\btumko\b',
+]
 
 
 class DynamicPromptBuilder:
@@ -20,6 +42,8 @@ class DynamicPromptBuilder:
 
     Queries backend API for similar successful conversations and injects
     them into the system prompt passed to Claude CLI via --system-prompt.
+
+    Includes validation layer to filter out examples that violate CLAUDE.md rules.
     """
 
     def __init__(self, backend_url: str, internal_api_key: str):
@@ -32,6 +56,80 @@ class DynamicPromptBuilder:
         """
         self.backend_url = backend_url
         self.internal_api_key = internal_api_key
+
+    def _validate_example(self, example: str) -> bool:
+        """
+        Check if example complies with CLAUDE.md rules.
+
+        Validates that the example does not contain forbidden pronouns
+        (tu, tum, tumhara, etc.) which are disrespectful in Hindi customer service.
+
+        Args:
+            example: The example text to validate
+
+        Returns:
+            True if example is valid, False if it contains violations
+        """
+        example_lower = example.lower()
+
+        # Check for forbidden pronouns
+        for pattern in FORBIDDEN_PRONOUN_PATTERNS:
+            if re.search(pattern, example_lower, re.IGNORECASE):
+                logger.warning(
+                    "Rejected example with forbidden pronoun",
+                    pattern=pattern,
+                    example_preview=example[:100],
+                )
+                return False
+
+        return True
+
+    def _filter_examples(self, examples_text: str) -> str:
+        """
+        Filter examples text to remove any that violate CLAUDE.md rules.
+
+        Splits examples by delimiter, validates each, and rejoins valid ones.
+
+        Args:
+            examples_text: The raw examples text from backend
+
+        Returns:
+            Filtered examples text with violating examples removed
+        """
+        if not examples_text:
+            return examples_text
+
+        # Examples are typically separated by "---" or "###"
+        # Try to split and validate each example
+        delimiters = ["\n---\n", "\n###\n", "\n\n---\n\n"]
+
+        for delimiter in delimiters:
+            if delimiter in examples_text:
+                examples = examples_text.split(delimiter)
+                valid_examples = [
+                    ex for ex in examples
+                    if ex.strip() and self._validate_example(ex)
+                ]
+
+                if len(valid_examples) < len(examples):
+                    rejected_count = len(examples) - len(valid_examples)
+                    logger.info(
+                        "Filtered out non-compliant examples",
+                        rejected_count=rejected_count,
+                        total_count=len(examples),
+                    )
+
+                return delimiter.join(valid_examples)
+
+        # No delimiter found, validate the entire text as one example
+        if self._validate_example(examples_text):
+            return examples_text
+        else:
+            logger.warning(
+                "Entire examples text rejected due to violations",
+                examples_preview=examples_text[:200],
+            )
+            return ""
 
     async def get_dynamic_examples(
         self,
@@ -67,11 +165,24 @@ class DynamicPromptBuilder:
                     examples_text = data.get("examples_text")
 
                     if examples_text:
+                        # DEFENSE-IN-DEPTH: Filter out examples that violate CLAUDE.md rules
+                        # This prevents bad patterns (e.g., forbidden pronouns) from being learned
+                        original_length = len(examples_text)
+                        examples_text = self._filter_examples(examples_text)
+
+                        if not examples_text:
+                            logger.warning(
+                                "All examples filtered out due to violations",
+                                conversation_id=conversation_id[:8],
+                            )
+                            return None
+
                         logger.info(
-                            "Retrieved dynamic examples",
+                            "Retrieved and validated dynamic examples",
                             conversation_id=conversation_id[:8],
                             example_count=k,
-                            length=len(examples_text)
+                            original_length=original_length,
+                            filtered_length=len(examples_text),
                         )
                         return examples_text
                     else:

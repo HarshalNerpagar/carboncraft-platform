@@ -478,6 +478,17 @@ class CLISessionManager:
                 "without re-greeting or asking information you already know from above context. "
                 "If they ask 'yaad hai?' or similar, acknowledge the previous conversation."
             )
+        # Explicit signal for FIRST-TIME customers - MUST greet!
+        else:
+            parts.append(
+                "\n## IMPORTANT: First-Time Customer\n"
+                "This is a NEW customer's FIRST message. You MUST:\n"
+                "1. GREET warmly as Arya from CarbonCraft (use friendly Hindi/Hinglish)\n"
+                "2. Introduce yourself and the brand briefly\n"
+                "3. THEN respond to their question/intent\n"
+                "Do NOT skip the greeting and jump directly to business.\n"
+                "Example opening: 'Hey! Main Arya hoon CarbonCraft se! 🔥'"
+            )
 
         return "\n\n".join(parts) if parts else ""
 
@@ -1030,6 +1041,22 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                     # Not JSON - might be plain text output
                     text = line.decode().strip()
                     if text:
+                        # CRITICAL: Check for thinking patterns BEFORE appending
+                        # This is the earliest filter - catches thinking output before it
+                        # gets concatenated with the actual response
+                        thinking_indicators = [
+                            'I need to', 'Let me', 'First,', 'Looking at',
+                            'I see', "I'll analyze", "I'm going to", "I should",
+                            'I will need', 'First I need', 'Let me analyze'
+                        ]
+                        is_thinking = any(text.startswith(indicator) for indicator in thinking_indicators)
+                        if is_thinking:
+                            logger.warning(
+                                "BLOCKED: Non-JSON thinking output detected at source",
+                                phone=phone[-4:],
+                                text_preview=text[:100],
+                            )
+                            continue  # Skip this line - don't append
                         response_text += text
                         # NOTE: Don't yield here - buffer first to filter scratchpad
                 except Exception as e:
@@ -1073,6 +1100,19 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
             # This removes <internal_analysis> blocks from the response
             visible_response = response_text
 
+            # DEBUG: Log raw response to diagnose thinking leaks
+            if response_text:
+                logger.info(
+                    "RAW_RESPONSE_DEBUG",
+                    phone=phone[-4:],
+                    response_preview=response_text[:200] if response_text else "",
+                    response_length=len(response_text) if response_text else 0,
+                    starts_with_thinking=any(
+                        response_text.startswith(p) for p in
+                        ['I need to', 'Let me', 'First,', 'Looking at', 'I see']
+                    ),
+                )
+
             if response_text:
                 try:
                     processed = self._scratchpad_processor.process_complete_response(response_text)
@@ -1095,8 +1135,9 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                         phone=phone[-4:],
                         error=str(e)
                     )
-                    # Fallback: use comprehensive sanitizer (handles mismatched tags)
-                    visible_response = sanitize_internal_tags(
+                    # Fallback: use FULL sanitizer including meta-commentary detection
+                    # (not just sanitize_internal_tags which only removes tags)
+                    visible_response = sanitize_message(
                         response_text,
                         log_context=f"fallback:{phone[-4:]}"
                     )
@@ -1129,11 +1170,37 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                     )
                     visible_response = final_response
 
-            # YIELD THE FILTERED RESPONSE (not raw response_text!)
+            # EMERGENCY CHECK: Catch any remaining thinking patterns before yield
+            # This is the absolute last defense - catches patterns that slip through
+            # the sanitizer (e.g., concatenated thinking + response)
             if visible_response:
-                yield visible_response
+                emergency_thinking_patterns = [
+                    r'^I need to',
+                    r'^Let me',
+                    r'^First,?\s+I',
+                    r'^I see that',
+                    r'^Looking at',
+                    r'^I should',
+                    r"^I'm going to",
+                    r'^I will need',
+                ]
+                for pattern in emergency_thinking_patterns:
+                    if re.match(pattern, visible_response, re.IGNORECASE):
+                        logger.critical(
+                            "EMERGENCY BLOCKED: Thinking pattern detected in final response",
+                            phone=phone[-4:],
+                            pattern=pattern,
+                            preview=visible_response[:100],
+                        )
+                        visible_response = ""
+                        break
 
-            # Check guardrails on visible response (what customer sees)
+            # ===========================================
+            # PRE-SEND GUARDRAILS CHECK (Defense-in-Depth)
+            # ===========================================
+            # Check guardrails BEFORE sending to customer
+            # This catches pronoun violations and policy fabrication
+
             if self._reasoning_enabled and visible_response:
                 guardrail_result = await self._check_guardrails(
                     response=visible_response,
@@ -1141,11 +1208,58 @@ Help customers upgrade their plastic cards to premium metal cards. Be friendly a
                 )
 
                 if guardrail_result.get("violations"):
-                    logger.warning(
-                        "Response had guardrail issues (post-hoc)",
-                        phone=phone[-4:],
-                        violations=[v.get("type") for v in guardrail_result.get("violations", [])]
+                    violations = guardrail_result.get("violations", [])
+
+                    # Log all violations
+                    for v in violations:
+                        logger.critical(
+                            "BLOCKED: Ethical violation detected",
+                            phone=phone[-4:],
+                            violation_type=v.get("type"),
+                            description=v.get("description"),
+                            evidence=visible_response[:100],
+                        )
+
+                    # Check for critical violations (policy fabrication, data safety)
+                    critical_types = {"policy_fabrication", "data_safety"}
+                    has_critical = any(
+                        v.get("type") in critical_types for v in violations
                     )
+
+                    if has_critical:
+                        # Block the message entirely for critical violations
+                        logger.error(
+                            "CRITICAL: Response blocked due to policy fabrication or data safety",
+                            phone=phone[-4:],
+                            violations=[v.get("type") for v in violations],
+                        )
+                        visible_response = ""
+                    else:
+                        # For pronoun violations, attempt auto-fix
+                        pronoun_violations = [
+                            v for v in violations if v.get("type") == "pronoun_violation"
+                        ]
+                        if pronoun_violations:
+                            try:
+                                from .utils.pronoun_fixer import auto_fix_pronouns
+                                fixed_response = auto_fix_pronouns(visible_response)
+                                if fixed_response != visible_response:
+                                    logger.warning(
+                                        "Auto-fixed pronoun violations before sending",
+                                        phone=phone[-4:],
+                                        original_preview=visible_response[:50],
+                                        fixed_preview=fixed_response[:50],
+                                    )
+                                    visible_response = fixed_response
+                            except ImportError:
+                                logger.warning(
+                                    "pronoun_fixer not available, sending as-is",
+                                    phone=phone[-4:],
+                                )
+
+            # YIELD THE FILTERED & GUARDRAIL-CHECKED RESPONSE
+            if visible_response:
+                yield visible_response
 
             # Store VISIBLE response in history (not raw with scratchpad)
             if visible_response:

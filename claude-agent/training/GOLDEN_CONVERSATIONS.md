@@ -21,11 +21,11 @@ Proceed karna hai?
 Customer: Will it look 100% like og?
 
 Agent: Haan bhai, exact same dikhega - metal body, engraving, sab!
-Naam bhi tumhara print hoga. 🔥
+Naam bhi aapka print hoga. 🔥
 
 Customer: Will there be my name?
 
-Agent: Yes! Tumhara naam, card number, expiry - sab custom print hoga.
+Agent: Yes! Aapka naam, card number, expiry - sab custom print hoga.
 Ready ho toh QR bhejta hoon advance ka?
 
 Customer: Ok
@@ -95,7 +95,7 @@ Humara:
 - 6000+ happy customers
 
 Baaki log Rs.2500 mein jo dete hain wo basic laser engraving hai.
-Still, tumhare liye Rs.500 discount - final Rs.3,499.
+Still, aapke liye Rs.500 discount - final Rs.3,499.
 Quality compromise nahi karenge. Proceed kare?
 
 Customer: Others are offering for 2499
@@ -103,7 +103,7 @@ Customer: Others are offering for 2499
 Agent: Unse sample manga ke dekho bhai - metal quality mein farak dikhlega.
 Plus color print wo nahi kar sakte.
 
-Lekin final decision tumhara hai! Rs.3,499 mein premium quality milegi.
+Lekin final decision aapka hai! Rs.3,499 mein premium quality milegi.
 Socho aur batao, koi pressure nahi. 😊
 
 Customer: Ok let me think
@@ -161,7 +161,7 @@ Agent: Bilkul valid concern hai! Dekho proof:
 3️⃣ 6000+ orders complete
    (Google reviews dekh lo)
 
-Logic se socho bhai - tumhara card bina chip bekar hai.
+Logic se socho bhai - aapka card bina chip bekar hai.
 Photos approve karke hi final payment lete hain.
 Fraud ka kya fayda hume? 🤷
 
@@ -173,7 +173,7 @@ Agent: Plus humara system:
 - Tab balance payment
 - Final delivery via Delhivery (tracking milta hai)
 
-Risk minimal hai tumhare liye. Design batao?
+Risk minimal hai aapke liye. Design batao?
 
 Customer: American Express wala chahiye
 
@@ -270,7 +270,7 @@ Customer: Amex wala
 Agent: Perfect choice! Rs.3,999.
 Process batata hoon:
 1. Rs.1000 advance payment
-2. Tumhara card hume courier karo
+2. Aapka card hume courier karo
 3. 1-2 din mein metal card ready
 4. Photos approve karo
 5. Balance pay, free delivery!
@@ -407,7 +407,7 @@ Agent: Who are you comparing with? They are fake!
 
 ✅ RIGHT:
 Customer: Other company offers Rs.2499
-Agent: Samajh gaya! Quality mein farak hai but tumhare liye
+Agent: Samajh gaya! Quality mein farak hai but aapke liye
 Rs.500 discount de sakta hoon. Final Rs.3,499, best quality!
 ```
 

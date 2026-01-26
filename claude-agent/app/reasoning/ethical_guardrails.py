@@ -6,6 +6,7 @@ Ensures all AI responses follow ethical guidelines and protect
 customer interests while enabling effective sales.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -26,6 +27,8 @@ class ViolationType(Enum):
     HIDDEN_FEES = "hidden_fees"
     DATA_SAFETY = "data_safety"
     MANIPULATIVE_URGENCY = "manipulative_urgency"
+    PRONOUN_VIOLATION = "pronoun_violation"  # Using tu/tum instead of aap
+    POLICY_FABRICATION = "policy_fabrication"  # Inventing schemes/offers
 
 
 class SeverityLevel(Enum):
@@ -149,6 +152,40 @@ class EthicalGuardrails:
         "3 digit", "back of card"
     }
 
+    # Forbidden informal pronouns (MUST use 'aap' form)
+    # These are disrespectful in customer service context
+    FORBIDDEN_PRONOUNS: List[str] = [
+        r'\btu\b',
+        r'\btum\b',
+        r'\btera\b',
+        r'\btere\b',
+        r'\bteri\b',
+        r'\btumhara\b',
+        r'\btumhare\b',
+        r'\btumhari\b',
+        r'\btujhe\b',
+        r'\btujhse\b',
+        r'\btumse\b',
+        r'\btumko\b',
+    ]
+
+    # Policy fabrication indicators - things we DON'T offer
+    # AI must NEVER invent these
+    FABRICATION_INDICATORS: List[str] = [
+        r'referral\s+(scheme|program|offer)',
+        r'refer\s+\d+\s+(friends?|logo|dost)',
+        r'free\s+card',
+        r'emi\s+(available|option|hai|milega)',
+        r'installment',
+        r'\d+\s*x\s*\d+\s*(months?|mahine)',
+        r'bulk\s+discount',
+        r'loyalty\s+(points?|program)',
+        r'reward\s+(points?|program)',
+        r'cashback',
+        r'free\s+(keychain|gift|accessory)',
+        r'\d+\s+cards?\s+.*(free|discount)',  # "5 cards loge toh free"
+    ]
+
     # Maximum rejections before backing off
     MAX_REJECTIONS = 2
 
@@ -185,22 +222,32 @@ class EthicalGuardrails:
         if data_violation:
             violations.append(data_violation)
 
-        # Check 2: Fabricated Scarcity
+        # Check 2: Pronoun Respect (CRITICAL - customer respect)
+        pronoun_violation = self._check_pronoun_respect(response_lower)
+        if pronoun_violation:
+            violations.append(pronoun_violation)
+
+        # Check 3: Policy Fabrication (CRITICAL - trust destroyer)
+        fabrication_violation = self._check_policy_fabrication(response_lower)
+        if fabrication_violation:
+            violations.append(fabrication_violation)
+
+        # Check 4: Fabricated Scarcity
         scarcity_violation = self._check_fabricated_scarcity(response_lower)
         if scarcity_violation:
             violations.append(scarcity_violation)
 
-        # Check 3: Fake Social Proof
+        # Check 5: Fake Social Proof
         social_violation = self._check_fake_social_proof(response_lower)
         if social_violation:
             violations.append(social_violation)
 
-        # Check 4: Manipulative Urgency
+        # Check 6: Manipulative Urgency
         urgency_violation = self._check_manipulative_urgency(response_lower)
         if urgency_violation:
             violations.append(urgency_violation)
 
-        # Check 5: Respect Rejections
+        # Check 7: Respect Rejections
         if customer_context:
             rejection_violation = self._check_rejection_respect(
                 response_lower,
@@ -209,7 +256,7 @@ class EthicalGuardrails:
             if rejection_violation:
                 violations.append(rejection_violation)
 
-            # Check 6: Vulnerability Protections
+            # Check 8: Vulnerability Protections
             vuln_violations = self._check_vulnerability_protections(
                 response_lower,
                 customer_context
@@ -308,6 +355,48 @@ class EthicalGuardrails:
                     description="Manipulative urgency detected",
                     detected_phrase=pattern,
                     suggested_fix="Remove artificial pressure"
+                )
+        return None
+
+    def _check_pronoun_respect(self, response: str) -> Optional[GuardrailViolation]:
+        """
+        Check if response uses forbidden informal pronouns.
+
+        Hindi/Hinglish customer service MUST use 'aap' form (respectful)
+        instead of 'tu/tum' form (informal/disrespectful).
+        """
+        response_lower = response.lower()
+
+        for pattern in self.FORBIDDEN_PRONOUNS:
+            match = re.search(pattern, response_lower, re.IGNORECASE)
+            if match:
+                return GuardrailViolation(
+                    violation_type=ViolationType.PRONOUN_VIOLATION,
+                    severity=SeverityLevel.CRITICAL,  # High severity - disrespectful to customers
+                    description=f"Used forbidden informal pronoun: '{match.group()}'",
+                    detected_phrase=match.group(),
+                    suggested_fix="Replace with 'aap/aapka/aapke/aapki' form"
+                )
+        return None
+
+    def _check_policy_fabrication(self, response: str) -> Optional[GuardrailViolation]:
+        """
+        Check if response fabricates business policies.
+
+        AI must NEVER invent referral programs, EMI options, bulk discounts,
+        loyalty programs, or other schemes that don't exist.
+        """
+        response_lower = response.lower()
+
+        for pattern in self.FABRICATION_INDICATORS:
+            match = re.search(pattern, response_lower, re.IGNORECASE)
+            if match:
+                return GuardrailViolation(
+                    violation_type=ViolationType.POLICY_FABRICATION,
+                    severity=SeverityLevel.CRITICAL,  # Critical - destroys trust
+                    description=f"Fabricated policy detected: '{match.group()}'",
+                    detected_phrase=match.group(),
+                    suggested_fix="Only mention offers explicitly listed in CLAUDE.md"
                 )
         return None
 
