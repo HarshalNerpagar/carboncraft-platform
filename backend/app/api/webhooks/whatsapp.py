@@ -38,6 +38,7 @@ from app.services.deduplication_service import deduplication_service
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, MessageReactionEvent
 from app.services.reaction_service import reaction_service
+from app.services.settings_service import settings_service
 
 # Directory for storing uploaded/downloaded files
 # Path: backend/uploads/ (same as conversations.py uses)
@@ -301,8 +302,16 @@ async def process_incoming_messages(
                     customer_id=customer.id,
                 )
                 conversation_id = conversation.id
-                # Capture ai_handled value while session is active
-                ai_enabled = conversation.ai_handled
+
+                # Check global AI setting (master switch from Settings page)
+                global_ai_enabled = await settings_service.is_ai_enabled(db)
+                # Combine with per-conversation setting
+                ai_enabled = conversation.ai_handled and global_ai_enabled
+
+                logger.info("AI enabled check",
+                           global_ai_enabled=global_ai_enabled,
+                           conversation_ai_enabled=conversation.ai_handled,
+                           final_ai_enabled=ai_enabled)
                 logger.info("Conversation ready",
                            conversation_id=str(conversation.id),
                            ai_enabled=ai_enabled)

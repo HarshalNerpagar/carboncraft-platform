@@ -23,9 +23,11 @@ import {
   Wallet,
   Target,
   Wrench,
+  Bot,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../../contexts/AuthContext';
+import { useAIStatus } from '../../hooks/useSettings';
 
 interface SidebarProps {
   /** Sidebar display variant */
@@ -60,6 +62,7 @@ const agentNavItems = [
 export default function Sidebar({ variant = 'compact', onNavigate }: SidebarProps) {
   const { agent, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
+  const { data: aiStatus } = useAIStatus();
 
   // Show different nav items based on role
   const navItems = isAdmin ? adminNavItems : agentNavItems;
@@ -144,6 +147,46 @@ export default function Sidebar({ variant = 'compact', onNavigate }: SidebarProp
           </NavLink>
         ))}
       </nav>
+
+      {/* AI Status Indicator */}
+      <div
+        className={clsx(
+          'flex items-center',
+          isExpanded
+            ? 'px-4 py-3 mx-2 bg-gray-50 rounded-lg gap-3'
+            : 'justify-center py-3 group relative'
+        )}
+      >
+        <div className="relative">
+          <Bot className={clsx(
+            'w-5 h-5',
+            aiStatus?.ai_enabled
+              ? 'text-green-600'
+              : 'text-gray-400'
+          )} />
+          <span
+            className={clsx(
+              'absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white',
+              aiStatus?.ai_enabled ? 'bg-green-500' : 'bg-gray-400'
+            )}
+          />
+        </div>
+        {isExpanded ? (
+          <div className="flex-1">
+            <p className="text-xs font-medium text-gray-700">AI Assistant</p>
+            <p className={clsx(
+              'text-xs',
+              aiStatus?.ai_enabled ? 'text-green-600' : 'text-gray-500'
+            )}>
+              {aiStatus?.ai_enabled ? 'Active' : 'Disabled'}
+            </p>
+          </div>
+        ) : (
+          <span className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all whitespace-nowrap">
+            AI: {aiStatus?.ai_enabled ? 'Active' : 'Disabled'}
+          </span>
+        )}
+      </div>
 
       {/* Bottom section: Logout and User */}
       <div
