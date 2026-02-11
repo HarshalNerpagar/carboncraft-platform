@@ -72,7 +72,7 @@ export default function ProductDetailClient({
       </nav>
 
       {/* Main Product Section */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
           {/* Left Column - Gallery */}
           <div className="lg:sticky lg:top-24 lg:self-start">
@@ -112,7 +112,7 @@ export default function ProductDetailClient({
             <ProductFAQ />
           </div>
         </div>
-      </main>
+      </section>
 
       {/* Mobile Sticky CTA */}
       <div className="fixed bottom-0 left-0 right-0 bg-gray-900/95 backdrop-blur-sm border-t border-gray-800 p-4 lg:hidden z-40">

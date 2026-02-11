@@ -167,14 +167,6 @@ const organizationJsonLd = {
   priceRange: "₹₹",
   currenciesAccepted: "INR",
   paymentAccepted: "Credit Card, Debit Card, UPI, Net Banking",
-  aggregateRating: {
-    "@type": "AggregateRating",
-    ratingValue: "4.9",
-    bestRating: "5",
-    worstRating: "1",
-    ratingCount: "5000",
-    reviewCount: "847",
-  },
   hasOfferCatalog: {
     "@type": "OfferCatalog",
     name: "Premium Metal Cards",
@@ -225,14 +217,6 @@ const websiteJsonLd = {
   description: "Premium Metal Credit Card Customization Service",
   publisher: {
     "@id": "https://carboncraft.in/#organization",
-  },
-  potentialAction: {
-    "@type": "SearchAction",
-    target: {
-      "@type": "EntryPoint",
-      urlTemplate: "https://carboncraft.in/products?search={search_term_string}",
-    },
-    "query-input": "required name=search_term_string",
   },
   inLanguage: "en-IN",
 };
@@ -287,10 +271,16 @@ export default function RootLayout({
       <body
         className={`${playfairDisplay.variable} ${inter.variable} ${montserrat.variable} antialiased bg-black text-white min-h-screen flex flex-col overflow-x-hidden`}
       >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[100] focus:bg-[#DDBE64] focus:text-black focus:px-4 focus:py-2 focus:rounded-lg focus:font-semibold focus:outline-none"
+        >
+          Skip to main content
+        </a>
         <Providers>
           <AnalyticsProvider>
             <Header />
-            <main className="flex-1 overflow-x-hidden">{children}</main>
+            <main id="main-content" className="flex-1 overflow-x-hidden">{children}</main>
             <Footer />
           </AnalyticsProvider>
         </Providers>

@@ -6,10 +6,17 @@ import {
   validateRequest,
   validationErrorResponse,
 } from "@/lib/validations";
-
-const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "";
+import { RAZORPAY_KEY_SECRET } from "@/lib/api-config";
 
 export async function POST(request: NextRequest) {
+  if (!RAZORPAY_KEY_SECRET) {
+    console.error("RAZORPAY_KEY_SECRET is not configured - cannot verify payments");
+    return NextResponse.json(
+      { error: "Payment verification unavailable", success: false },
+      { status: 500 }
+    );
+  }
+
   // Rate limiting: 10 requests per minute
   const ip = getClientIP(request);
   const { allowed, response } = checkRateLimit(rateLimiters.payment, 10, ip);

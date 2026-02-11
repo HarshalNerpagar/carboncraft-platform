@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import Script from "next/script";
 import { m, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
@@ -80,6 +80,7 @@ export default function StreamlinedOrderForm({
 
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [showOrderConfirmation, setShowOrderConfirmation] = useState(false);
   const [completedOrderData, setCompletedOrderData] =
     useState<CompletedOrderData | null>(null);
@@ -155,23 +156,60 @@ export default function StreamlinedOrderForm({
     }
   }, [currentStep]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   // Reset form when modal opens
   useEffect(() => {
     if (isOpen) {
       setCurrentStep(1);
       setIsSubmitting(false);
+      setFormError(null);
       setShowOrderConfirmation(false);
     }
   }, [isOpen]);
 
+  // Focus trap and Escape key handler
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
   // Handle payment
   const handlePayment = async () => {
     if (!razorpayLoaded || !window.Razorpay) {
-      alert("Payment gateway not available. Please refresh and try again.");
+      setFormError("Payment gateway not available. Please refresh and try again.");
       return;
     }
 
     setIsSubmitting(true);
+    setFormError(null);
 
     // Track begin checkout
     if (product) {
@@ -290,7 +328,7 @@ export default function StreamlinedOrderForm({
             setIsSubmitting(false);
           } catch (err) {
             console.error("Order processing error:", err);
-            alert(
+            setFormError(
               `Payment successful but order processing failed. Payment ID: ${response.razorpay_payment_id}. Please contact support.`
             );
             setIsSubmitting(false);
@@ -315,7 +353,7 @@ export default function StreamlinedOrderForm({
       razorpay.open();
     } catch (error) {
       console.error("Payment error:", error);
-      alert("Payment setup failed. Please try again.");
+      setFormError("Payment setup failed. Please try again.");
       setIsSubmitting(false);
     }
   };
@@ -349,6 +387,10 @@ export default function StreamlinedOrderForm({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="order-form-title"
+        ref={dialogRef}
       >
         <m.div
           className="bg-black border border-[#DDBE64]/30 rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto"
@@ -361,7 +403,7 @@ export default function StreamlinedOrderForm({
           <div className="p-6 pb-4 border-b border-gray-800">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-2xl font-heading font-bold text-white">
+                <h2 id="order-form-title" className="text-2xl font-heading font-bold text-white">
                   {currentStep <= 2
                     ? "Customize Your"
                     : currentStep === 3
@@ -413,7 +455,7 @@ export default function StreamlinedOrderForm({
           </div>
 
           {/* Form Content */}
-          <div className="p-6">
+          <div className="p-6" aria-live="polite">
             <AnimatePresence mode="wait">
               {/* Step 1: Service Selection */}
               {currentStep === 1 && (
@@ -831,6 +873,15 @@ export default function StreamlinedOrderForm({
               )}
             </AnimatePresence>
           </div>
+
+          {/* Error Message */}
+          {formError && (
+            <div className="px-6 pb-2" role="alert">
+              <p className="text-red-400 text-sm font-body bg-red-500/10 border border-red-500/30 rounded-lg px-4 py-3">
+                {formError}
+              </p>
+            </div>
+          )}
 
           {/* Footer Navigation */}
           <div className="p-6 pt-4 border-t border-gray-800">

@@ -154,13 +154,14 @@ export default function ProductInfo({
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         className="inline-flex items-center gap-3 bg-[#1a1a1a] border border-[#DDBE64]/30 px-4 py-2.5 rounded-lg"
+        aria-live="polite"
+        aria-atomic="true"
       >
-        {/* Red dot GIF + Viewing count */}
+        {/* Red dot + Viewing count */}
         <div className="flex items-center gap-2">
-          <img
-            src="https://i.imgur.com/9nNNYV2.gif"
-            alt="Live"
-            className="w-3 h-3"
+          <span
+            className="inline-block w-3 h-3 rounded-full bg-red-500 animate-pulse"
+            aria-hidden="true"
           />
           <m.span
             key={viewingCount}

@@ -5,9 +5,7 @@ import {
   validateRequest,
   validationErrorResponse,
 } from "@/lib/validations";
-import { API_ENDPOINTS, WEBSITE_API_KEY } from "@/lib/api-config";
-
-const API_BASE_URL = process.env.API_BASE_URL || "";
+import { API_ENDPOINTS, WEBSITE_API_KEY, API_BASE_URL } from "@/lib/api-config";
 
 // Generate unique order number (fallback for local dev)
 function generateOrderNumber(): string {

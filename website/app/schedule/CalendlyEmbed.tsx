@@ -1,31 +1,18 @@
 "use client";
 
-import { useEffect } from "react";
+import Script from "next/script";
 
 // Calendly URL - CarbonCraft appointment booking
 const CALENDLY_URL = "https://calendly.com/kingkong8720051392004/in-person-card-conversion-appointment";
 
 export default function CalendlyEmbed() {
-  useEffect(() => {
-    // Load Calendly widget script
-    const script = document.createElement("script");
-    script.src = "https://assets.calendly.com/assets/external/widget.js";
-    script.async = true;
-    document.body.appendChild(script);
-
-    return () => {
-      // Cleanup script on unmount
-      const existingScript = document.querySelector(
-        'script[src="https://assets.calendly.com/assets/external/widget.js"]'
-      );
-      if (existingScript) {
-        existingScript.remove();
-      }
-    };
-  }, []);
-
   return (
     <div className="calendly-container">
+      <Script
+        src="https://assets.calendly.com/assets/external/widget.js"
+        strategy="lazyOnload"
+      />
+
       <div
         className="calendly-inline-widget"
         data-url={`${CALENDLY_URL}?hide_gdpr_banner=1&background_color=0a0a0a&text_color=ffffff&primary_color=ddbe64`}

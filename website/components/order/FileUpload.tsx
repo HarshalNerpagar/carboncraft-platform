@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useCallback } from "react";
+import { useRef, useCallback, useState } from "react";
 import { m, AnimatePresence } from "framer-motion";
 
 interface FileUploadProps {
@@ -21,14 +21,16 @@ export default function FileUpload({
   helpText = "PNG, JPG, WEBP",
 }: FileUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const handleFileChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const selectedFiles = Array.from(event.target.files || []);
       if (selectedFiles.length > maxFiles) {
-        alert(`Maximum ${maxFiles} files allowed`);
+        setError(`Maximum ${maxFiles} files allowed`);
         return;
       }
+      setError(null);
       onFilesChange(selectedFiles);
     },
     [maxFiles, onFilesChange]
@@ -47,9 +49,10 @@ export default function FileUpload({
       event.preventDefault();
       const droppedFiles = Array.from(event.dataTransfer.files);
       if (droppedFiles.length > maxFiles) {
-        alert(`Maximum ${maxFiles} files allowed`);
+        setError(`Maximum ${maxFiles} files allowed`);
         return;
       }
+      setError(null);
       onFilesChange(droppedFiles);
     },
     [maxFiles, onFilesChange]
@@ -66,8 +69,16 @@ export default function FileUpload({
       </label>
 
       <div
-        className="border-2 border-dashed border-gray-700 rounded-xl p-4 sm:p-6 text-center hover:border-[#DDBE64] transition cursor-pointer"
+        className="border-2 border-dashed border-gray-700 rounded-xl p-4 sm:p-6 text-center hover:border-[#DDBE64] focus:border-[#DDBE64] focus:outline-none transition cursor-pointer"
+        role="button"
+        tabIndex={0}
         onClick={() => inputRef.current?.click()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            inputRef.current?.click();
+          }
+        }}
         onDrop={handleDrop}
         onDragOver={handleDragOver}
       >
@@ -87,6 +98,13 @@ export default function FileUpload({
           {helpText} (Max {maxFiles} files)
         </p>
       </div>
+
+      {/* Error Message */}
+      {error && (
+        <p className="text-red-400 text-sm mt-2 font-body" role="alert">
+          {error}
+        </p>
+      )}
 
       {/* File Preview */}
       <AnimatePresence>

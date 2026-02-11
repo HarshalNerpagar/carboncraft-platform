@@ -20,21 +20,6 @@ const FinalCTA = dynamic(() => import("@/components/home/FinalCTA"), {
 });
 const StickyCTA = dynamic(() => import("@/components/home/StickyCTA"));
 
-// WebSite structured data for search engines
-const websiteSchema = {
-  "@context": "https://schema.org",
-  "@type": "WebSite",
-  name: "CarbonCraft",
-  url: "https://carboncraft.in",
-  description:
-    "Premium metal credit card customization service in India. Transform your cards into laser-engraved metal masterpieces.",
-  potentialAction: {
-    "@type": "SearchAction",
-    target: "https://carboncraft.in/products?search={search_term_string}",
-    "query-input": "required name=search_term_string",
-  },
-};
-
 // Section separator component
 function SectionSeparator() {
   return (
@@ -44,12 +29,7 @@ function SectionSeparator() {
 
 export default function Home() {
   return (
-    <main className="bg-black text-white overflow-x-hidden">
-      {/* WebSite Structured Data */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
-      />
+    <div className="bg-black text-white overflow-x-hidden">
       {/* Hero Section */}
       <HeroSection />
 
@@ -87,6 +67,6 @@ export default function Home() {
 
       {/* Mobile Sticky CTA */}
       <StickyCTA />
-    </main>
+    </div>
   );
 }
