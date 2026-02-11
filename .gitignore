@@ -146,3 +146,30 @@ test-results/
 # Claude/AI
 # ===========================================
 .claude/
+
+# ===========================================
+# Repo Hygiene (prevent dead file re-accumulation)
+# ===========================================
+
+# Data exports
+*_export.json
+*_export.txt
+training_conversations.*
+
+# Temp debug/status markdown
+*_FIX.md
+*_SUMMARY.md
+*_ROOT_CAUSE.md
+*_COMPLETE.md
+*_ACTIVE.md
+
+# Large binaries at repo root
+/*.png
+/*.jpg
+/*.ico
+/*.pdf
+
+# Directories that should not return
+CarbonCraft_performance/
+backend/scripts/output/
+**/CLAUDE_md_backup/
