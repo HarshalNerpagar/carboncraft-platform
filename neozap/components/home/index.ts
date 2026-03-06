@@ -1,0 +1,9 @@
+export { default as HeroSection } from "./HeroSection";
+export { default as BestsellerSection } from "./BestsellerSection";
+export { default as HowItWorks } from "./HowItWorks";
+export { default as TrustSection } from "./TrustSection";
+export { default as Testimonials } from "./Testimonials";
+export { default as SecuritySection } from "./SecuritySection";
+export { default as HomeFAQ } from "./HomeFAQ";
+export { default as FinalCTA } from "./FinalCTA";
+export { default as StickyCTA } from "./StickyCTA";
