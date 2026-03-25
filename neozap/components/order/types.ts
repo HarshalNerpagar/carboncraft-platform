@@ -1,7 +1,7 @@
 import type { Product } from "@/lib/products";
 
 export interface OrderFormData {
-  service: "diy" | "full-service";
+  service: "prepaid-metal" | "convert-credit";
   customerName: string;
   whatsappNumber: string;
   namePosition: "front" | "back";
@@ -12,12 +12,15 @@ export interface OrderFormData {
 }
 
 export interface ServiceOption {
-  id: "diy" | "full-service";
+  id: "prepaid-metal" | "convert-credit";
   name: string;
   description: string;
   delivery: string;
   icon: string;
   popular: boolean;
+  subtitle?: string;
+  benefits?: string[];
+  infoBox?: string;
 }
 
 export interface ColorOption {
@@ -72,22 +75,45 @@ export interface CompletedOrderData extends OrderFormData {
   timestamp: number;
 }
 
+export interface CheckoutFormData {
+  fullName: string;
+  phone: string;
+  email: string;
+  address: string;
+  apartment: string;
+  pincode: string;
+  city: string;
+  state: string;
+  saveInfo: boolean;
+  paymentMethod: "online" | "cod";
+}
+
 // Service options
 export const serviceOptions: ServiceOption[] = [
   {
-    id: "diy",
-    name: "DIY Method",
-    description: "We send you the metal card, you transfer the chip yourself",
+    id: "prepaid-metal",
+    name: "Get NeoZAP Prepaid Metal Card",
+    subtitle: "Powered by RuPay",
+    description: "A premium metal prepaid card with NFC tap-to-pay",
     delivery: "4-5 days",
-    icon: "wrench",
+    icon: "card",
     popular: true,
+    benefits: [
+      "Works everywhere RuPay is accepted",
+      "Tap-to-pay with built-in NFC",
+      "Load money instantly via UPI",
+      "Premium metal build, lifetime durability",
+    ],
+    infoBox:
+      "NFC enabled — tap your card at any POS terminal for instant contactless payments.",
   },
   {
-    id: "full-service",
-    name: "Full Service",
-    description: "Send us your card, we handle everything professionally",
+    id: "convert-credit",
+    name: "Convert your credit card to Metal Card",
+    description:
+      "Send us your existing credit or debit card and we'll convert it into a premium metal card with your bank's chip and details.",
     delivery: "10-12 days",
-    icon: "briefcase",
+    icon: "convert",
     popular: false,
   },
 ];
