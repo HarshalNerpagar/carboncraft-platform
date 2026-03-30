@@ -178,7 +178,7 @@ export default function ContactPage() {
             Ready to Get Started?
           </h2>
           <p className="text-gray-400 font-body mb-8">
-            Explore our premium metal cards or reach out to discuss
+            Explore our premium metal cards or schedule a consultation to discuss
             your custom design.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -188,14 +188,12 @@ export default function ContactPage() {
             >
               View Products
             </Link>
-            <a
-              href="https://wa.me/918999010753"
-              target="_blank"
-              rel="noopener noreferrer"
+            <Link
+              href="/schedule"
               className="border border-[#DDBE64]/50 text-[#DDBE64] px-8 py-4 rounded-full font-ui font-medium hover:bg-[#DDBE64]/10 transition-all w-full sm:w-auto inline-block text-center"
             >
-              WhatsApp Us
-            </a>
+              Schedule Appointment
+            </Link>
           </div>
         </div>
       </section>
