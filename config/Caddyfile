@@ -191,6 +191,50 @@
         }
     }
 
+    # ===========================================
+    # SNACQO E-COMMERCE
+    # ===========================================
+
+    @snacqo_frontend host snacqo.com www.snacqo.com
+    handle @snacqo_frontend {
+        encode gzip
+
+        reverse_proxy snacqo_frontend:80 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    @snacqo_webhook host webhook.snacqo.com
+    handle @snacqo_webhook {
+        reverse_proxy 172.18.0.1:9000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    @snacqo_admin host admin.snacqo.com
+    handle @snacqo_admin {
+        encode gzip
+
+        reverse_proxy snacqo_admin:80 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    @snacqo_api host api.snacqo.com
+    handle @snacqo_api {
+        reverse_proxy snacqo_backend:3001 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
     # Security headers (applied to all)
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"

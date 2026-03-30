@@ -181,7 +181,7 @@ export default function BestsellerSection() {
       </Link>
 
       <p className="text-yellow-400 font-ui font-semibold text-sm mt-3 sm:mt-4">
-        Limited Time: Save ₹1,600 Today
+        Limited Time: Save ₹12,000 Today
       </p>
     </div>
   );

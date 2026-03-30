@@ -5,6 +5,7 @@ import Image from "next/image";
 import { m, AnimatePresence } from "framer-motion";
 import type { ProductImages } from "@/lib/products";
 import { IMAGE_SIZES, PRODUCT_BLUR_DATA_URL } from "@/lib/image-sizes";
+import { isShopifyCdnUrl, shopifyLoader } from "@/lib/shopify-loader";
 
 interface ProductGalleryProps {
   images: ProductImages;
@@ -122,6 +123,7 @@ export default function ProductGallery({
               placeholder="blur"
               blurDataURL={PRODUCT_BLUR_DATA_URL}
               onLoad={() => setIsMainImageLoading(false)}
+              {...(isShopifyCdnUrl(imageList[currentIndex]) ? { loader: shopifyLoader } : {})}
             />
           </m.div>
         </AnimatePresence>
@@ -221,6 +223,8 @@ export default function ProductGallery({
                   loadedThumbnails.has(index) ? "opacity-100" : "opacity-0"
                 }`}
                 onLoad={() => handleThumbnailLoad(index)}
+                {...(index >= 4 ? { loading: "lazy" } : {})}
+                {...(isShopifyCdnUrl(image) ? { loader: shopifyLoader } : {})}
               />
             </button>
           ))}

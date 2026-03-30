@@ -42,6 +42,16 @@ interface RazorpayResponse {
 const RAZORPAY_KEY_ID =
   process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_live_R95OQ2jBU8ifI4";
 
+const INDIAN_STATES = [
+  "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
+  "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka",
+  "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram",
+  "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu",
+  "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
+  "Andaman and Nicobar Islands", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu",
+  "Delhi", "Jammu and Kashmir", "Ladakh", "Lakshadweep", "Puducherry",
+];
+
 // ─── Component ──────────────────────────────────────────────────────
 
 export default function CheckoutClient() {
@@ -68,7 +78,7 @@ export default function CheckoutClient() {
     city: "",
     state: "",
     saveInfo: false,
-    paymentMethod: "online",
+    paymentMethod: "cod",
   });
 
   const [pincodeLoading, setPincodeLoading] = useState(false);
@@ -139,10 +149,9 @@ export default function CheckoutClient() {
 
   const isOnline = form.paymentMethod === "online";
   const subtotal = basePrice;
-  const discount = isOnline ? onlineDiscount : 0;
-  const extraCharge = isOnline ? 0 : codExtraCharge;
-  const totalPrice = subtotal - discount + extraCharge;
+  const totalPrice = isOnline ? subtotal : subtotal + codExtraCharge;
   const payNowAmount = isOnline ? totalPrice : 1000; // COD pays ₹1,000 advance
+  const codRemainingAmount = isOnline ? 0 : totalPrice - payNowAmount;
 
   // ─── Validation ────────────────────────────────────────────────
 
@@ -342,10 +351,6 @@ export default function CheckoutClient() {
 
   // ─── Render ────────────────────────────────────────────────────
 
-  const productName = product
-    ? formatProductName(product.name)
-    : formatProductName(productSlug);
-
   return (
     <>
       <Script
@@ -354,24 +359,25 @@ export default function CheckoutClient() {
         strategy="lazyOnload"
       />
 
-      <div className="fixed inset-0 z-50 bg-gray-50 overflow-y-auto">
+      <div className="fixed inset-0 z-50 bg-gray-100 overflow-y-auto">
         {/* ─── Header ──────────────────────────────────────────── */}
-        <header className="bg-black sticky top-0 z-10">
-          <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 bg-[#20c8a4] rounded-lg flex items-center justify-center">
-                <span className="text-black font-bold text-sm">N</span>
+        <header className="bg-[#1a1a1a] sticky top-0 z-10">
+          <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 bg-[#2a2a2a] rounded-full flex items-center justify-center border border-[#20c8a4]/30">
+                <span className="text-[#20c8a4] font-bold text-[10px] sm:text-xs">neo</span>
               </div>
-              <span className="text-white font-ui font-bold text-lg tracking-tight">
-                Neo<span className="text-[#20c8a4]">ZAP</span>
+              <span className="text-white font-ui font-bold text-base sm:text-lg tracking-tight">
+                <span className="text-[#20c8a4] font-light text-xs sm:text-sm">neo</span>{" "}
+                <span className="text-white tracking-widest text-xs sm:text-sm uppercase">Finity</span>
               </span>
             </div>
             <button
               onClick={() => router.back()}
-              className="text-gray-400 hover:text-white transition-colors flex items-center gap-1.5 text-sm font-ui"
+              className="text-gray-400 hover:text-white transition-colors flex items-center gap-1 sm:gap-1.5 text-xs sm:text-sm font-ui"
             >
               <svg
-                className="w-4 h-4"
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -389,178 +395,235 @@ export default function CheckoutClient() {
         </header>
 
         {/* ─── Main Content ────────────────────────────────────── */}
-        <main className="max-w-6xl mx-auto px-4 py-8">
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-8">
+        <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-8 pb-28 lg:pb-8">
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 sm:gap-8">
             {/* ─── Left Column: Forms ─────────────────────────── */}
-            <div className="lg:col-span-3 space-y-6">
-              {/* Contact Information */}
-              <section className="bg-white border border-gray-200 rounded-lg p-6">
-                <h2 className="text-gray-900 font-ui font-bold text-lg mb-4">
-                  Contact Information
+            <div className="lg:col-span-3 space-y-4 sm:space-y-6">
+              {/* Contact */}
+              <section className="bg-white border border-gray-200 rounded-lg p-4 sm:p-6">
+                <h2 className="text-gray-900 font-ui font-bold text-lg sm:text-xl mb-4 sm:mb-5">
+                  Contact
                 </h2>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                      Full Name
-                    </label>
-                    <input
-                      type="text"
-                      value={form.fullName}
-                      onChange={(e) => updateField("fullName", e.target.value)}
-                      placeholder="Enter your full name"
-                      className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                        Phone Number
+                <div className="space-y-3 sm:space-y-4">
+                  {/* Full Name + Phone - stack on mobile */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div className="relative">
+                      <input
+                        type="text"
+                        id="fullName"
+                        value={form.fullName}
+                        onChange={(e) => updateField("fullName", e.target.value)}
+                        placeholder=" "
+                        className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                      />
+                      <label
+                        htmlFor="fullName"
+                        className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                      >
+                        Full Name
                       </label>
-                      <div className="flex">
-                        <span className="inline-flex items-center px-3 border border-r-0 border-gray-300 rounded-l-lg bg-gray-50 text-gray-500 text-sm font-ui">
-                          +91
-                        </span>
-                        <input
-                          type="tel"
-                          value={form.phone}
-                          onChange={(e) =>
-                            updateField(
-                              "phone",
-                              e.target.value.replace(/\D/g, "").slice(0, 10)
-                            )
-                          }
-                          placeholder="9876543210"
-                          className="flex-1 border border-gray-300 rounded-r-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
-                        />
+                      {/* Pen icon */}
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
+                        <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                        </svg>
                       </div>
                     </div>
-                    <div>
-                      <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                        Email{" "}
-                        <span className="text-gray-400 font-normal">
-                          (optional)
+
+                    <div className="relative">
+                      <div className="flex">
+                        <span className="inline-flex items-center px-2 sm:px-3 border border-r-0 border-gray-300 rounded-l-lg bg-gray-50 text-gray-500 text-xs sm:text-sm font-ui gap-1">
+                          🇮🇳 +91
                         </span>
-                      </label>
-                      <input
-                        type="email"
-                        value={form.email}
-                        onChange={(e) => updateField("email", e.target.value)}
-                        placeholder="you@example.com"
-                        className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
-                      />
+                        <div className="relative flex-1">
+                          <input
+                            type="tel"
+                            id="phone"
+                            value={form.phone}
+                            onChange={(e) =>
+                              updateField(
+                                "phone",
+                                e.target.value.replace(/\D/g, "").slice(0, 10)
+                              )
+                            }
+                            placeholder=" "
+                            className="peer w-full border border-gray-300 rounded-r-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                          />
+                          <label
+                            htmlFor="phone"
+                            className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                          >
+                            Phone Number
+                          </label>
+                        </div>
+                      </div>
                     </div>
+                  </div>
+
+                  {/* Email */}
+                  <div className="relative">
+                    <input
+                      type="email"
+                      id="email"
+                      value={form.email}
+                      onChange={(e) => updateField("email", e.target.value)}
+                      placeholder=" "
+                      className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                    />
+                    <label
+                      htmlFor="email"
+                      className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                    >
+                      Email
+                    </label>
                   </div>
                 </div>
               </section>
 
-              {/* Delivery Address */}
-              <section className="bg-white border border-gray-200 rounded-lg p-6">
-                <h2 className="text-gray-900 font-ui font-bold text-lg mb-4">
-                  Delivery Address
+              {/* Delivery */}
+              <section className="bg-white border border-gray-200 rounded-lg p-4 sm:p-6">
+                <h2 className="text-gray-900 font-ui font-bold text-lg sm:text-xl mb-4 sm:mb-5">
+                  Delivery
                 </h2>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                      Address
-                    </label>
+                <div className="space-y-3 sm:space-y-4">
+                  {/* Address */}
+                  <div className="relative">
                     <input
                       type="text"
+                      id="address"
                       value={form.address}
                       onChange={(e) => updateField("address", e.target.value)}
-                      placeholder="House / Flat / Building number and street"
-                      className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                      placeholder=" "
+                      className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                      Apartment, suite, etc.{" "}
-                      <span className="text-gray-400 font-normal">
-                        (optional)
-                      </span>
+                    <label
+                      htmlFor="address"
+                      className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                    >
+                      Address*
                     </label>
+                  </div>
+
+                  {/* Apartment */}
+                  <div className="relative">
                     <input
                       type="text"
+                      id="apartment"
                       value={form.apartment}
                       onChange={(e) => updateField("apartment", e.target.value)}
-                      placeholder="Apartment, suite, floor"
-                      className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                      placeholder=" "
+                      className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
                     />
+                    <label
+                      htmlFor="apartment"
+                      className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                    >
+                      Apartment, suite, etc*
+                    </label>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                        PIN Code
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          value={form.pincode}
-                          onChange={(e) =>
-                            updateField(
-                              "pincode",
-                              e.target.value.replace(/\D/g, "").slice(0, 6)
-                            )
-                          }
-                          placeholder="400001"
-                          className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
-                        />
-                        {pincodeLoading && (
-                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                            <div className="w-4 h-4 border-2 border-[#20c8a4] border-t-transparent rounded-full animate-spin" />
-                          </div>
-                        )}
-                        {pincodeResolved && !pincodeLoading && (
-                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                            <svg
-                              className="w-4 h-4 text-green-500"
-                              fill="currentColor"
-                              viewBox="0 0 20 20"
-                            >
-                              <path
-                                fillRule="evenodd"
-                                d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                                clipRule="evenodd"
-                              />
-                            </svg>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                        City
-                      </label>
+
+                  {/* PIN Code, City, State - responsive grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="relative">
                       <input
                         type="text"
+                        id="pincode"
+                        inputMode="numeric"
+                        value={form.pincode}
+                        onChange={(e) =>
+                          updateField(
+                            "pincode",
+                            e.target.value.replace(/\D/g, "").slice(0, 6)
+                          )
+                        }
+                        placeholder=" "
+                        className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                      />
+                      <label
+                        htmlFor="pincode"
+                        className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                      >
+                        PIN Code*
+                      </label>
+                      {pincodeLoading && (
+                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                          <div className="w-4 h-4 border-2 border-[#20c8a4] border-t-transparent rounded-full animate-spin" />
+                        </div>
+                      )}
+                      {pincodeResolved && !pincodeLoading && (
+                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                          <svg
+                            className="w-4 h-4 text-green-500"
+                            fill="currentColor"
+                            viewBox="0 0 20 20"
+                          >
+                            <path
+                              fillRule="evenodd"
+                              d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                              clipRule="evenodd"
+                            />
+                          </svg>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="relative">
+                      <input
+                        type="text"
+                        id="city"
                         value={form.city}
                         onChange={(e) => updateField("city", e.target.value)}
-                        placeholder="Mumbai"
-                        className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                        placeholder=" "
+                        className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
                       />
-                    </div>
-                    <div>
-                      <label className="block text-gray-700 font-ui text-sm font-medium mb-1.5">
-                        State
+                      <label
+                        htmlFor="city"
+                        className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                      >
+                        City
                       </label>
-                      <input
-                        type="text"
+                    </div>
+
+                    <div className="relative col-span-2 sm:col-span-1">
+                      <select
+                        id="state"
                         value={form.state}
                         onChange={(e) => updateField("state", e.target.value)}
-                        placeholder="Maharashtra"
-                        className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-gray-900 font-body placeholder:text-gray-400 focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
-                      />
+                        className={`w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base font-body focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors appearance-none bg-white ${
+                          !form.state ? "text-gray-400" : "text-gray-900"
+                        }`}
+                      >
+                        <option value="">Select State</option>
+                        {INDIAN_STATES.map((state) => (
+                          <option key={state} value={state}>
+                            {state}
+                          </option>
+                        ))}
+                      </select>
+                      <label
+                        htmlFor="state"
+                        className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui pointer-events-none"
+                      >
+                        State
+                      </label>
+                      {/* Dropdown chevron */}
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                        <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                        </svg>
+                      </div>
                     </div>
                   </div>
 
-                  <label className="flex items-center gap-2 cursor-pointer">
+                  {/* Save info checkbox */}
+                  <label className="flex items-center gap-2 cursor-pointer py-1">
                     <input
                       type="checkbox"
                       checked={form.saveInfo}
                       onChange={(e) => updateField("saveInfo", e.target.checked)}
                       className="w-4 h-4 rounded border-gray-300 text-[#20c8a4] focus:ring-[#20c8a4]"
                     />
-                    <span className="text-gray-600 font-body text-sm">
+                    <span className="text-gray-600 font-body text-xs sm:text-sm">
                       Save this information for next time
                     </span>
                   </label>
@@ -568,79 +631,93 @@ export default function CheckoutClient() {
               </section>
 
               {/* Payment Options */}
-              <section className="bg-white border border-gray-200 rounded-lg p-6">
-                <h2 className="text-gray-900 font-ui font-bold text-lg mb-4">
+              <section className="bg-white border border-gray-200 rounded-lg p-4 sm:p-6">
+                <h2 className="text-gray-900 font-ui font-bold text-lg sm:text-xl mb-4 sm:mb-5">
                   Payment Options
                 </h2>
                 <div className="space-y-3">
                   {/* Online Payment */}
                   <div
                     onClick={() => updateField("paymentMethod", "online")}
-                    className={`flex items-center justify-between p-4 rounded-lg border-2 cursor-pointer transition-all ${
+                    className={`p-3 sm:p-4 rounded-lg border-2 cursor-pointer transition-all ${
                       form.paymentMethod === "online"
-                        ? "border-[#20c8a4] bg-[#20c8a4]/5"
+                        ? "border-black bg-gray-50"
                         : "border-gray-200 hover:border-gray-300"
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                          form.paymentMethod === "online"
-                            ? "border-[#20c8a4]"
-                            : "border-gray-300"
-                        }`}
-                      >
-                        {form.paymentMethod === "online" && (
-                          <div className="w-2.5 h-2.5 rounded-full bg-[#20c8a4]" />
-                        )}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                        <div
+                          className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                            form.paymentMethod === "online"
+                              ? "border-black"
+                              : "border-gray-300"
+                          }`}
+                        >
+                          {form.paymentMethod === "online" && (
+                            <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-black" />
+                          )}
+                        </div>
+                        <span className="text-gray-900 font-ui font-semibold text-xs sm:text-sm">
+                          Debit/Credit Cards & UPI
+                        </span>
                       </div>
-                      <div>
-                        <p className="text-gray-900 font-ui font-semibold text-sm">
-                          Debit Card / Credit Card / UPI
-                        </p>
-                        <p className="text-gray-500 font-body text-xs mt-0.5">
-                          Pay securely online
-                        </p>
+
+                      {/* Payment icons - hide some on mobile */}
+                      <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
+                        <span className="text-[10px] sm:text-xs font-bold bg-green-700 text-white px-1 sm:px-1.5 py-0.5 rounded">UPI</span>
+                        <span className="hidden sm:inline text-xs font-bold text-blue-900 bg-white border border-gray-200 px-1 py-0.5 rounded">VISA</span>
+                        <span className="hidden sm:flex w-5 h-5 items-center justify-center">
+                          <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+                            <circle cx="9" cy="12" r="7" fill="#EB001B" fillOpacity="0.8"/>
+                            <circle cx="15" cy="12" r="7" fill="#F79E1B" fillOpacity="0.8"/>
+                          </svg>
+                        </span>
+                        <span className="text-gray-400 text-[10px] sm:text-xs font-ui">+17</span>
                       </div>
                     </div>
-                    <span className="bg-green-100 text-green-700 text-xs font-ui font-bold px-2 py-1 rounded">
-                      SAVE ₹{onlineDiscount}
-                    </span>
+                    <div className="ml-6 sm:ml-8 mt-1">
+                      <span className="bg-green-600 text-white text-[10px] sm:text-xs font-ui font-bold px-1.5 sm:px-2 py-0.5 rounded">
+                        SAVE ₹{onlineDiscount}
+                      </span>
+                    </div>
                   </div>
 
                   {/* COD */}
                   <div
                     onClick={() => updateField("paymentMethod", "cod")}
-                    className={`flex items-center justify-between p-4 rounded-lg border-2 cursor-pointer transition-all ${
+                    className={`p-3 sm:p-4 rounded-lg border-2 cursor-pointer transition-all ${
                       form.paymentMethod === "cod"
-                        ? "border-[#20c8a4] bg-[#20c8a4]/5"
+                        ? "border-black bg-gray-50"
                         : "border-gray-200 hover:border-gray-300"
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                          form.paymentMethod === "cod"
-                            ? "border-[#20c8a4]"
-                            : "border-gray-300"
-                        }`}
-                      >
-                        {form.paymentMethod === "cod" && (
-                          <div className="w-2.5 h-2.5 rounded-full bg-[#20c8a4]" />
-                        )}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                        <div
+                          className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                            form.paymentMethod === "cod"
+                              ? "border-black"
+                              : "border-gray-300"
+                          }`}
+                        >
+                          {form.paymentMethod === "cod" && (
+                            <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-black" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-gray-900 font-ui font-semibold text-xs sm:text-sm block">
+                            Cash On Delivery
+                          </span>
+                          <p className="text-gray-500 font-body text-[10px] sm:text-xs mt-0.5">
+                            Pay <span className="font-semibold text-gray-700">₹1000</span> now, rest ₹{(subtotal + codExtraCharge - 1000).toLocaleString()} on delivery
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-gray-900 font-ui font-semibold text-sm">
-                          Cash on Delivery
-                        </p>
-                        <p className="text-gray-500 font-body text-xs mt-0.5">
-                          Pay ₹1,000 now, rest on delivery
-                        </p>
-                      </div>
+                      <span className="border border-gray-800 text-gray-800 text-[10px] sm:text-xs font-ui font-bold px-1.5 sm:px-2 py-0.5 sm:py-1 rounded flex-shrink-0 whitespace-nowrap">
+                        Extra ₹{codExtraCharge.toLocaleString()}
+                      </span>
                     </div>
-                    <span className="bg-amber-100 text-amber-700 text-xs font-ui font-bold px-2 py-1 rounded">
-                      Extra ₹{codExtraCharge.toLocaleString()}
-                    </span>
                   </div>
                 </div>
               </section>
@@ -649,126 +726,76 @@ export default function CheckoutClient() {
             {/* ─── Right Column: Order Summary ────────────────── */}
             <div className="lg:col-span-2">
               <div className="lg:sticky lg:top-20">
-                <section className="bg-white border border-gray-200 rounded-lg p-6">
-                  <h2 className="text-gray-900 font-ui font-bold text-lg mb-4">
+                <section className="bg-white border border-gray-200 rounded-lg p-4 sm:p-6">
+                  <h2 className="text-gray-900 font-ui font-bold text-lg sm:text-xl mb-4 sm:mb-5">
                     Order Summary
                   </h2>
 
-                  {/* Product Card */}
-                  <div className="flex items-start gap-4 pb-4 border-b border-gray-100">
-                    <div className="w-20 h-20 bg-gray-100 rounded-lg flex-shrink-0 overflow-hidden">
-                      {product?.images?.main ? (
-                        <img
-                          src={product.images.main}
-                          alt={productName}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <svg
-                            className="w-8 h-8 text-gray-300"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={1.5}
-                              d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"
-                            />
-                          </svg>
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-gray-900 font-ui font-semibold text-sm truncate">
-                        {productName}
-                      </p>
-                      <p className="text-gray-500 font-body text-xs mt-0.5">
-                        {service === "convert-credit"
-                          ? "Card Conversion"
-                          : "Prepaid Metal Card"}
-                      </p>
-                      {quantity > 1 && (
-                        <p className="text-gray-500 font-body text-xs">
-                          Qty: {quantity}
-                        </p>
-                      )}
-                    </div>
-                    <p className="text-gray-900 font-ui font-semibold text-sm whitespace-nowrap">
-                      ₹{subtotal.toLocaleString()}
-                    </p>
+                  {/* Product Image */}
+                  <div className="w-full aspect-[16/9] sm:aspect-[4/3] bg-[#1a1a1a] rounded-lg overflow-hidden mb-4 sm:mb-6 flex items-center justify-center">
+                    {product?.images?.main ? (
+                      <img
+                        src={product.images.main}
+                        alt={formatProductName(product.name)}
+                        className="w-full h-full object-contain p-3 sm:p-4"
+                      />
+                    ) : (
+                      <div className="text-center">
+                        <span className="text-[#20c8a4] text-3xl sm:text-4xl font-bold block">neo</span>
+                        <span className="text-[#20c8a4] text-4xl sm:text-5xl font-black block -mt-1">ZAP</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Price Details */}
-                  <div className="py-4 space-y-2.5 border-b border-gray-100">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-600 font-body">Subtotal</span>
-                      <span className="text-gray-900 font-ui font-medium">
-                        ₹{subtotal.toLocaleString()}
+                  <h3 className="text-gray-900 font-ui font-bold text-sm sm:text-base mb-2 sm:mb-3">
+                    Price Details
+                  </h3>
+
+                  <div className="space-y-2 pb-3 border-b border-gray-200">
+                    <div className="flex justify-between text-xs sm:text-sm">
+                      <span className="text-gray-600 font-body">
+                        {isOnline ? "Online Payment" : "COD (Partial Payment)"}
                       </span>
-                    </div>
-                    {discount > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-green-600 font-body">
-                          Online Payment Discount
-                        </span>
-                        <span className="text-green-600 font-ui font-medium">
-                          -₹{discount.toLocaleString()}
-                        </span>
-                      </div>
-                    )}
-                    {extraCharge > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-amber-600 font-body">
-                          COD Charge
-                        </span>
-                        <span className="text-amber-600 font-ui font-medium">
-                          +₹{extraCharge.toLocaleString()}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-600 font-body">Shipping</span>
-                      <span className="text-green-600 font-ui font-medium">
-                        FREE
+                      <span className="text-gray-900 font-ui font-medium">
+                        ₹{payNowAmount.toLocaleString()}
                       </span>
                     </div>
                   </div>
 
                   {/* Total */}
-                  <div className="pt-4 pb-2">
-                    <div className="flex justify-between">
-                      <span className="text-gray-900 font-ui font-bold text-base">
+                  <div className="pt-3 pb-2">
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-gray-900 font-ui font-bold text-sm sm:text-base">
                         Total
                       </span>
-                      <span className="text-gray-900 font-ui font-bold text-lg">
-                        ₹{totalPrice.toLocaleString()}
+                      <span className="text-gray-900 font-ui font-bold text-xl sm:text-2xl">
+                        ₹{payNowAmount.toLocaleString()}
                       </span>
                     </div>
-                    {!isOnline && (
-                      <p className="text-gray-500 font-body text-xs mt-1 text-right">
-                        Pay ₹1,000 now, ₹
-                        {(totalPrice - 1000).toLocaleString()} on delivery
-                      </p>
-                    )}
                   </div>
+
+                  {/* COD Note */}
+                  {!isOnline && codRemainingAmount > 0 && (
+                    <p className="text-gray-600 font-body text-xs sm:text-sm mt-2 leading-relaxed">
+                      Please Note: Remaining amount of ₹{codRemainingAmount.toLocaleString()} will be collected during delivery.
+                    </p>
+                  )}
 
                   {/* Error */}
                   {formError && (
-                    <div className="mt-3 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
-                      <p className="text-red-700 text-sm font-body">
+                    <div className="mt-3 bg-red-50 border border-red-200 rounded-lg px-3 sm:px-4 py-2.5 sm:py-3">
+                      <p className="text-red-700 text-xs sm:text-sm font-body">
                         {formError}
                       </p>
                     </div>
                   )}
 
-                  {/* Submit Button */}
+                  {/* Submit Button - hidden on mobile (shown as sticky bar) */}
                   <button
                     onClick={handleCompleteOrder}
                     disabled={isSubmitting}
-                    className="w-full mt-4 bg-black hover:bg-gray-900 text-white font-ui font-bold py-3.5 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="hidden lg:flex w-full mt-5 bg-black hover:bg-gray-900 text-white font-ui font-bold py-3.5 sm:py-4 rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed items-center justify-center gap-2 text-sm sm:text-base"
                   >
                     {isSubmitting ? (
                       <span className="flex items-center justify-center gap-2">
@@ -776,34 +803,62 @@ export default function CheckoutClient() {
                         Processing...
                       </span>
                     ) : (
-                      `Complete Order - ₹${payNowAmount.toLocaleString()}`
+                      <>
+                        <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        complete order
+                      </>
                     )}
                   </button>
 
                   {/* Security Badge */}
-                  <div className="mt-4 flex items-center justify-center gap-2 text-gray-400">
-                    <svg
-                      className="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.5}
-                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                      />
-                    </svg>
-                    <span className="text-xs font-body">
+                  <div className="mt-3 sm:mt-4 flex items-center justify-center gap-2">
+                    <span className="text-gray-400 text-[10px] sm:text-xs font-body">
                       Safe & secure payment
                     </span>
+                    <img
+                      src="/images/cashfree-logo.png"
+                      alt="Cashfree Payments"
+                      className="h-4 sm:h-5 object-contain"
+                    />
                   </div>
                 </section>
               </div>
             </div>
           </div>
         </main>
+
+        {/* ─── Mobile Sticky CTA ──────────────────────────────── */}
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-3 sm:p-4 z-20 shadow-[0_-4px_12px_rgba(0,0,0,0.1)]">
+          <div className="flex items-center gap-3">
+            <div className="flex-shrink-0">
+              <p className="text-gray-500 font-body text-[10px]">Pay now</p>
+              <p className="text-gray-900 font-ui font-bold text-lg leading-tight">
+                ₹{payNowAmount.toLocaleString()}
+              </p>
+            </div>
+            <button
+              onClick={handleCompleteOrder}
+              disabled={isSubmitting}
+              className="flex-1 bg-black hover:bg-gray-900 text-white font-ui font-bold py-3.5 rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-sm"
+            >
+              {isSubmitting ? (
+                <span className="flex items-center justify-center gap-2">
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Processing...
+                </span>
+              ) : (
+                <>
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  complete order
+                </>
+              )}
+            </button>
+          </div>
+        </div>
       </div>
     </>
   );

@@ -14,11 +14,11 @@ const footerLinks = [
 
 // Payment method logos
 const paymentMethods = [
-  { src: "/images/visa1.png", alt: "Visa" },
-  { src: "/images/mastercard.png", alt: "Mastercard" },
-  { src: "/images/phonepe.png", alt: "PhonePe" },
-  { src: "/images/razorpay.png", alt: "Razorpay" },
-  { src: "/images/gpay.png", alt: "Google Pay" },
+  { src: "/images/visa1.webp", alt: "Visa" },
+  { src: "/images/mastercard.webp", alt: "Mastercard" },
+  { src: "/images/phonepe.webp", alt: "PhonePe" },
+  { src: "/images/razorpay.webp", alt: "Razorpay" },
+  { src: "/images/gpay.webp", alt: "Google Pay" },
 ];
 
 export default function Footer() {

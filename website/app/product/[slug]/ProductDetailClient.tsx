@@ -1,42 +1,35 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import type { Product } from "@/lib/products";
 import { formatProductName } from "@/lib/products";
 import { trackViewProduct } from "@/lib/analytics";
+import dynamic from "next/dynamic";
 import {
   ProductGallery,
   ProductInfo,
-  QuantitySelector,
   TrustSignals,
   ProductFAQ,
   OrderButton,
 } from "@/components/product";
-import { StreamlinedOrderForm } from "@/components/order";
+
+// Lazy-load order form — only needed when user taps mobile "Order Now"
+const StreamlinedOrderForm = dynamic(
+  () => import("@/components/order/StreamlinedOrderForm"),
+  { ssr: false }
+);
 
 interface ProductDetailClientProps {
   product: Product;
   categoryName: string;
-  categoryType: "metal" | "plastic" | "tapnpay";
 }
 
 export default function ProductDetailClient({
   product,
   categoryName,
-  categoryType,
 }: ProductDetailClientProps) {
-  const [selectedQuantity, setSelectedQuantity] = useState(1);
-  const [totalPrice, setTotalPrice] = useState(product.final_price);
   const [isMobileOrderFormOpen, setIsMobileOrderFormOpen] = useState(false);
-
-  const handleQuantityChange = useCallback(
-    (quantity: number, price: number) => {
-      setSelectedQuantity(quantity);
-      setTotalPrice(price);
-    },
-    []
-  );
 
   // Track product view on mount and scroll to top
   useEffect(() => {
@@ -84,21 +77,11 @@ export default function ProductDetailClient({
             {/* Product Info */}
             <ProductInfo product={product} categoryName={categoryName} />
 
-            {/* Divider */}
-            <hr className="border-gray-800" />
-
-            {/* Quantity Selector */}
-            <QuantitySelector
-              basePrice={product.final_price}
-              categoryType={categoryType}
-              onQuantityChange={handleQuantityChange}
-            />
-
             {/* Order Button */}
             <OrderButton
               productName={displayName}
-              price={totalPrice}
-              quantity={selectedQuantity}
+              price={product.final_price}
+              quantity={1}
               product={product}
             />
 
@@ -120,7 +103,7 @@ export default function ProductDetailClient({
           <div>
             <div className="text-sm text-gray-400">{displayName}</div>
             <div className="text-xl font-bold text-[#DDBE64]">
-              ₹{totalPrice.toLocaleString("en-IN")}
+              ₹{product.final_price.toLocaleString("en-IN")}
             </div>
           </div>
           <button
@@ -137,8 +120,8 @@ export default function ProductDetailClient({
         isOpen={isMobileOrderFormOpen}
         onClose={() => setIsMobileOrderFormOpen(false)}
         product={product}
-        quantity={selectedQuantity}
-        totalPrice={totalPrice}
+        quantity={1}
+        totalPrice={product.final_price}
       />
     </>
   );

@@ -13,7 +13,7 @@ export default function HeroSection() {
   return (
     <div className="bg-black text-white relative">
       {/* Background Glow Effect - positioned to extend into Best Sellers section */}
-      <div className="absolute left-[-180px] bottom-[-300px] w-[500px] h-[800px] bg-yellow-500 opacity-25 blur-[150px] pointer-events-none z-0" />
+      <div className="absolute left-[-180px] bottom-[-300px] w-[500px] h-[800px] bg-[radial-gradient(ellipse,rgba(234,179,8,0.25),transparent_70%)] pointer-events-none z-0" />
       <div className="relative flex flex-col-reverse md:flex-row items-center justify-between px-2 sm:px-4 md:px-10 pt-0 pb-6 sm:pb-8 md:py-10 min-h-[70vh] sm:min-h-[75vh] md:min-h-[90vh]">
         {/* Left Side Text */}
         <div className="text-center md:text-left max-w-lg px-4 md:px-0 relative z-10">

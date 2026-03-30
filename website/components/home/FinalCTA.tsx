@@ -1,18 +1,22 @@
 "use client";
 
-import { m } from "framer-motion";
 import Link from "next/link";
+import { useInView } from "@/hooks/useInView";
 
 export default function FinalCTA() {
+  const { ref, isInView } = useInView();
+
   return (
     <div className="py-16 sm:py-20 lg:py-28 mt-12 sm:mt-16 lg:mt-20 relative overflow-hidden">
 
       <div className="max-w-4xl mx-auto text-center px-4 sm:px-6 relative z-0">
-        <m.div
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8 }}
-          viewport={{ once: true }}
+        <div
+          ref={ref}
+          className={`transition-all duration-700 ease-out ${
+            isInView
+              ? "opacity-100 translate-y-0"
+              : "opacity-0 translate-y-[30px]"
+          }`}
         >
           <h2 className="text-4xl md:text-6xl font-display font-bold text-white mb-6 leading-[0.95] tracking-[-0.03em]">
             Ready to Transform Your{" "}
@@ -32,7 +36,7 @@ export default function FinalCTA() {
           <div className="bg-gradient-to-r from-red-600 to-red-500 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-full inline-flex items-center gap-2 mb-6 sm:mb-8 animate-pulse">
             <span className="text-base sm:text-xl">⏰</span>
             <span className="font-ui font-extrabold tracking-wide text-xs sm:text-sm uppercase">
-              Limited Time: Save ₹1,600 Today!
+              Limited Time: Save ₹12,000 Today!
             </span>
           </div>
 
@@ -47,9 +51,9 @@ export default function FinalCTA() {
 
           {/* Price Context */}
           <p className="text-gray-400 text-lg mb-8 font-ui">
-            <span className="line-through font-normal">₹4,599</span>
+            <span className="line-through font-normal">₹14,999</span>
             <span className="text-[#DDBE64] font-bold text-2xl ml-3 tracking-wide">
-              SAVE ₹1,600
+              SAVE ₹12,000
             </span>
           </p>
 
@@ -74,7 +78,7 @@ export default function FinalCTA() {
               </span>
             </div>
           </div>
-        </m.div>
+        </div>
       </div>
     </div>
   );

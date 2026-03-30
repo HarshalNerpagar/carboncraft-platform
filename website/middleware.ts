@@ -106,31 +106,22 @@ const cspDirectives = {
   "manifest-src": ["'self'"],
 };
 
-// Build CSP string from directives
-function buildCspString(): string {
-  return Object.entries(cspDirectives)
-    .map(([directive, sources]) => {
-      const sourcesStr = sources.filter(Boolean).join(" ");
-      return `${directive} ${sourcesStr}`;
-    })
-    .join("; ");
-}
+// Pre-compute CSP string once at module scope (directives are static)
+const CSP_STRING = Object.entries(cspDirectives)
+  .map(([directive, sources]) => {
+    const sourcesStr = sources.filter(Boolean).join(" ");
+    return `${directive} ${sourcesStr}`;
+  })
+  .join("; ");
+
+const CSP_HEADER_NAME =
+  process.env.NODE_ENV === "development"
+    ? "Content-Security-Policy-Report-Only"
+    : "Content-Security-Policy";
 
 export function middleware(request: NextRequest) {
-  // Get response
   const response = NextResponse.next();
-
-  // Build CSP header
-  const csp = buildCspString();
-
-  // Add CSP header
-  // Use Content-Security-Policy-Report-Only in development to not break things
-  if (process.env.NODE_ENV === "development") {
-    response.headers.set("Content-Security-Policy-Report-Only", csp);
-  } else {
-    response.headers.set("Content-Security-Policy", csp);
-  }
-
+  response.headers.set(CSP_HEADER_NAME, CSP_STRING);
   return response;
 }
 

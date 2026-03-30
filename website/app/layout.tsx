@@ -229,29 +229,16 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
-        {/* Preload LCP image for faster initial render */}
-        <link
-          rel="preload"
-          href="/images/trial.webp"
-          as="image"
-          type="image/webp"
-          fetchPriority="high"
-        />
-
-        {/* Preconnect to external resources */}
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        {/* Preconnect to Shopify CDN for product images */}
         <link
           rel="preconnect"
-          href="https://fonts.gstatic.com"
+          href="https://cdn.shopify.com"
           crossOrigin="anonymous"
         />
-        <link rel="preconnect" href="https://carboncraft.in" />
 
-        {/* DNS Prefetch for analytics and external services */}
-        <link rel="dns-prefetch" href="https://dashboard.carboncraft.in" />
+        {/* DNS Prefetch for analytics */}
         <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
         <link rel="dns-prefetch" href="https://connect.facebook.net" />
-        <link rel="dns-prefetch" href="https://widget.trustpilot.com" />
 
         {/* Structured Data - Organization */}
         <script

@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from app.api.website.products import router as products_router
 from app.api.website.orders import router as orders_router
 from app.api.website.files import router as files_router
+from app.api.website.shipping import router as shipping_router
 
 # Note: The /api/v1 prefix is added here. Main app includes this router without additional prefix.
 website_router = APIRouter(prefix="/api/v1", tags=["Website API"])
@@ -17,3 +18,4 @@ website_router = APIRouter(prefix="/api/v1", tags=["Website API"])
 website_router.include_router(products_router)
 website_router.include_router(orders_router)
 website_router.include_router(files_router)
+website_router.include_router(shipping_router)

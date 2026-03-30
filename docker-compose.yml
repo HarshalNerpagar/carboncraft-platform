@@ -277,6 +277,7 @@ services:
       start_period: 10s
     networks:
       - carboncraft_network
+      - snacqo_caddy_bridge
 
   # ===========================================
   # Watchdog Service (Infrastructure Monitoring)
@@ -551,3 +552,5 @@ networks:
   carboncraft_network:
     name: carboncraft_network
     driver: bridge
+  snacqo_caddy_bridge:
+    external: true

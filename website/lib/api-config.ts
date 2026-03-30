@@ -52,6 +52,11 @@ export const API_ENDPOINTS = {
 
   // Notifications
   NOTIFY_WITH_FILES: `${BACKEND_API_URL}/api/payment-success/notify-with-files`,
+
+  // Shipping (Shiprocket integration)
+  SHIPPING_ORDER: (orderNumber: string) => `${API_BASE_URL}/shipping/order/${orderNumber}`,
+  SHIPPING_CREATE: `${API_BASE_URL}/shipping/create`,
+  SHIPPING_PINCODE: (pincode: string) => `${API_BASE_URL}/shipping/pincode/${pincode}`,
 };
 
 // WhatsApp configuration

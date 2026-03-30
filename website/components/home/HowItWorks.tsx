@@ -76,7 +76,7 @@ const timelineData = [
         </p>
         <div className="md:ml-36 mx-auto">
           <Image
-            src="/images/step3.png"
+            src="/images/step3.webp"
             alt="Crafting your premium card"
             width={350}
             height={350}

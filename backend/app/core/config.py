@@ -223,6 +223,22 @@ class Settings(BaseSettings):
     )
 
     # ===========================================
+    # Shiprocket Shipping (Optional)
+    # ===========================================
+    shiprocket_email: str = Field(
+        default="",
+        description="Shiprocket login email",
+    )
+    shiprocket_password: str = Field(
+        default="",
+        description="Shiprocket login password",
+    )
+    shiprocket_pickup_location: str = Field(
+        default="work",
+        description="Default pickup location name in Shiprocket",
+    )
+
+    # ===========================================
     # Website API
     # ===========================================
     website_api_key: str = Field(

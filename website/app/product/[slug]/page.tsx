@@ -6,6 +6,7 @@ import {
   formatProductName,
   getCategoryForProduct,
 } from "@/lib/products";
+import { isShopifyCdnUrl, getShopifyImageUrl } from "@/lib/shopify-loader";
 import ProductDetailClient from "./ProductDetailClient";
 
 interface ProductPageProps {
@@ -17,7 +18,7 @@ export async function generateStaticParams() {
   const products = getAllProducts();
 
   return products.map((product) => ({
-    slug: product.name.toLowerCase().replace(/\s+/g, "-"),
+    slug: product.name.toLowerCase(),
   }));
 }
 
@@ -70,9 +71,6 @@ function generateProductStructuredData(
   slug: string
 ) {
   const displayName = formatProductName(product.name);
-  const isMetalCard = !product.name.includes("plastic") && !product.name.includes("tapnpay");
-  const isTapNPay = product.name.includes("tapnpay");
-
   // Collect all available images
   const images = [
     product.images.main,
@@ -82,14 +80,8 @@ function generateProductStructuredData(
     ...(product.images.variants || []),
   ].filter(Boolean);
 
-  // Determine material based on category
-  const material = isTapNPay
-    ? "Premium Metal with NFC Chip"
-    : isMetalCard
-    ? "Stainless Steel with Laser Engraving"
-    : "Premium PVC Plastic";
-
-  const weight = isTapNPay ? "25g" : isMetalCard ? "20g" : "5g";
+  const material = "Stainless Steel with Laser Engraving";
+  const weight = "20g";
 
   return {
     "@context": "https://schema.org",
@@ -273,18 +265,32 @@ export default async function ProductPage({ params }: ProductPageProps) {
   }
 
   const category = getCategoryForProduct(product);
-  const categoryName = category?.name || "Metal Cards";
-  const categoryType = (category?.id || "metal") as
-    | "metal"
-    | "plastic"
-    | "tapnpay";
+  const categoryName = category?.name || "Laser Engraved";
 
   // Generate enhanced structured data
   const productStructuredData = generateProductStructuredData(product, categoryName, slug);
   const breadcrumbStructuredData = generateBreadcrumbStructuredData(product, categoryName, slug);
 
+  // Build preload URL for the main product image
+  const mainImageSrc = product.images.main;
+  const preloadImageUrl = mainImageSrc
+    ? isShopifyCdnUrl(mainImageSrc)
+      ? getShopifyImageUrl(mainImageSrc, 1080)
+      : `/_next/image?url=${encodeURIComponent(mainImageSrc)}&w=1080&q=75`
+    : null;
+
   return (
     <div className="min-h-screen bg-black text-white">
+      {/* Preload main product image for faster LCP */}
+      {preloadImageUrl && (
+        <link
+          rel="preload"
+          as="image"
+          href={preloadImageUrl}
+          fetchPriority="high"
+        />
+      )}
+
       {/* Product Structured Data */}
       <script
         type="application/ld+json"
@@ -301,7 +307,6 @@ export default async function ProductPage({ params }: ProductPageProps) {
       <ProductDetailClient
         product={product}
         categoryName={categoryName}
-        categoryType={categoryType}
       />
     </div>
   );

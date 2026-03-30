@@ -1,25 +1,16 @@
-"use client";
-
-import { m } from "framer-motion";
-
 /**
- * HeroAnimations - Client island for hero section animations
- * Separated to allow HeroSection to be a server component for faster LCP
+ * HeroAnimations - Server component with CSS animation
+ * Replaces framer-motion opacity fade-in with pure CSS for zero JS cost.
  */
 export default function HeroAnimations() {
   return (
-    <m.div
-      className="text-center md:text-left"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ delay: 0.8, duration: 0.8 }}
-    >
+    <div className="text-center md:text-left animate-fade-in-delayed">
       <p className="text-yellow-400 font-ui font-bold text-sm tracking-wide">
-        SAVE Rs. 1,600 TODAY{" "}
+        SAVE Rs. 12,000 TODAY{" "}
         <span className="line-through text-gray-400 font-normal">
-          Rs. 4,599
+          Rs. 14,999
         </span>
       </p>
-    </m.div>
+    </div>
   );
 }

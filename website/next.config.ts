@@ -32,6 +32,11 @@ const nextConfig: NextConfig = {
         hostname: "www.trustpilot.com",
         pathname: "/**",
       },
+      {
+        protocol: "https",
+        hostname: "cdn.shopify.com",
+        pathname: "/**",
+      },
     ],
     // Enable modern image formats
     formats: ["image/avif", "image/webp"],

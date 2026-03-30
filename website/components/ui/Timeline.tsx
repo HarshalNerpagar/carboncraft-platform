@@ -1,7 +1,6 @@
 "use client";
 
-import { m, useScroll, useTransform } from "framer-motion";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 
 interface TimelineItem {
   title: ReactNode;
@@ -13,27 +12,8 @@ interface TimelineProps {
 }
 
 export function Timeline({ data }: TimelineProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(0);
-
-  useEffect(() => {
-    if (ref.current) {
-      const rect = ref.current.getBoundingClientRect();
-      setHeight(rect.height);
-    }
-  }, []);
-
-  const { scrollYProgress } = useScroll({
-    target: containerRef,
-    offset: ["start 10%", "end 50%"],
-  });
-
-  const heightTransform = useTransform(scrollYProgress, [0, 1], [0, height]);
-  const opacityTransform = useTransform(scrollYProgress, [0, 0.1], [0, 1]);
-
   return (
-    <div className="w-full font-sans md:px-10" ref={containerRef}>
+    <div className="w-full font-sans md:px-10">
       <div className="max-w-7xl mx-auto py-20 px-4 md:px-8 lg:px-10 mb-[-80px] -mt-40 md:mt-0 text-center">
         <h2 className="text-4xl md:text-6xl mb-4 text-white max-w-4xl font-bold mx-auto font-display">
           How It Works
@@ -43,7 +23,7 @@ export function Timeline({ data }: TimelineProps) {
         </p>
       </div>
 
-      <div ref={ref} className="relative max-w-7xl mx-auto pb-20 overflow-hidden">
+      <div className="relative max-w-7xl mx-auto pb-20 overflow-hidden">
         {data.map((item, index) => (
           <div
             key={index}
@@ -67,16 +47,12 @@ export function Timeline({ data }: TimelineProps) {
           </div>
         ))}
 
+        {/* Timeline progress line — CSS scroll-driven animation with JS fallback */}
         <div
-          style={{ height: height + "px" }}
-          className="absolute md:left-8 left-8 top-0 overflow-hidden w-[2px] bg-[linear-gradient(to_bottom,var(--tw-gradient-stops))] from-transparent from-[0%] via-gray-600 to-transparent to-[99%] [mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_90%,transparent_100%)]"
+          className="absolute md:left-8 left-8 top-0 bottom-0 w-[2px] bg-[linear-gradient(to_bottom,var(--tw-gradient-stops))] from-transparent from-[0%] via-gray-600 to-transparent to-[99%] [mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_90%,transparent_100%)]"
         >
-          <m.div
-            style={{
-              height: heightTransform,
-              opacity: opacityTransform,
-            }}
-            className="absolute inset-x-0 top-0 w-[2px] bg-gradient-to-t from-[#DDBE64] via-yellow-400 to-transparent from-[0%] via-[10%] rounded-full"
+          <div
+            className="absolute inset-x-0 top-0 w-[2px] bg-gradient-to-t from-[#DDBE64] via-yellow-400 to-transparent from-[0%] via-[10%] rounded-full timeline-progress"
           />
         </div>
       </div>

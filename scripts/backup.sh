@@ -16,7 +16,7 @@
 #   - Comprehensive logging
 #
 # Retention Policy:
-#   - hourly:  24 backups (1 day)
+#   - hourly:  12 backups (12 hours)
 #   - daily:   7 backups (1 week)
 #   - weekly:  4 backups (1 month)
 #   - monthly: 3 backups (3 months)
@@ -46,7 +46,7 @@ DB_NAME="carboncraft_db"
 
 # Retention settings (number of backups to keep)
 declare -A RETENTION=(
-    ["hourly"]=24
+    ["hourly"]=12
     ["daily"]=7
     ["weekly"]=4
     ["monthly"]=3
@@ -181,56 +181,6 @@ backup_config() {
     fi
 }
 
-backup_wal() {
-    local backup_file=$1
-    local wal_volume="/var/lib/docker/volumes/carboncraft_wal_archive/_data"
-
-    log_info "Backing up WAL archives..."
-
-    # Force a WAL switch to archive current WAL file
-    docker exec ${POSTGRES_CONTAINER} psql -U ${DB_USER} -d ${DB_NAME} -c "SELECT pg_switch_wal();" >/dev/null 2>&1 || true
-    sleep 1
-
-    if [ -d "${wal_volume}" ]; then
-        local wal_count=$(ls -1 "${wal_volume}" 2>/dev/null | wc -l)
-        if [ "$wal_count" -gt 0 ]; then
-            if tar -czf "${backup_file}" -C "${wal_volume}" . 2>>"${LOG_FILE}"; then
-                local size=$(du -h "${backup_file}" | cut -f1)
-                log_info "WAL backup complete: ${backup_file} (${size}, ${wal_count} files)"
-
-                # Clean up old WAL files after successful backup (keep last 10)
-                cleanup_wal_archives
-                return 0
-            else
-                log_error "WAL backup FAILED!"
-                return 1
-            fi
-        else
-            log_info "No WAL files to backup yet"
-            return 0
-        fi
-    else
-        log_warn "WAL archive volume not found at ${wal_volume} - skipping"
-        return 0
-    fi
-}
-
-cleanup_wal_archives() {
-    local wal_volume="/var/lib/docker/volumes/carboncraft_wal_archive/_data"
-    local keep=10
-
-    if [ -d "${wal_volume}" ]; then
-        local count=$(ls -1 "${wal_volume}" 2>/dev/null | wc -l)
-        if [ "$count" -gt "$keep" ]; then
-            local to_delete=$((count - keep))
-            log_info "Cleaning up old WAL files (keeping ${keep}, removing ${to_delete})..."
-            ls -1t "${wal_volume}" 2>/dev/null | tail -n ${to_delete} | while read file; do
-                rm -f "${wal_volume}/${file}"
-            done
-        fi
-    fi
-}
-
 create_combined_backup() {
     local tier=$1
     local backup_dir="${BACKUP_ROOT}/${tier}"
@@ -247,7 +197,6 @@ create_combined_backup() {
     local redis_ok=false
     local uploads_ok=false
     local config_ok=false
-    local wal_ok=false
 
     if backup_postgres "${temp_dir}/postgres.dump"; then
         postgres_ok=true
@@ -265,10 +214,6 @@ create_combined_backup() {
         config_ok=true
     fi
 
-    if backup_wal "${temp_dir}/wal.tar.gz"; then
-        wal_ok=true
-    fi
-
     # Create manifest file
     cat > "${temp_dir}/manifest.json" << EOF
 {
@@ -280,8 +225,7 @@ create_combined_backup() {
         "postgres": ${postgres_ok},
         "redis": ${redis_ok},
         "uploads": ${uploads_ok},
-        "config": ${config_ok},
-        "wal": ${wal_ok}
+        "config": ${config_ok}
     }
 }
 EOF

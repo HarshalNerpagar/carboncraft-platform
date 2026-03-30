@@ -102,7 +102,7 @@ export default function StreamlinedOrderForm({
 
   return (
     <m.div
-      className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -112,23 +112,28 @@ export default function StreamlinedOrderForm({
       ref={dialogRef}
     >
       <m.div
-        className="bg-black border border-[#20c8a4]/30 rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto"
-        initial={{ scale: 0.9, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.9, opacity: 0 }}
+        className="bg-[#1a1a1a] border border-[#20c8a4]/30 rounded-t-3xl sm:rounded-3xl w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[90vh] overflow-y-auto"
+        initial={{ y: "100%", opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={{ y: "100%", opacity: 0 }}
         transition={{ type: "spring", stiffness: 300, damping: 30 }}
       >
+        {/* Drag handle - mobile only */}
+        <div className="flex justify-center pt-3 sm:hidden">
+          <div className="w-10 h-1 bg-gray-600 rounded-full" />
+        </div>
+
         {/* Header */}
-        <div className="p-6 pb-4 border-b border-gray-800">
+        <div className="p-4 sm:p-6 pb-3 sm:pb-4">
           <div className="flex items-center justify-between">
             <div>
               <h2
                 id="order-form-title"
-                className="text-2xl font-heading font-bold text-white"
+                className="text-xl sm:text-2xl font-heading font-bold text-white"
               >
-                Choose Your <span className="text-[#20c8a4]">Service</span>
+                Customize Your Order
               </h2>
-              <p className="text-gray-400 font-body text-sm mt-1">
+              <p className="text-gray-400 font-body text-xs sm:text-sm mt-0.5 sm:mt-1">
                 {product?.name
                   ? formatProductName(product.name)
                   : "Metal Card"}
@@ -136,11 +141,11 @@ export default function StreamlinedOrderForm({
             </div>
             <button
               onClick={onClose}
-              className="text-gray-400 hover:text-white transition-colors p-2"
+              className="text-gray-400 hover:text-white transition-colors p-2 -mr-2"
               aria-label="Close"
             >
               <svg
-                className="w-6 h-6"
+                className="w-5 h-5 sm:w-6 sm:h-6"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -157,96 +162,79 @@ export default function StreamlinedOrderForm({
         </div>
 
         {/* Service Selection */}
-        <div className="p-6 space-y-4" aria-live="polite">
+        <div className="px-4 sm:px-6 pb-4 space-y-3 sm:space-y-4" aria-live="polite">
           {serviceOptions.map((option) => (
             <div
               key={option.id}
               onClick={() => handleServiceSelect(option.id)}
-              className={`relative p-6 rounded-2xl border-2 cursor-pointer transition-all duration-200 ${
+              className={`relative p-4 sm:p-5 rounded-2xl border-2 cursor-pointer transition-all duration-200 ${
                 formData.service === option.id
                   ? "border-[#20c8a4] bg-[#20c8a4]/10"
-                  : "border-gray-700 bg-gray-900/50 hover:border-gray-600"
+                  : "border-gray-700 bg-[#2a2a2a] hover:border-gray-600"
               }`}
             >
               {option.popular && (
-                <div className="absolute -top-3 left-6 bg-[#20c8a4] text-black px-3 py-1 rounded-full text-xs font-ui font-bold">
+                <div className="absolute -top-3 left-4 sm:left-6 bg-[#20c8a4] text-black px-3 py-1 rounded-full text-xs font-ui font-bold">
                   Recommended
                 </div>
               )}
 
-              <div className="flex items-start gap-4">
+              <div className="flex items-start gap-3 sm:gap-4">
                 {/* Icon */}
-                <div className="text-2xl mt-0.5">
+                <div className="text-xl sm:text-2xl mt-0.5 flex-shrink-0">
                   {option.icon === "card" ? (
-                    <svg className="w-7 h-7 text-[#20c8a4]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                    </svg>
+                    <span className="text-xl sm:text-2xl">🔧</span>
                   ) : (
-                    <svg className="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
+                    <span className="text-xl sm:text-2xl">🤴</span>
                   )}
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <h4 className="font-ui font-bold text-white text-lg mb-0.5">
+                  <h4 className="font-ui font-bold text-white text-base sm:text-lg mb-0.5 leading-tight">
                     {option.name}
                   </h4>
 
                   {option.subtitle && (
-                    <p className="text-gray-500 font-body text-xs mb-2">
-                      {option.subtitle}
-                    </p>
+                    <div className="flex items-center gap-1.5 mb-2">
+                      <span className="text-gray-500 font-body text-xs">Powered by</span>
+                      <img
+                        src="/images/rupay-logo.png"
+                        alt="RuPay"
+                        className="h-3.5 sm:h-4 object-contain"
+                      />
+                    </div>
                   )}
 
                   {option.benefits && option.benefits.length > 0 ? (
-                    <ul className="space-y-1.5 mb-3">
+                    <ul className="space-y-1 sm:space-y-1.5 mb-2 sm:mb-3">
                       {option.benefits.map((benefit, i) => (
                         <li
                           key={i}
-                          className="flex items-start gap-2 text-gray-300 font-body text-sm"
+                          className="text-gray-300 font-body text-xs sm:text-sm"
                         >
-                          <svg
-                            className="w-4 h-4 text-[#20c8a4] mt-0.5 flex-shrink-0"
-                            fill="currentColor"
-                            viewBox="0 0 20 20"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                              clipRule="evenodd"
-                            />
-                          </svg>
                           {benefit}
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-gray-400 font-body text-sm mb-3">
+                    <p className="text-gray-400 font-body text-xs sm:text-sm mb-2 sm:mb-3">
                       {option.description}
                     </p>
                   )}
 
                   {option.infoBox && (
-                    <div className="bg-[#20c8a4]/10 border border-[#20c8a4]/20 rounded-lg px-3 py-2">
-                      <p className="text-[#20c8a4] font-body text-xs">
+                    <div className="bg-[#20c8a4]/10 border border-[#20c8a4]/20 rounded-lg px-2.5 sm:px-3 py-1.5 sm:py-2">
+                      <p className="text-[#20c8a4] font-body text-[11px] sm:text-xs">
                         {option.infoBox}
                       </p>
                     </div>
                   )}
 
-                  {!option.infoBox && (
-                    <div className="bg-green-600/20 border border-green-500/30 rounded-lg px-3 py-1 inline-block">
-                      <span className="text-green-400 font-ui font-semibold text-xs">
-                        Delivery: {option.delivery}
-                      </span>
-                    </div>
-                  )}
                 </div>
 
                 {/* Radio indicator */}
                 <div
-                  className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-1 ${
+                  className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-1 ${
                     formData.service === option.id
                       ? "border-[#20c8a4] bg-[#20c8a4]"
                       : "border-gray-600"
@@ -254,7 +242,7 @@ export default function StreamlinedOrderForm({
                 >
                   {formData.service === option.id && (
                     <svg
-                      className="w-4 h-4 text-black"
+                      className="w-3 h-3 sm:w-4 sm:h-4 text-black"
                       fill="currentColor"
                       viewBox="0 0 20 20"
                     >
@@ -272,20 +260,20 @@ export default function StreamlinedOrderForm({
         </div>
 
         {/* Footer */}
-        <div className="p-6 pt-4 border-t border-gray-800">
-          <div className="flex items-center justify-between">
+        <div className="p-4 sm:p-6 pt-3 sm:pt-4 border-t border-gray-800">
+          <div className="flex items-center gap-3 sm:justify-between">
             <button
               onClick={onClose}
-              className="px-6 py-3 bg-gray-800 hover:bg-gray-700 text-white font-ui font-medium rounded-xl transition-colors"
+              className="flex-1 sm:flex-none px-6 py-3 border border-gray-600 hover:border-gray-500 text-white font-ui font-medium rounded-xl transition-colors text-sm sm:text-base"
             >
               Cancel
             </button>
 
             <button
               onClick={handleContinue}
-              className="px-8 py-3 bg-gradient-to-r from-[#20c8a4] to-[#20c8a4] hover:brightness-110 text-black font-ui font-bold rounded-xl transition-all duration-200 transform hover:scale-105"
+              className="flex-1 sm:flex-none px-8 py-3 bg-[#20c8a4] hover:brightness-110 text-black font-ui font-bold rounded-xl transition-all duration-200 transform hover:scale-105 flex items-center justify-center gap-1 text-sm sm:text-base"
             >
-              Continue
+              Continue <span className="ml-1">&rarr;</span>
             </button>
           </div>
         </div>

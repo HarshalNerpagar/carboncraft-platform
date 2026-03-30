@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { m } from "framer-motion";
 import Link from "next/link";
 
 export default function StickyCTA() {
@@ -28,13 +27,11 @@ export default function StickyCTA() {
   }, []);
 
   return (
-    <m.div
-      className={`sm:hidden fixed bottom-0 left-0 right-0 z-50 transition-all duration-500 ${
+    <div
+      className={`sm:hidden fixed bottom-0 left-0 right-0 z-50 transition-transform duration-500 cubic-bezier-bounce ${
         showStickybar ? "translate-y-0" : "translate-y-full"
       }`}
-      initial={{ y: 100 }}
-      animate={{ y: showStickybar ? 0 : 100 }}
-      transition={{ type: "spring", stiffness: 100, damping: 20 }}
+      style={{ transitionTimingFunction: "cubic-bezier(0.25, 1, 0.5, 1)" }}
     >
       {/* Premium Glass Background */}
       <div className="bg-black/95 backdrop-blur-xl border-t border-[#DDBE64]/20 shadow-2xl">
@@ -54,10 +51,10 @@ export default function StickyCTA() {
                   ₹2,999
                 </span>
                 <span className="text-gray-400 text-sm line-through font-ui">
-                  ₹4,599
+                  ₹14,999
                 </span>
                 <span className="bg-red-600 text-white px-2 py-0.5 rounded text-xs font-ui font-bold tracking-wider">
-                  SAVE ₹1,600
+                  SAVE ₹12,000
                 </span>
               </div>
             </div>
@@ -81,6 +78,6 @@ export default function StickyCTA() {
           </div>
         </div>
       </div>
-    </m.div>
+    </div>
   );
 }

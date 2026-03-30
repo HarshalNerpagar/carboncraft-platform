@@ -99,19 +99,19 @@ export const serviceOptions: ServiceOption[] = [
     icon: "card",
     popular: true,
     benefits: [
-      "Works everywhere RuPay is accepted",
-      "Tap-to-pay with built-in NFC",
-      "Load money instantly via UPI",
-      "Premium metal build, lifetime durability",
+      "🛍️ Pay on card machines & websites",
+      "🎁 Benefits worth ₹60,000 in NeoZAP App",
+      "🤑 Get 4% Gold cashback on your spends",
+      "🍿 Get 2 FREE Movie Tickets",
     ],
     infoBox:
-      "NFC enabled — tap your card at any POS terminal for instant contactless payments.",
+      "ℹ️ NFC payments are not compatible with metal cards.",
   },
   {
     id: "convert-credit",
     name: "Convert your credit card to Metal Card",
     description:
-      "Send us your existing credit or debit card and we'll convert it into a premium metal card with your bank's chip and details.",
+      "Send us your card, we handle everything professionally",
     delivery: "10-12 days",
     icon: "convert",
     popular: false,

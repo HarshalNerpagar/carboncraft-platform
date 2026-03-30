@@ -181,9 +181,23 @@ export function validationErrorResponse(error: z.ZodError) {
   };
 }
 
+// Shipping form schema
+export const shippingFormSchema = z.object({
+  mode: z.enum(["pickup", "delivery"]),
+  name: nameSchema,
+  phone: z.string().min(10, "Phone number must be at least 10 digits").max(15),
+  address: z.string().min(5, "Address must be at least 5 characters").max(500, "Address is too long"),
+  city: z.string().min(2, "City is required").max(100),
+  state: z.string().min(2, "State is required").max(100),
+  pincode: z.string().regex(/^\d{6}$/, "Must be a valid 6-digit pincode"),
+  email: z.string().email("Invalid email address"),
+  landmark: z.string().max(200).optional(),
+});
+
 // Type exports for use in API routes
 export type CreatePaymentOrderInput = z.infer<typeof createPaymentOrderSchema>;
 export type VerifyPaymentInput = z.infer<typeof verifyPaymentSchema>;
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type SubmitTokenOrderInput = z.infer<typeof submitTokenOrderSchema>;
 export type ContactFormInput = z.infer<typeof contactFormSchema>;
+export type ShippingFormInput = z.infer<typeof shippingFormSchema>;

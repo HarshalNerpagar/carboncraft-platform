@@ -67,6 +67,12 @@ export const rateLimiters = {
     uniqueTokenPerInterval: 500,
     interval: 60000,
   }),
+
+  // Shipping form - 10 requests per minute
+  shipping: rateLimit({
+    uniqueTokenPerInterval: 500,
+    interval: 60000,
+  }),
 };
 
 /**

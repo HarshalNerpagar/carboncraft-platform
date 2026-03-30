@@ -20,24 +20,9 @@ const navItems = [
 export default function Header() {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [messageIndex, setMessageIndex] = useState(0);
-
-  const messages = [
-    "🚀 FREE PRIORITY SHIPPING • ALL ORDERS",
-    "⚡ SAVE ₹500 TODAY • LIMITED TIME OFFER",
-    "🏆 JOIN 5000+ SATISFIED CUSTOMERS",
-  ];
 
   // Close menu handler
   const closeMenu = useCallback(() => setMenuOpen(false), []);
-
-  // Carousel Effect for Announcement Bar
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setMessageIndex((prevIndex) => (prevIndex + 1) % messages.length);
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [messages.length]);
 
   // Lock body scroll when menu is open
   useEffect(() => {

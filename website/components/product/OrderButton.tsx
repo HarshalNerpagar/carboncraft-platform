@@ -1,11 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { m } from "framer-motion";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { Product } from "@/lib/products";
-import { StreamlinedOrderForm } from "@/components/order";
 import { trackAddToCart } from "@/lib/analytics";
+
+// Lazy-load order form — only needed when user clicks "Order Now"
+const StreamlinedOrderForm = dynamic(
+  () => import("@/components/order/StreamlinedOrderForm"),
+  { ssr: false }
+);
 
 interface OrderButtonProps {
   productName: string;
@@ -27,42 +32,37 @@ export default function OrderButton({
     <>
       <div className="space-y-4">
         {/* Main CTA Button - Opens Order Form */}
-        <m.div
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          onHoverStart={() => setIsHovered(true)}
-          onHoverEnd={() => setIsHovered(false)}
+        <button
+          onClick={() => {
+            if (product) {
+              trackAddToCart(product);
+            }
+            setIsOrderFormOpen(true);
+          }}
+          onMouseEnter={() => setIsHovered(true)}
+          onMouseLeave={() => setIsHovered(false)}
+          className="w-full bg-[#DDBE64] hover:bg-[#C4A855] text-black font-ui font-bold py-4 px-6 rounded-xl text-lg transition-all active:scale-[0.98] hover:scale-[1.02] relative overflow-hidden"
         >
-          <button
-            onClick={() => {
-              if (product) {
-                trackAddToCart(product);
-              }
-              setIsOrderFormOpen(true);
-            }}
-            className="w-full bg-[#DDBE64] hover:bg-[#C4A855] text-black font-ui font-bold py-4 px-6 rounded-xl text-lg transition-colors relative overflow-hidden"
+          <span
+            className="flex items-center justify-center gap-2 transition-transform duration-200"
+            style={{ transform: isHovered ? "translateX(5px)" : "none" }}
           >
-            <m.span
-              animate={{ x: isHovered ? 5 : 0 }}
-              className="flex items-center justify-center gap-2"
+            Order Now - ₹{price.toLocaleString("en-IN")}
+            <svg
+              className="w-5 h-5"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
             >
-              Order Now - ₹{price.toLocaleString("en-IN")}
-              <svg
-                className="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M17 8l4 4m0 0l-4 4m4-4H3"
-                />
-              </svg>
-            </m.span>
-          </button>
-        </m.div>
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M17 8l4 4m0 0l-4 4m4-4H3"
+              />
+            </svg>
+          </span>
+        </button>
 
         {/* Secondary CTA */}
         <Link

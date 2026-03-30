@@ -1,6 +1,4 @@
-import Image from "next/image";
 import Link from "next/link";
-import { BLUR_DATA_URL } from "@/lib/image-sizes";
 import HeroAnimations from "./HeroAnimations";
 
 /**
@@ -11,20 +9,22 @@ import HeroAnimations from "./HeroAnimations";
  */
 export default function HeroSection() {
   return (
-    <div className="bg-black text-white relative">
+    <div className="bg-black text-white relative overflow-hidden">
       {/* Background Glow Effect - positioned to extend into Best Sellers section */}
       <div className="absolute left-[-180px] bottom-[-300px] w-[500px] h-[800px] bg-[radial-gradient(ellipse,rgba(32,200,164,0.25),transparent_70%)] pointer-events-none z-0" />
-      <div className="relative flex flex-col-reverse md:flex-row items-center justify-between px-2 sm:px-4 md:px-10 pt-0 pb-6 sm:pb-8 md:py-10 min-h-[70vh] sm:min-h-[75vh] md:min-h-[90vh]">
+      <div className="relative flex flex-col-reverse md:flex-row md:items-center px-4 sm:px-6 md:px-12 lg:px-16 pb-8 md:pb-0 md:min-h-[90vh]">
         {/* Left Side Text */}
-        <div className="text-center md:text-left max-w-lg px-4 md:px-0 relative z-10">
-          <h1 className="text-[clamp(2.4rem,10vw,4.5rem)] font-display font-bold md:ml-6 leading-[1.0] sm:leading-[1.05] md:leading-[1.1] tracking-normal sm:tracking-wide text-white">
-            YOUR CARD,
+        <div className="text-center md:text-left md:w-[45%] lg:w-[40%] relative z-10">
+          <h1 className="text-[clamp(2.2rem,8vw,4rem)] font-display font-bold leading-[1.1] sm:leading-[1.12] md:leading-[1.15] tracking-normal sm:tracking-wide text-white">
+            Convert Your
             <br />
-            <span className="text-[#20c8a4] font-extrabold">YOUR IDENTITY</span>
+            Plastic Payment
+            <br />
+            Card To Metal
           </h1>
 
           {/* Enhanced Hero CTA */}
-          <div className="mt-4 sm:mt-5 md:mt-6 md:ml-6 space-y-3 sm:space-y-4">
+          <div className="mt-5 sm:mt-6 md:mt-8 space-y-3 sm:space-y-4">
             {/* Main CTA */}
             <Link
               href="/products"
@@ -39,22 +39,17 @@ export default function HeroSection() {
           </div>
         </div>
 
-        {/* Right Side Image - Server rendered for fast LCP */}
-        <div className="relative mb-4 sm:mb-6 md:mt-0 z-0">
-          <div className="md:hover:scale-[1.02] transition-transform duration-300 animate-fade-in">
-            <Image
-              src="/images/trial.webp"
-              alt="NeoZap Premium Metal Card"
-              width={700}
-              height={467}
-              sizes="(max-width: 640px) 350px, (max-width: 768px) 450px, 700px"
-              className="w-[350px] sm:w-[450px] md:w-[700px] h-auto object-cover rounded-lg relative left-[30px] sm:left-[50px] md:left-[-20px] pointer-events-none"
-              priority
-              fetchPriority="high"
-              placeholder="blur"
-              blurDataURL={BLUR_DATA_URL}
-            />
-          </div>
+        {/* Right Side Video */}
+        <div className="w-full md:w-[55%] lg:w-[60%] flex items-center justify-center md:justify-end overflow-hidden">
+          <video
+            autoPlay
+            loop
+            muted
+            playsInline
+            className="w-full max-w-[420px] md:max-w-[700px] h-auto object-contain pointer-events-none animate-fade-in"
+          >
+            <source src="/cardVideo.webm" type="video/webm" />
+          </video>
         </div>
       </div>
     </div>

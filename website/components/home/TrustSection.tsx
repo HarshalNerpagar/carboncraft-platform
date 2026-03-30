@@ -1,19 +1,22 @@
 "use client";
 
-import { m } from "framer-motion";
+import { useInView } from "@/hooks/useInView";
 import Testimonials from "./Testimonials";
 import TrustpilotWidget from "@/components/ui/TrustpilotWidget";
 
 export default function TrustSection() {
+  const { ref, isInView } = useInView();
+
   return (
     <div className="py-12 sm:py-16 lg:py-20 mt-8 sm:mt-12 lg:mt-16 bg-black relative overflow-hidden">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <m.div
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8 }}
-          viewport={{ once: true }}
-          className="text-center mb-4"
+        <div
+          ref={ref}
+          className={`text-center mb-4 transition-all duration-700 ease-out ${
+            isInView
+              ? "opacity-100 translate-y-0"
+              : "opacity-0 translate-y-[30px]"
+          }`}
         >
           <h2 className="text-3xl md:text-5xl font-heading font-bold text-white mb-4 tracking-[-0.02em] leading-tight">
             Trusted by <br className="sm:hidden" />
@@ -44,7 +47,7 @@ export default function TrustSection() {
               <span className="text-gray-400">Google Reviews</span>
             </div>
           </div>
-        </m.div>
+        </div>
 
         {/* Customer Testimonials Grid */}
         <Testimonials />

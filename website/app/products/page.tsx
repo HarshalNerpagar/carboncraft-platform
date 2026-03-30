@@ -2,19 +2,23 @@ import type { Metadata } from "next";
 import { getCategories, getAllProducts } from "@/lib/products";
 import ProductsPageClient from "@/components/products/ProductsPageClient";
 
+// Force static generation — products page reads from static JSON
+export const dynamic = "force-static";
+export const revalidate = 3600;
+
 export const metadata: Metadata = {
   title: "Premium Metal Cards Collection | Custom Designs",
   description:
-    "Browse CarbonCraft's premium metal card collection. Choose from 85+ unique designs including Batman, John Wick, Crypto themes. Metal cards from ₹2,999, Plastic from ₹999.",
+    "Browse CarbonCraft's premium metal card collection. Choose from 216+ unique designs in Laser Engraved and Color Series. Premium metal cards at ₹2,999 (80% off).",
   keywords:
-    "metal cards collection, custom card designs, Batman metal card, John Wick card, crypto cards, premium card designs, laser engraved cards",
+    "metal cards collection, custom card designs, laser engraved cards, color metal cards, premium card designs, CarbonCraft cards",
   alternates: {
     canonical: "/products",
   },
   openGraph: {
     title: "Premium Metal Cards Collection | CarbonCraft",
     description:
-      "Browse 85+ unique metal card designs. Custom laser-engraved premium cards starting at ₹2,999.",
+      "Browse 216+ unique metal card designs. Custom laser-engraved premium cards starting at ₹2,999.",
     url: "https://carboncraft.in/products",
     type: "website",
   },
@@ -32,20 +36,14 @@ function generateStructuredData(productCount: number) {
       {
         "@type": "ListItem",
         position: 1,
-        name: "Metal Cards",
+        name: "Laser Engraved",
         description: "Premium laser-engraved metal credit cards - ₹2,999",
       },
       {
         "@type": "ListItem",
         position: 2,
-        name: "Plastic Cards",
-        description: "High-quality printed plastic card designs - ₹999",
-      },
-      {
-        "@type": "ListItem",
-        position: 3,
-        name: "Tap & Pay Cards",
-        description: "Contactless metal cards with NFC technology - ₹7,999",
+        name: "Color Series",
+        description: "Vibrant full-color printed metal cards - ₹2,999",
       },
     ],
   };
@@ -70,7 +68,7 @@ export default function ProductsPage() {
           Our <span className="text-[#DDBE64]">Collection</span>
         </h1>
         <p className="text-base font-body text-gray-400 max-w-xl mx-auto mb-6 lg:mb-8 hidden sm:block">
-          Choose from metal, plastic, or contactless card solutions
+          Choose from laser engraved or color series designs
         </p>
 
         {/* Category Navigation - Client Component */}

@@ -335,6 +335,29 @@ class Order(Base):
         comment="Estimated delivery date",
     )
 
+    # Shiprocket Integration
+    shiprocket_order_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        index=True,
+        comment="Shiprocket order ID",
+    )
+    shiprocket_shipment_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="Shiprocket shipment ID",
+    )
+    shipping_mode: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        nullable=True,
+        comment="Shipping mode: pickup or delivery",
+    )
+    shipping_landmark: Mapped[Optional[str]] = mapped_column(
+        String(200),
+        nullable=True,
+        comment="Shipping landmark for address",
+    )
+
     # Razorpay Integration
     razorpay_order_id: Mapped[Optional[str]] = mapped_column(
         String(100),

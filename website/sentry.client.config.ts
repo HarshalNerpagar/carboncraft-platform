@@ -19,7 +19,7 @@ Sentry.init({
   tracesSampleRate: 0.1, // 10% of transactions for performance monitoring
 
   // Session Replay for debugging user issues
-  replaysSessionSampleRate: 0.1, // 10% of sessions
+  replaysSessionSampleRate: 0.01, // 1% of sessions (reduced from 10% to lower JS load)
   replaysOnErrorSampleRate: 1.0, // 100% of sessions with errors
 
   // Environment tag

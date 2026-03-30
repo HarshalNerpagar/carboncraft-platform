@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { type Product, formatProductName } from "@/lib/products";
 import { IMAGE_SIZES, PRODUCT_BLUR_DATA_URL } from "@/lib/image-sizes";
+import { isShopifyCdnUrl, shopifyLoader } from "@/lib/shopify-loader";
 
 interface ProductCardProps {
   product: Product;
@@ -47,6 +48,7 @@ const ProductCard = memo(function ProductCard({ product, priority = false }: Pro
           blurDataURL={PRODUCT_BLUR_DATA_URL}
           priority={priority}
           onLoad={() => setIsLoading(false)}
+          {...(isShopifyCdnUrl(mainImage) ? { loader: shopifyLoader } : {})}
         />
 
         {/* Simple Discount Badge */}

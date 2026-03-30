@@ -1,24 +1,32 @@
-import dynamic from "next/dynamic";
-import { HeroSection, BestsellerSection } from "@/components/home";
+import nextDynamic from "next/dynamic";
+import { HeroSection } from "@/components/home";
+
+// Force static generation — homepage has no dynamic data
+export const dynamic = "force-static";
+export const revalidate = 3600;
 
 // Lazy load below-the-fold components for better LCP
-const TrustSection = dynamic(() => import("@/components/home/TrustSection"), {
+const BestsellerSection = nextDynamic(
+  () => import("@/components/home/BestsellerSection"),
+  { loading: () => <div className="min-h-[500px]" /> }
+);
+const TrustSection = nextDynamic(() => import("@/components/home/TrustSection"), {
   loading: () => <div className="min-h-[400px]" />,
 });
-const HowItWorks = dynamic(() => import("@/components/home/HowItWorks"), {
+const HowItWorks = nextDynamic(() => import("@/components/home/HowItWorks"), {
   loading: () => <div className="min-h-[300px]" />,
 });
-const SecuritySection = dynamic(
+const SecuritySection = nextDynamic(
   () => import("@/components/home/SecuritySection"),
   { loading: () => <div className="min-h-[300px]" /> }
 );
-const HomeFAQ = dynamic(() => import("@/components/home/HomeFAQ"), {
+const HomeFAQ = nextDynamic(() => import("@/components/home/HomeFAQ"), {
   loading: () => <div className="min-h-[200px]" />,
 });
-const FinalCTA = dynamic(() => import("@/components/home/FinalCTA"), {
+const FinalCTA = nextDynamic(() => import("@/components/home/FinalCTA"), {
   loading: () => <div className="min-h-[200px]" />,
 });
-const StickyCTA = dynamic(() => import("@/components/home/StickyCTA"));
+const StickyCTA = nextDynamic(() => import("@/components/home/StickyCTA"));
 
 // Section separator component
 function SectionSeparator() {

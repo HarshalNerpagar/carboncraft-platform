@@ -26,6 +26,7 @@ from apscheduler.jobstores.base import JobLookupError
 from app.core.database import async_session_maker
 from app.services.training_metrics_service import TrainingMetricsService
 from app.services.training_reaper_service import TrainingReaperService
+from app.services.data_retention_service import DataRetentionService
 
 logger = logging.getLogger(__name__)
 
@@ -247,6 +248,35 @@ async def reset_stuck_training():
         logger.error(f"Stuck training reset failed: {e}", exc_info=True)
 
 
+async def daily_data_retention():
+    """
+    Run data retention cleanup to delete old rows from unbounded tables.
+
+    Runs daily at 4 AM IST. Policies:
+    - conversation_scratchpads: 30 days
+    - error_logs: 30 days
+    - lead_score_history: 90 days
+    - lead_score_alerts (actioned): 30 days
+    - conversation_locks (expired): 1 day
+    - analysis_retry_queue (terminal): 30 days
+    """
+    logger.info("Starting daily data retention cleanup")
+
+    try:
+        async with async_session_maker() as db:
+            service = DataRetentionService(db)
+            results = await service.run_all()
+
+            total = sum(results.values())
+            logger.info(
+                f"Data retention cleanup completed: {total} rows deleted",
+                extra={"retention_results": results},
+            )
+
+    except Exception as e:
+        logger.error(f"Data retention cleanup failed: {e}", exc_info=True)
+
+
 def start_scheduler():
     """
     Initialize and start the scheduler.
@@ -327,6 +357,21 @@ def start_scheduler():
         IntervalTrigger(minutes=5),
         id='reset_stuck_training',
         name='Reset Stuck Training Conversations',
+        replace_existing=True,
+        max_instances=1
+    )
+
+    # Daily data retention cleanup - 4 AM IST
+    # Deletes old rows from unbounded tables to prevent disk growth
+    scheduler.add_job(
+        daily_data_retention,
+        CronTrigger(
+            hour=4,
+            minute=0,
+            timezone="Asia/Kolkata"
+        ),
+        id='daily_data_retention',
+        name='Daily Data Retention Cleanup',
         replace_existing=True,
         max_instances=1
     )

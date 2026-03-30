@@ -3,8 +3,8 @@
 import { useState, useRef, useEffect, useCallback, memo, useMemo } from "react";
 import Image from "next/image";
 
-// Only import first 10 reviews for initial render, rest loaded on interaction
-const reviewsData = require("@/lib/reviews_data_ranked.json");
+// Load only 10 reviews initially (~8KB vs 83KB full set)
+const initialReviewsData = require("@/lib/reviews_initial.json");
 
 // Star icon component
 const StarIcon = memo(function StarIcon() {
@@ -65,9 +65,19 @@ interface Review {
 }
 
 const Testimonials = memo(function Testimonials() {
-  // Use all reviews
-  const allReviews = reviewsData.reviews as Review[];
-  const baseReviews = useMemo(() => allReviews, [allReviews]);
+  // Start with 10 reviews, load full set on first interaction
+  const [baseReviews, setBaseReviews] = useState<Review[]>(
+    initialReviewsData.reviews as Review[]
+  );
+  const [fullLoaded, setFullLoaded] = useState(false);
+
+  const loadFullReviews = useCallback(() => {
+    if (fullLoaded) return;
+    setFullLoaded(true);
+    import("@/lib/reviews_data_ranked.json").then((mod) => {
+      setBaseReviews(mod.reviews as Review[]);
+    });
+  }, [fullLoaded]);
   const [currentSlide, setCurrentSlide] = useState(baseReviews.length);
   const [selectedReview, setSelectedReview] = useState<Review | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(true);
@@ -111,6 +121,7 @@ const Testimonials = memo(function Testimonials() {
   }, []);
 
   const nextSlide = useCallback(() => {
+    loadFullReviews();
     setCurrentSlide((prev) => {
       const next = prev + 1;
       if (next >= baseReviews.length * 2) {
@@ -124,9 +135,10 @@ const Testimonials = memo(function Testimonials() {
       return next;
     });
     stopAutoPlay();
-  }, [baseReviews.length, scrollToSlide, stopAutoPlay]);
+  }, [baseReviews.length, scrollToSlide, stopAutoPlay, loadFullReviews]);
 
   const prevSlide = useCallback(() => {
+    loadFullReviews();
     setCurrentSlide((prev) => {
       const next = prev - 1;
       if (next < baseReviews.length) {
@@ -140,7 +152,7 @@ const Testimonials = memo(function Testimonials() {
       return next;
     });
     stopAutoPlay();
-  }, [baseReviews.length, scrollToSlide, stopAutoPlay]);
+  }, [baseReviews.length, scrollToSlide, stopAutoPlay, loadFullReviews]);
 
   const goToSlide = useCallback(
     (index: number) => {

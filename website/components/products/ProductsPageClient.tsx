@@ -12,7 +12,7 @@ interface ProductsPageClientProps {
 export default function ProductsPageClient({
   categories,
 }: ProductsPageClientProps) {
-  const [activeCategory, setActiveCategory] = useState("metal");
+  const [activeCategory, setActiveCategory] = useState("laser");
 
   const activeProducts =
     categories.find((c) => c.id === activeCategory)?.products || [];
