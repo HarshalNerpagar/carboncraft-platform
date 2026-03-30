@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import type { Product } from "@/lib/products";
 import { trackAddToCart } from "@/lib/analytics";
 
@@ -63,14 +62,6 @@ export default function OrderButton({
             </svg>
           </span>
         </button>
-
-        {/* Secondary CTA */}
-        <Link
-          href="/schedule"
-          className="block w-full text-center py-3 px-6 border border-gray-600 hover:border-[#DDBE64] rounded-xl text-gray-300 hover:text-white font-ui font-medium transition-colors"
-        >
-          Schedule a Video Call
-        </Link>
 
         {/* Trust Badges */}
         <div className="flex items-center justify-center gap-4 pt-2">

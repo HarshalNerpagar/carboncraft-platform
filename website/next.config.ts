@@ -71,11 +71,6 @@ const nextConfig: NextConfig = {
         permanent: true,
       },
       {
-        source: "/scheduleAppt",
-        destination: "/schedule",
-        permanent: true,
-      },
-      {
         source: "/contact-us",
         destination: "/contact",
         permanent: true,

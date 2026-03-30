@@ -25,7 +25,6 @@ const cspDirectives = {
     "https://connect.facebook.net",
     "https://www.facebook.com",
     "https://widget.trustpilot.com",
-    "https://assets.calendly.com",
   ],
 
   // CSS sources
@@ -33,7 +32,6 @@ const cspDirectives = {
     "'self'",
     "'unsafe-inline'", // Required for styled-jsx and inline styles
     "https://fonts.googleapis.com",
-    "https://assets.calendly.com",
   ],
 
   // Image sources
@@ -65,7 +63,6 @@ const cspDirectives = {
     "https://www.facebook.com",
     "https://connect.facebook.net",
     "https://widget.trustpilot.com",
-    "https://calendly.com",
     // WebSocket for development hot reload
     process.env.NODE_ENV === "development" ? "ws://localhost:*" : "",
   ].filter(Boolean),
@@ -77,7 +74,6 @@ const cspDirectives = {
     "https://api.razorpay.com",
     "https://www.youtube.com",
     "https://www.youtube-nocookie.com",
-    "https://calendly.com",
     "https://widget.trustpilot.com",
   ],
 
