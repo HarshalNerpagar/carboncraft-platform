@@ -88,6 +88,16 @@ const faqCategories = [
     ],
   },
   {
+    category: "Product & Features",
+    faqs: [
+      {
+        question: "Do metal cards support contactless (NFC) payments?",
+        answer:
+          "Metal cards are designed for durability and a premium feel. Due to the nature of metal construction, contactless (NFC) functionality is not included. However, all cards work seamlessly with chip and swipe transactions.",
+      },
+    ],
+  },
+  {
     category: "Security & Privacy",
     faqs: [
       {
