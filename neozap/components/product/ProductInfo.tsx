@@ -34,9 +34,9 @@ function generateViewingCount(productId: string): number {
 
   const timeVariation = Math.sin((hour * 60 + minutes) / 100) * 10;
   const productVariation = (seed % 15);
-  const base = 12 + productVariation + timeVariation;
+  const base = 240 + productVariation * 20 + timeVariation * 20;
 
-  return Math.max(5, Math.min(52, Math.round(base * baseMultiplier)));
+  return Math.max(100, Math.min(1040, Math.round(base * baseMultiplier)));
 }
 
 // Generate orders today - DETERMINISTIC based on date and hour
@@ -50,15 +50,15 @@ function generateOrdersToday(productId: string): number {
   const dailySeed = (productSeed + dayOfYear) % 10;
 
   if (hour < 6) return 0;
-  if (hour < 9) return 1 + (dailySeed % 2);
-  if (hour < 11) return 2 + (dailySeed % 2);
-  if (hour < 13) return 3 + (dailySeed % 3);
-  if (hour < 15) return 5 + (dailySeed % 3);
-  if (hour < 17) return 7 + (dailySeed % 3);
-  if (hour < 19) return 9 + (dailySeed % 4);
-  if (hour < 21) return 11 + (dailySeed % 4);
-  if (hour < 23) return 13 + (dailySeed % 5);
-  return 15 + (dailySeed % 5);
+  if (hour < 9) return 20 + (dailySeed % 20);
+  if (hour < 11) return 40 + (dailySeed % 20);
+  if (hour < 13) return 60 + (dailySeed % 40);
+  if (hour < 15) return 100 + (dailySeed % 40);
+  if (hour < 17) return 140 + (dailySeed % 40);
+  if (hour < 19) return 180 + (dailySeed % 60);
+  if (hour < 21) return 220 + (dailySeed % 60);
+  if (hour < 23) return 260 + (dailySeed % 80);
+  return 300 + (dailySeed % 80);
 }
 
 export default function ProductInfo({
@@ -72,7 +72,7 @@ export default function ProductInfo({
   const productSeed = product?._id || product?.name || 'default';
 
   // Initialize state with default values, update on client
-  const [viewingCount, setViewingCount] = useState(12);
+  const [viewingCount, setViewingCount] = useState(240);
   const [ordersToday, setOrdersToday] = useState(0);
   const [isClient, setIsClient] = useState(false);
 
@@ -89,9 +89,9 @@ export default function ProductInfo({
     // Update viewing count every 8-15 seconds with small fluctuations
     const viewingInterval = setInterval(() => {
       setViewingCount(prev => {
-        const change = Math.floor(Math.random() * 7) - 3;
+        const change = Math.floor(Math.random() * 81) - 40;
         const newCount = prev + change;
-        if (newCount < 5 || newCount > 55) {
+        if (newCount < 100 || newCount > 1100) {
           return generateViewingCount(productSeed);
         }
         return newCount;
