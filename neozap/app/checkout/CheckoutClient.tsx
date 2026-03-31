@@ -77,7 +77,7 @@ export default function CheckoutClient() {
     pincode: "",
     city: "",
     state: "",
-    saveInfo: false,
+    pickupSameAsDelivery: true,
     paymentMethod: "cod",
   });
 
@@ -144,12 +144,10 @@ export default function CheckoutClient() {
   // ─── Price computation ─────────────────────────────────────────
 
   const basePrice = priceParam * quantity;
-  const codExtraCharge = 1000;
-  const onlineDiscount = 100;
 
   const isOnline = form.paymentMethod === "online";
   const subtotal = basePrice;
-  const totalPrice = isOnline ? subtotal : subtotal + codExtraCharge;
+  const totalPrice = subtotal;
   const payNowAmount = isOnline ? totalPrice : 1000; // COD pays ₹1,000 advance
   const codRemainingAmount = isOnline ? 0 : totalPrice - payNowAmount;
 
@@ -256,7 +254,8 @@ export default function CheckoutClient() {
                   : { name: productSlug, price: priceParam },
                 paymentDetails,
                 requirements: "",
-                needsPickup: false,
+                needsPickup: service === "convert-credit",
+                pickupSameAsDelivery: service === "convert-credit" ? form.pickupSameAsDelivery : false,
                 shippingAddress: [form.address, form.apartment]
                   .filter(Boolean)
                   .join(", "),
@@ -290,7 +289,8 @@ export default function CheckoutClient() {
                 paymentOption: paymentOptionId,
                 namePosition: "front",
                 selectedColor: "black",
-                needsPickup: false,
+                needsPickup: service === "convert-credit",
+                pickupSameAsDelivery: service === "convert-credit" ? form.pickupSameAsDelivery : false,
                 requirements: "",
               })
             );
@@ -615,18 +615,20 @@ export default function CheckoutClient() {
                     </div>
                   </div>
 
-                  {/* Save info checkbox */}
-                  <label className="flex items-center gap-2 cursor-pointer py-1">
-                    <input
-                      type="checkbox"
-                      checked={form.saveInfo}
-                      onChange={(e) => updateField("saveInfo", e.target.checked)}
-                      className="w-4 h-4 rounded border-gray-300 text-[#20c8a4] focus:ring-[#20c8a4]"
-                    />
-                    <span className="text-gray-600 font-body text-xs sm:text-sm">
-                      Save this information for next time
-                    </span>
-                  </label>
+                  {/* Pickup address checkbox - only for card conversion */}
+                  {service === "convert-credit" && (
+                    <label className="flex items-center gap-2 cursor-pointer py-1">
+                      <input
+                        type="checkbox"
+                        checked={form.pickupSameAsDelivery}
+                        onChange={(e) => updateField("pickupSameAsDelivery", e.target.checked)}
+                        className="w-4 h-4 rounded border-gray-300 text-[#20c8a4] focus:ring-[#20c8a4]"
+                      />
+                      <span className="text-gray-600 font-body text-xs sm:text-sm">
+                        Pickup address is same as delivery address
+                      </span>
+                    </label>
+                  )}
                 </div>
               </section>
 
@@ -676,11 +678,6 @@ export default function CheckoutClient() {
                         <span className="text-gray-400 text-[10px] sm:text-xs font-ui">+17</span>
                       </div>
                     </div>
-                    <div className="ml-6 sm:ml-8 mt-1">
-                      <span className="bg-green-600 text-white text-[10px] sm:text-xs font-ui font-bold px-1.5 sm:px-2 py-0.5 rounded">
-                        SAVE ₹{onlineDiscount}
-                      </span>
-                    </div>
                   </div>
 
                   {/* COD */}
@@ -710,13 +707,10 @@ export default function CheckoutClient() {
                             Cash On Delivery
                           </span>
                           <p className="text-gray-500 font-body text-[10px] sm:text-xs mt-0.5">
-                            Pay <span className="font-semibold text-gray-700">₹1000</span> now, rest ₹{(subtotal + codExtraCharge - 1000).toLocaleString()} on delivery
+                            Pay <span className="font-semibold text-gray-700">₹1,000</span> now, rest ₹{(subtotal - 1000).toLocaleString()} on delivery
                           </p>
                         </div>
                       </div>
-                      <span className="border border-gray-800 text-gray-800 text-[10px] sm:text-xs font-ui font-bold px-1.5 sm:px-2 py-0.5 sm:py-1 rounded flex-shrink-0 whitespace-nowrap">
-                        Extra ₹{codExtraCharge.toLocaleString()}
-                      </span>
                     </div>
                   </div>
                 </div>
@@ -755,31 +749,51 @@ export default function CheckoutClient() {
                   <div className="space-y-2 pb-3 border-b border-gray-200">
                     <div className="flex justify-between text-xs sm:text-sm">
                       <span className="text-gray-600 font-body">
-                        {isOnline ? "Online Payment" : "COD (Partial Payment)"}
+                        {product ? formatProductName(product.name) : "Metal Card"}{quantity > 1 ? ` x ${quantity}` : ""}
                       </span>
                       <span className="text-gray-900 font-ui font-medium">
-                        ₹{payNowAmount.toLocaleString()}
+                        ₹{subtotal.toLocaleString()}
                       </span>
+                    </div>
+                    <div className="flex justify-between text-xs sm:text-sm">
+                      <span className="text-gray-600 font-body">Shipping</span>
+                      <span className="text-green-600 font-ui font-medium">FREE</span>
                     </div>
                   </div>
 
-                  {/* Total */}
-                  <div className="pt-3 pb-2">
+                  {/* Order Total */}
+                  <div className="pt-3 pb-2 border-b border-gray-200">
                     <div className="flex justify-between items-baseline">
                       <span className="text-gray-900 font-ui font-bold text-sm sm:text-base">
-                        Total
+                        Order Total
                       </span>
-                      <span className="text-gray-900 font-ui font-bold text-xl sm:text-2xl">
-                        ₹{payNowAmount.toLocaleString()}
+                      <span className="text-gray-900 font-ui font-bold text-lg sm:text-xl">
+                        ₹{totalPrice.toLocaleString()}
                       </span>
                     </div>
                   </div>
 
-                  {/* COD Note */}
+                  {/* COD Payment Breakdown */}
                   {!isOnline && codRemainingAmount > 0 && (
-                    <p className="text-gray-600 font-body text-xs sm:text-sm mt-2 leading-relaxed">
-                      Please Note: Remaining amount of ₹{codRemainingAmount.toLocaleString()} will be collected during delivery.
-                    </p>
+                    <div className="mt-3 bg-gray-50 border border-gray-200 rounded-lg p-3 sm:p-4">
+                      <p className="text-gray-900 font-ui font-semibold text-xs sm:text-sm mb-2">
+                        Payment Breakdown
+                      </p>
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between text-xs sm:text-sm">
+                          <span className="text-gray-600 font-body">Pay Now (Advance)</span>
+                          <span className="text-gray-900 font-ui font-bold">
+                            ₹{payNowAmount.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-xs sm:text-sm">
+                          <span className="text-gray-600 font-body">Pay on Delivery</span>
+                          <span className="text-gray-900 font-ui font-medium">
+                            ₹{codRemainingAmount.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                   )}
 
                   {/* Error */}
@@ -833,10 +847,17 @@ export default function CheckoutClient() {
         <div className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-3 sm:p-4 z-20 shadow-[0_-4px_12px_rgba(0,0,0,0.1)]">
           <div className="flex items-center gap-3">
             <div className="flex-shrink-0">
-              <p className="text-gray-500 font-body text-[10px]">Pay now</p>
+              <p className="text-gray-500 font-body text-[10px]">
+                {isOnline ? "Total" : "Pay now"}
+              </p>
               <p className="text-gray-900 font-ui font-bold text-lg leading-tight">
                 ₹{payNowAmount.toLocaleString()}
               </p>
+              {!isOnline && codRemainingAmount > 0 && (
+                <p className="text-gray-500 font-body text-[10px] leading-tight">
+                  + ₹{codRemainingAmount.toLocaleString()} on delivery
+                </p>
+              )}
             </div>
             <button
               onClick={handleCompleteOrder}

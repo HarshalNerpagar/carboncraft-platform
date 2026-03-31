@@ -10,8 +10,6 @@ import HeroAnimations from "./HeroAnimations";
 export default function HeroSection() {
   return (
     <div className="bg-black text-white relative overflow-hidden">
-      {/* Background Glow Effect - positioned to extend into Best Sellers section */}
-      <div className="absolute left-[-180px] bottom-[-300px] w-[500px] h-[800px] bg-[radial-gradient(ellipse,rgba(32,200,164,0.25),transparent_70%)] pointer-events-none z-0" />
       <div className="relative flex flex-col-reverse md:flex-row md:items-center px-4 sm:px-6 md:px-12 lg:px-16 pb-8 md:pb-0 md:min-h-[90vh]">
         {/* Left Side Text */}
         <div className="text-center md:text-left md:w-[45%] lg:w-[40%] relative z-10">
@@ -40,13 +38,13 @@ export default function HeroSection() {
         </div>
 
         {/* Right Side Video */}
-        <div className="w-full md:w-[55%] lg:w-[60%] flex items-center justify-center md:justify-end overflow-hidden">
+        <div className="w-full -mx-2 sm:-mx-3 md:mx-0 md:w-[55%] lg:w-[60%] flex items-center justify-center md:justify-end overflow-hidden">
           <video
             autoPlay
             loop
             muted
             playsInline
-            className="w-full max-w-[420px] md:max-w-[700px] h-auto object-contain pointer-events-none animate-fade-in"
+            className="w-full max-w-[560px] md:max-w-[750px] h-auto object-contain pointer-events-none animate-fade-in"
           >
             <source src="/cardVideo.webm" type="video/webm" />
           </video>

@@ -84,7 +84,7 @@ export interface CheckoutFormData {
   pincode: string;
   city: string;
   state: string;
-  saveInfo: boolean;
+  pickupSameAsDelivery: boolean;
   paymentMethod: "online" | "cod";
 }
 
