@@ -208,7 +208,7 @@ export function useMarkNeedsAttention() {
   return useMutation({
     mutationFn: ({ id, needsAttention }: { id: string; needsAttention: boolean }) =>
       api.updateConversationStatus(id, undefined, undefined, needsAttention),
-    onSuccess: (_: any, variables: { id: string }) => {
+    onSuccess: (_: any, variables: { id: string; needsAttention: boolean }) => {
       queryClient.invalidateQueries({ queryKey: ['conversation', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
