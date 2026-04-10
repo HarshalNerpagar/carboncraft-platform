@@ -7,9 +7,10 @@
  * - Message input with emoji and AI suggestions
  */
 
-import { memo, useState, useCallback, useEffect } from 'react';
+import { memo, useState, useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { useInbox } from '../../contexts/InboxContext';
+import { useWebSocketContext } from '../../../../contexts/WebSocketContext';
 import {
   useConversationMessages,
   useSendMessage,
@@ -47,6 +48,31 @@ function ChatPanel({
     agent,
     isAdmin,
   } = useInbox();
+
+  const { subscribe, unsubscribe, isConnected } = useWebSocketContext();
+  const previousConversationIdRef = useRef<string | null>(null);
+
+  // Subscribe to WebSocket for real-time message delivery
+  useEffect(() => {
+    // Unsubscribe from previous conversation
+    if (previousConversationIdRef.current && previousConversationIdRef.current !== selectedConversationId) {
+      unsubscribe(previousConversationIdRef.current);
+    }
+
+    // Subscribe to new conversation
+    if (selectedConversationId && isConnected) {
+      subscribe(selectedConversationId);
+    }
+
+    previousConversationIdRef.current = selectedConversationId || null;
+
+    // Cleanup on unmount
+    return () => {
+      if (previousConversationIdRef.current) {
+        unsubscribe(previousConversationIdRef.current);
+      }
+    };
+  }, [selectedConversationId, isConnected, subscribe, unsubscribe]);
 
   // Message input state
   const [messageInput, setMessageInput] = useState('');

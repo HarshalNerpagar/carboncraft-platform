@@ -157,8 +157,10 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
           }
           // Invalidate conversation lists (to update last_message preview)
           queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
           queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
           queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
           break;
 
         case EventType.MESSAGE_REACTION:
@@ -193,8 +195,10 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
         case EventType.CONVERSATION_CLOSED:
           console.log('[WebSocket] Conversation update:', data.type, data.data.conversation_id);
           queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
           queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
           queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+          queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
           if (data.data.conversation_id) {
             queryClient.invalidateQueries({
               queryKey: ['conversation', data.data.conversation_id],
@@ -268,6 +272,10 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
         // Re-subscribe to previously subscribed conversations
         subscribedConversations.forEach(convId => {
           ws.send(JSON.stringify({ type: 'subscribe', conversation_id: convId }));
+          // Force-refetch messages to catch any missed during reconnection gap
+          queryClient.invalidateQueries({
+            queryKey: ['conversation', convId, 'messages'],
+          });
         });
       };
 
