@@ -176,15 +176,12 @@ async def get_conversation_counts(
             Conversation.status != ConversationStatus.CLOSED
         ).label('unassigned_count'),
         func.count().filter(
-            or_(
-                Conversation.status == ConversationStatus.AI_HANDLING,
-                Conversation.ai_handled == True
-            )
+            Conversation.ai_handled == True,
+            Conversation.status != ConversationStatus.CLOSED
         ).label('ai_handling_count'),
-        # Human Handling: ai_handled = FALSE AND assigned_to_id IS NOT NULL AND status != CLOSED
+        # Human Handling: ai_handled = FALSE AND status != CLOSED
         func.count().filter(
             Conversation.ai_handled == False,
-            Conversation.assigned_to_id.isnot(None),
             Conversation.status != ConversationStatus.CLOSED
         ).label('human_handling_count'),
         # Needs Escalation: status = ESCALATED OR needs_attention = TRUE AND status != CLOSED
@@ -1303,10 +1300,14 @@ async def update_conversation(
             if new_status == ConversationStatus.CLOSED and old_status != ConversationStatus.CLOSED:
                 is_closing = True
             conv.status = new_status
+            if new_status == ConversationStatus.CLOSED:
+                conv.needs_attention = False
 
     # Update AI handling
     if request.ai_enabled is not None:
         conv.ai_handled = request.ai_enabled
+        if request.ai_enabled:
+            conv.needs_attention = False
 
     await db.commit()
     await db.refresh(conv)
@@ -1684,6 +1685,7 @@ async def assign_conversation(
     conv.assigned_to_id = agent_uuid
     conv.assigned_at = datetime.now(timezone.utc)
     conv.ai_handled = False
+    conv.needs_attention = False
 
     # Track agent in handled_by if not already there
     if conv.handled_by is None:
@@ -1740,7 +1742,12 @@ async def unassign_conversation(
 
     conv.assigned_to_id = None
     conv.assigned_at = None
-    conv.ai_handled = True  # Return to AI handling
+    # Only return to AI handling if AI is globally enabled
+    from app.services.settings_service import settings_service
+    global_ai_enabled = await settings_service.is_ai_enabled(db)
+    conv.ai_handled = global_ai_enabled
+    if not global_ai_enabled:
+        conv.needs_attention = True
 
     # Set status to ACTIVE so it appears in the unassigned pool
     # (The unassigned filter only shows ACTIVE, WAITING, AI_HANDLING, UNREAD)
@@ -1826,6 +1833,7 @@ async def transfer_conversation(
     # Update assignment
     conv.assigned_to_id = to_agent_uuid
     conv.assigned_at = datetime.now(timezone.utc)
+    conv.needs_attention = False
 
     # Track in handled_by
     if conv.handled_by is None:

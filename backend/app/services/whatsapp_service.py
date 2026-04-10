@@ -261,13 +261,17 @@ class WhatsAppService:
         if conversation:
             # If conversation was closed, reopen it
             if conversation.status == ConversationStatus.CLOSED:
-                conversation.status = ConversationStatus.ACTIVE
+                ai_enabled = await settings_service.is_ai_enabled(db)
+                conversation.status = ConversationStatus.AI_HANDLING if ai_enabled else ConversationStatus.WAITING
+                conversation.ai_handled = ai_enabled
+                conversation.needs_attention = not ai_enabled
                 conversation.ended_at = None
                 await db.commit()
                 logger.info(
                     "Reopened closed conversation",
                     conversation_id=str(conversation.id),
                     previous_status="closed",
+                    ai_enabled=ai_enabled,
                 )
             else:
                 logger.debug(

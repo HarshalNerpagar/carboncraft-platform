@@ -229,7 +229,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
         return conv.ai_enabled;
       }
       if (selectedFilter === 'human_handling') {
-        return !conv.ai_enabled && conv.assigned_to_id !== null;
+        return !conv.ai_enabled;
       }
       if (selectedFilter === 'needs_escalation') {
         return conv.status === 'escalated' || conv.needs_attention;
