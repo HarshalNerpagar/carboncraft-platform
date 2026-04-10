@@ -935,6 +935,35 @@ async def send_message(
             )
         reply_to_whatsapp_id = reply_to_msg.whatsapp_message_id
 
+    # Check if another agent has a lock on this conversation
+    try:
+        from app.services.conversation_lock_service import conversation_lock_service
+        from app.models.conversation_lock import LockType
+
+        can_send, block_reason = await conversation_lock_service.can_agent_send_message(
+            db, conv_uuid, current_agent.id
+        )
+        if not can_send:
+            raise HTTPException(
+                status_code=409,
+                detail={"message": block_reason, "error": "conversation_locked"}
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(
+            "Lock check failed, proceeding with send",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
+
+    # Cancel any pending AI batch for this conversation
+    try:
+        from app.services.message_batch_service import message_batch_service
+        await message_batch_service._cleanup_conversation(str(conv_uuid))
+    except Exception:
+        pass  # Batch cleanup failure should not block agent send
+
     logger.info(
         "Sending message from admin",
         conversation_id=conversation_id,
@@ -985,6 +1014,14 @@ async def send_message(
 
     # Note: save_message already commits, but we need to commit conversation updates
     await db.commit()
+
+    # Acquire a RESPONDING lock so other agents/AI know this agent just responded
+    try:
+        await conversation_lock_service.acquire_lock(
+            db, conv_uuid, current_agent.id, LockType.RESPONDING, force=True
+        )
+    except Exception:
+        pass  # Lock acquisition failure should never block a successful send
 
     # Broadcast message via WebSocket: full to subscribers, lightweight to all
     try:
@@ -1270,6 +1307,7 @@ class UpdateConversationRequest(BaseModel):
     """Request body for updating conversation."""
     status: Optional[str] = None
     ai_enabled: Optional[bool] = None
+    needs_attention: Optional[bool] = None
 
 
 @router.patch("/{conversation_id}")
@@ -1333,6 +1371,10 @@ async def update_conversation(
         conv.ai_handled = request.ai_enabled
         if request.ai_enabled:
             conv.needs_attention = False
+
+    # Update needs_attention flag
+    if request.needs_attention is not None:
+        conv.needs_attention = request.needs_attention
 
     await db.commit()
     await db.refresh(conv)

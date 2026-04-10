@@ -286,6 +286,16 @@ async def websocket_endpoint(
 
     except WebSocketDisconnect:
         await connection_manager.disconnect(connection.connection_id)
+        # Release all conversation locks held by disconnected agent
+        try:
+            from app.core.database import async_session_maker
+            from app.services.conversation_lock_service import conversation_lock_service
+            async with async_session_maker() as lock_db:
+                released = await conversation_lock_service.release_all_agent_locks(lock_db, agent.id)
+                if released:
+                    logger.info(f"Released {released} locks for disconnected agent {agent.id}")
+        except Exception as e:
+            logger.warning(f"Failed to release locks on disconnect: {e}")
     except Exception as e:
         logger.error(
             "WebSocket error",

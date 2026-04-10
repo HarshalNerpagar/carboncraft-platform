@@ -222,6 +222,26 @@ async def send_whatsapp_message(
         conversation_id=str(request.conversation_id)[:8],
     )
 
+    # Check if a human agent has a lock — if so, suppress AI response
+    try:
+        from app.services.conversation_lock_service import conversation_lock_service
+
+        lock_status = await conversation_lock_service.get_lock_status(db, request.conversation_id)
+        if lock_status and not lock_status.get("is_expired", True):
+            logger.info(
+                "AI response suppressed - agent has conversation lock",
+                conversation_id=str(request.conversation_id),
+                locked_by=lock_status.get("locked_by_name"),
+            )
+            return SendWhatsAppResponse(
+                status="suppressed_by_lock",
+                whatsapp_message_id=None,
+                message_id=None,
+            )
+    except Exception as e:
+        logger.warning(f"Lock check failed, proceeding with AI send: {e}")
+        # Don't block AI on lock service errors
+
     try:
         # Normalize phone number
         phone = ''.join(c for c in request.phone if c.isdigit())[-10:]
