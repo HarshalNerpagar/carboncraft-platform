@@ -473,14 +473,28 @@ async def process_incoming_messages(
             # This prevents blue ticks from appearing before an agent actually sees the message.
             # Blue ticks should only appear when an agent opens the conversation or replies.
 
-            # === GREETING TEMPLATE DISABLED ===
-            # Claude Agent now handles all greetings directly for a single, personalized response
-            # Previously: Sent WhatsApp template greeting for first-time customers
+            # === GREETING MESSAGE ===
+            # Send welcome message for new/returning customers independently of AI status.
+            # Uses the greeting configured in Settings > Greetings.
             if is_new_customer:
-                logger.info(
-                    "New customer detected - Claude Agent will handle greeting",
-                    phone=phone[-4:],
-                )
+                try:
+                    async with async_session_maker() as greeting_db:
+                        welcome_msg = await settings_service.get_welcome_message(greeting_db, is_returning=False)
+                    if welcome_msg:
+                        await whatsapp.send_text_message(to=f"91{phone}", message=welcome_msg)
+                        logger.info("Sent welcome greeting to new customer", phone=phone[-4:])
+                        # Save greeting as outbound message for audit trail
+                        async with async_session_maker() as save_db:
+                            await service.save_message(
+                                db=save_db,
+                                conversation_id=conversation_id,
+                                content=welcome_msg,
+                                sender_type=SenderType.AI,
+                                message_type=MessageType.TEXT,
+                                whatsapp_message_id=None,
+                            )
+                except Exception as e:
+                    logger.error("Failed to send greeting message", error=str(e), phone=phone[-4:])
 
             # === AI RESPONSE VIA MESSAGE BATCHING ===
             # Instead of immediate AI response, queue message for batching.
