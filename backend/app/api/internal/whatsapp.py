@@ -11,18 +11,21 @@ that may have leaked through upstream layers (defense-in-depth).
 
 import re
 import structlog
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import select
 from typing import Optional
 from uuid import UUID
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.integrations.whatsapp_client import WhatsAppClient
+from app.models.conversation import Conversation
 from app.models.message import Message, MessageType, SenderType
 from app.services.whatsapp_service import WhatsAppService
 from app.websocket.manager import connection_manager as ws_manager
-from app.websocket.events import NewMessageEvent
+from app.websocket.events import NewMessageEvent, ConversationListUpdateEvent
 
 logger = structlog.get_logger(__name__)
 
@@ -262,7 +265,7 @@ async def send_whatsapp_message(
             whatsapp_message_id=whatsapp_msg_id,
         )
 
-        # Broadcast to WebSocket for dashboard real-time update (using SANITIZED message)
+        # Broadcast to WebSocket: full to subscribers, lightweight to all
         try:
             ws_event = NewMessageEvent.create(
                 message_id=str(saved_message.id),
@@ -275,7 +278,27 @@ async def send_whatsapp_message(
                 created_at=saved_message.created_at.isoformat() if saved_message.created_at else None,
                 is_ai_generated=request.is_ai_generated,
             )
-            await ws_manager.broadcast_to_all(ws_event)
+
+            # Look up assigned agent for this conversation
+            conv_result = await db.execute(
+                select(Conversation.assigned_to_id).where(Conversation.id == request.conversation_id)
+            )
+            assigned_agent_id = conv_result.scalar_one_or_none()
+
+            ws_list_event = ConversationListUpdateEvent.create(
+                conversation_id=str(request.conversation_id),
+                last_message_preview=sanitized_message[:80] if sanitized_message else "",
+                last_message_at=saved_message.created_at.isoformat() if saved_message.created_at else datetime.now(timezone.utc).isoformat(),
+                direction="outgoing",
+                sender_name="AI Assistant",
+                is_ai_generated=request.is_ai_generated,
+            )
+            await ws_manager.broadcast_new_message(
+                conversation_id=request.conversation_id,
+                full_event=ws_event,
+                list_event=ws_list_event,
+                assigned_agent_id=assigned_agent_id,
+            )
         except Exception as ws_error:
             logger.warning(
                 "WebSocket broadcast failed",

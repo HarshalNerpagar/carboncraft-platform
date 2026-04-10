@@ -36,6 +36,9 @@ class EventType(str, Enum):
     AGENT_ONLINE = "agent_online"
     AGENT_OFFLINE = "agent_offline"
 
+    # List events
+    CONVERSATION_LIST_UPDATE = "conversation_list_update"
+
     # System events
     SYSTEM_NOTIFICATION = "system_notification"
     ERROR = "error"
@@ -270,5 +273,32 @@ class MessageReactionEvent(WebSocketEvent):
                 "conversation_id": conversation_id,
                 "emoji": emoji,
                 "removed": removed,
+            }
+        )
+
+
+class ConversationListUpdateEvent(WebSocketEvent):
+    """Lightweight event for sidebar/list updates. Sent to ALL agents.
+    Contains NO full message content - only metadata for list rendering."""
+    type: EventType = EventType.CONVERSATION_LIST_UPDATE
+
+    @classmethod
+    def create(
+        cls,
+        conversation_id: str,
+        last_message_preview: str,
+        last_message_at: str,
+        direction: str,
+        sender_name: Optional[str] = None,
+        is_ai_generated: bool = False,
+    ) -> "ConversationListUpdateEvent":
+        return cls(
+            data={
+                "conversation_id": conversation_id,
+                "last_message_preview": last_message_preview[:80] if last_message_preview else "",
+                "last_message_at": last_message_at,
+                "direction": direction,
+                "sender_name": sender_name,
+                "is_ai_generated": is_ai_generated,
             }
         )

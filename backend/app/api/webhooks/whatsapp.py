@@ -11,7 +11,7 @@ import os
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
@@ -36,7 +36,7 @@ from app.services.lead_scoring_service import LeadScoringService
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
 from app.services.deduplication_service import deduplication_service
 from app.websocket.manager import connection_manager
-from app.websocket.events import NewMessageEvent, MessageReactionEvent
+from app.websocket.events import NewMessageEvent, MessageReactionEvent, ConversationListUpdateEvent
 from app.services.reaction_service import reaction_service
 from app.services.settings_service import settings_service
 
@@ -207,7 +207,7 @@ async def process_incoming_messages(
                         emoji=parsed["emoji"],
                     )
                     if result:
-                        # Broadcast reaction update to all connected agents
+                        # Broadcast reaction to conversation subscribers only
                         try:
                             ws_event = MessageReactionEvent.create(
                                 message_id=str(result["message_id"]),
@@ -215,7 +215,9 @@ async def process_incoming_messages(
                                 emoji=result["emoji"],
                                 removed=result["removed"],
                             )
-                            await connection_manager.broadcast_to_all(ws_event)
+                            await connection_manager.send_to_conversation_subscribers(
+                                UUID(result["conversation_id"]), ws_event
+                            )
                             logger.debug(
                                 "WebSocket broadcast sent for reaction",
                                 message_id=str(result["message_id"]),
@@ -406,7 +408,7 @@ async def process_incoming_messages(
                 await db.commit()
 
                 # === BROADCAST VIA WEBSOCKET ===
-                # Notify all connected agents about the new customer message
+                # Full message to conversation subscribers + lightweight list update to all
                 try:
                     ws_event = NewMessageEvent.create(
                         message_id=str(incoming_msg.id),
@@ -420,9 +422,22 @@ async def process_incoming_messages(
                         created_at=incoming_msg.created_at.isoformat() if incoming_msg.created_at else None,
                         is_ai_generated=False,
                     )
-                    await connection_manager.broadcast_to_all(ws_event)
+                    ws_list_event = ConversationListUpdateEvent.create(
+                        conversation_id=str(conversation.id),
+                        last_message_preview=content or "[Media]",
+                        last_message_at=incoming_msg.created_at.isoformat() if incoming_msg.created_at else datetime.now(timezone.utc).isoformat(),
+                        direction="inbound",
+                        sender_name=contact_name or phone,
+                        is_ai_generated=False,
+                    )
+                    await connection_manager.broadcast_new_message(
+                        conversation_id=conversation.id,
+                        full_event=ws_event,
+                        list_event=ws_list_event,
+                        assigned_agent_id=conversation.assigned_to_id,
+                    )
                     logger.debug(
-                        "WebSocket broadcast sent for customer message",
+                        "WebSocket dual broadcast sent for customer message",
                         conversation_id=str(conversation.id),
                         message_id=str(incoming_msg.id),
                     )

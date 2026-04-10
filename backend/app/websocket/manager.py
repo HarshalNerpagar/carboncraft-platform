@@ -331,6 +331,41 @@ class WebSocketManager:
 
         return sent_count
 
+    async def broadcast_new_message(
+        self,
+        conversation_id: UUID,
+        full_event: WebSocketEvent,
+        list_event: WebSocketEvent,
+        assigned_agent_id: Optional[UUID] = None,
+    ) -> dict:
+        """
+        Dual broadcast for new messages:
+        1. Full event -> conversation subscribers only
+        2. Full event -> assigned agent (if not already subscribed)
+        3. Lightweight list event -> ALL agents (for sidebar updates)
+        """
+        # 1. Send full message to conversation subscribers
+        sub_count = await self.send_to_conversation_subscribers(
+            conversation_id, full_event
+        )
+
+        # 2. Send to assigned agent if not already subscribed
+        if assigned_agent_id:
+            already_received = False
+            async with self._lock:
+                if conversation_id in self._conversation_subscriptions:
+                    for conn_id in self._conversation_subscriptions[conversation_id]:
+                        if conn_id in self._connections and self._connections[conn_id].agent_id == assigned_agent_id:
+                            already_received = True
+                            break
+            if not already_received:
+                await self.send_to_agent(assigned_agent_id, full_event)
+
+        # 3. Send lightweight list update to ALL agents
+        await self.broadcast_to_all(list_event)
+
+        return {"subscribers": sub_count}
+
     async def broadcast_to_all(
         self,
         event: WebSocketEvent,
