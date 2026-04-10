@@ -29,6 +29,7 @@ import ShortcutsHelp from '../../components/ShortcutsHelp';
 import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
 import { useLayout } from '../../components/layout/Layout';
+import { updateConversationStatus, toggleConversationAI } from '../../services/api';
 
 // Lazy-load components for code splitting
 const FilterSidebar = lazy(() => import('./components/FilterSidebar'));
@@ -138,7 +139,11 @@ function InboxContent() {
 
         // Quick actions
         case ShortcutAction.TOGGLE_AI:
-          // TODO: Implement toggle AI mutation
+          if (selectedConversationId && selectedConversation) {
+            toggleConversationAI(selectedConversationId, !selectedConversation.ai_enabled).catch(
+              (e) => console.error('Failed to toggle AI:', e)
+            );
+          }
           break;
         case ShortcutAction.ASSIGN_CONVERSATION:
           if (selectedConversation) {
@@ -146,10 +151,20 @@ function InboxContent() {
           }
           break;
         case ShortcutAction.MARK_RESOLVED:
-          // TODO: Implement mark resolved mutation
+          if (selectedConversationId && selectedConversation?.status !== 'resolved') {
+            if (window.confirm('Mark this conversation as resolved?')) {
+              updateConversationStatus(selectedConversationId, 'resolved').catch(
+                (e) => console.error('Failed to mark resolved:', e)
+              );
+            }
+          }
           break;
         case ShortcutAction.MARK_UNREAD:
-          // TODO: Implement mark unread mutation
+          if (selectedConversationId && !selectedConversation?.needs_attention) {
+            updateConversationStatus(selectedConversationId, undefined, undefined, true).catch(
+              (e) => console.error('Failed to mark unread:', e)
+            );
+          }
           break;
 
         // Filters

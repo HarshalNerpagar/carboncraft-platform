@@ -309,9 +309,15 @@ export const uploadFile = async (
 
 export const updateConversationStatus = async (
   id: string,
-  status: string
+  status?: string,
+  aiEnabled?: boolean,
+  needsAttention?: boolean
 ): Promise<Conversation> => {
-  const { data } = await api.patch(`/conversations/${id}`, { status });
+  const body: Record<string, any> = {};
+  if (status !== undefined) body.status = status;
+  if (aiEnabled !== undefined) body.ai_enabled = aiEnabled;
+  if (needsAttention !== undefined) body.needs_attention = needsAttention;
+  const { data } = await api.patch(`/conversations/${id}`, body);
   return data;
 };
 

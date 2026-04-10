@@ -18,6 +18,8 @@ import {
   useAssignConversation,
   useUnassignConversation,
   useAISuggestions,
+  useUpdateConversation,
+  useMarkNeedsAttention,
 } from '../../../../hooks/useApi';
 import ChatHeader from './ChatHeader';
 import MessageList from './MessageList';
@@ -119,6 +121,8 @@ function ChatPanel({
   const assignMutation = useAssignConversation();
   const unassignMutation = useUnassignConversation();
   const aiSuggestionsMutation = useAISuggestions();
+  const updateConversationMutation = useUpdateConversation();
+  const markNeedsAttentionMutation = useMarkNeedsAttention();
 
   // Handlers
   const handleSendMessage = useCallback(async () => {
@@ -219,6 +223,43 @@ function ChatPanel({
     setAISuggestions([]);
   }, []);
 
+  const handleMarkResolved = useCallback(async () => {
+    if (!selectedConversationId) return;
+    if (!window.confirm('Mark this conversation as resolved?')) return;
+    try {
+      await updateConversationMutation.mutateAsync({
+        id: selectedConversationId,
+        status: 'resolved',
+      });
+    } catch (error) {
+      console.error('Failed to mark resolved:', error);
+    }
+  }, [selectedConversationId, updateConversationMutation]);
+
+  const handleReopen = useCallback(async () => {
+    if (!selectedConversationId) return;
+    try {
+      await updateConversationMutation.mutateAsync({
+        id: selectedConversationId,
+        status: 'active',
+      });
+    } catch (error) {
+      console.error('Failed to reopen:', error);
+    }
+  }, [selectedConversationId, updateConversationMutation]);
+
+  const handleMarkUnread = useCallback(async () => {
+    if (!selectedConversationId) return;
+    try {
+      await markNeedsAttentionMutation.mutateAsync({
+        id: selectedConversationId,
+        needsAttention: true,
+      });
+    } catch (error) {
+      console.error('Failed to mark unread:', error);
+    }
+  }, [selectedConversationId, markNeedsAttentionMutation]);
+
   // Empty state
   if (!selectedConversation) {
     return (
@@ -245,6 +286,10 @@ function ChatPanel({
         onBack={onBack}
         isAssigning={assignMutation.isPending}
         isUnassigning={unassignMutation.isPending}
+        onMarkResolved={handleMarkResolved}
+        onReopen={handleReopen}
+        onMarkUnread={handleMarkUnread}
+        isResolving={updateConversationMutation.isPending}
       />
 
       {/* Message List */}

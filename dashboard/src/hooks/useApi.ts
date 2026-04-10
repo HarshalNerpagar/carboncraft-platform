@@ -192,6 +192,27 @@ export function useUpdateConversation() {
       queryClient.invalidateQueries({
         queryKey: ['conversations'],
       });
+      queryClient.invalidateQueries({
+        queryKey: ['infinite-conversations'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['conversation-counts'],
+      });
+    },
+  });
+}
+
+export function useMarkNeedsAttention() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, needsAttention }: { id: string; needsAttention: boolean }) =>
+      api.updateConversationStatus(id, undefined, undefined, needsAttention),
+    onSuccess: (_: any, variables: { id: string }) => {
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }

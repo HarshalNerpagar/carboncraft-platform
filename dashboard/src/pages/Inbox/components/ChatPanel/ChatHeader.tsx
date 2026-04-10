@@ -8,7 +8,6 @@
 import { memo } from 'react';
 import {
   Phone,
-  MoreVertical,
   Bot,
   UserPlus,
   UserMinus,
@@ -20,6 +19,7 @@ import {
 import clsx from 'clsx';
 import Badge from '../../../../components/ui/Badge';
 import { useIsMobile } from '../../../../hooks/useMediaQuery';
+import ConversationMenu from './ConversationMenu';
 import type { Conversation, Agent } from '../../types';
 
 interface ChatHeaderProps {
@@ -34,6 +34,10 @@ interface ChatHeaderProps {
   onBack?: () => void;
   isAssigning: boolean;
   isUnassigning: boolean;
+  onMarkResolved?: () => void;
+  onReopen?: () => void;
+  onMarkUnread?: () => void;
+  isResolving?: boolean;
 }
 
 function ChatHeader({
@@ -48,6 +52,10 @@ function ChatHeader({
   onBack,
   isAssigning,
   isUnassigning,
+  onMarkResolved,
+  onReopen,
+  onMarkUnread,
+  isResolving,
 }: ChatHeaderProps) {
   const isMobile = useIsMobile();
   const isAssignedToMe = conversation.assigned_to_id === currentAgentId;
@@ -107,12 +115,16 @@ function ChatHeader({
             <Bot className="w-3 h-3 mr-1" />
             {conversation.ai_enabled ? 'AI Active' : 'Manual'}
           </Badge>
-          {/* Hide more menu on mobile to reduce clutter */}
-          {!isMobile && (
-            <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-              <MoreVertical className="w-5 h-5 text-gray-500" />
-            </button>
-          )}
+          <ConversationMenu
+            conversation={conversation}
+            isAdmin={isAdmin}
+            hasMultipleAgents={(agents?.length || 0) > 1}
+            onMarkResolved={onMarkResolved || (() => {})}
+            onReopen={onReopen || (() => {})}
+            onMarkUnread={onMarkUnread || (() => {})}
+            onTransfer={onTransfer}
+            isResolving={isResolving}
+          />
         </div>
       </div>
 
