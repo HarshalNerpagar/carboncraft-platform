@@ -209,9 +209,13 @@ export const getConversation = async (id: string): Promise<Conversation> => {
 
 export const getConversationMessages = async (
   conversationId: string,
-  page = 1
+  page = 1,
+  pageSize = 50,
+  sortOrder = 'desc'
 ): Promise<PaginatedResponse<Message>> => {
-  const { data } = await api.get(`/conversations/${conversationId}/messages?page=${page}`);
+  const { data } = await api.get(`/conversations/${conversationId}/messages`, {
+    params: { page, page_size: pageSize, sort_order: sortOrder },
+  });
   return data;
 };
 

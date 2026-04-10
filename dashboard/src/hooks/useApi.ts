@@ -103,6 +103,29 @@ export function useConversationMessages(conversationId: string, page = 1) {
 }
 
 /**
+ * Infinite scroll hook for conversation messages.
+ * Fetches pages in desc order (newest first) for reverse infinite scroll.
+ * Scroll up to load older messages.
+ */
+export function useInfiniteConversationMessages(conversationId: string, pageSize = 50) {
+  return useInfiniteQuery({
+    queryKey: ['conversation', conversationId, 'messages'],
+    queryFn: async ({ pageParam = 1 }) => {
+      return api.getConversationMessages(conversationId, pageParam, pageSize, 'desc');
+    },
+    getNextPageParam: (lastPage: any) => {
+      if (lastPage.page < lastPage.total_pages) {
+        return lastPage.page + 1;
+      }
+      return undefined;
+    },
+    initialPageParam: 1,
+    enabled: !!conversationId,
+    staleTime: 30000,
+  });
+}
+
+/**
  * Hook for fetching secure media URLs for a conversation.
  * URLs are time-limited and agent-specific.
  */

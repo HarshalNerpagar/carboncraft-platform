@@ -26,6 +26,7 @@ export const EventType = {
   AGENT_PRESENCE: 'agent_presence',
   AGENT_ONLINE: 'agent_online',
   AGENT_OFFLINE: 'agent_offline',
+  CONVERSATION_LIST_UPDATE: 'conversation_list_update',
   SYSTEM_NOTIFICATION: 'system_notification',
   ERROR: 'error',
   HEARTBEAT: 'heartbeat',
@@ -139,23 +140,33 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
             };
 
             // Update all matching message queries for this conversation
+            // Uses infinite query page structure (pages array)
             queryClient.setQueriesData(
               { queryKey: ['conversation', data.data.conversation_id, 'messages'] },
               (oldData: any) => {
-                if (!oldData) return oldData;
-                // Check if message already exists (avoid duplicates)
-                const exists = oldData.items?.some((m: any) => m.id === newMessage.id);
+                if (!oldData?.pages?.length) return oldData;
+                // New messages go to the FIRST page (newest, since sort_order=desc)
+                const firstPage = oldData.pages[0];
+                const exists = firstPage.items?.some((m: any) => m.id === newMessage.id);
                 if (exists) return oldData;
-                // Add new message to the end
                 return {
                   ...oldData,
-                  items: [...(oldData.items || []), newMessage],
-                  total: (oldData.total || 0) + 1,
+                  pages: [
+                    {
+                      ...firstPage,
+                      items: [newMessage, ...firstPage.items],
+                      total: (firstPage.total || 0) + 1,
+                    },
+                    ...oldData.pages.slice(1),
+                  ],
                 };
               }
             );
           }
-          // Invalidate conversation lists (to update last_message preview)
+          break;
+
+        case EventType.CONVERSATION_LIST_UPDATE:
+          // Lightweight list update — refresh sidebar without full message data
           queryClient.invalidateQueries({ queryKey: ['conversations'] });
           queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
           queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
@@ -167,22 +178,25 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
           // Customer reacted to a message - update the message in cache
           console.log('[WebSocket] Message reaction:', data.data.message_id, data.data.emoji);
           if (data.data.conversation_id && data.data.message_id) {
-            // Update the specific message in the cache
+            // Update the specific message in the cache (iterates through infinite query pages)
             queryClient.setQueriesData(
               { queryKey: ['conversation', data.data.conversation_id, 'messages'] },
               (oldData: any) => {
-                if (!oldData?.items) return oldData;
+                if (!oldData?.pages) return oldData;
                 return {
                   ...oldData,
-                  items: oldData.items.map((msg: any) =>
-                    msg.id === data.data.message_id
-                      ? {
-                          ...msg,
-                          customer_reaction_emoji: data.data.removed ? null : data.data.emoji,
-                          customer_reaction_at: data.data.removed ? null : new Date().toISOString(),
-                        }
-                      : msg
-                  ),
+                  pages: oldData.pages.map((page: any) => ({
+                    ...page,
+                    items: page.items.map((msg: any) =>
+                      msg.id === data.data.message_id
+                        ? {
+                            ...msg,
+                            customer_reaction_emoji: data.data.removed ? null : data.data.emoji,
+                            customer_reaction_at: data.data.removed ? null : new Date().toISOString(),
+                          }
+                        : msg
+                    ),
+                  })),
                 };
               }
             );

@@ -16,14 +16,20 @@ interface MessageListProps {
   isLoading: boolean;
   isUploadPending: boolean;
   onReplyToMessage?: (message: Message) => void;
+  hasOlderMessages?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadOlderMessages?: () => void;
 }
 
 // Base message height estimate
 const ESTIMATE_SIZE = 80;
 
-function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage }: MessageListProps) {
+function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, hasOlderMessages, isLoadingOlder, onLoadOlderMessages }: MessageListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const prevMessagesLengthRef = useRef(0);
+  const prevScrollHeightRef = useRef(0);
+  const isLoadingOlderRef = useRef(false);
 
   // Virtual list configuration
   const virtualizer = useVirtualizer({
@@ -33,12 +39,26 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage }:
     overscan: 10,
   });
 
-  // Auto-scroll to bottom when messages change
+  // Smart scroll: preserve position when older messages are prepended,
+  // scroll to bottom on initial load or new messages at the end
   useEffect(() => {
-    if (messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    if (!parentRef.current) return;
+    const container = parentRef.current;
+    const newLength = messages.length;
+    const prevLength = prevMessagesLengthRef.current;
+
+    if (newLength > prevLength && isLoadingOlderRef.current) {
+      // Older messages prepended -- restore scroll position
+      const newScrollHeight = container.scrollHeight;
+      container.scrollTop = newScrollHeight - prevScrollHeightRef.current;
+      isLoadingOlderRef.current = false;
+    } else if (newLength > prevLength || prevLength === 0) {
+      // New message or initial load -- scroll to bottom
+      messagesEndRef.current?.scrollIntoView({ behavior: prevLength === 0 ? 'instant' as ScrollBehavior : 'smooth' });
     }
-  }, [messages]);
+
+    prevMessagesLengthRef.current = newLength;
+  }, [messages.length]);
 
   return (
     <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix p-4 space-y-4 relative">
@@ -67,6 +87,30 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage }:
         </div>
       ) : (
         <>
+          {hasOlderMessages && (
+            <div className="flex justify-center py-3">
+              <button
+                onClick={() => {
+                  if (parentRef.current) {
+                    prevScrollHeightRef.current = parentRef.current.scrollHeight;
+                    isLoadingOlderRef.current = true;
+                  }
+                  onLoadOlderMessages?.();
+                }}
+                disabled={isLoadingOlder}
+                className="px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
+              >
+                {isLoadingOlder ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-blue-300 border-t-blue-600 rounded-full animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  'Load older messages'
+                )}
+              </button>
+            </div>
+          )}
           {messages.map((msg) => (
             <MessageBubble
               key={msg.id}

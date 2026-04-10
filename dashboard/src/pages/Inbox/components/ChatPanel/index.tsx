@@ -7,12 +7,12 @@
  * - Message input with emoji and AI suggestions
  */
 
-import { memo, useState, useCallback, useEffect, useRef } from 'react';
+import { memo, useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { RefObject } from 'react';
 import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext } from '../../../../contexts/WebSocketContext';
 import {
-  useConversationMessages,
+  useInfiniteConversationMessages,
   useSendMessage,
   useUploadFile,
   useAssignConversation,
@@ -92,12 +92,26 @@ function ChatPanel({
   const [aiSuggestions, setAISuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
-  // Fetch messages
-  const { data: messagesData, isLoading: msgsLoading } = useConversationMessages(
-    selectedConversationId || '',
-    1
-  );
-  const messages = messagesData?.items || [];
+  // Fetch messages with infinite scroll (newest first, scroll up for older)
+  const {
+    data: messagesData,
+    isLoading: msgsLoading,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteConversationMessages(selectedConversationId || '');
+
+  // Flatten pages into chronological order (oldest first for display)
+  const messages = useMemo(() => {
+    if (!messagesData?.pages) return [];
+    // Pages are in desc order (page 1 = newest, page 2 = older)
+    // Each page's items are also in desc order
+    // Reverse both to get chronological order for display
+    return messagesData.pages
+      .slice()
+      .reverse()
+      .flatMap((page: any) => [...(page.items || [])].reverse());
+  }, [messagesData]);
 
   // Mutations
   const sendMessageMutation = useSendMessage();
@@ -239,6 +253,9 @@ function ChatPanel({
         isLoading={msgsLoading}
         isUploadPending={uploadFileMutation.isPending}
         onReplyToMessage={handleReplyToMessage}
+        hasOlderMessages={!!hasNextPage}
+        isLoadingOlder={isFetchingNextPage}
+        onLoadOlderMessages={() => fetchNextPage()}
       />
 
       {/* Message Input */}

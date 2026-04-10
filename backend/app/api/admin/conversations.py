@@ -37,7 +37,7 @@ from app.services.media_security_service import (
 )
 from app.api.deps import get_current_agent, require_agent_or_admin
 from app.websocket.manager import connection_manager
-from app.websocket.events import NewMessageEvent, ConversationUpdateEvent
+from app.websocket.events import NewMessageEvent, ConversationUpdateEvent, ConversationListUpdateEvent
 
 logger = structlog.get_logger(__name__)
 
@@ -778,12 +778,17 @@ async def get_conversation(
 async def get_conversation_messages(
     conversation_id: str,
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=500, ge=1, le=1000),
+    page_size: int = Query(default=50, ge=1, le=500),
+    sort_order: str = Query(default="desc", pattern="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get messages for a specific conversation.
+
+    Args:
+        sort_order: "desc" returns newest first (for reverse infinite scroll),
+                    "asc" returns oldest first (legacy behavior).
     """
     try:
         conv_uuid = UUID(conversation_id)
@@ -800,15 +805,22 @@ async def get_conversation_messages(
     total_result = await db.execute(count_query)
     total = total_result.scalar() or 0
 
-    # Get messages with pagination (oldest first for chat display)
+    # Get messages with pagination
     # Use selectinload to eagerly load reply_to_message relationship
     from sqlalchemy.orm import selectinload
     offset = (page - 1) * page_size
+
+    # Conditional ordering: desc for reverse infinite scroll, asc for legacy
+    if sort_order == "desc":
+        order_clause = Message.created_at.desc()
+    else:
+        order_clause = Message.created_at.asc()
+
     query = (
         select(Message)
         .options(selectinload(Message.reply_to_message))
         .where(Message.conversation_id == conv_uuid)
-        .order_by(Message.created_at.asc())
+        .order_by(order_clause)
         .offset(offset)
         .limit(page_size)
     )
@@ -974,7 +986,7 @@ async def send_message(
     # Note: save_message already commits, but we need to commit conversation updates
     await db.commit()
 
-    # Broadcast message via WebSocket to all connected agents
+    # Broadcast message via WebSocket: full to subscribers, lightweight to all
     try:
         ws_event = NewMessageEvent.create(
             message_id=str(message.id),
@@ -987,9 +999,22 @@ async def send_message(
             created_at=message.created_at.isoformat() if message.created_at else None,
             is_ai_generated=False,
         )
-        await connection_manager.broadcast_to_all(ws_event)
+        ws_list_event = ConversationListUpdateEvent.create(
+            conversation_id=str(conv.id),
+            last_message_preview=request.content[:80] if request.content else "",
+            last_message_at=message.created_at.isoformat() if message.created_at else datetime.now(timezone.utc).isoformat(),
+            direction="outbound",
+            sender_name=current_agent.name,
+            is_ai_generated=False,
+        )
+        await connection_manager.broadcast_new_message(
+            conversation_id=conv.id,
+            full_event=ws_event,
+            list_event=ws_list_event,
+            assigned_agent_id=conv.assigned_to_id,
+        )
         logger.debug(
-            "WebSocket broadcast sent for agent message",
+            "WebSocket dual broadcast sent for agent message",
             conversation_id=conversation_id,
             message_id=str(message.id),
         )
