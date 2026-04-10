@@ -5,7 +5,7 @@
  * Handles automatic connection after authentication and graceful reconnection.
  */
 
-import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useCallback, useMemo, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './AuthContext';
 import { config } from '../config';
@@ -80,6 +80,9 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
 
   const [connectionState, setConnectionState] = useState<ConnectionStateValue>(ConnectionState.DISCONNECTED);
   const [subscribedConversations, setSubscribedConversations] = useState<Set<string>>(new Set());
+  // Use a ref to track subscriptions for the connect function to avoid
+  // recreating the WebSocket connection every time subscriptions change
+  const subscribedConversationsRef = useRef<Set<string>>(new Set());
 
   const maxReconnectAttempts = 10;
   const reconnectInterval = 3000;
@@ -126,7 +129,6 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
       switch (data.type) {
         case EventType.NEW_MESSAGE:
           console.log('[WebSocket] New message received:', data.data.conversation_id);
-          // Directly add the new message to the cache for instant update (no API call)
           if (data.data.conversation_id && data.data.message_id) {
             const newMessage = {
               id: data.data.message_id,
@@ -139,13 +141,11 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
               created_at: data.data.created_at || new Date().toISOString(),
             };
 
-            // Update all matching message queries for this conversation
-            // Uses infinite query page structure (pages array)
+            // 1. Add message to the conversation's message cache (instant update)
             queryClient.setQueriesData(
               { queryKey: ['conversation', data.data.conversation_id, 'messages'] },
               (oldData: any) => {
                 if (!oldData?.pages?.length) return oldData;
-                // New messages go to the FIRST page (newest, since sort_order=desc)
                 const firstPage = oldData.pages[0];
                 const exists = firstPage.items?.some((m: any) => m.id === newMessage.id);
                 if (exists) return oldData;
@@ -162,6 +162,34 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
                 };
               }
             );
+
+            // 2. Update conversation list cache with new last_message preview
+            queryClient.setQueriesData(
+              { queryKey: ['infinite-conversations'] },
+              (oldData: any) => {
+                if (!oldData?.pages) return oldData;
+                return {
+                  ...oldData,
+                  pages: oldData.pages.map((page: any) => ({
+                    ...page,
+                    items: (page.items || []).map((conv: any) =>
+                      conv.id === data.data.conversation_id
+                        ? {
+                            ...conv,
+                            last_message: newMessage.content,
+                            last_message_at: newMessage.created_at,
+                            needs_attention: newMessage.direction === 'inbound',
+                          }
+                        : conv
+                    ),
+                  })),
+                };
+              }
+            );
+
+            // 3. Also invalidate list queries to ensure full refresh from server
+            queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+            queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
           }
           break;
 
@@ -283,8 +311,8 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
         setConnectionState(ConnectionState.CONNECTED);
         startHeartbeat();
 
-        // Re-subscribe to previously subscribed conversations
-        subscribedConversations.forEach(convId => {
+        // Re-subscribe to previously subscribed conversations (use ref to avoid stale closure)
+        subscribedConversationsRef.current.forEach(convId => {
           ws.send(JSON.stringify({ type: 'subscribe', conversation_id: convId }));
           // Force-refetch messages to catch any missed during reconnection gap
           queryClient.invalidateQueries({
@@ -321,7 +349,7 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
       console.error('[WebSocket] Failed to create connection:', e);
       setConnectionState(ConnectionState.ERROR);
     }
-  }, [isAuthenticated, getWebSocketUrl, handleMessage, startHeartbeat, stopHeartbeat, subscribedConversations]);
+  }, [isAuthenticated, getWebSocketUrl, handleMessage, startHeartbeat, stopHeartbeat]);
 
   // Disconnect from WebSocket
   const disconnect = useCallback(() => {
@@ -341,6 +369,7 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
 
   // Subscribe to a conversation
   const subscribe = useCallback((conversationId: string) => {
+    subscribedConversationsRef.current.add(conversationId);
     setSubscribedConversations(prev => new Set(prev).add(conversationId));
 
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -353,6 +382,7 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
 
   // Unsubscribe from a conversation
   const unsubscribe = useCallback((conversationId: string) => {
+    subscribedConversationsRef.current.delete(conversationId);
     setSubscribedConversations(prev => {
       const next = new Set(prev);
       next.delete(conversationId);

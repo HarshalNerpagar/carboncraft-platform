@@ -42,19 +42,25 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
   // Smart scroll: preserve position when older messages are prepended,
   // scroll to bottom on initial load or new messages at the end
   useEffect(() => {
-    if (!parentRef.current) return;
+    if (!parentRef.current || messages.length === 0) return;
     const container = parentRef.current;
     const newLength = messages.length;
     const prevLength = prevMessagesLengthRef.current;
 
     if (newLength > prevLength && isLoadingOlderRef.current) {
-      // Older messages prepended -- restore scroll position
+      // Older messages prepended — restore scroll position
       const newScrollHeight = container.scrollHeight;
       container.scrollTop = newScrollHeight - prevScrollHeightRef.current;
       isLoadingOlderRef.current = false;
-    } else if (newLength > prevLength || prevLength === 0) {
-      // New message or initial load -- scroll to bottom
-      messagesEndRef.current?.scrollIntoView({ behavior: prevLength === 0 ? 'instant' as ScrollBehavior : 'smooth' });
+    } else if (prevLength === 0) {
+      // Initial load — jump to bottom instantly (no animation)
+      // Use requestAnimationFrame to ensure DOM has fully rendered
+      requestAnimationFrame(() => {
+        container.scrollTop = container.scrollHeight;
+      });
+    } else if (newLength > prevLength) {
+      // New message arrived — smooth scroll to bottom
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
 
     prevMessagesLengthRef.current = newLength;

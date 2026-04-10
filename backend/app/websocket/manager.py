@@ -343,10 +343,12 @@ class WebSocketManager:
         assigned_agent_id: Optional[UUID] = None,
     ) -> dict:
         """
-        Dual broadcast for new messages:
-        1. Full event -> conversation subscribers only
+        Broadcast new messages with subscription-aware delivery:
+        1. Full event -> conversation subscribers
         2. Full event -> assigned agent (if not already subscribed)
-        3. Lightweight list event -> ALL agents (for sidebar updates)
+        3. If nobody received the full event, broadcast it to ALL agents
+           (prevents silent message loss from race conditions)
+        4. Lightweight list event -> ALL agents (for sidebar updates)
         """
         # 1. Send full message to conversation subscribers
         sub_count = await self.send_to_conversation_subscribers(
@@ -354,6 +356,7 @@ class WebSocketManager:
         )
 
         # 2. Send to assigned agent if not already subscribed
+        sent_to_assigned = False
         if assigned_agent_id:
             already_received = False
             async with self._lock:
@@ -364,9 +367,15 @@ class WebSocketManager:
                             break
             if not already_received:
                 await self.send_to_agent(assigned_agent_id, full_event)
+                sent_to_assigned = True
 
-        # 3. Send lightweight list update to ALL agents
-        await self.broadcast_to_all(list_event)
+        # 3. If no one received the full message, broadcast to ALL as fallback
+        # This prevents silent message loss from subscription race conditions
+        if sub_count == 0 and not sent_to_assigned:
+            await self.broadcast_to_all(full_event)
+        else:
+            # 4. Send lightweight list update to non-subscribers for sidebar refresh
+            await self.broadcast_to_all(list_event)
 
         return {"subscribers": sub_count}
 
