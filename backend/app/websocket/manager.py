@@ -168,6 +168,10 @@ class WebSocketManager:
                     del self._agent_connections[agent_id]
                     # Agent has no more connections - they're offline
                     await self._broadcast_agent_offline(agent_id, agent_name)
+                    # Schedule grace-period unassignment
+                    asyncio.create_task(
+                        self._schedule_offline_unassignment(agent_id, agent_name)
+                    )
 
             # Remove from all conversation subscriptions
             for conv_id in list(connection.subscribed_conversations):
@@ -423,6 +427,83 @@ class WebSocketManager:
         )
         # Don't exclude the agent since they're already disconnected
         await self.broadcast_to_all(event)
+
+    async def _schedule_offline_unassignment(
+        self,
+        agent_id: UUID,
+        agent_name: str,
+    ) -> None:
+        """
+        After a grace period, unassign conversations if the agent
+        hasn't reconnected.
+
+        This handles the case where an agent's browser crashes or they
+        lose network connectivity. A 5-minute grace period allows for
+        brief disconnects (e.g., page refresh) without disrupting
+        conversation assignments.
+
+        Fire-and-forget via asyncio.create_task — failures are logged
+        but never crash the WebSocket manager.
+        """
+        grace_seconds = 300  # 5 minutes
+        await asyncio.sleep(grace_seconds)
+
+        # Check if agent reconnected during grace period
+        if self.is_agent_online(agent_id):
+            logger.info(
+                "Agent reconnected within grace period, keeping assignments",
+                agent_id=str(agent_id),
+                agent_name=agent_name,
+            )
+            return
+
+        # Agent still offline — unassign their conversations
+        try:
+            from app.core.database import async_session_maker
+            from app.models.conversation import Conversation, ConversationStatus
+            from app.services.settings_service import settings_service
+            from sqlalchemy import update
+
+            async with async_session_maker() as db:
+                ai_enabled = await settings_service.is_ai_enabled(db)
+                result = await db.execute(
+                    update(Conversation)
+                    .where(
+                        Conversation.assigned_to_id == agent_id,
+                        Conversation.status != ConversationStatus.CLOSED,
+                    )
+                    .values(
+                        assigned_to_id=None,
+                        assigned_at=None,
+                        ai_handled=ai_enabled,
+                        needs_attention=not ai_enabled,
+                    )
+                )
+                await db.commit()
+                count = result.rowcount
+                if count > 0:
+                    logger.info(
+                        f"Unassigned {count} conversations after agent offline grace period",
+                        agent_id=str(agent_id),
+                        agent_name=agent_name,
+                        grace_seconds=grace_seconds,
+                        ai_enabled=ai_enabled,
+                    )
+
+                    # Broadcast update so other agents' UIs refresh
+                    from app.websocket.events import ConversationUpdateEvent
+                    update_event = ConversationUpdateEvent.create(
+                        conversation_id="*",  # signals bulk update
+                        update_type="agent_offline_unassign",
+                        assigned_to_id=None,
+                    )
+                    await self.broadcast_to_all(update_event)
+        except Exception as e:
+            logger.error(
+                f"Failed to unassign conversations after grace period: {e}",
+                agent_id=str(agent_id),
+                agent_name=agent_name,
+            )
 
     async def handle_heartbeat(self, connection_id: str) -> bool:
         """

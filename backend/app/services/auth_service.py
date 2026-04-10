@@ -13,7 +13,7 @@ import bcrypt
 import structlog
 import redis.asyncio as aioredis
 from jose import JWTError, jwt
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -468,6 +468,9 @@ class AuthService:
         """
         Log out an agent (set offline).
 
+        Releases all conversation locks and unassigns non-closed
+        conversations so other agents can pick them up immediately.
+
         Args:
             db: Database session
             agent_id: Agent UUID
@@ -478,6 +481,37 @@ class AuthService:
         agent = await self.get_agent_by_id(db, agent_id)
         if agent:
             agent.is_online = False
+
+            # Release all conversation locks held by this agent
+            from app.services.conversation_lock_service import conversation_lock_service
+            await conversation_lock_service.release_all_agent_locks(db, agent_id)
+
+            # Unassign all non-closed conversations on explicit logout
+            # Check global AI setting to decide whether AI should take over
+            from app.models.conversation import Conversation, ConversationStatus
+            from app.services.settings_service import settings_service
+            ai_enabled = await settings_service.is_ai_enabled(db)
+            result = await db.execute(
+                update(Conversation)
+                .where(
+                    Conversation.assigned_to_id == agent_id,
+                    Conversation.status != ConversationStatus.CLOSED,
+                )
+                .values(
+                    assigned_to_id=None,
+                    assigned_at=None,
+                    ai_handled=ai_enabled,
+                    needs_attention=not ai_enabled,
+                )
+            )
+            unassigned_count = result.rowcount
+            if unassigned_count > 0:
+                logger.info(
+                    f"Unassigned {unassigned_count} conversations on agent logout",
+                    agent_id=str(agent_id),
+                    ai_enabled=ai_enabled,
+                )
+
             await db.commit()
             logger.info("Agent logged out", agent_id=str(agent_id))
         return True
