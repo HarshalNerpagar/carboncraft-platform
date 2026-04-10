@@ -474,25 +474,31 @@ async def process_incoming_messages(
             # Blue ticks should only appear when an agent opens the conversation or replies.
 
             # === GREETING MESSAGE ===
-            # Send welcome message for new/returning customers independently of AI status.
-            # Uses the greeting configured in Settings > Greetings.
+            # Send welcome message with CarbonCraft image for new customers.
+            # Uses greeting_message.txt + greeting_header.png from assets/templates.
+            # Independent of AI status — always sends for first-time customers.
             if is_new_customer:
                 try:
-                    async with async_session_maker() as greeting_db:
-                        welcome_msg = await settings_service.get_welcome_message(greeting_db, is_returning=False)
-                    if welcome_msg:
-                        await whatsapp.send_text_message(to=f"91{phone}", message=welcome_msg)
-                        logger.info("Sent welcome greeting to new customer", phone=phone[-4:])
-                        # Save greeting as outbound message for audit trail
-                        async with async_session_maker() as save_db:
-                            await service.save_message(
-                                db=save_db,
-                                conversation_id=conversation_id,
-                                content=welcome_msg,
-                                sender_type=SenderType.AI,
-                                message_type=MessageType.TEXT,
-                                whatsapp_message_id=None,
-                            )
+                    result = await whatsapp.send_greeting_template(to=f"91{phone}")
+                    greeting_msg_id = result.get("messages", [{}])[0].get("id")
+                    logger.info("Sent greeting to new customer", phone=phone[-4:], message_id=greeting_msg_id)
+                    # Save greeting as outbound message for audit trail
+                    import os
+                    greeting_path = os.path.join(os.path.dirname(__file__), "..", "..", "assets", "templates", "greeting_message.txt")
+                    try:
+                        with open(greeting_path, "r", encoding="utf-8") as f:
+                            greeting_content = f.read().strip()
+                    except FileNotFoundError:
+                        greeting_content = "[Greeting message sent]"
+                    async with async_session_maker() as save_db:
+                        await service.save_message(
+                            db=save_db,
+                            conversation_id=conversation_id,
+                            content=greeting_content,
+                            sender_type=SenderType.AI,
+                            message_type=MessageType.IMAGE,
+                            whatsapp_message_id=greeting_msg_id,
+                        )
                 except Exception as e:
                     logger.error("Failed to send greeting message", error=str(e), phone=phone[-4:])
 
