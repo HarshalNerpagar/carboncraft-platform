@@ -156,7 +156,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
               />
               <FilterButton
                 icon={<AlertTriangle className="w-4 h-4" />}
-                label="Needs Escalation"
+                label="Needs Reply"
                 count={counts.needsEscalation}
                 isActive={selectedFilter === 'needs_escalation' && assignmentFilter === 'all'}
                 onClick={() => handleSetSelectedFilter('needs_escalation')}
