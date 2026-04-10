@@ -84,7 +84,13 @@ export interface CheckoutFormData {
   pincode: string;
   city: string;
   state: string;
+  saveInfo: boolean;
   pickupSameAsDelivery: boolean;
+  deliveryAddress: string;
+  deliveryApartment: string;
+  deliveryPincode: string;
+  deliveryCity: string;
+  deliveryState: string;
   paymentMethod: "online" | "cod";
 }
 
@@ -109,12 +115,16 @@ export const serviceOptions: ServiceOption[] = [
   },
   {
     id: "convert-credit",
-    name: "Convert your credit card to Metal Card",
+    name: "Convert your existing card to Metal Card",
     description:
       "Send us your card, we handle everything professionally",
     delivery: "10-12 days",
     icon: "convert",
     popular: false,
+    benefits: [
+      "🍿 FREE Movie Tickets worth ₹300",
+      "💳 Works like your existing payment card",
+    ],
   },
 ];
 

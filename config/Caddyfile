@@ -115,7 +115,7 @@
         @nz_api_routes path /api/*
         header @nz_api_routes Cache-Control "no-store, no-cache, must-revalidate"
 
-        reverse_proxy website_neozap:3001 {
+        reverse_proxy neozap_website:3001 {
             lb_try_duration 30s
             lb_try_interval 1s
             fail_duration 30s

@@ -40,7 +40,7 @@ interface RazorpayResponse {
 }
 
 const RAZORPAY_KEY_ID =
-  process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_live_R95OQ2jBU8ifI4";
+  process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_test_S0Bpaz0gPkv3Wu";
 
 const INDIAN_STATES = [
   "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
@@ -77,13 +77,23 @@ export default function CheckoutClient() {
     pincode: "",
     city: "",
     state: "",
+    saveInfo: false,
     pickupSameAsDelivery: true,
+    deliveryAddress: "",
+    deliveryApartment: "",
+    deliveryPincode: "",
+    deliveryCity: "",
+    deliveryState: "",
     paymentMethod: "cod",
   });
 
   const [pincodeLoading, setPincodeLoading] = useState(false);
   const [pincodeResolved, setPincodeResolved] = useState(false);
   const pincodeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [deliveryPincodeLoading, setDeliveryPincodeLoading] = useState(false);
+  const [deliveryPincodeResolved, setDeliveryPincodeResolved] = useState(false);
+  const deliveryPincodeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ─── Load product ──────────────────────────────────────────────
 
@@ -131,6 +141,40 @@ export default function CheckoutClient() {
     };
   }, [form.pincode, lookupPincode]);
 
+  // Delivery pincode auto-fill (for convert-credit when not same as pickup)
+  const lookupDeliveryPincode = useCallback(async (pincode: string) => {
+    if (!/^\d{6}$/.test(pincode)) return;
+    setDeliveryPincodeLoading(true);
+    try {
+      const res = await fetch(`/api/shipping/pincode/${pincode}`);
+      const data = await res.json();
+      if (data.success && data.city && data.state) {
+        setForm((prev) => ({ ...prev, deliveryCity: data.city, deliveryState: data.state }));
+        setDeliveryPincodeResolved(true);
+      }
+    } catch {
+      // User can enter manually
+    } finally {
+      setDeliveryPincodeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (deliveryPincodeDebounceRef.current) {
+      clearTimeout(deliveryPincodeDebounceRef.current);
+    }
+    if (/^\d{6}$/.test(form.deliveryPincode)) {
+      deliveryPincodeDebounceRef.current = setTimeout(() => {
+        lookupDeliveryPincode(form.deliveryPincode);
+      }, 400);
+    } else {
+      setDeliveryPincodeResolved(false);
+    }
+    return () => {
+      if (deliveryPincodeDebounceRef.current) clearTimeout(deliveryPincodeDebounceRef.current);
+    };
+  }, [form.deliveryPincode, lookupDeliveryPincode]);
+
   // ─── Field updater ─────────────────────────────────────────────
 
   const updateField = useCallback(
@@ -159,12 +203,19 @@ export default function CheckoutClient() {
       return "Please enter a valid 10-digit mobile number";
     if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
       return "Please enter a valid email address";
-    if (!form.address.trim()) return "Please enter your delivery address";
+    if (!form.address.trim()) return service === "convert-credit" ? "Please enter your pickup address" : "Please enter your delivery address";
     if (!/^\d{6}$/.test(form.pincode)) return "Please enter a valid 6-digit pincode";
     if (!form.city.trim()) return "Please enter your city";
     if (!form.state.trim()) return "Please enter your state";
+    // Validate delivery address for convert-credit when not same as pickup
+    if (service === "convert-credit" && !form.pickupSameAsDelivery) {
+      if (!form.deliveryAddress.trim()) return "Please enter your delivery address";
+      if (!/^\d{6}$/.test(form.deliveryPincode)) return "Please enter a valid delivery pincode";
+      if (!form.deliveryCity.trim()) return "Please enter your delivery city";
+      if (!form.deliveryState.trim()) return "Please enter your delivery state";
+    }
     return null;
-  }, [form]);
+  }, [form, service]);
 
   // ─── Payment handler ──────────────────────────────────────────
 
@@ -256,12 +307,20 @@ export default function CheckoutClient() {
                 requirements: "",
                 needsPickup: service === "convert-credit",
                 pickupSameAsDelivery: service === "convert-credit" ? form.pickupSameAsDelivery : false,
-                shippingAddress: [form.address, form.apartment]
-                  .filter(Boolean)
-                  .join(", "),
-                shippingCity: form.city,
-                shippingState: form.state,
-                shippingPincode: form.pincode,
+                // For prepaid-metal: address is delivery address
+                // For convert-credit: address is pickup address
+                shippingAddress: service === "convert-credit" && !form.pickupSameAsDelivery
+                  ? [form.deliveryAddress, form.deliveryApartment].filter(Boolean).join(", ")
+                  : [form.address, form.apartment].filter(Boolean).join(", "),
+                shippingCity: service === "convert-credit" && !form.pickupSameAsDelivery ? form.deliveryCity : form.city,
+                shippingState: service === "convert-credit" && !form.pickupSameAsDelivery ? form.deliveryState : form.state,
+                shippingPincode: service === "convert-credit" && !form.pickupSameAsDelivery ? form.deliveryPincode : form.pincode,
+                ...(service === "convert-credit" && {
+                  pickupAddress: [form.address, form.apartment].filter(Boolean).join(", "),
+                  pickupCity: form.city,
+                  pickupState: form.state,
+                  pickupPincode: form.pincode,
+                }),
               }),
             });
 
@@ -480,10 +539,10 @@ export default function CheckoutClient() {
                 </div>
               </section>
 
-              {/* Delivery */}
+              {/* Address Section - "Delivery" for prepaid-metal, "Pickup Address" for convert-credit */}
               <section className="bg-white border border-gray-200 rounded-lg p-4 sm:p-6">
                 <h2 className="text-gray-900 font-ui font-bold text-lg sm:text-xl mb-4 sm:mb-5">
-                  Delivery
+                  {service === "convert-credit" ? "Pickup Address" : "Delivery"}
                 </h2>
                 <div className="space-y-3 sm:space-y-4">
                   {/* Address */}
@@ -522,7 +581,7 @@ export default function CheckoutClient() {
                     </label>
                   </div>
 
-                  {/* PIN Code, City, State - responsive grid */}
+                  {/* PIN Code, City, State */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
                     <div className="relative">
                       <input
@@ -552,16 +611,8 @@ export default function CheckoutClient() {
                       )}
                       {pincodeResolved && !pincodeLoading && (
                         <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                          <svg
-                            className="w-4 h-4 text-green-500"
-                            fill="currentColor"
-                            viewBox="0 0 20 20"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                              clipRule="evenodd"
-                            />
+                          <svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                           </svg>
                         </div>
                       )}
@@ -594,10 +645,8 @@ export default function CheckoutClient() {
                         }`}
                       >
                         <option value="">Select State</option>
-                        {INDIAN_STATES.map((state) => (
-                          <option key={state} value={state}>
-                            {state}
-                          </option>
+                        {INDIAN_STATES.map((s) => (
+                          <option key={s} value={s}>{s}</option>
                         ))}
                       </select>
                       <label
@@ -606,7 +655,6 @@ export default function CheckoutClient() {
                       >
                         State
                       </label>
-                      {/* Dropdown chevron */}
                       <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
                         <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
@@ -615,22 +663,159 @@ export default function CheckoutClient() {
                     </div>
                   </div>
 
-                  {/* Pickup address checkbox - only for card conversion */}
-                  {service === "convert-credit" && (
+                  {/* Save info checkbox - only for prepaid-metal */}
+                  {service !== "convert-credit" && (
                     <label className="flex items-center gap-2 cursor-pointer py-1">
                       <input
                         type="checkbox"
-                        checked={form.pickupSameAsDelivery}
-                        onChange={(e) => updateField("pickupSameAsDelivery", e.target.checked)}
+                        checked={form.saveInfo}
+                        onChange={(e) => updateField("saveInfo", e.target.checked)}
                         className="w-4 h-4 rounded border-gray-300 text-[#20c8a4] focus:ring-[#20c8a4]"
                       />
                       <span className="text-gray-600 font-body text-xs sm:text-sm">
-                        Pickup address is same as delivery address
+                        Save this information for next time
                       </span>
                     </label>
                   )}
                 </div>
               </section>
+
+              {/* Delivery Address - only for convert-credit */}
+              {service === "convert-credit" && (
+                <section className="bg-white border border-gray-200 rounded-lg p-4 sm:p-6">
+                  <h2 className="text-gray-900 font-ui font-bold text-lg sm:text-xl mb-4 sm:mb-5">
+                    Delivery Address
+                  </h2>
+                  <label className="flex items-center gap-2 cursor-pointer py-1">
+                    <input
+                      type="checkbox"
+                      checked={form.pickupSameAsDelivery}
+                      onChange={(e) => updateField("pickupSameAsDelivery", e.target.checked)}
+                      className="w-4 h-4 rounded border-gray-300 text-gray-900 focus:ring-[#20c8a4] accent-gray-900"
+                    />
+                    <span className="text-gray-600 font-body text-xs sm:text-sm">
+                      Same as pickup address
+                    </span>
+                  </label>
+
+                  {/* Delivery address fields - shown when not same as pickup */}
+                  {!form.pickupSameAsDelivery && (
+                    <div className="space-y-3 sm:space-y-4 mt-4">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          id="deliveryAddress"
+                          value={form.deliveryAddress}
+                          onChange={(e) => updateField("deliveryAddress", e.target.value)}
+                          placeholder=" "
+                          className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                        />
+                        <label
+                          htmlFor="deliveryAddress"
+                          className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                        >
+                          Address*
+                        </label>
+                      </div>
+
+                      <div className="relative">
+                        <input
+                          type="text"
+                          id="deliveryApartment"
+                          value={form.deliveryApartment}
+                          onChange={(e) => updateField("deliveryApartment", e.target.value)}
+                          placeholder=" "
+                          className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                        />
+                        <label
+                          htmlFor="deliveryApartment"
+                          className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                        >
+                          Apartment, suite, etc*
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+                        <div className="relative">
+                          <input
+                            type="text"
+                            id="deliveryPincode"
+                            inputMode="numeric"
+                            value={form.deliveryPincode}
+                            onChange={(e) =>
+                              updateField("deliveryPincode", e.target.value.replace(/\D/g, "").slice(0, 6))
+                            }
+                            placeholder=" "
+                            className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                          />
+                          <label
+                            htmlFor="deliveryPincode"
+                            className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                          >
+                            PIN Code*
+                          </label>
+                          {deliveryPincodeLoading && (
+                            <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                              <div className="w-4 h-4 border-2 border-[#20c8a4] border-t-transparent rounded-full animate-spin" />
+                            </div>
+                          )}
+                          {deliveryPincodeResolved && !deliveryPincodeLoading && (
+                            <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                              <svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 20 20">
+                                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                              </svg>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="relative">
+                          <input
+                            type="text"
+                            id="deliveryCity"
+                            value={form.deliveryCity}
+                            onChange={(e) => updateField("deliveryCity", e.target.value)}
+                            placeholder=" "
+                            className="peer w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base text-gray-900 font-body placeholder-transparent focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors"
+                          />
+                          <label
+                            htmlFor="deliveryCity"
+                            className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-xs sm:peer-placeholder-shown:text-sm peer-focus:top-1.5 peer-focus:text-[10px] sm:peer-focus:text-xs pointer-events-none"
+                          >
+                            City
+                          </label>
+                        </div>
+
+                        <div className="relative col-span-2 sm:col-span-1">
+                          <select
+                            id="deliveryState"
+                            value={form.deliveryState}
+                            onChange={(e) => updateField("deliveryState", e.target.value)}
+                            className={`w-full border border-gray-300 rounded-lg px-3 sm:px-4 pt-5 pb-2 text-sm sm:text-base font-body focus:border-[#20c8a4] focus:ring-1 focus:ring-[#20c8a4] focus:outline-none transition-colors appearance-none bg-white ${
+                              !form.deliveryState ? "text-gray-400" : "text-gray-900"
+                            }`}
+                          >
+                            <option value="">Select State</option>
+                            {INDIAN_STATES.map((s) => (
+                              <option key={s} value={s}>{s}</option>
+                            ))}
+                          </select>
+                          <label
+                            htmlFor="deliveryState"
+                            className="absolute left-3 sm:left-4 top-1.5 text-gray-400 text-[10px] sm:text-xs font-ui pointer-events-none"
+                          >
+                            State
+                          </label>
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                            <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                            </svg>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* Payment Options */}
               <section className="bg-white border border-gray-200 rounded-lg p-4 sm:p-6">
@@ -711,6 +896,9 @@ export default function CheckoutClient() {
                           </p>
                         </div>
                       </div>
+                      <span className="border border-gray-800 text-gray-800 text-[10px] sm:text-xs font-ui font-bold px-1.5 sm:px-2 py-0.5 sm:py-1 rounded flex-shrink-0 whitespace-nowrap">
+                        Extra ₹1,000
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -746,54 +934,63 @@ export default function CheckoutClient() {
                     Price Details
                   </h3>
 
-                  <div className="space-y-2 pb-3 border-b border-gray-200">
-                    <div className="flex justify-between text-xs sm:text-sm">
-                      <span className="text-gray-600 font-body">
-                        {product ? formatProductName(product.name) : "Metal Card"}{quantity > 1 ? ` x ${quantity}` : ""}
-                      </span>
-                      <span className="text-gray-900 font-ui font-medium">
-                        ₹{subtotal.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-xs sm:text-sm">
-                      <span className="text-gray-600 font-body">Shipping</span>
-                      <span className="text-green-600 font-ui font-medium">FREE</span>
-                    </div>
-                  </div>
-
-                  {/* Order Total */}
-                  <div className="pt-3 pb-2 border-b border-gray-200">
-                    <div className="flex justify-between items-baseline">
-                      <span className="text-gray-900 font-ui font-bold text-sm sm:text-base">
-                        Order Total
-                      </span>
-                      <span className="text-gray-900 font-ui font-bold text-lg sm:text-xl">
-                        ₹{totalPrice.toLocaleString()}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* COD Payment Breakdown */}
-                  {!isOnline && codRemainingAmount > 0 && (
-                    <div className="mt-3 bg-gray-50 border border-gray-200 rounded-lg p-3 sm:p-4">
-                      <p className="text-gray-900 font-ui font-semibold text-xs sm:text-sm mb-2">
-                        Payment Breakdown
-                      </p>
-                      <div className="space-y-1.5">
+                  {!isOnline ? (
+                    <>
+                      {/* COD: show partial payment */}
+                      <div className="space-y-2 pb-3 border-b border-gray-200">
                         <div className="flex justify-between text-xs sm:text-sm">
-                          <span className="text-gray-600 font-body">Pay Now (Advance)</span>
-                          <span className="text-gray-900 font-ui font-bold">
+                          <span className="text-gray-600 font-body">
+                            COD (Partial Payment)
+                          </span>
+                          <span className="text-gray-900 font-ui font-medium">
                             ₹{payNowAmount.toLocaleString()}
                           </span>
                         </div>
-                        <div className="flex justify-between text-xs sm:text-sm">
-                          <span className="text-gray-600 font-body">Pay on Delivery</span>
-                          <span className="text-gray-900 font-ui font-medium">
-                            ₹{codRemainingAmount.toLocaleString()}
+                      </div>
+
+                      {/* Total */}
+                      <div className="pt-3 pb-2">
+                        <div className="flex justify-between items-baseline">
+                          <span className="text-gray-900 font-ui font-bold text-sm sm:text-base">
+                            Total
+                          </span>
+                          <span className="text-gray-900 font-ui font-bold text-xl sm:text-2xl">
+                            ₹{payNowAmount.toLocaleString()}
                           </span>
                         </div>
                       </div>
-                    </div>
+
+                      {/* COD remaining note */}
+                      <p className="text-gray-600 font-body text-xs sm:text-sm mt-2 leading-relaxed">
+                        Please Note: Remaining amount of ₹{codRemainingAmount.toLocaleString()} will be collected during delivery.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      {/* Online: show full price */}
+                      <div className="space-y-2 pb-3 border-b border-gray-200">
+                        <div className="flex justify-between text-xs sm:text-sm">
+                          <span className="text-gray-600 font-body">
+                            {product ? formatProductName(product.name) : "Metal Card"}{quantity > 1 ? ` x ${quantity}` : ""}
+                          </span>
+                          <span className="text-gray-900 font-ui font-medium">
+                            ₹{subtotal.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Total */}
+                      <div className="pt-3 pb-2">
+                        <div className="flex justify-between items-baseline">
+                          <span className="text-gray-900 font-ui font-bold text-sm sm:text-base">
+                            Total
+                          </span>
+                          <span className="text-gray-900 font-ui font-bold text-xl sm:text-2xl">
+                            ₹{totalPrice.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    </>
                   )}
 
                   {/* Error */}

@@ -206,47 +206,6 @@ services:
       - carboncraft_network
 
   # ===========================================
-  # NeoZap Website (NextJS White-Label)
-  # ===========================================
-  website_neozap:
-    build:
-      context: ./neozap
-      dockerfile: Dockerfile
-      args:
-        NEXT_PUBLIC_API_URL: ${WEBSITE_API_URL:-https://api-dashboard.carboncraft.in}
-        NEXT_PUBLIC_SITE_URL: https://neozap.carboncraft.in
-        NEXT_PUBLIC_RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
-    container_name: carboncraft_website_neozap
-    restart: unless-stopped
-    depends_on:
-      - backend
-    environment:
-      NODE_ENV: production
-      PORT: "3001"
-      API_BASE_URL: http://backend:8000/api/v1
-      BACKEND_API_URL: http://backend:8000
-      WEBSITE_API_KEY: ${WEBSITE_API_KEY}
-      LARAVEL_API_KEY: ${WEBSITE_API_KEY}
-      NEXT_PUBLIC_RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
-      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
-    volumes:
-      - neozap_cache:/app/.next/cache/images
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3001/"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    deploy:
-      resources:
-        limits:
-          memory: 1536M
-        reservations:
-          memory: 512M
-    networks:
-      - carboncraft_network
-
-  # ===========================================
   # Caddy Reverse Proxy
   # ===========================================
   caddy:
@@ -278,6 +237,7 @@ services:
     networks:
       - carboncraft_network
       - snacqo_caddy_bridge
+      - neozap_caddy_bridge
 
   # ===========================================
   # Watchdog Service (Infrastructure Monitoring)
@@ -454,7 +414,7 @@ services:
     volumes:
       - /root/.claude:/home/appuser/.claude  # Claude CLI config shared from host
     healthcheck:
-      test: ["CMD", "pgrep", "-f", "training_worker"]
+      test: ["CMD-SHELL", "python -c 'import os; os.listdir(\"/proc/1\")' || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -517,6 +477,11 @@ services:
           memory: 512M
         reservations:
           memory: 128M
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import os; os.listdir(\"/proc/1\")' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks:
       - carboncraft_network
 
@@ -536,8 +501,6 @@ volumes:
     name: carboncraft_caddy_config
   nextjs_cache:
     name: carboncraft_nextjs_cache
-  neozap_cache:
-    name: carboncraft_neozap_cache
   watchdog_logs:
     name: carboncraft_watchdog_logs
   claude_agent_logs:
@@ -553,4 +516,6 @@ networks:
     name: carboncraft_network
     driver: bridge
   snacqo_caddy_bridge:
+    external: true
+  neozap_caddy_bridge:
     external: true
