@@ -87,6 +87,52 @@ async def authenticate_websocket(
         return None
 
 
+async def check_subscribe_permission(
+    agent_id: UUID,
+    agent_role: str,
+    conversation_id: UUID,
+) -> tuple[bool, str]:
+    """Check if agent can subscribe to this conversation."""
+    from app.models.agent import AgentRole
+    # Admins and viewers can subscribe to anything
+    if agent_role in (AgentRole.ADMIN.value, AgentRole.ADMIN, AgentRole.VIEWER.value, AgentRole.VIEWER, "admin", "viewer"):
+        return (True, "")
+
+    # Check conversation assignment
+    try:
+        from app.core.database import async_session_maker
+        from app.models.conversation import Conversation
+        from sqlalchemy import select
+
+        async with async_session_maker() as db:
+            result = await db.execute(
+                select(Conversation.assigned_to_id).where(Conversation.id == conversation_id)
+            )
+            row = result.one_or_none()
+
+        # Row not found — conversation doesn't exist
+        if row is None:
+            return (False, "Conversation not found")
+
+        assigned_to_id = row[0]
+
+        # Unassigned conversation — anyone can subscribe
+        if assigned_to_id is None:
+            return (True, "")
+
+        # Assigned to this agent — allowed
+        if assigned_to_id == agent_id:
+            return (True, "")
+
+        # Assigned to another agent — denied for regular agents
+        return (False, "Conversation assigned to another agent")
+    except Exception as e:
+        # Fail open: if DB query fails, allow the subscription
+        # Don't block agents from working because of a DB glitch
+        logger.error(f"Permission check DB error, allowing subscription: {e}")
+        return (True, "")
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
@@ -153,13 +199,31 @@ async def websocket_endpoint(
                     if conversation_id:
                         try:
                             conv_uuid = UUID(conversation_id)
-                            await connection_manager.subscribe_to_conversation(
-                                connection.connection_id, conv_uuid
+                            allowed, deny_reason = await check_subscribe_permission(
+                                agent_id=agent.id,
+                                agent_role=agent.role,
+                                conversation_id=conv_uuid,
                             )
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "conversation_id": conversation_id,
-                            })
+                            if not allowed:
+                                logger.warning(
+                                    "Subscribe denied",
+                                    agent_id=str(agent.id),
+                                    conversation_id=conversation_id,
+                                    reason=deny_reason,
+                                )
+                                await websocket.send_json({
+                                    "type": "subscribe_denied",
+                                    "conversation_id": conversation_id,
+                                    "reason": deny_reason,
+                                })
+                            else:
+                                await connection_manager.subscribe_to_conversation(
+                                    connection.connection_id, conv_uuid
+                                )
+                                await websocket.send_json({
+                                    "type": "subscribed",
+                                    "conversation_id": conversation_id,
+                                })
                         except ValueError:
                             await websocket.send_json({
                                 "type": "error",

@@ -82,6 +82,10 @@ class WebSocketManager:
         # Heartbeat interval in seconds
         self.heartbeat_interval = 30
 
+        # Background cleanup task state
+        self._cleanup_task: Optional[asyncio.Task] = None
+        self._cleanup_running = False
+
     async def connect(
         self,
         websocket: WebSocket,
@@ -432,6 +436,42 @@ class WebSocketManager:
     def is_agent_online(self, agent_id: UUID) -> bool:
         """Check if an agent has any active connections."""
         return agent_id in self._agent_connections and len(self._agent_connections[agent_id]) > 0
+
+    async def start_cleanup_task(self):
+        """Start the background stale connection cleanup loop."""
+        self._cleanup_running = True
+        self._cleanup_task = asyncio.create_task(self._cleanup_loop())
+        logger.info("WebSocket stale connection cleanup task started")
+
+    async def stop_cleanup_task(self):
+        """Stop the background stale connection cleanup loop."""
+        self._cleanup_running = False
+        if self._cleanup_task:
+            self._cleanup_task.cancel()
+            try:
+                await self._cleanup_task
+            except asyncio.CancelledError:
+                pass
+            self._cleanup_task = None
+        logger.info("WebSocket stale connection cleanup task stopped")
+
+    async def _cleanup_loop(self):
+        """Background loop that periodically removes stale connections."""
+        cleanup_interval = 120  # Run every 2 minutes
+        max_heartbeat_age = 180  # Stale if no heartbeat for 3 minutes
+        while self._cleanup_running:
+            try:
+                await asyncio.sleep(cleanup_interval)
+                if not self._cleanup_running:
+                    break
+                removed = await self.cleanup_stale_connections(max_age_seconds=max_heartbeat_age)
+                if removed > 0:
+                    logger.info(f"Cleaned up {removed} stale WebSocket connections")
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Error in WebSocket cleanup loop: {e}")
+                # Don't break — keep the loop running despite errors
 
     async def cleanup_stale_connections(self, max_age_seconds: int = 120) -> int:
         """

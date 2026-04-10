@@ -151,6 +151,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     else:
         logger.info("Scheduler disabled - running in dedicated container mode")
 
+    # Start WebSocket stale connection cleanup task
+    try:
+        from app.websocket.manager import connection_manager
+        await connection_manager.start_cleanup_task()
+    except Exception as e:
+        logger.warning(f"Failed to start WebSocket cleanup task: {e}")
+
     # Start the message batch processor worker
     if settings.message_batch_enabled:
         try:
@@ -166,6 +173,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Shutdown
     logger.info("Shutting down CarbonCraft API")
+
+    # Stop WebSocket stale connection cleanup task
+    try:
+        from app.websocket.manager import connection_manager
+        await connection_manager.stop_cleanup_task()
+    except Exception as e:
+        logger.warning(f"Failed to stop WebSocket cleanup task: {e}")
 
     # Stop the message batch processor worker
     if settings.message_batch_enabled:
