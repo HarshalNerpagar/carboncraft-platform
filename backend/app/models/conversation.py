@@ -223,13 +223,11 @@ class Conversation(Base):
     messages: Mapped[List["Message"]] = relationship(
         "Message",
         back_populates="conversation",
-        lazy="selectin",
         order_by="Message.created_at",
     )
     orders: Mapped[List["Order"]] = relationship(
         "Order",
         back_populates="conversation",
-        lazy="selectin",
     )
 
     # Rolling summary for smart context management
@@ -237,7 +235,6 @@ class Conversation(Base):
         "RollingSummary",
         back_populates="conversation",
         uselist=False,
-        lazy="selectin",
     )
 
     # Customer rating for this conversation
@@ -245,14 +242,12 @@ class Conversation(Base):
         "ConversationRating",
         back_populates="conversation",
         uselist=False,
-        lazy="selectin",
     )
 
     # Lead score events associated with this conversation
     score_events: Mapped[List["LeadScoreHistory"]] = relationship(
         "LeadScoreHistory",
         back_populates="conversation",
-        lazy="selectin",
     )
 
     # Conversation lock for preventing concurrent agent access
@@ -260,7 +255,6 @@ class Conversation(Base):
         "ConversationLock",
         back_populates="conversation",
         uselist=False,
-        lazy="selectin",
     )
 
     # Teacher AI analysis for this conversation
@@ -268,14 +262,12 @@ class Conversation(Base):
         "ProductionConversationAnalysis",
         back_populates="conversation",
         uselist=False,
-        lazy="selectin",
     )
 
     # Rubric scores from LLM-as-a-Judge evaluation
     rubric_scores: Mapped[List["RubricScore"]] = relationship(
         "RubricScore",
         back_populates="conversation",
-        lazy="selectin",
         order_by="RubricScore.scored_at.desc()",
     )
 
@@ -283,7 +275,6 @@ class Conversation(Base):
     scratchpads: Mapped[List["ConversationScratchpad"]] = relationship(
         "ConversationScratchpad",
         back_populates="conversation",
-        lazy="selectin",
         order_by="ConversationScratchpad.created_at",
     )
 
