@@ -8,7 +8,6 @@
 import { memo } from 'react';
 import {
   Phone,
-  Bot,
   UserPlus,
   UserMinus,
   ArrowRightLeft,
@@ -17,7 +16,6 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import clsx from 'clsx';
-import Badge from '../../../../components/ui/Badge';
 import { useIsMobile } from '../../../../hooks/useMediaQuery';
 import ConversationMenu from './ConversationMenu';
 import type { Conversation, Agent } from '../../types';
@@ -81,14 +79,14 @@ function ChatHeader({
             </button>
           )}
 
-          {/* Customer Info - Tappable on mobile to show customer panel */}
+          {/* Customer Info - Tappable to toggle customer panel */}
           <button
-            onClick={isMobile && onShowCustomerPanel ? onShowCustomerPanel : undefined}
+            onClick={onShowCustomerPanel || undefined}
             className={clsx(
               "flex items-center gap-3 min-w-0",
-              isMobile && onShowCustomerPanel && "active:bg-gray-50 rounded-lg p-1 -m-1 transition-colors"
+              onShowCustomerPanel && "active:bg-gray-50 rounded-lg p-1 -m-1 transition-colors cursor-pointer"
             )}
-            disabled={!isMobile || !onShowCustomerPanel}
+            disabled={!onShowCustomerPanel}
           >
             <div className="w-10 h-10 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white font-medium flex-shrink-0">
               {conversation.customer?.name?.charAt(0) || '?'}
@@ -102,19 +100,15 @@ function ChatHeader({
                 <span className="truncate">{conversation.customer?.phone || 'No phone'}</span>
               </p>
             </div>
-            {/* Chevron indicator on mobile */}
-            {isMobile && onShowCustomerPanel && (
-              <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+            {/* Chevron indicator — shows customer panel can be toggled */}
+            {onShowCustomerPanel && (
+              <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0 hidden sm:block" />
             )}
           </button>
         </div>
 
         {/* Right side controls */}
         <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0 ml-1">
-          <Badge variant={conversation.ai_enabled ? 'info' : 'default'}>
-            <Bot className="w-3 h-3 sm:mr-1" />
-            <span className="hidden sm:inline">{conversation.ai_enabled ? 'AI Active' : 'Manual'}</span>
-          </Badge>
           <ConversationMenu
             conversation={conversation}
             isAdmin={isAdmin}
