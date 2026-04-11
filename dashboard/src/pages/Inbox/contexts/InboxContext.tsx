@@ -82,8 +82,6 @@ interface InboxContextState {
     all: number;
     my: number;
     unassigned: number;
-    aiHandling: number;
-    humanHandling: number;
     needsEscalation: number;
     tagCounts: Record<string, number>;
   };
@@ -209,8 +207,6 @@ export function InboxProvider({ children }: InboxProviderProps) {
       all: serverCounts?.all ?? totalConversations,
       my: serverCounts?.my ?? 0,
       unassigned: serverCounts?.unassigned ?? 0,
-      aiHandling: serverCounts?.ai_handling ?? 0,
-      humanHandling: serverCounts?.human_handling ?? 0,
       needsEscalation: serverCounts?.needs_escalation ?? 0,
       tagCounts,
     };
@@ -225,12 +221,6 @@ export function InboxProvider({ children }: InboxProviderProps) {
       }
 
       // Filter by status
-      if (selectedFilter === 'ai_handling') {
-        return conv.ai_enabled;
-      }
-      if (selectedFilter === 'human_handling') {
-        return !conv.ai_enabled;
-      }
       if (selectedFilter === 'needs_escalation') {
         return conv.status === 'escalated' || conv.needs_attention;
       }

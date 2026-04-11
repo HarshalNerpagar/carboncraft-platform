@@ -29,7 +29,7 @@ import ShortcutsHelp from '../../components/ShortcutsHelp';
 import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
 import { useLayout } from '../../components/layout/Layout';
-import { updateConversationStatus, toggleConversationAI } from '../../services/api';
+import { updateConversationStatus } from '../../services/api';
 
 // Lazy-load components for code splitting
 const FilterSidebar = lazy(() => import('./components/FilterSidebar'));
@@ -138,13 +138,6 @@ function InboxContent() {
           break;
 
         // Quick actions
-        case ShortcutAction.TOGGLE_AI:
-          if (selectedConversationId && selectedConversation) {
-            toggleConversationAI(selectedConversationId, !selectedConversation.ai_enabled).catch(
-              (e) => console.error('Failed to toggle AI:', e)
-            );
-          }
-          break;
         case ShortcutAction.ASSIGN_CONVERSATION:
           if (selectedConversation) {
             setShowTransferModal(true);
@@ -175,9 +168,6 @@ function InboxContent() {
           break;
         case ShortcutAction.FILTER_UNREAD:
           setSelectedFilter('needs_escalation');
-          break;
-        case ShortcutAction.FILTER_AI_OFF:
-          setSelectedFilter('ai_handling');
           break;
         case ShortcutAction.FILTER_HOT_LEADS:
           setSelectedTag('hot_lead');

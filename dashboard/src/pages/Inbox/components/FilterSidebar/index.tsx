@@ -15,7 +15,6 @@ import { memo, useMemo, useCallback } from 'react';
 import {
   Inbox as InboxIcon,
   User,
-  Bot,
   Tag,
   ChevronDown,
   ChevronRight,
@@ -137,24 +136,6 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
                 isMobile={isMobile}
               />
               <FilterButton
-                icon={<Bot className="w-4 h-4" />}
-                label="AI Handling"
-                count={counts.aiHandling}
-                isActive={selectedFilter === 'ai_handling' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('ai_handling')}
-                countVariant={counts.aiHandling > 0 ? 'cyan' : 'default'}
-                isMobile={isMobile}
-              />
-              <FilterButton
-                icon={<User className="w-4 h-4" />}
-                label="Human Handling"
-                count={counts.humanHandling}
-                isActive={selectedFilter === 'human_handling' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('human_handling')}
-                countVariant={counts.humanHandling > 0 ? 'primary' : 'default'}
-                isMobile={isMobile}
-              />
-              <FilterButton
                 icon={<AlertTriangle className="w-4 h-4" />}
                 label="Needs Reply"
                 count={counts.needsEscalation}
@@ -204,21 +185,6 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
               />
             </div>
           )}
-        </div>
-
-        {/* AI Agents Section */}
-        <div className="mb-4">
-          <div className="flex items-center gap-2 px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider">
-            <Bot className="w-3 h-3" />
-            AI Agents
-          </div>
-          <div className="mt-1 space-y-0.5">
-            <button className="flex items-center gap-2 w-full px-3 py-2 text-sm rounded-lg text-gray-700 hover:bg-gray-50">
-              <div className="w-2 h-2 bg-green-500 rounded-full" />
-              Sales Assistant
-              <span className="ml-auto text-xs text-green-600">Active</span>
-            </button>
-          </div>
         </div>
 
         {/* Tag Filters Section */}

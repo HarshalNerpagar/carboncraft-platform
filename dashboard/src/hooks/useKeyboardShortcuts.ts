@@ -20,7 +20,6 @@ export const ShortcutAction = {
   FOCUS_COMPOSER: 'focus_composer',
 
   // Quick actions
-  TOGGLE_AI: 'toggle_ai',
   ASSIGN_CONVERSATION: 'assign_conversation',
   MARK_RESOLVED: 'mark_resolved',
   MARK_UNREAD: 'mark_unread',
@@ -28,7 +27,6 @@ export const ShortcutAction = {
   // Filters
   FILTER_ALL: 'filter_all',
   FILTER_UNREAD: 'filter_unread',
-  FILTER_AI_OFF: 'filter_ai_off',
   FILTER_HOT_LEADS: 'filter_hot_leads',
 
   // UI
@@ -122,14 +120,6 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
 
   // Quick actions
   {
-    key: 't',
-    ctrl: true,
-    shift: true,
-    action: ShortcutAction.TOGGLE_AI,
-    description: 'Toggle AI for conversation',
-    category: 'actions',
-  },
-  {
     key: 'a',
     ctrl: true,
     shift: true,
@@ -171,13 +161,6 @@ export const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
   },
   {
     key: '3',
-    alt: true,
-    action: ShortcutAction.FILTER_AI_OFF,
-    description: 'Show AI-off conversations',
-    category: 'filters',
-  },
-  {
-    key: '4',
     alt: true,
     action: ShortcutAction.FILTER_HOT_LEADS,
     description: 'Show hot leads',

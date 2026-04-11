@@ -4,7 +4,7 @@
  * Main chat area component containing:
  * - Chat header with customer info and assignment controls
  * - Message list with virtualization
- * - Message input with emoji and AI suggestions
+ * - Message input with emoji picker and quick replies
  */
 
 import { memo, useState, useCallback, useEffect, useRef, useMemo } from 'react';
@@ -17,7 +17,6 @@ import {
   useUploadFile,
   useAssignConversation,
   useUnassignConversation,
-  useAISuggestions,
   useUpdateConversation,
   useMarkNeedsAttention,
 } from '../../../../hooks/useApi';
@@ -91,8 +90,6 @@ function ChatPanel({
       composerRef?.current?.focus();
     }
   }, [pendingQuickReply, onQuickReplyApplied, composerRef]);
-  const [aiSuggestions, setAISuggestions] = useState<string[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
 
   // Fetch messages with infinite scroll (newest first, scroll up for older)
   const {
@@ -120,7 +117,6 @@ function ChatPanel({
   const uploadFileMutation = useUploadFile();
   const assignMutation = useAssignConversation();
   const unassignMutation = useUnassignConversation();
-  const aiSuggestionsMutation = useAISuggestions();
   const updateConversationMutation = useUpdateConversation();
   const markNeedsAttentionMutation = useMarkNeedsAttention();
 
@@ -199,29 +195,6 @@ function ChatPanel({
       console.error('Failed to unassign conversation:', error);
     }
   }, [selectedConversationId, unassignMutation]);
-
-  const handleGetAISuggestions = useCallback(async () => {
-    if (!selectedConversationId) return;
-
-    try {
-      const result = await aiSuggestionsMutation.mutateAsync(selectedConversationId);
-      setAISuggestions(result.suggestions);
-      setShowSuggestions(true);
-    } catch (error) {
-      console.error('Failed to get AI suggestions:', error);
-    }
-  }, [selectedConversationId, aiSuggestionsMutation]);
-
-  const handleSelectSuggestion = useCallback((suggestion: string) => {
-    setMessageInput(suggestion);
-    setShowSuggestions(false);
-    setAISuggestions([]);
-  }, []);
-
-  const handleDismissSuggestions = useCallback(() => {
-    setShowSuggestions(false);
-    setAISuggestions([]);
-  }, []);
 
   const handleMarkResolved = useCallback(async () => {
     if (!selectedConversationId) return;
@@ -309,15 +282,8 @@ function ChatPanel({
         onChange={setMessageInput}
         onSend={handleSendMessage}
         onFileSelect={handleFileSelect}
-        onGetAISuggestions={handleGetAISuggestions}
-        aiSuggestions={aiSuggestions}
-        showSuggestions={showSuggestions}
-        onSelectSuggestion={handleSelectSuggestion}
-        onDismissSuggestions={handleDismissSuggestions}
         isSending={sendMessageMutation.isPending}
         isUploading={uploadFileMutation.isPending}
-        isGettingSuggestions={aiSuggestionsMutation.isPending}
-        textareaRef={composerRef}
         replyToMessage={replyToMessage}
         onCancelReply={handleCancelReply}
       />

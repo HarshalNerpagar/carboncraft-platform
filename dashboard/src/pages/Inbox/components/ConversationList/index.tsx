@@ -10,7 +10,7 @@
 
 import { memo, useCallback, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Search, Loader2, MessageSquare, Instagram, Bot, User } from 'lucide-react';
+import { Search, Loader2, MessageSquare, Instagram, User } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext, ConnectionState } from '../../../../contexts/WebSocketContext';
@@ -312,13 +312,6 @@ const ConversationItem = memo(function ConversationItem({
           </p>
           {/* Status badges row */}
           <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-            {/* AI enabled badge */}
-            {conversation.ai_enabled && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-medium bg-cyan-100 text-cyan-700 flex items-center gap-0.5">
-                <Bot className="w-2.5 h-2.5" />
-                AI On
-              </span>
-            )}
             {/* Assignment badge */}
             {conversation.assigned_to_id && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 flex items-center gap-0.5 font-medium">

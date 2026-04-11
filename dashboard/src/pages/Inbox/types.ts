@@ -5,7 +5,7 @@
  */
 
 // Filter and Status Types
-export type StatusFilter = 'all' | 'ai_handling' | 'human_handling' | 'needs_escalation';
+export type StatusFilter = 'all' | 'needs_escalation';
 export type AssignmentFilter = 'all' | 'my' | 'unassigned';
 
 // Expanded Sections State
@@ -137,8 +137,6 @@ export interface InboxCounts {
   allChatsCount: number;
   myChatsCount: number;
   unassignedCount: number;
-  aiHandlingCount: number;
-  humanHandlingCount: number;
   needsEscalationCount: number;
   tagCounts: Record<string, number>;
 }
