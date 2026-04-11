@@ -996,10 +996,26 @@ async def send_message(
             detail=f"Failed to send message: {str(e)}",
         )
 
+    # Re-load conversation with FOR UPDATE row lock to prevent race condition
+    # with concurrent webhook updates. This ensures atomicity: if a customer
+    # message arrives at the same time as an agent reply, the second transaction
+    # waits for the first to commit before reading the row.
+    lock_result = await db.execute(
+        select(Conversation)
+        .where(Conversation.id == conv_uuid)
+        .with_for_update()
+    )
+    conv_locked = lock_result.scalar_one_or_none()
+    if not conv_locked:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation was deleted during processing",
+        )
+
     # Update conversation tracking - agent is now handling
-    conv.last_agent_reply_at = datetime.now(timezone.utc)
-    conv.status = ConversationStatus.ACTIVE  # Agent is actively handling
-    conv.needs_attention = False  # Agent has responded
+    conv_locked.last_agent_reply_at = datetime.now(timezone.utc)
+    conv_locked.status = ConversationStatus.ACTIVE  # Agent is actively handling
+    conv_locked.needs_attention = False  # Agent has responded
 
     # Save message to database
     message = await whatsapp_service.save_message(
@@ -1012,7 +1028,7 @@ async def send_message(
         reply_to_message_id=reply_to_message_uuid,
     )
 
-    # Note: save_message already commits, but we need to commit conversation updates
+    # Commit both the locked conversation updates and the saved message
     await db.commit()
 
     # Acquire a RESPONDING lock so other agents/AI know this agent just responded
