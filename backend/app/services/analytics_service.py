@@ -91,7 +91,7 @@ class AnalyticsService:
             # AI handling count
             ai_query = select(func.count(Conversation.id)).where(
                 and_(
-                    Conversation.ai_enabled == True,
+                    Conversation.ai_handled == True,
                     Conversation.status.in_(['active', 'waiting', 'unread'])
                 )
             )
@@ -163,10 +163,10 @@ class AnalyticsService:
     ) -> float:
         """Calculate AI resolution rate."""
         try:
-            # Conversations resolved (marked as resolved)
+            # Conversations closed (marked as closed)
             resolved_query = select(func.count(Conversation.id)).where(
                 and_(
-                    Conversation.status == 'resolved',
+                    Conversation.status == 'closed',
                     Conversation.updated_at >= start_time
                 )
             )
@@ -176,10 +176,10 @@ class AnalyticsService:
             # Resolved by AI (no human assignment)
             ai_resolved_query = select(func.count(Conversation.id)).where(
                 and_(
-                    Conversation.status == 'resolved',
+                    Conversation.status == 'closed',
                     Conversation.updated_at >= start_time,
                     Conversation.assigned_to_id.is_(None),
-                    Conversation.ai_enabled == True
+                    Conversation.ai_handled == True
                 )
             )
             ai_resolved_result = await db.execute(ai_resolved_query)
