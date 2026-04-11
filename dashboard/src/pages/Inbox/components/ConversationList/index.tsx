@@ -67,6 +67,50 @@ function getWaitingStatus(conversation: Conversation): { isWaiting: boolean; min
   return { isWaiting: true, minutes: waitingMin, level: 'ok' };
 }
 
+// If customer is waiting and within 24h window, show countdown
+function getWindowCountdown(conversation: Conversation): { text: string; color: string } | null {
+  const lastCustomerMsg = conversation.last_customer_message_at;
+  const lastAgentReply = conversation.last_agent_reply_at;
+  const lastAiReply = conversation.last_ai_reply_at;
+
+  if (!lastCustomerMsg) return null;
+
+  const customerTime = new Date(lastCustomerMsg).getTime();
+  const agentTime = lastAgentReply ? new Date(lastAgentReply).getTime() : 0;
+  const aiTime = lastAiReply ? new Date(lastAiReply).getTime() : 0;
+  const lastReplyTime = Math.max(agentTime, aiTime);
+
+  // Only show countdown if customer is waiting (no reply after their message)
+  if (lastReplyTime >= customerTime) return null;
+
+  const windowEnd = customerTime + 24 * 60 * 60 * 1000;
+  const remaining = windowEnd - Date.now();
+
+  if (remaining <= 0) return { text: 'Expired', color: 'text-gray-500 bg-gray-100' };
+
+  const hoursLeft = Math.floor(remaining / (60 * 60 * 1000));
+  const minutesLeft = Math.floor((remaining % (60 * 60 * 1000)) / 60000);
+
+  let text: string;
+  let color: string;
+
+  if (hoursLeft > 12) {
+    text = `${hoursLeft}h left`;
+    color = 'text-green-700 bg-green-50';
+  } else if (hoursLeft > 2) {
+    text = `${hoursLeft}h left`;
+    color = 'text-yellow-700 bg-yellow-50';
+  } else if (hoursLeft > 0) {
+    text = `${hoursLeft}h ${minutesLeft}m`;
+    color = 'text-orange-700 bg-orange-50';
+  } else {
+    text = `${minutesLeft}m left`;
+    color = 'text-red-700 bg-red-50';
+  }
+
+  return { text, color };
+}
+
 // Conversation item height for virtualization
 const ITEM_HEIGHT = 92;
 
@@ -359,6 +403,16 @@ const ConversationItem = memo(function ConversationItem({
                     'bg-purple-500'
                   }`} />
                   {labels[waiting.level]}
+                </span>
+              );
+            })()}
+            {/* Window countdown */}
+            {(() => {
+              const countdown = getWindowCountdown(conversation);
+              if (!countdown) return null;
+              return (
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${countdown.color}`}>
+                  {countdown.text}
                 </span>
               );
             })()}

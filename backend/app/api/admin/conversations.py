@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import func, select, or_, and_, case
+from sqlalchemy import func, select, or_, and_, case, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from enum import Enum
@@ -151,6 +151,9 @@ class ConversationCountsResponse(BaseModel):
     ai_handling: int
     human_handling: int
     needs_escalation: int
+    window_active: int = 0
+    window_expiring: int = 0
+    replied_waiting: int = 0
 
 
 @router.get("/counts", response_model=ConversationCountsResponse)
@@ -192,6 +195,42 @@ async def get_conversation_counts(
             ),
             Conversation.status != ConversationStatus.CLOSED
         ).label('needs_escalation_count'),
+        # Window Active: customer messaged within 24h AND no reply sent after
+        func.count().filter(
+            Conversation.last_customer_message_at.isnot(None),
+            Conversation.last_customer_message_at > func.now() - text("interval '24 hours'"),
+            or_(
+                Conversation.last_agent_reply_at.is_(None),
+                Conversation.last_customer_message_at > Conversation.last_agent_reply_at
+            ),
+            or_(
+                Conversation.last_ai_reply_at.is_(None),
+                Conversation.last_customer_message_at > Conversation.last_ai_reply_at
+            ),
+            Conversation.status != ConversationStatus.CLOSED
+        ).label('window_active_count'),
+        # Window Expiring: customer messaged 22-24h ago AND no reply (< 2h left!)
+        func.count().filter(
+            Conversation.last_customer_message_at.isnot(None),
+            Conversation.last_customer_message_at > func.now() - text("interval '24 hours'"),
+            Conversation.last_customer_message_at < func.now() - text("interval '22 hours'"),
+            or_(
+                Conversation.last_agent_reply_at.is_(None),
+                Conversation.last_customer_message_at > Conversation.last_agent_reply_at
+            ),
+            or_(
+                Conversation.last_ai_reply_at.is_(None),
+                Conversation.last_customer_message_at > Conversation.last_ai_reply_at
+            ),
+            Conversation.status != ConversationStatus.CLOSED
+        ).label('window_expiring_count'),
+        # Replied (agent replied, waiting for customer response)
+        func.count().filter(
+            Conversation.last_agent_reply_at.isnot(None),
+            Conversation.last_customer_message_at.isnot(None),
+            Conversation.last_agent_reply_at > Conversation.last_customer_message_at,
+            Conversation.status != ConversationStatus.CLOSED
+        ).label('replied_waiting_count'),
     ).select_from(Conversation)
 
     result = await db.execute(counts_query)
@@ -204,6 +243,9 @@ async def get_conversation_counts(
         ai_handling=row.ai_handling_count,
         human_handling=row.human_handling_count,
         needs_escalation=row.needs_escalation_count,
+        window_active=row.window_active_count,
+        window_expiring=row.window_expiring_count,
+        replied_waiting=row.replied_waiting_count,
     )
 
 

@@ -5,7 +5,7 @@
  */
 
 // Filter and Status Types
-export type StatusFilter = 'all' | 'needs_escalation';
+export type StatusFilter = 'all' | 'needs_escalation' | 'window_active' | 'window_expiring' | 'replied_waiting';
 export type AssignmentFilter = 'all' | 'my' | 'unassigned';
 
 // Expanded Sections State
@@ -138,6 +138,9 @@ export interface InboxCounts {
   myChatsCount: number;
   unassignedCount: number;
   needsEscalationCount: number;
+  windowActiveCount: number;
+  windowExpiringCount: number;
+  repliedWaitingCount: number;
   tagCounts: Record<string, number>;
 }
 

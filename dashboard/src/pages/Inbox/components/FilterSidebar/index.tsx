@@ -20,6 +20,8 @@ import {
   ChevronRight,
   Loader2,
   AlertTriangle,
+  Clock,
+  CheckCircle,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
@@ -142,6 +144,35 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
                 isActive={selectedFilter === 'needs_escalation' && assignmentFilter === 'all'}
                 onClick={() => handleSetSelectedFilter('needs_escalation')}
                 countVariant={counts.needsEscalation > 0 ? 'red' : 'default'}
+                isMobile={isMobile}
+              />
+              <FilterButton
+                icon={<Clock className="w-4 h-4" />}
+                label="Active Window"
+                count={counts.windowActive}
+                isActive={selectedFilter === 'window_active' && assignmentFilter === 'all'}
+                onClick={() => handleSetSelectedFilter('window_active')}
+                countVariant={counts.windowActive > 0 ? 'green' : 'default'}
+                isMobile={isMobile}
+              />
+              {counts.windowExpiring > 0 && (
+                <FilterButton
+                  icon={<AlertTriangle className="w-4 h-4" />}
+                  label="Expiring Soon"
+                  count={counts.windowExpiring}
+                  isActive={selectedFilter === 'window_expiring' && assignmentFilter === 'all'}
+                  onClick={() => handleSetSelectedFilter('window_expiring')}
+                  countVariant="red"
+                  isMobile={isMobile}
+                />
+              )}
+              <FilterButton
+                icon={<CheckCircle className="w-4 h-4" />}
+                label="You Replied"
+                count={counts.repliedWaiting}
+                isActive={selectedFilter === 'replied_waiting' && assignmentFilter === 'all'}
+                onClick={() => handleSetSelectedFilter('replied_waiting')}
+                countVariant="default"
                 isMobile={isMobile}
               />
             </div>
@@ -286,7 +317,7 @@ interface FilterButtonProps {
   count: number;
   isActive: boolean;
   onClick: () => void;
-  countVariant?: 'default' | 'primary' | 'orange' | 'red' | 'cyan';
+  countVariant?: 'default' | 'primary' | 'orange' | 'red' | 'cyan' | 'green';
   hasRing?: boolean;
   isMobile?: boolean;
 }
@@ -307,6 +338,7 @@ const FilterButton = memo(function FilterButton({
     orange: 'bg-orange-100 text-orange-700 font-medium',
     red: 'bg-red-100 text-red-700 font-medium',
     cyan: 'bg-cyan-100 text-cyan-700 font-medium',
+    green: 'bg-green-100 text-green-700 font-medium',
   };
 
   return (

@@ -83,6 +83,9 @@ interface InboxContextState {
     my: number;
     unassigned: number;
     needsEscalation: number;
+    windowActive: number;
+    windowExpiring: number;
+    repliedWaiting: number;
     tagCounts: Record<string, number>;
   };
 
@@ -208,6 +211,9 @@ export function InboxProvider({ children }: InboxProviderProps) {
       my: serverCounts?.my ?? 0,
       unassigned: serverCounts?.unassigned ?? 0,
       needsEscalation: serverCounts?.needs_escalation ?? 0,
+      windowActive: serverCounts?.window_active ?? 0,
+      windowExpiring: serverCounts?.window_expiring ?? 0,
+      repliedWaiting: serverCounts?.replied_waiting ?? 0,
       tagCounts,
     };
   }, [serverCounts, totalConversations, allConversations]);
@@ -223,6 +229,37 @@ export function InboxProvider({ children }: InboxProviderProps) {
       // Filter by status
       if (selectedFilter === 'needs_escalation') {
         return conv.status === 'escalated' || conv.needs_attention;
+      }
+
+      if (selectedFilter === 'window_active') {
+        // Customer messaged within 24h and no reply
+        const lastCustomer = conv.last_customer_message_at ? new Date(conv.last_customer_message_at).getTime() : 0;
+        const lastReply = Math.max(
+          conv.last_agent_reply_at ? new Date(conv.last_agent_reply_at).getTime() : 0,
+          conv.last_ai_reply_at ? new Date(conv.last_ai_reply_at).getTime() : 0
+        );
+        const withinWindow = lastCustomer > (Date.now() - 24 * 60 * 60 * 1000);
+        return withinWindow && lastCustomer > lastReply;
+      }
+
+      if (selectedFilter === 'window_expiring') {
+        const lastCustomer = conv.last_customer_message_at ? new Date(conv.last_customer_message_at).getTime() : 0;
+        const lastReply = Math.max(
+          conv.last_agent_reply_at ? new Date(conv.last_agent_reply_at).getTime() : 0,
+          conv.last_ai_reply_at ? new Date(conv.last_ai_reply_at).getTime() : 0
+        );
+        const age = Date.now() - lastCustomer;
+        const isExpiring = age > 22 * 60 * 60 * 1000 && age < 24 * 60 * 60 * 1000;
+        return isExpiring && lastCustomer > lastReply;
+      }
+
+      if (selectedFilter === 'replied_waiting') {
+        const lastCustomer = conv.last_customer_message_at ? new Date(conv.last_customer_message_at).getTime() : 0;
+        const lastReply = Math.max(
+          conv.last_agent_reply_at ? new Date(conv.last_agent_reply_at).getTime() : 0,
+          conv.last_ai_reply_at ? new Date(conv.last_ai_reply_at).getTime() : 0
+        );
+        return lastReply > lastCustomer && lastCustomer > 0;
       }
 
       return true;
