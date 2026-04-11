@@ -1770,6 +1770,18 @@ async def assign_conversation(
         assigned_by=str(current_agent.id),
     )
 
+    # Broadcast assignment via WebSocket so all agents see the update in real-time
+    try:
+        ws_event = ConversationUpdateEvent.create(
+            conversation_id=str(conv.id),
+            assigned_to_id=str(agent_uuid),
+            assigned_to_name=target_agent.name,
+            update_type="assigned",
+        )
+        await connection_manager.broadcast_to_all(ws_event)
+    except Exception as e:
+        logger.warning("Failed to broadcast assignment", error=str(e))
+
     return {
         "message": "Conversation assigned successfully",
         "conversation_id": str(conv.id),
@@ -1828,6 +1840,17 @@ async def unassign_conversation(
         conversation_id=conversation_id,
         unassigned_by=str(current_agent.id),
     )
+
+    # Broadcast unassignment via WebSocket so all agents see the update in real-time
+    try:
+        ws_event = ConversationUpdateEvent.create(
+            conversation_id=str(conv.id),
+            assigned_to_id=None,
+            update_type="unassigned",
+        )
+        await connection_manager.broadcast_to_all(ws_event)
+    except Exception as e:
+        logger.warning("Failed to broadcast unassignment", error=str(e))
 
     return {
         "message": "Conversation unassigned successfully",
@@ -1919,6 +1942,18 @@ async def transfer_conversation(
         transferred_by=str(current_agent.id),
         note=request.note,
     )
+
+    # Broadcast transfer via WebSocket so all agents see the update in real-time
+    try:
+        ws_event = ConversationUpdateEvent.create(
+            conversation_id=str(conv.id),
+            assigned_to_id=str(to_agent_uuid),
+            assigned_to_name=target_agent.name,
+            update_type="transferred",
+        )
+        await connection_manager.broadcast_to_all(ws_event)
+    except Exception as e:
+        logger.warning("Failed to broadcast transfer", error=str(e))
 
     return {
         "message": "Conversation transferred successfully",

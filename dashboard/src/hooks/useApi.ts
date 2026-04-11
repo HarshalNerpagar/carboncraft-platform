@@ -358,10 +358,13 @@ export function useAssignConversation() {
   return useMutation({
     mutationFn: ({ conversationId, agentId }: { conversationId: string; agentId: string }) =>
       api.assignConversation(conversationId, agentId),
-    onSuccess: () => {
+    onSuccess: (_: any, variables: { conversationId: string }) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.conversationId] });
     },
   });
 }
@@ -372,10 +375,13 @@ export function useUnassignConversation() {
 
   return useMutation({
     mutationFn: (conversationId: string) => api.unassignConversation(conversationId),
-    onSuccess: () => {
+    onSuccess: (_: any, conversationId: string) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] });
     },
   });
 }
@@ -387,10 +393,13 @@ export function useTransferConversation() {
   return useMutation({
     mutationFn: ({ conversationId, toAgentId, note }: { conversationId: string; toAgentId: string; note?: string }) =>
       api.transferConversation(conversationId, toAgentId, note),
-    onSuccess: () => {
+    onSuccess: (_: any, variables: { conversationId: string }) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.conversationId] });
     },
   });
 }
