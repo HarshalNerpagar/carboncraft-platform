@@ -266,10 +266,14 @@ export function InboxProvider({ children }: InboxProviderProps) {
     });
   }, [allConversations, selectedTag, selectedFilter]);
 
-  // Selected conversation object
+  // Selected conversation object — search filtered list first, then all loaded conversations.
+  // This prevents the chat from going blank when an assignment/status change causes
+  // the conversation to no longer match the current filter.
   const selectedConversation = useMemo(
-    () => conversations.find((c) => c.id === selectedConversationId) || null,
-    [conversations, selectedConversationId]
+    () => conversations.find((c) => c.id === selectedConversationId)
+      || allConversations.find((c) => c.id === selectedConversationId)
+      || null,
+    [conversations, allConversations, selectedConversationId]
   );
 
   // Loading and error state

@@ -168,10 +168,12 @@ class WebSocketManager:
                     del self._agent_connections[agent_id]
                     # Agent has no more connections - they're offline
                     await self._broadcast_agent_offline(agent_id, agent_name)
-                    # Schedule grace-period unassignment
-                    asyncio.create_task(
-                        self._schedule_offline_unassignment(agent_id, agent_name)
-                    )
+                    # NOTE: Grace-period unassignment REMOVED. It was causing
+                    # destructive false unassignments because WebSocket connections
+                    # drop and reconnect every 60-90 seconds. Multiple independent
+                    # grace timers stacked up, and whichever fired while the agent
+                    # was momentarily offline would wipe ALL their assignments.
+                    # Explicit logout (auth_service.logout) still unassigns properly.
 
             # Remove from all conversation subscriptions
             for conv_id in list(connection.subscribed_conversations):
