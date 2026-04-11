@@ -107,7 +107,7 @@ export function useConversationMessages(conversationId: string, page = 1) {
  * Fetches pages in desc order (newest first) for reverse infinite scroll.
  * Scroll up to load older messages.
  */
-export function useInfiniteConversationMessages(conversationId: string, pageSize = 50) {
+export function useInfiniteConversationMessages(conversationId: string, pageSize = 100) {
   return useInfiniteQuery({
     queryKey: ['conversation', conversationId, 'messages'],
     queryFn: async ({ pageParam = 1 }) => {
@@ -148,14 +148,10 @@ export function useSendMessage() {
     mutationFn: ({ conversationId, content, replyToMessageId }: { conversationId: string; content: string; replyToMessageId?: string }) =>
       api.sendMessage(conversationId, content, replyToMessageId),
     onSuccess: (_, variables) => {
-      // Invalidate messages query to refetch
-      queryClient.invalidateQueries({
-        queryKey: ['conversation', variables.conversationId, 'messages'],
-      });
-      // Also invalidate conversations list to update last message
-      queryClient.invalidateQueries({
-        queryKey: ['conversations'],
-      });
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.conversationId, 'messages'] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
@@ -167,14 +163,10 @@ export function useUploadFile() {
     mutationFn: ({ conversationId, file, caption }: { conversationId: string; file: File; caption?: string }) =>
       api.uploadFile(conversationId, file, caption),
     onSuccess: (_, variables) => {
-      // Invalidate messages query to refetch
-      queryClient.invalidateQueries({
-        queryKey: ['conversation', variables.conversationId, 'messages'],
-      });
-      // Also invalidate conversations list to update last message
-      queryClient.invalidateQueries({
-        queryKey: ['conversations'],
-      });
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.conversationId, 'messages'] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
@@ -225,18 +217,12 @@ export function useToggleConversationAI() {
     mutationFn: ({ id, aiEnabled }: { id: string; aiEnabled: boolean }) =>
       api.toggleConversationAI(id, aiEnabled),
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: ['conversation', variables.id],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['conversations'],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['my-conversations'],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['unassigned-conversations'],
-      });
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
@@ -284,6 +270,7 @@ export function useInfiniteConversations(
     },
     initialPageParam: 1,
     staleTime: 30000,
+    refetchInterval: 30000, // Polling fallback if WebSocket is down
   });
 }
 
@@ -556,18 +543,12 @@ export function useUpdateConversationTags() {
     mutationFn: ({ conversationId, tags }: { conversationId: string; tags: string[] }) =>
       api.updateConversationTags(conversationId, tags),
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: ['conversation', variables.conversationId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['conversations'],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['my-conversations'],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['unassigned-conversations'],
-      });
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.conversationId] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }

@@ -139,6 +139,8 @@ export function useOptimisticSendMessage() {
       queryClient.invalidateQueries({
         queryKey: ['conversations'],
       });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
@@ -209,6 +211,8 @@ export function useOptimisticToggleAI() {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
@@ -307,6 +311,8 @@ export function useOptimisticAssignConversation(currentAgentId: string | undefin
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
@@ -361,6 +367,8 @@ export function useOptimisticUpdateTags() {
     onSettled: (_, __, variables) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
@@ -413,6 +421,8 @@ export function useOptimisticMarkResolved() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
     },
   });
 }
