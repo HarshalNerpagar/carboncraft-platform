@@ -165,7 +165,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       <div className="relative">
         <div
           className={clsx(
-            'max-w-[85%] sm:max-w-md rounded-2xl overflow-hidden',
+            'max-w-[80%] sm:max-w-md rounded-2xl overflow-hidden break-words',
             isOutbound
               ? 'bg-primary-600 text-white rounded-br-md'
               : 'bg-white text-gray-900 rounded-bl-md shadow-sm border border-gray-100',
@@ -206,7 +206,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
               !message.content.startsWith('[IMAGE]') &&
               !message.content.startsWith('[Image]') &&
               message.content !== '[Image]' && (
-                <p className="text-sm leading-relaxed px-2 py-1.5 mt-1 whitespace-pre-wrap">{message.content}</p>
+                <p className="text-sm leading-relaxed px-2 py-1.5 mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content}</p>
               )}
           </div>
         ) : message.message_type === 'video' && message.media_url ? (
@@ -220,7 +220,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
               Your browser does not support video playback.
             </video>
             {message.content && message.content !== '[Video message]' && (
-              <p className="text-sm leading-relaxed px-2 py-1 whitespace-pre-wrap">{message.content}</p>
+              <p className="text-sm leading-relaxed px-2 py-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content}</p>
             )}
           </div>
         ) : message.message_type === 'audio' && message.media_url ? (
@@ -235,7 +235,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
             </audio>
           </div>
         ) : (
-          <p className="text-sm leading-relaxed whitespace-pre-wrap">{message.content || ''}</p>
+          <p className="text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content || ''}</p>
         )}
 
         {/* Timestamp and AI indicator */}

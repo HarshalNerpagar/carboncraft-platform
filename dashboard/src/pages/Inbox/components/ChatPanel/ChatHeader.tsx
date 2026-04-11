@@ -150,15 +150,15 @@ function ChatHeader({
         {/* Assignment Actions */}
         <div className={clsx(
           "flex items-center gap-2",
-          isMobile && "w-full mt-2"
+          isMobile && "w-full"
         )}>
           {!conversation.assigned_to_id ? (
             <button
               onClick={onAssignToMe}
               disabled={isAssigning}
               className={clsx(
-                "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50",
-                isMobile && "flex-1 py-2.5" // Larger touch target on mobile
+                "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-primary-600 text-white rounded-lg hover:bg-primary-700 active:bg-primary-800 transition-colors disabled:opacity-50",
+                isMobile && "flex-1 py-2"
               )}
             >
               <UserPlus className="w-4 h-4" />
