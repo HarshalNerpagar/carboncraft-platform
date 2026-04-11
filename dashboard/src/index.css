@@ -28,9 +28,8 @@
 }
 
 html, body {
-  /* Prevent pull-to-refresh on mobile browsers */
-  overscroll-behavior: none;
-  overscroll-behavior-y: none;
+  /* Prevent pull-to-refresh on mobile while preserving iOS scroll momentum */
+  overscroll-behavior-y: contain;
 }
 
 /* Prevent iOS auto-zoom on input focus (16px minimum) */

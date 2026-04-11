@@ -165,7 +165,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       <div className="relative">
         <div
           className={clsx(
-            'max-w-md rounded-2xl overflow-hidden',
+            'max-w-[85%] sm:max-w-md rounded-2xl overflow-hidden',
             isOutbound
               ? 'bg-primary-600 text-white rounded-br-md'
               : 'bg-white text-gray-900 rounded-bl-md shadow-sm border border-gray-100',

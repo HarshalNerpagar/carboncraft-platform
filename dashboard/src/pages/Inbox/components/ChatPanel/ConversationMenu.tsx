@@ -37,7 +37,7 @@ function ConversationMenu({
 
   return (
     <Menu as="div" className="relative">
-      <MenuButton className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+      <MenuButton className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors">
         <MoreVertical className="w-5 h-5 text-gray-500" />
       </MenuButton>
       <MenuItems
@@ -50,7 +50,7 @@ function ConversationMenu({
               <button
                 onClick={onMarkResolved}
                 disabled={isResolving}
-                className={`flex items-center gap-3 w-full px-3 py-2 text-sm ${
+                className={`flex items-center gap-3 w-full px-3 py-3 text-sm ${
                   focus ? 'bg-gray-50 text-gray-900' : 'text-gray-700'
                 } disabled:opacity-50`}
               >
@@ -65,7 +65,7 @@ function ConversationMenu({
             {({ focus }) => (
               <button
                 onClick={onReopen}
-                className={`flex items-center gap-3 w-full px-3 py-2 text-sm ${
+                className={`flex items-center gap-3 w-full px-3 py-3 text-sm ${
                   focus ? 'bg-gray-50 text-gray-900' : 'text-gray-700'
                 }`}
               >
@@ -81,7 +81,7 @@ function ConversationMenu({
             {({ focus }) => (
               <button
                 onClick={onMarkUnread}
-                className={`flex items-center gap-3 w-full px-3 py-2 text-sm ${
+                className={`flex items-center gap-3 w-full px-3 py-3 text-sm ${
                   focus ? 'bg-gray-50 text-gray-900' : 'text-gray-700'
                 }`}
               >
@@ -100,7 +100,7 @@ function ConversationMenu({
               {({ focus }) => (
                 <button
                   onClick={onTransfer}
-                  className={`flex items-center gap-3 w-full px-3 py-2 text-sm ${
+                  className={`flex items-center gap-3 w-full px-3 py-3 text-sm ${
                     focus ? 'bg-gray-50 text-gray-900' : 'text-gray-700'
                   }`}
                 >

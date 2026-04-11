@@ -257,14 +257,14 @@ function MessageInput({
               </PopoverButton>
               <PopoverPanel
                 anchor="top end"
-                className="z-50 bg-white rounded-lg shadow-lg border border-gray-200 p-3 w-72"
+                className="z-50 bg-white rounded-lg shadow-lg border border-gray-200 p-3 w-[calc(100vw-2rem)] sm:w-72"
               >
                 <div className="grid grid-cols-8 gap-1">
                   {QUICK_EMOJIS.map((emoji) => (
                     <button
                       key={emoji}
                       onClick={() => handleEmojiClick(emoji)}
-                      className="w-8 h-8 flex items-center justify-center text-xl hover:bg-gray-100 rounded transition-colors"
+                      className="w-10 h-10 flex items-center justify-center text-xl hover:bg-gray-100 active:bg-gray-200 rounded transition-colors"
                     >
                       {emoji}
                     </button>
@@ -291,7 +291,7 @@ function MessageInput({
                 <PopoverPanel
                   static
                   anchor="top end"
-                  className="z-50 bg-white rounded-lg shadow-xl border border-gray-200 p-2 w-80 mb-2"
+                  className="z-50 bg-white rounded-lg shadow-xl border border-gray-200 p-2 w-[calc(100vw-2rem)] sm:w-80 mb-2"
                 >
                   <div className="mb-2 px-2">
                     <p className="text-xs font-medium text-gray-500 flex items-center gap-1">

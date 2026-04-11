@@ -117,7 +117,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
         <div className="mb-4">
           <button
             onClick={() => toggleSection('inbox')}
-            className="flex items-center gap-2 w-full px-2 py-1 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 rounded"
+            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
           >
             {expandedSections.inbox ? (
               <ChevronDown className="w-3 h-3" />
@@ -171,7 +171,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
         <div className="mb-4">
           <button
             onClick={() => toggleSection('assignment')}
-            className="flex items-center gap-2 w-full px-2 py-1 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 rounded"
+            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
           >
             {expandedSections.assignment ? (
               <ChevronDown className="w-3 h-3" />
@@ -208,7 +208,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
 
         {/* AI Agents Section */}
         <div className="mb-4">
-          <div className="flex items-center gap-2 px-2 py-1 text-xs font-medium text-gray-500 uppercase tracking-wider">
+          <div className="flex items-center gap-2 px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider">
             <Bot className="w-3 h-3" />
             AI Agents
           </div>
@@ -225,7 +225,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
         <div className="mb-4">
           <button
             onClick={() => toggleSection('tags')}
-            className="flex items-center gap-2 w-full px-2 py-1 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 rounded"
+            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
           >
             {expandedSections.tags ? (
               <ChevronDown className="w-3 h-3" />
@@ -280,7 +280,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
         <div className="mb-4">
           <button
             onClick={() => toggleSection('team')}
-            className="flex items-center gap-2 w-full px-2 py-1 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 rounded"
+            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
           >
             {expandedSections.team ? (
               <ChevronDown className="w-3 h-3" />

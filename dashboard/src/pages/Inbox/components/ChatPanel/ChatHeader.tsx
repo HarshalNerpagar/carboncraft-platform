@@ -74,7 +74,7 @@ function ChatHeader({
           {isMobile && onBack && (
             <button
               onClick={onBack}
-              className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors touch-target"
+              className="p-2.5 -ml-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors"
               aria-label="Go back"
             >
               <ArrowLeft className="w-5 h-5" />
