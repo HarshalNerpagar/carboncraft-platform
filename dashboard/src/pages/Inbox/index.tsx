@@ -36,6 +36,7 @@ const FilterSidebar = lazy(() => import('./components/FilterSidebar'));
 const ConversationList = lazy(() => import('./components/ConversationList'));
 const ChatPanel = lazy(() => import('./components/ChatPanel'));
 const CustomerPanel = lazy(() => import('./components/CustomerPanel'));
+import CollapsedStrip from './components/CustomerPanel/CollapsedStrip';
 
 // Loading fallback component
 function LoadingFallback() {
@@ -78,8 +79,8 @@ function InboxContent() {
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
-  // Desktop-only panel visibility (mobile uses sheets)
-  const [showCustomerPanel, setShowCustomerPanel] = useState(true);
+  // Desktop-only panel visibility (mobile uses sheets). Default: collapsed for max chat space.
+  const [showCustomerPanel, setShowCustomerPanel] = useState(false);
   const [showFilterSidebar, setShowFilterSidebar] = useState(true);
   const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
 
@@ -293,21 +294,29 @@ function InboxContent() {
           <Suspense fallback={<div className="flex-1 bg-gray-50"><LoadingFallback /></div>}>
             <ChatPanel
               onShowTransferModal={() => setShowTransferModal(true)}
-              onShowCustomerPanel={() => setShowCustomerSheet(true)}
+              onShowCustomerPanel={() => setShowCustomerPanel(prev => !prev)}
               composerRef={composerRef}
               pendingQuickReply={pendingQuickReply}
               onQuickReplyApplied={() => setPendingQuickReply(null)}
             />
           </Suspense>
 
-          {/* Customer Panel - Desktop */}
+          {/* Customer Panel - Desktop (collapsible) */}
           {selectedConversation && showCustomerPanel && (
             <Suspense fallback={<div className="w-72 border-l border-gray-200 bg-white"><LoadingFallback /></div>}>
               <CustomerPanel
                 onCreateOrder={() => setShowCreateOrderModal(true)}
                 onSelectQuickReply={setPendingQuickReply}
+                onClose={() => setShowCustomerPanel(false)}
               />
             </Suspense>
+          )}
+          {/* Collapsed Strip - Desktop (shown when panel is hidden) */}
+          {selectedConversation && !showCustomerPanel && (
+            <CollapsedStrip
+              conversation={selectedConversation}
+              onExpand={() => setShowCustomerPanel(true)}
+            />
           )}
         </>
       )}

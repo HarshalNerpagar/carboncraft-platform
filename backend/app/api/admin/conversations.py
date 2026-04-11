@@ -1734,10 +1734,12 @@ async def assign_conversation(
             detail="Invalid ID format",
         )
 
-    # Get conversation
+    # Acquire row lock to prevent race condition: two agents clicking
+    # "Assign to Me" simultaneously. FOR UPDATE ensures the second
+    # transaction blocks until the first commits, then reads the updated row.
     query = select(Conversation).options(
         selectinload(Conversation.customer)
-    ).where(Conversation.id == conv_uuid)
+    ).where(Conversation.id == conv_uuid).with_for_update()
     result = await db.execute(query)
     conv = result.scalar_one_or_none()
 
@@ -1745,6 +1747,13 @@ async def assign_conversation(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
+        )
+
+    # Check if already assigned to another agent
+    if conv.assigned_to_id is not None and conv.assigned_to_id != agent_uuid:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conversation already assigned to another agent",
         )
 
     # Verify agent exists and is active
@@ -1824,8 +1833,11 @@ async def unassign_conversation(
             detail="Invalid conversation ID format",
         )
 
-    # Get conversation
-    query = select(Conversation).where(Conversation.id == conv_uuid)
+    # Acquire row lock to prevent race condition with concurrent
+    # assign/unassign/transfer operations on the same conversation.
+    query = select(Conversation).where(
+        Conversation.id == conv_uuid
+    ).with_for_update()
     result = await db.execute(query)
     conv = result.scalar_one_or_none()
 
@@ -1833,6 +1845,13 @@ async def unassign_conversation(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
+        )
+
+    # Check if conversation is actually assigned
+    if conv.assigned_to_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conversation is not currently assigned",
         )
 
     conv.assigned_to_id = None
@@ -1904,10 +1923,11 @@ async def transfer_conversation(
             detail="Invalid ID format",
         )
 
-    # Get conversation
+    # Acquire row lock to prevent race condition with concurrent
+    # assign/unassign/transfer operations on the same conversation.
     query = select(Conversation).options(
         selectinload(Conversation.customer)
-    ).where(Conversation.id == conv_uuid)
+    ).where(Conversation.id == conv_uuid).with_for_update()
     result = await db.execute(query)
     conv = result.scalar_one_or_none()
 
@@ -1915,6 +1935,13 @@ async def transfer_conversation(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
+        )
+
+    # Check if conversation is already assigned to the target agent
+    if conv.assigned_to_id == to_agent_uuid:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conversation is already assigned to this agent",
         )
 
     # Verify target agent exists and is active
