@@ -16,20 +16,30 @@ import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext, ConnectionState } from '../../../../contexts/WebSocketContext';
 import type { Conversation } from '../../types';
 
-function formatRelativeTime(dateString: string | undefined): string {
-  if (!dateString) return '';
+function formatWaitingTime(timestamp: string | undefined | null): { text: string; color: string } {
+  if (!timestamp) return { text: '', color: 'text-gray-400' };
+
   const now = Date.now();
-  const date = new Date(dateString).getTime();
-  const diffMs = now - date;
+  const then = new Date(timestamp).getTime();
+  const diffMs = now - then;
   const diffMin = Math.floor(diffMs / 60000);
-  const diffHr = Math.floor(diffMs / 3600000);
+  const diffHours = Math.floor(diffMs / 3600000);
   const diffDays = Math.floor(diffMs / 86400000);
 
-  if (diffMin < 1) return 'now';
-  if (diffMin < 60) return `${diffMin}m`;
-  if (diffHr < 24) return `${diffHr}h`;
-  if (diffDays < 7) return `${diffDays}d`;
-  return new Date(dateString).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  let text: string;
+  if (diffMin < 1) text = 'Just now';
+  else if (diffMin < 60) text = `${diffMin}m`;
+  else if (diffHours < 24) text = `${diffHours}h`;
+  else if (diffDays < 7) text = `${diffDays}d`;
+  else text = new Date(timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+  let color: string;
+  if (diffMin < 15) color = 'text-gray-400';
+  else if (diffMin < 60) color = 'text-yellow-600';
+  else if (diffHours < 4) color = 'text-orange-600';
+  else color = 'text-red-600';
+
+  return { text, color };
 }
 
 function getWaitingStatus(conversation: Conversation): { isWaiting: boolean; minutes: number; level: 'ok' | 'warning' | 'urgent' | 'expired' } {
@@ -302,9 +312,14 @@ const ConversationItem = memo(function ConversationItem({
             <h4 className="text-sm font-semibold text-gray-900 truncate">
               {conversation.customer?.name || 'Unknown'}
             </h4>
-            <span className="text-xs text-gray-400 flex-shrink-0 ml-2">
-              {formatRelativeTime(conversation.last_customer_message_at || conversation.created_at)}
-            </span>
+            {(() => {
+              const wt = formatWaitingTime(conversation.last_customer_message_at || conversation.created_at);
+              return wt.text ? (
+                <span className={`text-xs flex-shrink-0 ml-2 ${wt.color}`}>
+                  {wt.text}
+                </span>
+              ) : null;
+            })()}
           </div>
           {/* Last message preview */}
           <p className="text-xs text-gray-500 truncate leading-relaxed">
