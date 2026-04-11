@@ -63,13 +63,23 @@ api.interceptors.response.use(
       const { status, data } = error.response;
 
       switch (status) {
-        case 401:
-          // Unauthorized - redirect to login
-          if (isDevelopment) {
-            console.error('[API] Unauthorized - session may have expired');
+        case 401: {
+          // Unauthorized - session expired or invalid token
+          // Don't clear auth on login/refresh endpoints to prevent infinite loop:
+          //   page loads → refresh 401 → redirect to login → page loads → ...
+          // The initAuth catch block in AuthContext handles refresh failures.
+          const url = error.config?.url || '';
+          if (!url.includes('/auth/login') && !url.includes('/auth/refresh')) {
+            // Clear stored auth data — AuthContext will detect and redirect to login
+            localStorage.removeItem('carboncraft_agent');
+            // Dispatch event so AuthContext clears its React state
+            window.dispatchEvent(new Event('auth:expired'));
           }
-          // Could dispatch a logout action or redirect here
+          if (isDevelopment) {
+            console.error('[API] Unauthorized - session expired');
+          }
           break;
+        }
 
         case 403:
           // Forbidden - user doesn't have permission

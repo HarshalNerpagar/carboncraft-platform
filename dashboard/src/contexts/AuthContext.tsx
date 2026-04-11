@@ -35,6 +35,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [agent, setAgent] = useState<Agent | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Listen for auth:expired events dispatched by the API interceptor or WebSocket
+  // When a 401 is received on a non-auth endpoint, clear React state so
+  // ProtectedRoute redirects to login
+  useEffect(() => {
+    const handleExpiry = () => {
+      setAgent(null);
+      localStorage.removeItem(AGENT_KEY);
+    };
+    window.addEventListener('auth:expired', handleExpiry);
+    return () => window.removeEventListener('auth:expired', handleExpiry);
+  }, []);
+
   // Initialize auth state by checking with server
   useEffect(() => {
     const initAuth = async () => {

@@ -328,6 +328,15 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
         stopHeartbeat();
         setConnectionState(ConnectionState.DISCONNECTED);
 
+        // Code 4001 = auth expired on the server side
+        // Don't retry — trigger logout so the agent sees the login screen
+        if (event.code === 4001) {
+          console.warn('[WebSocket] Auth expired (4001), stopping reconnection');
+          localStorage.removeItem('carboncraft_agent');
+          window.dispatchEvent(new Event('auth:expired'));
+          return;
+        }
+
         // Attempt to reconnect if enabled and within limits
         if (isAuthenticated && reconnectAttempts.current < maxReconnectAttempts) {
           setConnectionState(ConnectionState.RECONNECTING);
