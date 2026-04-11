@@ -452,6 +452,15 @@ export function useOrder(id: string) {
   });
 }
 
+export function useCustomerOrders(customerId: string) {
+  return useQuery({
+    queryKey: ['customer', customerId, 'orders'],
+    queryFn: () => api.getCustomerOrders(customerId),
+    enabled: !!customerId,
+    staleTime: 60000, // Cache for 1 minute
+  });
+}
+
 export function useUpdateOrder() {
   const queryClient = useQueryClient();
 

@@ -17,6 +17,7 @@ import { useInbox } from '../../contexts/InboxContext';
 import type { Conversation } from '../../types';
 import CustomerInfo from './CustomerInfo';
 import TagsManager from './TagsManager';
+import OrderHistory from './OrderHistory';
 import QuickActions from './QuickActions';
 
 interface CustomerPanelProps {
@@ -90,6 +91,11 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
           conversationId={conversation.id}
           tags={conversation.tags || []}
         />
+
+        <hr className="border-gray-200" />
+
+        {/* Order History */}
+        <OrderHistory customerId={conversation.customer_id} />
 
         <hr className="border-gray-200" />
 

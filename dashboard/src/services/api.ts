@@ -461,6 +461,11 @@ export const updateOrder = async (
   return data;
 };
 
+export const getCustomerOrders = async (customerId: string): Promise<Order[]> => {
+  const { data } = await api.get(`/orders/customer/${customerId}`);
+  return data;
+};
+
 // AI Suggestions
 export interface AISuggestionsResponse {
   suggestions: string[];
