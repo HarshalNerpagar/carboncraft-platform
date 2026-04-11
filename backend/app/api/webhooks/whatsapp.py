@@ -129,8 +129,8 @@ async def receive_webhook(
 
     if messages:
         logger.info("=== PROCESSING MESSAGES IN BACKGROUND ===")
-        # Process synchronously for debugging (change to background_tasks.add_task for production)
-        await process_incoming_messages(payload=payload, messages=messages)
+        # Process in background so Meta gets an immediate 200 OK (prevents retries/timeouts)
+        background_tasks.add_task(process_incoming_messages, payload=payload, messages=messages)
 
     if statuses:
         logger.info("=== PROCESSING STATUS UPDATES ===")
@@ -340,21 +340,38 @@ async def process_incoming_messages(
                     continue
 
                 # === UPDATE CONVERSATION TRACKING FIELDS ===
+                # Re-load conversation with FOR UPDATE row lock to prevent race
+                # condition with concurrent agent replies. This blocks other
+                # transactions from modifying the same row until we commit.
+                from app.models.conversation import Conversation as ConversationModel
+                lock_result = await db.execute(
+                    select(ConversationModel)
+                    .where(ConversationModel.id == conversation.id)
+                    .with_for_update()
+                )
+                conv_locked = lock_result.scalar_one_or_none()
+                if not conv_locked:
+                    logger.error(
+                        "Conversation deleted during processing",
+                        conversation_id=str(conversation.id),
+                    )
+                    continue
+
                 now = datetime.now(timezone.utc)
-                conversation.last_customer_message_at = now
+                conv_locked.last_customer_message_at = now
 
                 # Set appropriate status based on AI enabled state
                 if ai_enabled:
                     # AI is handling - set to AI_HANDLING
-                    if conversation.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
-                        conversation.status = ConversationStatus.AI_HANDLING
-                    logger.info("Conversation status: AI_HANDLING", status=conversation.status.value)
+                    if conv_locked.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
+                        conv_locked.status = ConversationStatus.AI_HANDLING
+                    logger.info("Conversation status: AI_HANDLING", status=conv_locked.status.value)
                 else:
                     # AI is OFF - needs agent attention
-                    if conversation.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
-                        conversation.status = ConversationStatus.WAITING
-                    conversation.needs_attention = True
-                    logger.info("Conversation status: WAITING (AI off)", status=conversation.status.value)
+                    if conv_locked.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
+                        conv_locked.status = ConversationStatus.WAITING
+                    conv_locked.needs_attention = True
+                    logger.info("Conversation status: WAITING (AI off)", status=conv_locked.status.value)
 
                 # Extract reply context if customer is replying to a specific message
                 reply_to_message_id = None
@@ -479,7 +496,7 @@ async def process_incoming_messages(
             # Independent of AI status — always sends for first-time customers.
             if is_new_customer:
                 try:
-                    result = await whatsapp.send_greeting_template(to=f"91{phone}")
+                    result = await whatsapp.send_greeting_template(to=phone)
                     greeting_msg_id = result.get("messages", [{}])[0].get("id")
                     logger.info("Sent greeting to new customer", phone=phone[-4:], message_id=greeting_msg_id)
                     # Save greeting as outbound message for audit trail
@@ -496,7 +513,7 @@ async def process_incoming_messages(
                             conversation_id=conversation_id,
                             content=greeting_content,
                             sender_type=SenderType.AI,
-                            message_type=MessageType.IMAGE,
+                            message_type=MessageType.TEXT,
                             whatsapp_message_id=greeting_msg_id,
                         )
                 except Exception as e:
