@@ -13,7 +13,49 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Search, Loader2, MessageSquare, Instagram, Bot, User } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
+import { useWebSocketContext, ConnectionState } from '../../../../contexts/WebSocketContext';
 import type { Conversation } from '../../types';
+
+function formatRelativeTime(dateString: string | undefined): string {
+  if (!dateString) return '';
+  const now = Date.now();
+  const date = new Date(dateString).getTime();
+  const diffMs = now - date;
+  const diffMin = Math.floor(diffMs / 60000);
+  const diffHr = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  if (diffMin < 1) return 'now';
+  if (diffMin < 60) return `${diffMin}m`;
+  if (diffHr < 24) return `${diffHr}h`;
+  if (diffDays < 7) return `${diffDays}d`;
+  return new Date(dateString).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+function getWaitingStatus(conversation: Conversation): { isWaiting: boolean; minutes: number; level: 'ok' | 'warning' | 'urgent' | 'expired' } {
+  const lastCustomerMsg = conversation.last_customer_message_at;
+  const lastAgentReply = conversation.last_agent_reply_at;
+  const lastAiReply = conversation.last_ai_reply_at;
+
+  if (!lastCustomerMsg) return { isWaiting: false, minutes: 0, level: 'ok' };
+
+  const customerTime = new Date(lastCustomerMsg).getTime();
+  const agentTime = lastAgentReply ? new Date(lastAgentReply).getTime() : 0;
+  const aiTime = lastAiReply ? new Date(lastAiReply).getTime() : 0;
+  const lastReplyTime = Math.max(agentTime, aiTime);
+
+  // Customer hasn't sent a message, or agent/AI already replied after customer's last message
+  if (lastReplyTime >= customerTime) return { isWaiting: false, minutes: 0, level: 'ok' };
+
+  // Customer IS waiting for a reply
+  const waitingMs = Date.now() - customerTime;
+  const waitingMin = Math.floor(waitingMs / 60000);
+
+  if (waitingMs > 24 * 60 * 60 * 1000) return { isWaiting: true, minutes: waitingMin, level: 'expired' };
+  if (waitingMin > 120) return { isWaiting: true, minutes: waitingMin, level: 'urgent' };
+  if (waitingMin > 15) return { isWaiting: true, minutes: waitingMin, level: 'warning' };
+  return { isWaiting: true, minutes: waitingMin, level: 'ok' };
+}
 
 // Conversation item height for virtualization
 const ITEM_HEIGHT = 92;
@@ -36,6 +78,8 @@ function ConversationList() {
     isMobile,
     navigateToChat,
   } = useInbox();
+
+  const { connectionState } = useWebSocketContext();
 
   // Parent ref for virtualization
   const parentRef = useRef<HTMLDivElement>(null);
@@ -62,17 +106,51 @@ function ConversationList() {
       // Full width on mobile, fixed 320px on desktop
       isMobile ? "w-full h-full" : "w-80 border-r border-gray-200"
     )}>
+      {/* Disconnection banner — only when connection is down */}
+      {connectionState !== ConnectionState.CONNECTED && connectionState !== ConnectionState.CONNECTING && (
+        <div className={clsx(
+          'px-3 py-1.5 text-xs text-center',
+          connectionState === ConnectionState.RECONNECTING
+            ? 'bg-amber-50 text-amber-700'
+            : 'bg-red-50 text-red-700'
+        )}>
+          {connectionState === ConnectionState.RECONNECTING
+            ? 'Reconnecting to server...'
+            : 'Disconnected — messages may be delayed'}
+        </div>
+      )}
+
       {/* Search Header */}
       <div className="p-3 border-b border-gray-200">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name, phone, or message..."
-            className="w-full pl-9 pr-4 py-2 text-base sm:text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50"
-          />
+        <div className="relative flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by name, phone, or message..."
+              className="w-full pl-9 pr-4 py-2 text-base sm:text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50"
+            />
+          </div>
+          {/* Connection status dot */}
+          <div className="relative group flex-shrink-0">
+            <div className={clsx(
+              'w-2 h-2 rounded-full',
+              connectionState === ConnectionState.CONNECTED
+                ? 'bg-green-500'
+                : connectionState === ConnectionState.RECONNECTING || connectionState === ConnectionState.CONNECTING
+                  ? 'bg-amber-500 animate-pulse'
+                  : 'bg-red-500'
+            )} />
+            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 text-xs text-white bg-gray-800 rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10">
+              {connectionState === ConnectionState.CONNECTED ? 'Connected' :
+               connectionState === ConnectionState.RECONNECTING ? 'Reconnecting...' :
+               connectionState === ConnectionState.CONNECTING ? 'Connecting...' :
+               connectionState === ConnectionState.ERROR ? 'Connection error' :
+               'Disconnected'}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -219,10 +297,15 @@ const ConversationItem = memo(function ConversationItem({
 
         {/* Content */}
         <div className="flex-1 min-w-0">
-          {/* Customer name */}
-          <h4 className="text-sm font-semibold text-gray-900 mb-1">
-            {conversation.customer?.name || 'Unknown'}
-          </h4>
+          {/* Customer name + timestamp */}
+          <div className="flex items-center justify-between mb-1">
+            <h4 className="text-sm font-semibold text-gray-900 truncate">
+              {conversation.customer?.name || 'Unknown'}
+            </h4>
+            <span className="text-xs text-gray-400 flex-shrink-0 ml-2">
+              {formatRelativeTime(conversation.last_customer_message_at || conversation.created_at)}
+            </span>
+          </div>
           {/* Last message preview */}
           <p className="text-xs text-gray-500 truncate leading-relaxed">
             {lastMessagePreview}
@@ -243,6 +326,34 @@ const ConversationItem = memo(function ConversationItem({
                 {getAssignedAgentName()}
               </span>
             )}
+            {/* Waiting time indicator */}
+            {(() => {
+              const waiting = getWaitingStatus(conversation);
+              if (!waiting.isWaiting) return null;
+              const colors = {
+                ok: 'bg-green-50 text-green-700',
+                warning: 'bg-amber-50 text-amber-700',
+                urgent: 'bg-red-50 text-red-700',
+                expired: 'bg-purple-50 text-purple-700',
+              };
+              const labels = {
+                ok: `${waiting.minutes}m`,
+                warning: `${Math.floor(waiting.minutes / 60)}h ${waiting.minutes % 60}m`,
+                urgent: `${Math.floor(waiting.minutes / 60)}h`,
+                expired: '24h+',
+              };
+              return (
+                <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-medium ${colors[waiting.level]}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${
+                    waiting.level === 'ok' ? 'bg-green-500' :
+                    waiting.level === 'warning' ? 'bg-amber-500' :
+                    waiting.level === 'urgent' ? 'bg-red-500 animate-pulse' :
+                    'bg-purple-500'
+                  }`} />
+                  {labels[waiting.level]}
+                </span>
+              );
+            })()}
             {/* Unread indicator */}
             {(conversation.needs_attention || (conversation.unread || 0) > 0) && (
               <span className="ml-auto w-2.5 h-2.5 bg-blue-500 rounded-full flex-shrink-0" />

@@ -47,6 +47,11 @@ export interface Conversation {
   tags?: string[];
   created_at?: string;
   updated_at?: string;
+  last_customer_message_at?: string;
+  last_agent_reply_at?: string;
+  last_ai_reply_at?: string;
+  last_message_at?: string;
+  assigned_at?: string;
 }
 
 // Customer (from API)

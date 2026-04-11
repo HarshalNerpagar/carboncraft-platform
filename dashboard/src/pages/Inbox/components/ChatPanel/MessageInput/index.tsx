@@ -9,11 +9,12 @@
  * - Send button
  */
 
-import { memo, useRef, useState, useCallback } from 'react';
+import { memo, useRef, useState, useCallback, useMemo } from 'react';
 import { Paperclip, Smile, Sparkles, Send, Loader2, Bot, MessageSquare, X, Reply } from 'lucide-react';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { QUICK_EMOJIS } from '../../../types';
 import type { Message } from '../../../types';
+import { useQuickRepliesByCategory } from '../../../../../hooks/useQuickReplies';
 
 interface MessageInputProps {
   value: string;
@@ -49,14 +50,77 @@ function MessageInput({
   onCancelReply,
 }: MessageInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showSlashMenu, setShowSlashMenu] = useState(false);
+  const [slashQuery, setSlashQuery] = useState('');
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+
+  const { data: quickRepliesData, isLoading: isLoadingReplies } = useQuickRepliesByCategory();
+
+  const filteredReplies = useMemo(() => {
+    if (!quickRepliesData?.categories || !showSlashMenu) return [];
+    const allReplies: Array<{ text: string; category: string }> = [];
+    for (const [category, replies] of Object.entries(quickRepliesData.categories)) {
+      for (const reply of replies) {
+        allReplies.push({ text: reply.text, category });
+      }
+    }
+    if (!slashQuery) return allReplies.slice(0, 8);
+    const query = slashQuery.toLowerCase();
+    return allReplies
+      .filter(r => r.text.toLowerCase().includes(query) || r.category.toLowerCase().includes(query))
+      .slice(0, 8);
+  }, [quickRepliesData, showSlashMenu, slashQuery]);
+
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const newValue = e.target.value;
+    onChange(newValue);
+
+    if (newValue.startsWith('/')) {
+      setShowSlashMenu(true);
+      setSlashQuery(newValue.slice(1));
+      setSlashSelectedIndex(0);
+    } else {
+      setShowSlashMenu(false);
+      setSlashQuery('');
+    }
+  }, [onChange]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (showSlashMenu && filteredReplies.length > 0) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setSlashSelectedIndex(prev => Math.min(prev + 1, filteredReplies.length - 1));
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setSlashSelectedIndex(prev => Math.max(prev - 1, 0));
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const selected = filteredReplies[slashSelectedIndex];
+          if (selected) {
+            onChange(selected.text);
+            setShowSlashMenu(false);
+            setSlashQuery('');
+          }
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setShowSlashMenu(false);
+          setSlashQuery('');
+          return;
+        }
+      }
+
       if (e.key === 'Enter') {
         onSend();
       }
     },
-    [onSend]
+    [onSend, showSlashMenu, filteredReplies, slashSelectedIndex, onChange]
   );
 
   const handleAttachClick = useCallback(() => {
@@ -136,10 +200,49 @@ function MessageInput({
 
         {/* Text Input with Emoji and AI Suggestions */}
         <div className="flex-1 relative min-w-0">
+          {/* Slash command quick replies dropdown */}
+          {showSlashMenu && (
+            <div className="absolute bottom-full left-0 right-0 mb-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-64 overflow-y-auto z-50">
+              <div className="px-3 py-2 border-b border-gray-100">
+                <span className="text-xs font-medium text-gray-500">Quick Replies</span>
+                {slashQuery && <span className="text-xs text-gray-400 ml-2">matching &ldquo;{slashQuery}&rdquo;</span>}
+              </div>
+              {isLoadingReplies ? (
+                <div className="px-3 py-4 text-sm text-gray-400 text-center flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading...
+                </div>
+              ) : filteredReplies.length > 0 ? (
+                filteredReplies.map((reply, index) => (
+                  <button
+                    key={`${reply.category}-${index}`}
+                    className={`w-full text-left px-3 py-2 text-sm hover:bg-gray-50 transition-colors ${
+                      index === slashSelectedIndex ? 'bg-primary-50 text-primary-900' : 'text-gray-700'
+                    }`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onChange(reply.text);
+                      setShowSlashMenu(false);
+                      setSlashQuery('');
+                    }}
+                    onMouseEnter={() => setSlashSelectedIndex(index)}
+                  >
+                    <span className="block truncate">{reply.text}</span>
+                    <span className="text-xs text-gray-400">{reply.category}</span>
+                  </button>
+                ))
+              ) : (
+                <div className="px-3 py-3 text-sm text-gray-400 text-center">
+                  No matching quick replies
+                </div>
+              )}
+            </div>
+          )}
+
           <input
             type="text"
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={handleInputChange}
             onKeyDown={handleKeyDown}
             placeholder="Type a message..."
             className="w-full px-3 sm:px-4 py-2.5 sm:py-2 border border-gray-200 rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-base sm:pr-24"
