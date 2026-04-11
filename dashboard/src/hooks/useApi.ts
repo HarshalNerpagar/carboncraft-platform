@@ -358,7 +358,7 @@ export function useAssignConversation() {
   return useMutation({
     mutationFn: ({ conversationId, agentId }: { conversationId: string; agentId: string }) =>
       api.assignConversation(conversationId, agentId),
-    onSuccess: (_: any, variables: { conversationId: string }) => {
+    onSuccess: (_: any, variables: { conversationId: string; agentId: string }) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
@@ -393,7 +393,7 @@ export function useTransferConversation() {
   return useMutation({
     mutationFn: ({ conversationId, toAgentId, note }: { conversationId: string; toAgentId: string; note?: string }) =>
       api.transferConversation(conversationId, toAgentId, note),
-    onSuccess: (_: any, variables: { conversationId: string }) => {
+    onSuccess: (_: any, variables: { conversationId: string; toAgentId: string; note?: string }) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
