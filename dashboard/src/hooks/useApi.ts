@@ -107,10 +107,13 @@ export function useConversationMessages(conversationId: string, page = 1) {
  * Fetches pages in desc order (newest first) for reverse infinite scroll.
  * Scroll up to load older messages.
  */
-export function useInfiniteConversationMessages(conversationId: string, pageSize = 100) {
+export function useInfiniteConversationMessages(conversationId: string) {
   return useInfiniteQuery({
     queryKey: ['conversation', conversationId, 'messages'],
     queryFn: async ({ pageParam = 1 }) => {
+      // First page: 200 messages for rich initial context
+      // Subsequent pages: 100 messages per "Load More" click
+      const pageSize = pageParam === 1 ? 200 : 100;
       return api.getConversationMessages(conversationId, pageParam, pageSize, 'desc');
     },
     getNextPageParam: (lastPage: any) => {

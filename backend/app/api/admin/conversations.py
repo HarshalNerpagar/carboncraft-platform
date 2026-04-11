@@ -778,7 +778,7 @@ async def get_conversation(
 async def get_conversation_messages(
     conversation_id: str,
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=100, ge=1, le=500),
+    page_size: int = Query(default=200, ge=1, le=500),
     sort_order: str = Query(default="desc", pattern="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
