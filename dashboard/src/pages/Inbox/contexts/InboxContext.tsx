@@ -178,7 +178,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
     debouncedSearchQuery || undefined,
     assignedToParam,
     undefined, // status filter handled client-side for now
-    50 // page size
+    100 // page size — loads 100 conversations per page
   );
 
   const { data: agentsData } = useAgents();
