@@ -175,6 +175,9 @@ export interface ConversationCounts {
   ai_handling: number;
   human_handling: number;
   needs_escalation: number;
+  window_active: number;
+  window_expiring: number;
+  replied_waiting: number;
 }
 
 /**
