@@ -66,8 +66,8 @@ function ChatHeader({
     : null;
 
   return (
-    <div className="px-4 py-3 bg-white border-b border-gray-200">
-      <div className="flex items-center justify-between">
+    <div className="px-3 sm:px-4 py-3 bg-white border-b border-gray-200 overflow-hidden">
+      <div className="flex items-center justify-between gap-1">
         {/* Left side: Back button (mobile) + Customer Info */}
         <div className="flex items-center gap-3 flex-1 min-w-0">
           {/* Back button - Mobile only */}
@@ -110,10 +110,10 @@ function ChatHeader({
         </div>
 
         {/* Right side controls */}
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0 ml-1">
           <Badge variant={conversation.ai_enabled ? 'info' : 'default'}>
-            <Bot className="w-3 h-3 mr-1" />
-            {conversation.ai_enabled ? 'AI Active' : 'Manual'}
+            <Bot className="w-3 h-3 sm:mr-1" />
+            <span className="hidden sm:inline">{conversation.ai_enabled ? 'AI Active' : 'Manual'}</span>
           </Badge>
           <ConversationMenu
             conversation={conversation}

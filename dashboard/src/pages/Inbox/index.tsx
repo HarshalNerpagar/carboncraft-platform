@@ -368,7 +368,7 @@ function InboxContent() {
 
           {/* Chat View - Mobile */}
           {mobileView === 'chat' && (
-            <div className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden max-w-full">
               <Suspense fallback={<div className="flex-1 bg-gray-50"><LoadingFallback /></div>}>
                 <ChatPanel
                   onShowTransferModal={() => setShowTransferModal(true)}

@@ -272,7 +272,7 @@ function ChatPanel({
   }
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-gray-50 overscroll-contain">
+    <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-gray-50 overscroll-contain overflow-hidden">
       {/* Chat Header */}
       <ChatHeader
         conversation={selectedConversation}
