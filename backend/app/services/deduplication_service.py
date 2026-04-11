@@ -2,15 +2,17 @@
 CarbonCraft Message Deduplication Service
 
 Provides intelligent deduplication for incoming messages to prevent:
-- Duplicate webhook deliveries
+- Duplicate webhook deliveries (Meta retries use the same message ID)
 - Retry-induced duplicates
-- Network hiccup duplicates
 
-Uses a multi-layer approach:
-1. Database unique constraint on whatsapp_message_id
-2. Redis-based recent message cache (fast rejection, distributed)
-3. Content hash for near-duplicate detection
-4. Timestamp-based sliding window
+Uses WhatsApp message ID deduplication (2 layers):
+1. Redis cache lookup on whatsapp_message_id (fast path)
+2. Database lookup on whatsapp_message_id (fallback if Redis is down)
+
+Content-based dedup (layers 3-4) was DISABLED because it caused false
+positives: a customer sending "Yes" twice within 30 seconds would have
+the second message silently dropped. Meta webhook retries always reuse
+the same message ID, so layers 1-2 are sufficient.
 """
 
 import hashlib
@@ -53,12 +55,11 @@ class MessageDeduplicationService:
     """
     Service for detecting and preventing duplicate messages.
 
-    Implements multiple deduplication strategies:
-    1. Exact match on whatsapp_message_id (primary)
-    2. Near-duplicate detection (same content within time window)
-    3. Content hash matching (catches identical messages from retries)
+    Deduplication strategy:
+    1. Redis cache check on whatsapp_message_id (fast path, distributed)
+    2. Database check on whatsapp_message_id (fallback when Redis is down)
 
-    Uses Redis for distributed caching across multiple workers.
+    Content-based dedup was disabled -- see module docstring for details.
     """
 
     # Time window for near-duplicate detection (seconds)
@@ -192,65 +193,12 @@ class MessageDeduplicationService:
                     duplicate_type="exact_db",
                 )
 
-        # 2. Content hash check (catches identical content from retries)
-        content_hash = self._compute_content_hash(content, conversation_id, sender_type)
-
-        if redis_client:
-            try:
-                cached_data = await redis_client.get(
-                    f"{self.REDIS_PREFIX_CONTENT}{content_hash}"
-                )
-                if cached_data:
-                    # Format: "message_id:timestamp"
-                    parts = cached_data.split(":")
-                    if len(parts) >= 2:
-                        cached_id = parts[0]
-                        cached_timestamp = float(parts[1])
-                        now_ts = datetime.now(timezone.utc).timestamp()
-
-                        if (now_ts - cached_timestamp) < self.NEAR_DUPLICATE_WINDOW_SECONDS:
-                            logger.debug(
-                                "Near-duplicate detected by content hash in Redis",
-                                content_hash=content_hash,
-                                existing_message_id=cached_id,
-                            )
-                            return DeduplicationResult(
-                                is_duplicate=True,
-                                reason="Identical content within time window (Redis)",
-                                existing_message_id=UUID(cached_id) if cached_id != "pending" else None,
-                                duplicate_type="content_hash",
-                            )
-            except Exception as e:
-                logger.warning("Redis content hash check failed", error=str(e))
-
-        # 3. Database check for near-duplicates (same content in short window)
-        now = datetime.now(timezone.utc)
-        window_start = now - timedelta(seconds=self.NEAR_DUPLICATE_WINDOW_SECONDS)
-
-        # Check for exact content match in recent messages
-        content_normalized = content.strip()
-        recent_match = await db.execute(
-            select(Message).where(
-                Message.conversation_id == conversation_id,
-                Message.content == content_normalized,
-                Message.created_at >= window_start,
-            ).limit(1)
-        )
-        recent_msg = recent_match.scalar_one_or_none()
-
-        if recent_msg:
-            logger.info(
-                "Near-duplicate detected by content match",
-                conversation_id=str(conversation_id),
-                existing_message_id=str(recent_msg.id),
-                window_seconds=self.NEAR_DUPLICATE_WINDOW_SECONDS,
-            )
-            return DeduplicationResult(
-                is_duplicate=True,
-                reason=f"Identical content found within {self.NEAR_DUPLICATE_WINDOW_SECONDS}s window",
-                existing_message_id=recent_msg.id,
-                duplicate_type="near_duplicate",
-            )
+        # DISABLED: Content-based dedup (layers 3-4) causes false positives.
+        # Customer sends "Yes" -> "Yes" within 30s, second is silently dropped.
+        # WhatsApp message ID dedup (layers 1-2 above) is sufficient to catch
+        # Meta webhook retries, which always reuse the same message ID.
+        # The _compute_content_hash() and related methods are preserved below
+        # in case content-based dedup needs to be re-enabled in the future.
 
         # Not a duplicate - update Redis cache
         if redis_client and whatsapp_message_id:
@@ -295,12 +243,15 @@ class MessageDeduplicationService:
                     str(message_id),
                 )
 
-            content_hash = self._compute_content_hash(content, conversation_id, sender_type)
-            pipe.setex(
-                f"{self.REDIS_PREFIX_CONTENT}{content_hash}",
-                self.NEAR_DUPLICATE_WINDOW_SECONDS,  # Short TTL for content hash
-                f"{message_id}:{now_ts}",
-            )
+            # DISABLED: Content hash registration is no longer needed since
+            # content-based dedup (layers 3-4) has been disabled in check_duplicate().
+            # See comment in check_duplicate() for rationale.
+            # content_hash = self._compute_content_hash(content, conversation_id, sender_type)
+            # pipe.setex(
+            #     f"{self.REDIS_PREFIX_CONTENT}{content_hash}",
+            #     self.NEAR_DUPLICATE_WINDOW_SECONDS,  # Short TTL for content hash
+            #     f"{message_id}:{now_ts}",
+            # )
 
             await pipe.execute()
         except Exception as e:
