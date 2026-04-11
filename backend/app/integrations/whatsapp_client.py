@@ -738,6 +738,11 @@ class WhatsAppClient:
             logger.error("Failed to get media URL", media_id=media_id, error=str(e))
             return None
 
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
     async def download_media(self, media_url: str) -> Optional[bytes]:
         """
         Download media from WhatsApp's CDN.
@@ -750,7 +755,7 @@ class WhatsAppClient:
         """
         logger.info("Downloading media", url=media_url[:50] if media_url else None)
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(
                 media_url,
                 headers={"Authorization": f"Bearer {self.access_token}"},
@@ -759,8 +764,16 @@ class WhatsAppClient:
         if response.status_code == 200:
             logger.info("Media downloaded", size=len(response.content))
             return response.content
+        elif response.status_code >= 500 or response.status_code == 429:
+            # Server error or rate limit — retry
+            raise httpx.HTTPStatusError(
+                f"Media download failed with status {response.status_code}",
+                request=response.request,
+                response=response,
+            )
         else:
-            logger.error("Failed to download media", status=response.status_code)
+            # Client error (4xx) — permanent failure, don't retry
+            logger.error("Media download failed permanently", status=response.status_code)
             return None
 
     @retry(
