@@ -60,7 +60,7 @@ function MessageInput({
       .slice(0, 8);
   }, [quickRepliesData, showSlashMenu, slashQuery]);
 
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const newValue = e.target.value;
     onChange(newValue);
 
@@ -75,7 +75,7 @@ function MessageInput({
   }, [onChange]);
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
+    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (showSlashMenu && filteredReplies.length > 0) {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
@@ -105,10 +105,11 @@ function MessageInput({
         }
       }
 
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         onSend();
       }
+      // Shift+Enter allows newline in textarea (default behavior, no preventDefault)
     },
     [onSend, showSlashMenu, filteredReplies, slashSelectedIndex, onChange]
   );
@@ -215,13 +216,20 @@ function MessageInput({
             </div>
           )}
 
-          <input
-            type="text"
+          <textarea
             value={value}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
-            placeholder="Type a message..."
-            className="w-full px-3 sm:px-4 py-2.5 sm:py-2 border border-gray-200 rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-base pr-2 sm:pr-24"
+            placeholder="Type a message... (Shift+Enter for new line)"
+            rows={1}
+            className="w-full px-3 sm:px-4 py-2.5 sm:py-2 border border-gray-200 rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-base pr-2 sm:pr-24 resize-none overflow-hidden"
+            style={{ maxHeight: '120px', overflowY: value.split('\n').length > 4 ? 'auto' : 'hidden', height: 'auto', minHeight: '40px' }}
+            ref={(el) => {
+              if (el) {
+                el.style.height = 'auto';
+                el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+              }
+            }}
           />
 
           {/* Desktop-only inline icons */}
