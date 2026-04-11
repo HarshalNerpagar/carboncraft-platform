@@ -155,7 +155,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       {isInbound && onReply && (
         <button
           onClick={() => onReply(message)}
-          className="self-center mr-2 p-1.5 text-gray-400 hover:text-primary-600 hover:bg-gray-100 rounded-full opacity-0 group-hover:opacity-100 transition-all"
+          className="self-center mr-2 p-2 text-gray-400 hover:text-primary-600 hover:bg-gray-100 active:bg-gray-200 rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
           title="Reply to this message"
         >
           <Reply className="w-4 h-4" />
@@ -278,7 +278,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       {isOutbound && onReply && (
         <button
           onClick={() => onReply(message)}
-          className="self-center ml-2 p-1.5 text-gray-400 hover:text-primary-600 hover:bg-gray-100 rounded-full opacity-0 group-hover:opacity-100 transition-all"
+          className="self-center ml-2 p-2 text-gray-400 hover:text-primary-600 hover:bg-gray-100 active:bg-gray-200 rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
           title="Reply to this message"
         >
           <Reply className="w-4 h-4" />

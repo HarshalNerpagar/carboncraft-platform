@@ -15,6 +15,7 @@ import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { QUICK_EMOJIS } from '../../../types';
 import type { Message } from '../../../types';
 import { useQuickRepliesByCategory } from '../../../../../hooks/useQuickReplies';
+import { useIsMobile } from '../../../../../hooks/useMediaQuery';
 
 interface MessageInputProps {
   value: string;
@@ -49,6 +50,7 @@ function MessageInput({
   replyToMessage,
   onCancelReply,
 }: MessageInputProps) {
+  const isMobile = useIsMobile();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
@@ -117,6 +119,7 @@ function MessageInput({
       }
 
       if (e.key === 'Enter') {
+        e.preventDefault();
         onSend();
       }
     },

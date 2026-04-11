@@ -79,7 +79,7 @@ export default function Layout() {
         )}
 
         {/* Main content area */}
-        <main className={isMobile ? 'min-h-screen' : 'ml-16 min-h-screen'}>
+        <main className={isMobile ? 'min-h-screen max-w-full overflow-x-hidden' : 'ml-16 min-h-screen'}>
           {/* Mobile: Sticky header (except for pages that manage their own) */}
           {isMobile && !isSelfManagedPage && (
             <MobileNav onMenuClick={handleOpenDrawer} />

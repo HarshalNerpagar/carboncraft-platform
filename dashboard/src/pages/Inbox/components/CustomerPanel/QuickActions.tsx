@@ -49,7 +49,7 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
       <div className="space-y-2">
         <button
           onClick={onCreateOrder}
-          className="w-full px-3 py-2 text-sm text-left bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-lg transition-colors flex items-center gap-2"
+          className="w-full px-3 py-3 text-sm text-left bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-lg transition-colors flex items-center gap-2"
         >
           <Package className="w-4 h-4" />
           Create Order
@@ -57,7 +57,7 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
 
         <button
           onClick={() => setShowQuickReplies(true)}
-          className="w-full px-3 py-2 text-sm text-left bg-cyan-50 text-cyan-700 hover:bg-cyan-100 rounded-lg transition-colors flex items-center gap-2"
+          className="w-full px-3 py-3 text-sm text-left bg-cyan-50 text-cyan-700 hover:bg-cyan-100 rounded-lg transition-colors flex items-center gap-2"
         >
           <MessageSquare className="w-4 h-4" />
           Quick Replies
@@ -67,7 +67,7 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
           onClick={handleMarkAsHotLead}
           disabled={updateCustomerMutation.isPending || isHotLead}
           className={clsx(
-            'w-full px-3 py-2 text-sm text-left rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50',
+            'w-full px-3 py-3 text-sm text-left rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50',
             isHotLead ? 'bg-orange-100 text-orange-700' : 'bg-gray-50 hover:bg-gray-100'
           )}
         >

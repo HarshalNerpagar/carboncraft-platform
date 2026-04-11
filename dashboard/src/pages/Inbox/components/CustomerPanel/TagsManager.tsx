@@ -106,7 +106,7 @@ function TagsManager({ conversationId, tags }: TagsManagerProps) {
                 <button
                   onClick={() => handleRemoveTag(tagName)}
                   disabled={updateTagsMutation.isPending}
-                  className="ml-0.5 hover:opacity-70 transition-opacity"
+                  className="ml-0.5 p-1 -mr-0.5 hover:opacity-70 active:opacity-50 transition-opacity rounded-full"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -120,7 +120,7 @@ function TagsManager({ conversationId, tags }: TagsManagerProps) {
 
       {/* Add Tag Dropdown */}
       <Popover className="relative">
-        <PopoverButton className="flex items-center gap-1 px-2 py-1.5 text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors">
+        <PopoverButton className="flex items-center gap-1 px-3 py-2 text-xs bg-gray-100 hover:bg-gray-200 active:bg-gray-300 text-gray-700 rounded-lg transition-colors min-h-[44px]">
           <Plus className="w-3 h-3" />
           Add Tag
         </PopoverButton>

@@ -358,7 +358,7 @@ function InboxContent() {
               >
                 <SlidersHorizontal className="w-6 h-6" />
                 {activeFilterCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
+                  <span className="absolute top-0 right-0 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white">
                     {activeFilterCount}
                   </span>
                 )}
