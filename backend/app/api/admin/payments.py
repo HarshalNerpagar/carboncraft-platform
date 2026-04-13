@@ -64,11 +64,14 @@ async def create_razorpay_order(
     """
     Create a Razorpay order for payment.
     Returns order details needed for Razorpay checkout on frontend.
+
+    SECURITY: Amount is validated against the order's expected amount.
     """
     logger.info(
         "Creating Razorpay order",
         order_id=str(order_id),
         amount=float(amount),
+        agent=current_agent.name,
     )
 
     service = PaymentService(db)
@@ -90,7 +93,7 @@ async def create_razorpay_order(
 async def verify_and_record_payment(
     data: PaymentVerify,
     order_id: UUID = Query(..., description="Internal order ID"),
-    amount: Decimal = Query(..., gt=Decimal("0"), description="Amount in INR"),
+    amount: Decimal = Query(..., gt=Decimal("0"), description="Expected amount in INR"),
     payment_type: PaymentType = Query(
         default=PaymentType.ADVANCE, description="Type of payment"
     ),
@@ -99,13 +102,17 @@ async def verify_and_record_payment(
 ):
     """
     Verify Razorpay payment signature and record the payment.
-    Call this after successful payment on frontend.
+
+    SECURITY: The `amount` parameter is the EXPECTED amount only.
+    The actual recorded amount comes from Razorpay API verification.
+    If Razorpay's amount doesn't match, the request is rejected.
     """
     logger.info(
         "Verifying payment",
         order_id=str(order_id),
-        amount=float(amount),
+        expected_amount=float(amount),
         razorpay_order_id=data.razorpay_order_id,
+        agent=current_agent.name,
     )
 
     service = PaymentService(db)

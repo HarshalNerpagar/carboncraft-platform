@@ -901,7 +901,32 @@ If you have any questions, please contact us. We're here to help!"""
         )
         customer = result.scalar_one_or_none()
 
-        amount = Decimal(amount_paise) / 100
+        webhook_amount = Decimal(amount_paise) / 100
+
+        # SECURITY: Validate webhook amount against stored payment record
+        # The payment.amount was set when the payment order was created (from catalog)
+        # The webhook amount should match — if not, it's suspicious
+        expected_amount = payment.amount
+        if expected_amount and webhook_amount != expected_amount:
+            logger.critical(
+                "WEBHOOK_AMOUNT_MISMATCH: Webhook amount differs from payment record",
+                reference_id=reference_id,
+                webhook_amount=float(webhook_amount),
+                expected_amount=float(expected_amount),
+                difference=float(webhook_amount - expected_amount),
+            )
+            # Use the STORED expected amount, not the webhook amount
+            # This prevents attackers from spoofing a different amount
+            amount = expected_amount
+
+            # Flag the order for manual review
+            order.flagged_for_review = True
+            order.flag_reason = (
+                f"Webhook amount mismatch: received ₹{webhook_amount}, "
+                f"expected ₹{expected_amount}"
+            )
+        else:
+            amount = expected_amount or webhook_amount
 
         if status == "success":
             payment.status = TransactionStatus.SUCCESS
@@ -910,6 +935,8 @@ If you have any questions, please contact us. We're here to help!"""
             payment.gateway_response = {
                 "transaction_id": transaction_id,
                 "amount_paise": amount_paise,
+                "webhook_amount": float(webhook_amount),
+                "expected_amount": float(expected_amount) if expected_amount else None,
                 "status": status,
             }
 

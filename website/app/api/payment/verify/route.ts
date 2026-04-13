@@ -53,13 +53,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // SECURITY NOTE: Signature verification confirms the payment came from Razorpay.
+    // Amount verification is done SERVER-SIDE in the Python backend when recording
+    // the payment via record_website_payment() which fetches the actual amount
+    // from Razorpay API. This frontend check is a first gate; the backend is
+    // the authoritative verifier.
+
     // Payment verified successfully
     return NextResponse.json({
       success: true,
       verified: true,
       payment_id: razorpay_payment_id,
       order_id: razorpay_order_id,
-      message: "Payment verified successfully",
+      message: "Payment signature verified successfully",
     });
   } catch (error) {
     console.error("Payment verification error:", error);

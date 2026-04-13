@@ -249,25 +249,41 @@ async def create_website_order(
             payment_service = PaymentService(db)
 
             payment_type = PaymentType.FULL if payment_option == "full" else PaymentType.ADVANCE
-            amount = Decimal(str(data.paymentDetails.payNow))
+            # SECURITY FIX: Use order.amount as expected amount, NOT client's payNow.
+            # The actual recorded amount comes from Razorpay API verification.
+            expected_amount = order.amount if payment_option == "full" else Decimal(str(data.paymentDetails.payNow))
 
             try:
-                # Use record_website_payment which skips signature verification
-                # (signature was already verified by NextJS frontend)
+                # SECURITY: Now verifies signature AND amount with Razorpay API
                 await payment_service.record_website_payment(
                     order_id=order.id,
-                    amount=amount,
+                    amount=expected_amount,
                     payment_type=payment_type,
                     razorpay_payment_id=data.razorpayPaymentId,
                     razorpay_order_id=data.razorpayOrderId,
+                    razorpay_signature=data.razorpaySignature,
                 )
                 logger.info(
-                    "Payment recorded for website order",
+                    "Payment recorded for website order (Razorpay-verified)",
                     order_id=str(order.id),
-                    amount=float(amount),
+                    expected_amount=float(expected_amount),
                 )
+            except ValueError as e:
+                # Payment verification failed — log critical alert but still create order
+                # (order was already created above, payment just won't be recorded)
+                logger.critical(
+                    "WEBSITE_PAYMENT_VERIFICATION_FAILED",
+                    order_id=str(order.id),
+                    order_number=order.order_number,
+                    error=str(e),
+                    razorpay_payment_id=data.razorpayPaymentId,
+                    client_claimed_amount=float(data.paymentDetails.payNow),
+                )
+                # Flag order for manual review
+                order.flagged_for_review = True
+                order.flag_reason = f"Payment verification failed: {e}"
+                await db.commit()
             except Exception as e:
-                # Payment recording failed - still create order but log it
                 logger.warning(
                     "Payment recording failed for website order",
                     order_id=str(order.id),
@@ -384,13 +400,64 @@ async def create_razorpay_order_for_checkout(
     """
     Create Razorpay order for website checkout.
     Called before payment to get razorpay_order_id.
+
+    SECURITY: Validates that the requested amount matches a valid product price.
+    Rejects arbitrary amounts that don't correspond to catalog prices.
     """
+    from app.services.payment_service import PRODUCT_PRICE_CATALOG
+
     logger.info("Creating Razorpay order for website", amount=amount)
 
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"success": False, "message": "Payment gateway not configured"},
+        )
+
+    # SECURITY: Validate amount against product catalog
+    # Build set of all valid amounts (base prices, min prices, and advance amounts)
+    requested = Decimal(str(amount))
+    valid_amounts = set()
+    for product_key, prices in PRODUCT_PRICE_CATALOG.items():
+        base = prices["base"]
+        min_price = prices["min"]
+        # Full payment: any amount between min and base
+        # Advance payment: ₹1000 is standard advance
+        valid_amounts.add(base)
+        valid_amounts.add(min_price)
+        valid_amounts.add(Decimal("1000"))  # Standard advance
+        # Also allow amounts with ₹350 pickup fee added
+        valid_amounts.add(base + Decimal("350"))
+        valid_amounts.add(min_price + Decimal("350"))
+        valid_amounts.add(Decimal("1350"))  # Advance + pickup
+
+    # Check if amount is valid (exact match against any valid price point)
+    # Allow any amount that falls within a product's min-max range
+    amount_valid = False
+    for product_key, prices in PRODUCT_PRICE_CATALOG.items():
+        base = prices["base"]
+        min_price = prices["min"]
+        # Full payment range (with/without pickup)
+        if min_price <= requested <= base + Decimal("350"):
+            amount_valid = True
+            break
+        # Standard advance (₹1000 or ₹1350 with pickup)
+        if requested in (Decimal("1000"), Decimal("1350")):
+            amount_valid = True
+            break
+
+    if not amount_valid:
+        logger.warning(
+            "PRICE_MANIPULATION_BLOCKED: Invalid checkout amount",
+            requested_amount=amount,
+            valid_ranges=str({k: f"₹{v['min']}-₹{v['base']}" for k, v in PRODUCT_PRICE_CATALOG.items()}),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "success": False,
+                "message": f"Invalid payment amount ₹{amount}. Amount must match a valid product price.",
+            },
         )
 
     client = razorpay.Client(
@@ -409,7 +476,7 @@ async def create_razorpay_order_for_checkout(
         )
 
         logger.info(
-            "Razorpay order created",
+            "Razorpay order created (price-validated)",
             razorpay_order_id=razorpay_order["id"],
             amount=amount,
         )

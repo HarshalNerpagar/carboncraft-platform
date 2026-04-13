@@ -148,6 +148,13 @@ class Payment(Base):
         comment="UPI ID used for payment",
     )
 
+    # Verified amount from payment gateway (audit trail)
+    verified_amount: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2),
+        nullable=True,
+        comment="Amount verified from Razorpay API (for audit trail)",
+    )
+
     # Response Data
     gateway_response: Mapped[Optional[dict]] = mapped_column(
         JSONB,

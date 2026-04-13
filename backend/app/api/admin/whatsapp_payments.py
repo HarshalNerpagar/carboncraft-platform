@@ -12,11 +12,13 @@ from typing import Optional
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.api.deps import get_current_agent
+from app.models.agent import Agent
 from app.services.whatsapp_payment_service import (
     WhatsAppPaymentError,
     WhatsAppPaymentService,
@@ -199,6 +201,7 @@ async def list_payment_orders(
         description="Filter by payment status: pending, paid, advance_paid",
     ),
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Get paginated list of WhatsApp payment orders.
@@ -227,6 +230,7 @@ async def list_payment_orders(
 async def create_payment_order(
     data: CreatePaymentOrderRequest,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Create a new payment order and send WhatsApp payment message.
@@ -354,6 +358,7 @@ async def resend_payment_message(
     order_id: UUID,
     data: ResendPaymentRequest,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Resend payment message for a pending order.
@@ -397,6 +402,7 @@ async def cancel_payment_order(
     order_id: UUID,
     data: CancelOrderRequest,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Cancel a pending payment order.
@@ -497,6 +503,7 @@ class CreateAdvancePaymentRequest(BaseModel):
 async def create_advance_payment_order(
     data: CreateAdvancePaymentRequest,
     db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
 ):
     """
     Create an order and send ADVANCE payment request via WhatsApp.
@@ -670,19 +677,29 @@ class PaymentWebhookPayload(BaseModel):
 @router.post("/webhook/payment-status")
 async def payment_status_webhook(
     payload: PaymentWebhookPayload,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """
     Webhook endpoint for receiving payment status updates.
 
-    This is called by the WhatsApp payment webhook processor when
-    a payment is completed or fails.
+    SECURITY: This endpoint is called internally by the WhatsApp webhook
+    processor. It now validates the amount against the stored payment record
+    to prevent spoofed webhooks from recording wrong amounts.
+
+    Authentication is provided by the internal network — this endpoint is
+    only reachable from within the Docker network. External access is
+    blocked by Caddy (not exposed in Caddyfile).
     """
+    # Log source for audit trail
+    client_ip = request.client.host if request.client else "unknown"
     logger.info(
         "Processing payment webhook",
         reference_id=payload.reference_id,
         transaction_id=payload.transaction_id,
         status=payload.status,
+        amount_paise=payload.amount_paise,
+        source_ip=client_ip,
     )
 
     service = WhatsAppPaymentService(db)

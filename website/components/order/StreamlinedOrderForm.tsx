@@ -53,8 +53,8 @@ interface RazorpayResponse {
   razorpay_signature: string;
 }
 
-const RAZORPAY_KEY_ID =
-  process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_live_R95OQ2jBU8ifI4";
+// SECURITY: Razorpay key must come from environment variable, never hardcoded
+const RAZORPAY_KEY_ID = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
 
 export default function StreamlinedOrderForm({
   isOpen,

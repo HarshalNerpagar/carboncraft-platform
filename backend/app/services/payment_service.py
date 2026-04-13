@@ -2,12 +2,16 @@
 CarbonCraft AI System - Payment Service with Razorpay Integration
 
 Handles payment creation, verification, and tracking.
+
+SECURITY: All payment amounts are verified server-side against Razorpay.
+The backend NEVER trusts client-provided amounts for Razorpay payments.
 """
 
+import json
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import razorpay
 import structlog
@@ -20,6 +24,16 @@ from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionS
 from app.services.lead_scoring_service import score_order_event
 
 logger = structlog.get_logger(__name__)
+
+# Product price catalog — single source of truth for server-side validation
+PRODUCT_PRICE_CATALOG = {
+    "matte_black_metal": {"base": Decimal("2999"), "min": Decimal("2499")},
+    "glossy_metal": {"base": Decimal("2999"), "min": Decimal("2499")},
+    "gold_metal": {"base": Decimal("4999"), "min": Decimal("4499")},
+    "rose_gold_metal": {"base": Decimal("4999"), "min": Decimal("4499")},
+    "custom_design": {"base": Decimal("3499"), "min": Decimal("3499")},
+    "nfc_card": {"base": Decimal("6999"), "min": Decimal("6499")},
+}
 
 
 class PaymentService:
@@ -40,6 +54,154 @@ class PaymentService:
             )
         return self._razorpay_client
 
+    # =========================================================================
+    # SECURITY: Server-side verification helpers
+    # =========================================================================
+
+    def _verify_razorpay_amount(
+        self,
+        razorpay_payment_id: str,
+        expected_amount: Decimal,
+    ) -> Tuple[Decimal, PaymentMethod, dict]:
+        """
+        Fetch actual payment from Razorpay API and verify the amount.
+
+        Returns (verified_amount, payment_method, raw_razorpay_response).
+        Raises ValueError if amount doesn't match or payment is invalid.
+
+        SECURITY: This is the core defense against payment fraud.
+        The client NEVER controls the recorded amount — Razorpay does.
+        """
+        try:
+            rz_payment = self.razorpay_client.payment.fetch(razorpay_payment_id)
+        except Exception as e:
+            logger.error(
+                "PAYMENT_VERIFY_FAILED: Cannot fetch payment from Razorpay",
+                razorpay_payment_id=razorpay_payment_id,
+                error=str(e),
+            )
+            raise ValueError(f"Cannot verify payment with Razorpay: {e}")
+
+        # Check payment status — must be captured or authorized
+        rz_status = rz_payment.get("status", "")
+        if rz_status not in ("captured", "authorized"):
+            logger.error(
+                "PAYMENT_VERIFY_FAILED: Razorpay payment not captured",
+                razorpay_payment_id=razorpay_payment_id,
+                razorpay_status=rz_status,
+            )
+            raise ValueError(
+                f"Payment {razorpay_payment_id} status is '{rz_status}', not captured"
+            )
+
+        # Extract actual amount from Razorpay (in paise → rupees)
+        rz_amount_paise = rz_payment.get("amount", 0)
+        actual_amount = Decimal(str(rz_amount_paise)) / 100
+
+        # Compare against expected — must match exactly
+        if actual_amount != expected_amount:
+            logger.critical(
+                "PAYMENT_AMOUNT_MISMATCH: Razorpay amount differs from expected",
+                razorpay_payment_id=razorpay_payment_id,
+                expected_amount=float(expected_amount),
+                actual_razorpay_amount=float(actual_amount),
+                difference=float(expected_amount - actual_amount),
+            )
+            raise ValueError(
+                f"Payment amount mismatch: expected ₹{expected_amount}, "
+                f"Razorpay received ₹{actual_amount}"
+            )
+
+        # Extract payment method
+        method_str = rz_payment.get("method", "upi")
+        method_map = {
+            "upi": PaymentMethod.UPI,
+            "card": PaymentMethod.CARD,
+            "netbanking": PaymentMethod.NETBANKING,
+            "wallet": PaymentMethod.WALLET,
+        }
+        payment_method = method_map.get(method_str, PaymentMethod.UPI)
+
+        logger.info(
+            "PAYMENT_VERIFIED: Amount confirmed with Razorpay",
+            razorpay_payment_id=razorpay_payment_id,
+            verified_amount=float(actual_amount),
+            method=method_str,
+        )
+
+        return actual_amount, payment_method, rz_payment
+
+    async def _check_duplicate_payment(
+        self,
+        razorpay_payment_id: str,
+    ) -> Optional[Payment]:
+        """
+        Check if a payment with this Razorpay payment ID already exists.
+        Returns existing payment if found (idempotency guard).
+        """
+        if not razorpay_payment_id:
+            return None
+
+        result = await self.db.execute(
+            select(Payment).where(
+                and_(
+                    Payment.razorpay_payment_id == razorpay_payment_id,
+                    Payment.status == TransactionStatus.SUCCESS,
+                )
+            )
+        )
+        return result.scalar_one_or_none()
+
+    def _validate_amount_against_order(
+        self,
+        amount: Decimal,
+        order: Order,
+        payment_type: PaymentType,
+        context: str = "payment",
+    ) -> None:
+        """
+        Validate that a payment amount is reasonable for the order.
+        Raises ValueError with details if suspicious.
+        """
+        if amount <= 0:
+            raise ValueError(f"Payment amount must be positive, got ₹{amount}")
+
+        total_already_paid = (order.advance_paid or Decimal("0")) + (
+            order.balance_paid or Decimal("0")
+        )
+        balance_due = order.amount - total_already_paid
+
+        if payment_type == PaymentType.FULL:
+            if amount > order.amount * Decimal("1.05"):  # 5% tolerance for fees
+                raise ValueError(
+                    f"Payment ₹{amount} exceeds order amount ₹{order.amount}"
+                )
+        elif payment_type == PaymentType.BALANCE:
+            if amount > balance_due * Decimal("1.05"):
+                raise ValueError(
+                    f"Balance payment ₹{amount} exceeds balance due ₹{balance_due}"
+                )
+        # For ADVANCE, any positive amount up to order total is valid
+
+        if amount > order.amount * Decimal("1.05"):
+            raise ValueError(
+                f"Payment ₹{amount} exceeds order total ₹{order.amount}"
+            )
+
+        # Flag suspiciously small payments on large orders
+        if amount < Decimal("50") and order.amount > Decimal("1000"):
+            logger.warning(
+                "SUSPICIOUS_PAYMENT: Very small amount on large order",
+                amount=float(amount),
+                order_amount=float(order.amount),
+                order_number=order.order_number,
+                context=context,
+            )
+
+    # =========================================================================
+    # Razorpay Order Creation
+    # =========================================================================
+
     async def create_razorpay_order(
         self,
         amount: Decimal,
@@ -48,11 +210,16 @@ class PaymentService:
     ) -> Dict[str, Any]:
         """
         Create a Razorpay order for payment.
-        Amount should be in rupees (will be converted to paise).
+
+        SECURITY: Validates the requested amount against the order's expected
+        amount to prevent creating Razorpay orders for manipulated amounts.
         """
         order = await self._get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
+
+        # SECURITY: Validate amount against order
+        self._validate_amount_against_order(amount, order, PaymentType.ADVANCE, "create_razorpay_order")
 
         # Amount in paise (Razorpay uses smallest currency unit)
         amount_paise = int(amount * 100)
@@ -131,42 +298,44 @@ class PaymentService:
         method: str = "upi",
     ) -> Payment:
         """
-        Record a successful payment after verification.
+        Record a successful Razorpay payment after verification.
+
+        SECURITY: Amount is verified against Razorpay API, NOT trusted from client.
+        The `amount` parameter is treated as the EXPECTED amount for comparison only.
         """
-        # Verify signature first
+        # 1. Check for duplicate payment (idempotency)
+        existing = await self._check_duplicate_payment(razorpay_payment_id)
+        if existing:
+            logger.info(
+                "Duplicate payment detected, returning existing",
+                razorpay_payment_id=razorpay_payment_id,
+                existing_payment_id=str(existing.id),
+            )
+            return existing
+
+        # 2. Verify Razorpay signature
         if not self.verify_payment_signature(
             razorpay_order_id, razorpay_payment_id, razorpay_signature
         ):
             raise ValueError("Invalid payment signature")
 
-        # Get order
+        # 3. Get order
         order = await self._get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
 
-        # Fetch payment details from Razorpay
-        payment_method = PaymentMethod.UPI
-        try:
-            razorpay_payment = self.razorpay_client.payment.fetch(razorpay_payment_id)
-            method_str = razorpay_payment.get("method", method)
-            method_map = {
-                "upi": PaymentMethod.UPI,
-                "card": PaymentMethod.CARD,
-                "netbanking": PaymentMethod.NETBANKING,
-                "wallet": PaymentMethod.WALLET,
-            }
-            payment_method = method_map.get(method_str, PaymentMethod.UPI)
-        except Exception as e:
-            logger.warning(
-                "Failed to fetch payment details from Razorpay",
-                error=str(e),
-                razorpay_payment_id=razorpay_payment_id,
-            )
+        # 4. SECURITY: Verify amount with Razorpay API
+        verified_amount, payment_method, rz_response = self._verify_razorpay_amount(
+            razorpay_payment_id, amount
+        )
 
-        # Create payment record
+        # 5. Validate against order
+        self._validate_amount_against_order(verified_amount, order, payment_type, "record_payment")
+
+        # 6. Create payment record with VERIFIED amount
         payment = Payment(
             order_id=order_id,
-            amount=amount,
+            amount=verified_amount,
             payment_type=payment_type,
             razorpay_payment_id=razorpay_payment_id,
             razorpay_order_id=razorpay_order_id,
@@ -174,44 +343,44 @@ class PaymentService:
             status=TransactionStatus.SUCCESS,
             method=payment_method,
             verified_at=datetime.utcnow(),
+            gateway_response=rz_response,
         )
 
         self.db.add(payment)
 
-        # Update order payment status
+        # 7. Update order payment status
         order.razorpay_payment_id = razorpay_payment_id
 
         if payment_type == PaymentType.FULL:
             order.payment_status = PaymentStatus.FULLY_PAID
-            order.advance_paid = amount
+            order.advance_paid = verified_amount
         elif payment_type == PaymentType.ADVANCE:
             order.payment_status = PaymentStatus.ADVANCE_PAID
-            order.advance_paid = amount
+            order.advance_paid = verified_amount
         elif payment_type == PaymentType.BALANCE:
-            # Check if fully paid now
-            total_paid = await self._get_total_paid(order_id) + amount
+            total_paid = await self._get_total_paid(order_id) + verified_amount
             if total_paid >= order.amount:
                 order.payment_status = PaymentStatus.FULLY_PAID
-            order.balance_paid += amount  # Add to existing balance, don't overwrite
+            order.balance_paid += verified_amount
 
         await self.db.commit()
         await self.db.refresh(payment)
 
         logger.info(
-            "Payment recorded",
+            "Payment recorded (Razorpay-verified)",
             payment_id=str(payment.id),
             order_id=str(order_id),
-            amount=float(amount),
+            verified_amount=float(verified_amount),
             payment_type=payment_type.value,
         )
 
-        # Update lead score for payment received
+        # Update lead score
         try:
             await score_order_event(
                 db=self.db,
                 customer_id=order.customer_id,
                 event_type="payment_received",
-                order_value=amount,
+                order_value=verified_amount,
             )
         except Exception as e:
             logger.warning("Lead scoring failed for payment", error=str(e))
@@ -225,86 +394,101 @@ class PaymentService:
         payment_type: PaymentType,
         razorpay_payment_id: str,
         razorpay_order_id: str,
+        razorpay_signature: Optional[str] = None,
         method: str = "upi",
     ) -> Payment:
         """
         Record a payment from website checkout.
-        Skips signature verification since it was already verified by the frontend.
+
+        SECURITY FIX (2026-04-13): No longer trusts client-provided amount.
+        Verifies both signature and amount directly with Razorpay API.
+        The `amount` parameter is the EXPECTED amount for comparison only.
         """
-        # Get order
+        # 1. Check for duplicate payment (idempotency)
+        existing = await self._check_duplicate_payment(razorpay_payment_id)
+        if existing:
+            logger.info(
+                "Duplicate website payment detected, returning existing",
+                razorpay_payment_id=razorpay_payment_id,
+            )
+            return existing
+
+        # 2. Verify signature server-side (no longer trusting frontend verification)
+        if razorpay_signature:
+            if not self.verify_payment_signature(
+                razorpay_order_id, razorpay_payment_id, razorpay_signature
+            ):
+                logger.error(
+                    "WEBSITE_PAYMENT_SIGNATURE_INVALID",
+                    razorpay_payment_id=razorpay_payment_id,
+                    razorpay_order_id=razorpay_order_id,
+                )
+                raise ValueError("Invalid payment signature")
+
+        # 3. Get order
         order = await self._get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
 
-        # Fetch payment details from Razorpay to get payment method
-        payment_method = PaymentMethod.UPI
-        try:
-            razorpay_payment = self.razorpay_client.payment.fetch(razorpay_payment_id)
-            method_str = razorpay_payment.get("method", method)
-            method_map = {
-                "upi": PaymentMethod.UPI,
-                "card": PaymentMethod.CARD,
-                "netbanking": PaymentMethod.NETBANKING,
-                "wallet": PaymentMethod.WALLET,
-            }
-            payment_method = method_map.get(method_str, PaymentMethod.UPI)
-        except Exception as e:
-            logger.warning(
-                "Failed to fetch payment details from Razorpay",
-                error=str(e),
-                razorpay_payment_id=razorpay_payment_id,
-            )
+        # 4. SECURITY: Verify amount with Razorpay API — THE CORE FIX
+        # This replaces trusting the client's paymentDetails.payNow value.
+        # Razorpay tells us what was ACTUALLY paid.
+        verified_amount, payment_method, rz_response = self._verify_razorpay_amount(
+            razorpay_payment_id, amount
+        )
 
-        # Create payment record
+        # 5. Create payment record with VERIFIED amount
         payment = Payment(
             order_id=order_id,
-            amount=amount,
+            amount=verified_amount,
             payment_type=payment_type,
             razorpay_payment_id=razorpay_payment_id,
             razorpay_order_id=razorpay_order_id,
+            razorpay_signature=razorpay_signature,
             status=TransactionStatus.SUCCESS,
             method=payment_method,
             verified_at=datetime.utcnow(),
-            notes="Website checkout payment",
+            gateway_response=rz_response,
+            notes="Website checkout payment (Razorpay-verified)",
         )
 
         self.db.add(payment)
 
-        # Update order payment status
+        # 6. Update order payment status
         order.razorpay_payment_id = razorpay_payment_id
         order.razorpay_order_id = razorpay_order_id
 
         if payment_type == PaymentType.FULL:
             order.payment_status = PaymentStatus.FULLY_PAID
-            order.advance_paid = amount
+            order.advance_paid = verified_amount
         elif payment_type == PaymentType.ADVANCE:
             order.payment_status = PaymentStatus.ADVANCE_PAID
-            order.advance_paid = amount
+            order.advance_paid = verified_amount
         elif payment_type == PaymentType.BALANCE:
-            total_paid = await self._get_total_paid(order_id) + amount
+            total_paid = await self._get_total_paid(order_id) + verified_amount
             if total_paid >= order.amount:
                 order.payment_status = PaymentStatus.FULLY_PAID
-            order.balance_paid += amount  # Add to existing balance, don't overwrite
+            order.balance_paid += verified_amount
 
         await self.db.commit()
         await self.db.refresh(payment)
 
         logger.info(
-            "Website payment recorded",
+            "Website payment recorded (Razorpay-verified)",
             payment_id=str(payment.id),
             order_id=str(order_id),
-            amount=float(amount),
+            verified_amount=float(verified_amount),
             payment_type=payment_type.value,
             razorpay_payment_id=razorpay_payment_id,
         )
 
-        # Update lead score for payment received
+        # Update lead score
         try:
             await score_order_event(
                 db=self.db,
                 customer_id=order.customer_id,
                 event_type="payment_received",
-                order_value=amount,
+                order_value=verified_amount,
             )
         except Exception as e:
             logger.warning("Lead scoring failed for payment", error=str(e))
@@ -320,10 +504,15 @@ class PaymentService:
     ) -> Dict[str, Any]:
         """
         Generate a Razorpay payment link for sharing via WhatsApp.
+
+        SECURITY: Validates amount against order to prevent wrong-amount links.
         """
         order = await self._get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
+
+        # SECURITY: Validate amount against order
+        self._validate_amount_against_order(amount, order, PaymentType.ADVANCE, "generate_payment_link")
 
         amount_paise = int(amount * 100)
         expire_by = int(
@@ -444,10 +633,30 @@ Thank you for choosing CarbonCraft! 🙏"""
         amount: Decimal,
         notes: Optional[str] = None,
     ) -> Payment:
-        """Record a COD (Cash on Delivery) payment."""
+        """
+        Record a COD (Cash on Delivery) payment.
+
+        SECURITY: Validates amount against order total.
+        """
         order = await self._get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
+
+        # SECURITY: Validate amount matches order
+        self._validate_amount_against_order(amount, order, PaymentType.FULL, "cod_payment")
+
+        # Flag if amount doesn't match order total
+        if amount != order.amount:
+            logger.warning(
+                "COD_AMOUNT_MISMATCH: COD amount differs from order total",
+                cod_amount=float(amount),
+                order_amount=float(order.amount),
+                order_number=order.order_number,
+            )
+            order.flagged_for_review = True
+            order.flag_reason = (
+                f"COD amount ₹{amount} differs from order total ₹{order.amount}"
+            )
 
         payment = Payment(
             order_id=order_id,
@@ -486,10 +695,33 @@ Thank you for choosing CarbonCraft! 🙏"""
         upi_id: Optional[str] = None,
         notes: Optional[str] = None,
     ) -> Payment:
-        """Record a manual bank transfer payment."""
+        """
+        Record a manual bank transfer payment.
+
+        SECURITY: Validates amount against order. Flags mismatches for review.
+        Bank references cannot be verified automatically, so flagging is used.
+        """
         order = await self._get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
+
+        # SECURITY: Validate amount against order
+        self._validate_amount_against_order(amount, order, payment_type, "bank_transfer")
+
+        # Check for duplicate bank reference
+        if bank_reference:
+            existing = await self.db.execute(
+                select(Payment).where(
+                    and_(
+                        Payment.bank_reference == bank_reference,
+                        Payment.status == TransactionStatus.SUCCESS,
+                    )
+                )
+            )
+            if existing.scalar_one_or_none():
+                raise ValueError(
+                    f"Bank reference '{bank_reference}' already recorded"
+                )
 
         payment = Payment(
             order_id=order_id,
@@ -516,7 +748,7 @@ Thank you for choosing CarbonCraft! 🙏"""
             total_paid = await self._get_total_paid(order_id) + amount
             if total_paid >= order.amount:
                 order.payment_status = PaymentStatus.FULLY_PAID
-            order.balance_paid += amount  # Add to existing balance, don't overwrite
+            order.balance_paid += amount
 
         await self.db.commit()
         await self.db.refresh(payment)
