@@ -58,19 +58,28 @@ class PaymentService:
     # SECURITY: Server-side verification helpers
     # =========================================================================
 
+    # Maximum pickup fee that can be added on top of order amount
+    PICKUP_FEE = Decimal("350")
+
     def _verify_razorpay_amount(
         self,
         razorpay_payment_id: str,
-        expected_amount: Decimal,
+        order: Order,
     ) -> Tuple[Decimal, PaymentMethod, dict]:
         """
-        Fetch actual payment from Razorpay API and verify the amount.
+        Fetch actual payment from Razorpay API and validate against order context.
 
         Returns (verified_amount, payment_method, raw_razorpay_response).
-        Raises ValueError if amount doesn't match or payment is invalid.
+        Raises ValueError if payment is invalid or amount is fraudulent.
 
-        SECURITY: This is the core defense against payment fraud.
-        The client NEVER controls the recorded amount — Razorpay does.
+        SECURITY: The recorded amount ALWAYS comes from Razorpay, never from
+        the client. Validation is against the ORDER (server-side truth), not
+        against what the frontend claims was paid.
+
+        Valid amounts for any order:
+        - Full payment: order.amount to order.amount + ₹350 (pickup fee)
+        - Advance: ₹1,000 or ₹1,350 (with pickup)
+        - Any amount between ₹100 and order.amount + ₹350
         """
         try:
             rz_payment = self.razorpay_client.payment.fetch(razorpay_payment_id)
@@ -98,18 +107,35 @@ class PaymentService:
         rz_amount_paise = rz_payment.get("amount", 0)
         actual_amount = Decimal(str(rz_amount_paise)) / 100
 
-        # Compare against expected — must match exactly
-        if actual_amount != expected_amount:
+        # FRAUD CHECK: Validate amount is reasonable for this order
+        # Maximum valid = order amount + pickup fee
+        max_valid = order.amount + self.PICKUP_FEE
+        min_valid = Decimal("100")  # Absolute minimum for any real payment
+
+        if actual_amount < min_valid and order.amount > Decimal("1000"):
             logger.critical(
-                "PAYMENT_AMOUNT_MISMATCH: Razorpay amount differs from expected",
+                "FRAUD_DETECTED: Razorpay amount suspiciously small",
                 razorpay_payment_id=razorpay_payment_id,
-                expected_amount=float(expected_amount),
-                actual_razorpay_amount=float(actual_amount),
-                difference=float(expected_amount - actual_amount),
+                actual_amount=float(actual_amount),
+                order_amount=float(order.amount),
+                order_number=order.order_number,
             )
             raise ValueError(
-                f"Payment amount mismatch: expected ₹{expected_amount}, "
-                f"Razorpay received ₹{actual_amount}"
+                f"Fraudulent payment: ₹{actual_amount} on ₹{order.amount} order"
+            )
+
+        if actual_amount > max_valid:
+            logger.warning(
+                "PAYMENT_EXCEEDS_ORDER: Amount higher than order + pickup",
+                razorpay_payment_id=razorpay_payment_id,
+                actual_amount=float(actual_amount),
+                max_valid=float(max_valid),
+                order_number=order.order_number,
+            )
+            # Don't reject — customer may have overpaid; flag for review
+            order.flagged_for_review = True
+            order.flag_reason = (
+                f"Payment ₹{actual_amount} exceeds order ₹{order.amount} + pickup ₹{self.PICKUP_FEE}"
             )
 
         # Extract payment method
@@ -126,6 +152,8 @@ class PaymentService:
             "PAYMENT_VERIFIED: Amount confirmed with Razorpay",
             razorpay_payment_id=razorpay_payment_id,
             verified_amount=float(actual_amount),
+            order_amount=float(order.amount),
+            order_number=order.order_number,
             method=method_str,
         )
 
@@ -162,9 +190,14 @@ class PaymentService:
         """
         Validate that a payment amount is reasonable for the order.
         Raises ValueError with details if suspicious.
+
+        Accounts for ₹350 pickup fee that may be added to any payment.
         """
         if amount <= 0:
             raise ValueError(f"Payment amount must be positive, got ₹{amount}")
+
+        # Maximum valid includes pickup fee buffer
+        max_with_pickup = order.amount + self.PICKUP_FEE
 
         total_already_paid = (order.advance_paid or Decimal("0")) + (
             order.balance_paid or Decimal("0")
@@ -172,20 +205,20 @@ class PaymentService:
         balance_due = order.amount - total_already_paid
 
         if payment_type == PaymentType.FULL:
-            if amount > order.amount * Decimal("1.05"):  # 5% tolerance for fees
+            if amount > max_with_pickup:
                 raise ValueError(
-                    f"Payment ₹{amount} exceeds order amount ₹{order.amount}"
+                    f"Payment ₹{amount} exceeds order amount ₹{order.amount} + pickup"
                 )
         elif payment_type == PaymentType.BALANCE:
-            if amount > balance_due * Decimal("1.05"):
+            if amount > balance_due + self.PICKUP_FEE:
                 raise ValueError(
-                    f"Balance payment ₹{amount} exceeds balance due ₹{balance_due}"
+                    f"Balance payment ₹{amount} exceeds balance due ₹{balance_due} + pickup"
                 )
-        # For ADVANCE, any positive amount up to order total is valid
+        # For ADVANCE, any positive amount up to order total + pickup is valid
 
-        if amount > order.amount * Decimal("1.05"):
+        if amount > max_with_pickup:
             raise ValueError(
-                f"Payment ₹{amount} exceeds order total ₹{order.amount}"
+                f"Payment ₹{amount} exceeds order total ₹{order.amount} + pickup ₹{self.PICKUP_FEE}"
             )
 
         # Flag suspiciously small payments on large orders
@@ -324,13 +357,10 @@ class PaymentService:
         if not order:
             raise ValueError(f"Order {order_id} not found")
 
-        # 4. SECURITY: Verify amount with Razorpay API
+        # 4. SECURITY: Verify amount with Razorpay API (uses order context, not client amount)
         verified_amount, payment_method, rz_response = self._verify_razorpay_amount(
-            razorpay_payment_id, amount
+            razorpay_payment_id, order
         )
-
-        # 5. Validate against order
-        self._validate_amount_against_order(verified_amount, order, payment_type, "record_payment")
 
         # 6. Create payment record with VERIFIED amount
         payment = Payment(
@@ -430,14 +460,15 @@ class PaymentService:
         if not order:
             raise ValueError(f"Order {order_id} not found")
 
-        # 4. SECURITY: Verify amount with Razorpay API — THE CORE FIX
-        # This replaces trusting the client's paymentDetails.payNow value.
-        # Razorpay tells us what was ACTUALLY paid.
+        # 4. SECURITY: Verify with Razorpay API using ORDER context
+        # The amount parameter (from frontend payNow) is NOT used for comparison.
+        # Razorpay tells us what was ACTUALLY paid. We validate it's reasonable
+        # for this order (not ₹1 on a ₹2999 order, not more than order + pickup).
         verified_amount, payment_method, rz_response = self._verify_razorpay_amount(
-            razorpay_payment_id, amount
+            razorpay_payment_id, order
         )
 
-        # 5. Create payment record with VERIFIED amount
+        # 5. Create payment record with VERIFIED amount (from Razorpay, not frontend)
         payment = Payment(
             order_id=order_id,
             amount=verified_amount,

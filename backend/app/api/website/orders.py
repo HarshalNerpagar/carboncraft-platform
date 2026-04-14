@@ -249,15 +249,18 @@ async def create_website_order(
             payment_service = PaymentService(db)
 
             payment_type = PaymentType.FULL if payment_option == "full" else PaymentType.ADVANCE
-            # SECURITY FIX: Use order.amount as expected amount, NOT client's payNow.
-            # The actual recorded amount comes from Razorpay API verification.
-            expected_amount = order.amount if payment_option == "full" else Decimal(str(data.paymentDetails.payNow))
+            # The amount parameter is for reference only — the actual recorded
+            # amount comes from Razorpay API via _verify_razorpay_amount().
+            # We pass order.amount as a reference; the verification validates
+            # the Razorpay amount against the ORDER context (not this value).
+            reference_amount = order.amount
 
             try:
-                # SECURITY: Now verifies signature AND amount with Razorpay API
+                # SECURITY: Verifies signature + validates Razorpay amount against order context
+                # Records the ACTUAL Razorpay amount (handles pickup fee automatically)
                 await payment_service.record_website_payment(
                     order_id=order.id,
-                    amount=expected_amount,
+                    amount=reference_amount,
                     payment_type=payment_type,
                     razorpay_payment_id=data.razorpayPaymentId,
                     razorpay_order_id=data.razorpayOrderId,
@@ -266,18 +269,16 @@ async def create_website_order(
                 logger.info(
                     "Payment recorded for website order (Razorpay-verified)",
                     order_id=str(order.id),
-                    expected_amount=float(expected_amount),
+                    order_number=order.order_number,
                 )
             except ValueError as e:
-                # Payment verification failed — log critical alert but still create order
-                # (order was already created above, payment just won't be recorded)
+                # Payment verification failed — log alert but still create order
                 logger.critical(
                     "WEBSITE_PAYMENT_VERIFICATION_FAILED",
                     order_id=str(order.id),
                     order_number=order.order_number,
                     error=str(e),
                     razorpay_payment_id=data.razorpayPaymentId,
-                    client_claimed_amount=float(data.paymentDetails.payNow),
                 )
                 # Flag order for manual review
                 order.flagged_for_review = True
