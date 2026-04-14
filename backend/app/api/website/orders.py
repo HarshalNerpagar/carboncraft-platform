@@ -217,6 +217,14 @@ async def create_website_order(
     # Create order
     order_service = OrderService(db)
 
+    # Calculate subtotal: product price + pickup fee if applicable
+    # The pickup fee (₹350) is an add-on service charged in the advance payment.
+    # It must be included in order.amount so balance = amount - paid is correct.
+    PICKUP_FEE = Decimal("350")
+    subtotal = Decimal(str(data.paymentDetails.price))
+    if data.needsPickup:
+        subtotal += PICKUP_FEE
+
     order_data = OrderCreate(
         customer_name=data.customerName,
         customer_phone=data.whatsappNumber,
@@ -233,7 +241,7 @@ async def create_website_order(
         shipping_city=data.shippingCity or "To be collected",
         shipping_state=data.shippingState or "To be collected",
         shipping_pincode=data.shippingPincode or "000000",
-        subtotal=Decimal(str(data.paymentDetails.price)),
+        subtotal=subtotal,
         discount=Decimal(str(data.paymentDetails.discount or 0)),
         payment_option=payment_option,
         razorpay_payment_id=data.razorpayPaymentId,
