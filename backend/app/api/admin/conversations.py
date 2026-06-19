@@ -999,13 +999,6 @@ async def send_message(
             conversation_id=conversation_id,
         )
 
-    # Cancel any pending AI batch for this conversation
-    try:
-        from app.services.message_batch_service import message_batch_service
-        await message_batch_service._cleanup_conversation(str(conv_uuid))
-    except Exception:
-        pass  # Batch cleanup failure should not block agent send
-
     logger.info(
         "Sending message from admin",
         conversation_id=conversation_id,
@@ -2381,85 +2374,6 @@ async def get_unassigned_conversations(
 # ===========================================
 # AI Suggestions Endpoint
 # ===========================================
-
-
-class AISuggestionsResponse(BaseModel):
-    """Response for AI suggestions endpoint."""
-    suggestions: List[str]
-    conversation_id: str
-
-
-@router.post("/{conversation_id}/ai-suggest")
-async def get_ai_suggestions(
-    conversation_id: str,
-    current_agent: Agent = Depends(get_current_agent),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Get AI-generated reply suggestions for a conversation.
-
-    Returns 3 contextually appropriate reply options that the agent
-    can choose from or use as inspiration.
-    """
-    from app.services.ai_service import ai_service
-
-    try:
-        conv_uuid = UUID(conversation_id)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid conversation ID format",
-        )
-
-    # Get conversation with customer
-    query = select(Conversation).options(
-        selectinload(Conversation.customer)
-    ).where(Conversation.id == conv_uuid)
-    result = await db.execute(query)
-    conv = result.scalar_one_or_none()
-
-    if not conv:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conversation not found",
-        )
-
-    logger.info(
-        "Generating AI suggestions",
-        conversation_id=conversation_id,
-        agent_id=str(current_agent.id),
-        customer_id=str(conv.customer_id),
-    )
-
-    try:
-        suggestions = await ai_service.generate_reply_suggestions(
-            db=db,
-            conversation_id=conv_uuid,
-            customer_id=conv.customer_id,
-            customer_name=conv.customer.name,
-            num_suggestions=3,
-        )
-
-        return AISuggestionsResponse(
-            suggestions=suggestions,
-            conversation_id=str(conv_uuid),
-        )
-
-    except Exception as e:
-        logger.error(
-            "Failed to generate AI suggestions",
-            error=str(e),
-            conversation_id=conversation_id,
-        )
-        # Return fallback suggestions on error
-        return AISuggestionsResponse(
-            suggestions=[
-                "How can I help you today? 😊",
-                "Kya jaanna chahte ho metal cards ke baare mein?",
-                "Feel free to ask any questions!",
-            ],
-            conversation_id=str(conv_uuid),
-        )
 
 
 async def _batch_fetch_message_data(db: AsyncSession, conversations) -> tuple[dict, dict]:

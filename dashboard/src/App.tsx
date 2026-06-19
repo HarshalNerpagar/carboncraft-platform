@@ -18,7 +18,6 @@ import MyStats from './pages/MyStats';
 import MyConversions from './pages/MyConversions';
 import Performance from './pages/Performance';
 import AgentPerformance from './pages/AgentPerformance';
-import Training from './pages/Training';
 import Tools from './pages/Tools';
 
 const queryClient = new QueryClient({
@@ -63,7 +62,6 @@ function App() {
                 <Route path="/agents" element={<Agents />} />
                 <Route path="/performance" element={<Performance />} />
                 <Route path="/performance/:agentId" element={<AgentPerformance />} />
-                <Route path="/training" element={<Training />} />
               </Route>
             </Route>
             </Routes>

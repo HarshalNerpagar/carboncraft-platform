@@ -155,14 +155,6 @@ class Settings(BaseSettings):
     )
 
     # ===========================================
-    # AI Configuration
-    # ===========================================
-    anthropic_api_key: str = Field(
-        default="",
-        description="Anthropic API key (for CLI tools if needed)",
-    )
-
-    # ===========================================
     # Application Settings (REQUIRED)
     # ===========================================
     secret_key: str = Field(
@@ -248,38 +240,6 @@ class Settings(BaseSettings):
     website_api_key: str = Field(
         default="",
         description="API key for website (carboncraft.in) requests",
-    )
-
-    # ===========================================
-    # Internal Service Communication (Claude Agent)
-    # ===========================================
-    internal_api_key: str = Field(
-        default="",
-        description="API key for inter-service communication (e.g., claude-agent)",
-    )
-    claude_agent_url: str = Field(
-        default="http://claude-agent:8001",
-        description="URL for Claude Agent service (always enabled)",
-    )
-    use_claude_agent: bool = Field(
-        default=True,
-        description="Feature flag to route AI responses via Claude Agent service (should always be True)",
-    )
-
-    # ===========================================
-    # Message Batching Configuration
-    # ===========================================
-    message_batch_enabled: bool = Field(
-        default=True,
-        description="Enable message batching for rapid customer messages",
-    )
-    message_batch_debounce_seconds: int = Field(
-        default=10,
-        description="Wait time after last message before processing batch",
-    )
-    message_batch_max_wait_seconds: int = Field(
-        default=30,
-        description="Maximum wait time from first message (hard cap)",
     )
 
     # ===========================================
@@ -409,24 +369,6 @@ class Settings(BaseSettings):
             elif "localhost" in self.allowed_origins:
                 invalid_vars["ALLOWED_ORIGINS"] = "Should not include localhost in production"
 
-            # Internal API key required for Claude Agent communication
-            if not self.internal_api_key:
-                missing_vars.append("INTERNAL_API_KEY")
-            elif len(self.internal_api_key) < 32:
-                invalid_vars["INTERNAL_API_KEY"] = f"Must be at least 32 characters for security (current: {len(self.internal_api_key)})"
-
-            # CLI-Only Mode: Warn if ANTHROPIC_API_KEY is set
-            # We use Claude CLI via claude-agent service now ($0 cost with Claude Max)
-            # Having API key set risks accidental API calls
-            if os.getenv("ANTHROPIC_API_KEY"):
-                warnings.warn(
-                    "ANTHROPIC_API_KEY is set but CLI-only mode is active. "
-                    "Consider removing from .env to prevent accidental API costs. "
-                    "All AI calls now route through Claude CLI via claude-agent service.",
-                    UserWarning,
-                    stacklevel=2
-                )
-
         # ===== DEVELOPMENT VALIDATION =====
         if self.is_development:
             # Provide helpful defaults for development, but still validate database
@@ -511,9 +453,6 @@ class Settings(BaseSettings):
             "whatsapp_phone_number_id": redact(self.whatsapp_phone_number_id),
             "whatsapp_verify_token": "(set)" if self.whatsapp_verify_token else "(not set)",
             "whatsapp_app_secret": "(set)" if self.whatsapp_app_secret else "(not set)",
-            "anthropic_api_key": "(set)" if self.anthropic_api_key else "(not set)",
-            "claude_agent_url": self.claude_agent_url,
-            "use_claude_agent": self.use_claude_agent,
             "allowed_origins_count": len(self.allowed_origins_list),
             "secret_key_length": len(self.secret_key),
         }

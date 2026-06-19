@@ -41,7 +41,6 @@ const ROUTE_TITLES: Record<string, string> = {
   '/agent-performance': 'Agent Stats',
   '/my-stats': 'My Stats',
   '/my-conversions': 'My Conversions',
-  '/training': 'AI Training',
   '/tools': 'Tools',
   '/settings': 'Settings',
 };

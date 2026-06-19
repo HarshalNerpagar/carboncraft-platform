@@ -16,15 +16,12 @@ from app.api.admin import (
     payments,
     files,
     performance,
-    training,
     scoring,
     whatsapp_payments,
     analytics,
     settings,
     tags,
     quick_replies,
-    llm_judge,
-    learning_monitoring,
 )
 
 admin_router = APIRouter()
@@ -38,12 +35,9 @@ admin_router.include_router(products.router, prefix="/products")
 admin_router.include_router(payments.router, prefix="/payments")
 admin_router.include_router(files.router, prefix="/files")
 admin_router.include_router(performance.router, tags=["performance"])
-admin_router.include_router(training.router)
 admin_router.include_router(scoring.router)
 admin_router.include_router(whatsapp_payments.router)
 admin_router.include_router(analytics.router)
 admin_router.include_router(settings.router)
 admin_router.include_router(tags.router)
 admin_router.include_router(quick_replies.router)
-admin_router.include_router(llm_judge.router, prefix="/llm-judge", tags=["llm-judge"])
-admin_router.include_router(learning_monitoring.router)

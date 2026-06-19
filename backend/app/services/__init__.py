@@ -4,15 +4,8 @@ CarbonCraft AI System - Services
 Export all services for easy importing throughout the application.
 """
 
-from app.services.ai_service import ai_service, AIService
-from app.services.knowledge_service import knowledge_service, KnowledgeService
 from app.services.memory_service import memory_service, MemoryService
 from app.services.whatsapp_service import WhatsAppService
-
-# Smart Context Management System services
-from app.services.summary_service import summary_service, SummaryService
-from app.services.customer_profile_service import customer_profile_service, CustomerProfileService
-from app.services.context_builder import context_builder, ContextBuilder
 
 # Performance tracking
 from app.services.performance_service import performance_service, PerformanceService
@@ -62,20 +55,9 @@ from app.services.deduplication_service import (
 
 __all__ = [
     # Core services
-    "ai_service",
-    "AIService",
-    "knowledge_service",
-    "KnowledgeService",
     "memory_service",
     "MemoryService",
     "WhatsAppService",
-    # Smart Context Management
-    "summary_service",
-    "SummaryService",
-    "customer_profile_service",
-    "CustomerProfileService",
-    "context_builder",
-    "ContextBuilder",
     # Performance tracking
     "performance_service",
     "PerformanceService",

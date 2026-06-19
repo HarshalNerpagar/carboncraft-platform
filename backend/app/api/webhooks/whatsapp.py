@@ -2,12 +2,11 @@
 CarbonCraft AI System - WhatsApp Webhook Handler
 
 Handles incoming WhatsApp messages via Meta Cloud API webhooks.
-Uses Smart Context Management System for token-efficient AI responses.
+Manual-only inbox: messages are saved and broadcast to agents; no AI auto-reply.
 """
 
 import asyncio
 import json
-import os
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,23 +22,18 @@ from app.core.config import settings
 from app.core.pii_redactor import redact_pii, redact_phone
 from app.core.security import verify_meta_webhook_signature
 from app.core.database import async_session_maker
-from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppAPIError
+from app.integrations.whatsapp_client import WhatsAppClient
 from app.models import SenderType, MessageType
 from app.models.conversation import ConversationStatus
 from app.models.message import Message
 from app.schemas.message import WhatsAppWebhookPayload
 from app.services.whatsapp_service import WhatsAppService
-from app.services.ai_service import ai_service
-from app.services.summary_service import summary_service
-from app.services.message_batch_service import message_batch_service
-from app.services.customer_profile_service import customer_profile_service
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
 from app.services.deduplication_service import deduplication_service
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, MessageReactionEvent, ConversationListUpdateEvent
 from app.services.reaction_service import reaction_service
-from app.services.settings_service import settings_service
 
 # Directory for storing uploaded/downloaded files
 # Path: backend/uploads/ (same as conversations.py uses)
@@ -47,12 +41,6 @@ UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
 UPLOADS_DIR.mkdir(exist_ok=True)
 
 logger = structlog.get_logger(__name__)
-
-# Feature flag for Smart Context (deprecated - kept for legacy fallback)
-USE_SMART_CONTEXT = True
-
-# Check if Claude Agent service is enabled (from settings)
-USE_CLAUDE_AGENT = settings.use_claude_agent
 
 router = APIRouter(prefix="/whatsapp", tags=["WhatsApp Webhook"])
 
@@ -324,18 +312,7 @@ async def process_incoming_messages(
                 )
                 conversation_id = conversation.id
 
-                # Check global AI setting (master switch from Settings page)
-                global_ai_enabled = await settings_service.is_ai_enabled(db)
-                # Combine with per-conversation setting
-                ai_enabled = conversation.ai_handled and global_ai_enabled
-
-                logger.info("AI enabled check",
-                           global_ai_enabled=global_ai_enabled,
-                           conversation_ai_enabled=conversation.ai_handled,
-                           final_ai_enabled=ai_enabled)
-                logger.info("Conversation ready",
-                           conversation_id=str(conversation.id),
-                           ai_enabled=ai_enabled)
+                logger.info("Conversation ready", conversation_id=str(conversation.id))
 
                 # === DEDUPLICATION CHECK ===
                 # Check if this message is a duplicate before processing
@@ -379,18 +356,11 @@ async def process_incoming_messages(
                 now = datetime.now(timezone.utc)
                 conv_locked.last_customer_message_at = now
 
-                # Set appropriate status based on AI enabled state
-                if ai_enabled:
-                    # AI is handling - set to AI_HANDLING
-                    if conv_locked.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
-                        conv_locked.status = ConversationStatus.AI_HANDLING
-                    logger.info("Conversation status: AI_HANDLING", status=conv_locked.status.value)
-                else:
-                    # AI is OFF - needs agent attention
-                    if conv_locked.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
-                        conv_locked.status = ConversationStatus.WAITING
-                    conv_locked.needs_attention = True
-                    logger.info("Conversation status: WAITING (AI off)", status=conv_locked.status.value)
+                # Manual-only inbox: every inbound message needs agent attention
+                if conv_locked.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
+                    conv_locked.status = ConversationStatus.WAITING
+                conv_locked.needs_attention = True
+                logger.info("Conversation status: WAITING", status=conv_locked.status.value)
 
                 # Extract reply context if customer is replying to a specific message
                 reply_to_message_id = None
@@ -508,105 +478,9 @@ async def process_incoming_messages(
             # NOTE: We intentionally do NOT mark messages as read automatically.
             # This prevents blue ticks from appearing before an agent actually sees the message.
             # Blue ticks should only appear when an agent opens the conversation or replies.
-
-            # === GREETING MESSAGE ===
-            # Send welcome message with CarbonCraft image for new customers.
-            # Uses greeting_message.txt + greeting_header.png from assets/templates.
-            # Independent of AI status — always sends for first-time customers.
-            if is_new_customer:
-                try:
-                    result = await whatsapp.send_greeting_template(to=phone)
-                    greeting_msg_id = result.get("messages", [{}])[0].get("id")
-                    logger.info("Sent greeting to new customer", phone=phone[-4:], message_id=greeting_msg_id)
-                    # Save greeting as outbound message for audit trail
-                    import os
-                    greeting_path = os.path.join(os.path.dirname(__file__), "..", "..", "assets", "templates", "greeting_message.txt")
-                    try:
-                        with open(greeting_path, "r", encoding="utf-8") as f:
-                            greeting_content = f.read().strip()
-                    except FileNotFoundError:
-                        greeting_content = "[Greeting message sent]"
-                    async with async_session_maker() as save_db:
-                        await service.save_message(
-                            db=save_db,
-                            conversation_id=conversation_id,
-                            content=greeting_content,
-                            sender_type=SenderType.AI,
-                            message_type=MessageType.TEXT,
-                            whatsapp_message_id=greeting_msg_id,
-                        )
-                except Exception as e:
-                    logger.error("Failed to send greeting message", error=str(e), phone=phone[-4:])
-
-            # === AI RESPONSE VIA MESSAGE BATCHING ===
-            # Instead of immediate AI response, queue message for batching.
-            # This handles rapid customer messages by waiting for a brief debounce
-            # period before sending all messages as a single batch to Claude.
-            # WebSocket broadcasts happen immediately above, so dashboard updates are real-time.
-            logger.info("Checking AI enabled status", ai_enabled=ai_enabled, use_smart_context=USE_SMART_CONTEXT, has_media=bool(media_url))
-            if ai_enabled and content:
-                # Check if batching is enabled
-                if message_batch_service.is_enabled:
-                    # Add message to batch queue
-                    batch_status = await message_batch_service.add_message(
-                        conversation_id=conversation_id,
-                        phone=phone,
-                        content=content,
-                        customer_id=customer_id,
-                        customer_name=contact_name or "",
-                        message_type=parsed["message_type"].value,
-                        media_url=media_url,
-                        whatsapp_message_id=message.id,  # For typing indicator
-                    )
-                    if batch_status.queued:
-                        logger.info(
-                            "Message added to batch queue",
-                            queue_length=batch_status.queue_length,
-                            has_media=bool(media_url),
-                        )
-                        # If should process immediately (e.g., content too long), trigger now
-                        if batch_status.should_process_immediately:
-                            logger.info(
-                                "Triggering immediate batch processing",
-                                reason=batch_status.reason,
-                            )
-                    else:
-                        # Batching failed, fall back to immediate processing
-                        logger.warning(
-                            "Batching failed, using immediate processing",
-                            reason=batch_status.reason,
-                        )
-                        task = asyncio.create_task(
-                            _generate_and_send_ai_response(
-                                phone=phone,
-                                content=content,
-                                customer_id=customer_id,
-                                conversation_id=conversation_id,
-                                contact_name=contact_name,
-                                message_type=parsed["message_type"].value,
-                                media_url=media_url,
-                                whatsapp_message_id=message.id,  # For typing indicator
-                            )
-                        )
-                        task.add_done_callback(_log_background_task_error)
-                else:
-                    # Batching disabled, use immediate processing
-                    task = asyncio.create_task(
-                        _generate_and_send_ai_response(
-                            phone=phone,
-                            content=content,
-                            customer_id=customer_id,
-                            conversation_id=conversation_id,
-                            contact_name=contact_name,
-                            message_type=parsed["message_type"].value,
-                            media_url=media_url,
-                            whatsapp_message_id=message.id,  # For typing indicator
-                        )
-                    )
-                    task.add_done_callback(_log_background_task_error)
-                    logger.info("AI response generation started in background (batching disabled)", has_media=bool(media_url))
-            elif not ai_enabled:
-                logger.info("AI handling disabled for this conversation, skipping auto-reply")
+            #
+            # Manual-only inbox: there is no automated reply or greeting. Incoming
+            # messages are saved and broadcast to the dashboard for a human agent.
 
         except Exception as e:
             logger.error(
@@ -687,333 +561,9 @@ async def process_payment_status_update(payment_data: dict) -> None:
         )
 
 
-async def _update_summary_background(conversation_id, customer_id) -> None:
-    """
-    Background task to update rolling summary and customer profile.
-
-    This runs after each message to keep summaries up to date
-    without blocking the response.
-    """
-    try:
-        async with async_session_maker() as db:
-            # Check if summary needs update
-            if await summary_service.should_update_summary(db, conversation_id):
-                logger.info(
-                    "Background summary update triggered",
-                    conversation_id=str(conversation_id),
-                )
-                await summary_service.generate_rolling_summary(db, conversation_id)
-
-                # Also update customer profile after summary update
-                await customer_profile_service.update_customer_profile(
-                    db=db,
-                    customer_id=customer_id,
-                    conversation_id=conversation_id,
-                )
-                logger.info(
-                    "Background profile update completed",
-                    customer_id=str(customer_id),
-                )
-    except Exception as e:
-        # Don't let background task errors affect main flow
-        logger.error(
-            "Background summary/profile update failed",
-            error=str(e),
-            conversation_id=str(conversation_id),
-        )
-
-
-async def _send_to_claude_agent_service(
-    phone: str,
-    content: str,
-    customer_id,
-    conversation_id,
-    contact_name: str,
-    media_url: str = None,
-    whatsapp_message_id: str = None,
-) -> bool:
-    """
-    Send message to Claude Agent service for processing.
-
-    The Claude Agent service handles:
-    - Claude SDK session management
-    - Message batching
-    - AI response generation
-    - Sending response back via internal API
-
-    Args:
-        phone: Customer phone number
-        content: Message content
-        customer_id: Customer UUID
-        conversation_id: Conversation UUID
-        contact_name: Customer name
-        media_url: Optional media URL
-        whatsapp_message_id: Actual Meta WhatsApp message ID (wamid.xxx) for typing indicator
-
-    Returns True if successfully sent, False otherwise.
-    """
-    import httpx
-
-    try:
-        # Normalize phone to 10-digit format
-        phone_normalized = ''.join(c for c in phone if c.isdigit())[-10:]
-
-        payload = {
-            "phone": phone_normalized,
-            "content": content,
-            "customer_id": str(customer_id),
-            "conversation_id": str(conversation_id),
-            "customer_name": contact_name,
-            "whatsapp_message_id": f"wa_{datetime.now().timestamp()}",
-        }
-
-        # Include media_url if present (for image/video/audio messages)
-        if media_url:
-            payload["media_url"] = media_url
-
-        # Include actual WhatsApp message ID for typing indicator
-        if whatsapp_message_id:
-            payload["last_whatsapp_message_id"] = whatsapp_message_id
-
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                f"{settings.claude_agent_url}/api/message",
-                json=payload,
-                headers={"X-API-Key": settings.internal_api_key},
-            )
-
-            if response.status_code == 200:
-                result = response.json()
-                logger.info(
-                    "Message sent to Claude Agent service",
-                    phone=phone[-4:],
-                    status=result.get("status"),
-                )
-                return True
-            else:
-                logger.error(
-                    "Claude Agent service returned error",
-                    status_code=response.status_code,
-                    body=response.text[:500],
-                )
-                return False
-
-    except httpx.TimeoutException:
-        logger.warning("Claude Agent service timeout", phone=phone[-4:])
-        return False
-    except httpx.ConnectError:
-        logger.warning("Claude Agent service not available", phone=phone[-4:])
-        return False
-    except Exception as e:
-        logger.error(
-            "Failed to send to Claude Agent service",
-            error=str(e),
-            phone=phone[-4:],
-        )
-        return False
-
-
-async def _generate_and_send_ai_response(
-    phone: str,
-    content: str,
-    customer_id,
-    conversation_id,
-    contact_name: str,
-    message_type: str,
-    media_url: str = None,
-    whatsapp_message_id: str = None,
-) -> None:
-    """
-    Generate AI response and send to WhatsApp in background.
-
-    This runs as a background task to avoid blocking the webhook response.
-    WebSocket broadcasts happen before this, so dashboard sees messages instantly.
-
-    Args:
-        phone: Customer phone number
-        content: Message content
-        customer_id: Customer UUID
-        conversation_id: Conversation UUID
-        contact_name: Customer name
-        message_type: Type of message (text, image, etc.)
-        media_url: Optional media URL
-        whatsapp_message_id: Actual Meta WhatsApp message ID (wamid.xxx) for typing indicator
-    """
-    try:
-        # Check if Claude Agent service is enabled
-        if USE_CLAUDE_AGENT and settings.internal_api_key:
-            logger.info("=== ROUTING TO CLAUDE AGENT SERVICE ===", has_media=bool(media_url))
-            success = await _send_to_claude_agent_service(
-                phone=phone,
-                content=content,
-                customer_id=customer_id,
-                conversation_id=conversation_id,
-                contact_name=contact_name,
-                media_url=media_url,
-                whatsapp_message_id=whatsapp_message_id,
-            )
-            if success:
-                # Claude Agent service handles everything from here
-                return
-            else:
-                # CLI-Only Mode: No API fallback - fail gracefully
-                # Send a friendly error message instead of calling deprecated ai_service
-                logger.error(
-                    "Claude Agent failed - no fallback available (CLI-only mode)",
-                    phone=redact_phone(phone),
-                    conversation_id=str(conversation_id),
-                )
-
-                # Send graceful error message to customer
-                whatsapp = WhatsAppClient()
-                graceful_error = "Thoda technical issue ho gaya. Please ek minute baad try karein ya +91-XXXXXXXXXX pe call kar sakte ho!"
-                try:
-                    await whatsapp.send_text_message(to=phone, message=graceful_error)
-                    logger.info("Sent graceful error message to customer", phone=redact_phone(phone))
-                except Exception as send_err:
-                    logger.error("Failed to send error message", error=str(send_err))
-                return
-
-        # NOTE: The code below is legacy API fallback - should never be reached
-        # when Claude Agent is properly configured (USE_CLAUDE_AGENT=True + INTERNAL_API_KEY set)
-        # Keeping for development/debug scenarios only
-        logger.warning(
-            "Reached legacy AI path - Claude Agent not configured",
-            use_claude_agent=USE_CLAUDE_AGENT,
-            has_internal_api_key=bool(settings.internal_api_key),
-        )
-
-        service = WhatsAppService()
-        whatsapp = WhatsAppClient()
-        ai_response = "Thank you for your message! Main aapko jaldi reply karta hoon."
-
-        # Send AI response if generated
-        if ai_response:
-            logger.info("=== SENDING AI RESPONSE ===", to=phone[-4:], response=ai_response[:100])
-
-            try:
-                result = await whatsapp.send_text_message(to=phone, message=ai_response)
-                logger.info("=== AI RESPONSE SENT SUCCESSFULLY ===")
-
-                # Save AI response to database
-                async with async_session_maker() as db:
-                    customer, _ = await service.get_or_create_customer(db=db, phone=phone)
-                    conversation = await service.get_or_create_conversation(db=db, customer_id=customer.id)
-
-                    # Update AI reply timestamp
-                    conversation.last_ai_reply_at = datetime.now(timezone.utc)
-
-                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
-                    ai_msg = await service.save_message(
-                        db=db,
-                        conversation_id=conversation.id,
-                        content=ai_response,
-                        sender_type=SenderType.AI,
-                        message_type=MessageType.TEXT,
-                        whatsapp_message_id=whatsapp_msg_id,
-                    )
-
-                    # Flush to ensure message is in DB before broadcast
-                    await db.flush()
-
-                    # Broadcast AI response via WebSocket
-                    try:
-                        from app.websocket.events import NewMessageEvent
-                        ws_event = NewMessageEvent.create(
-                            message_id=str(ai_msg.id),
-                            conversation_id=str(conversation.id),
-                            customer_id=str(customer.id),
-                            content=ai_response,
-                            message_type="text",
-                            direction="outbound",
-                            sender_name="AI Assistant",
-                            created_at=ai_msg.created_at.isoformat() if ai_msg.created_at else None,
-                            is_ai_generated=True,
-                        )
-                        await connection_manager.broadcast_to_all(ws_event)
-                        logger.debug("WebSocket broadcast sent for AI response")
-                    except Exception as ws_e:
-                        logger.warning("Failed to broadcast AI response via WebSocket", error=str(ws_e))
-
-                    logger.info("AI response saved to database")
-
-            except WhatsAppAPIError as e:
-                logger.error("WhatsApp API Error", error=e.message, code=e.error_code, details=e.details)
-            except Exception as e:
-                logger.error("Failed to send AI response", error=str(e), traceback=traceback.format_exc())
-
-    except Exception as e:
-        logger.error(
-            "Background AI response generation failed",
-            error=str(e),
-            phone=phone[-4:],
-            traceback=traceback.format_exc(),
-        )
-
-
-async def _send_quick_acknowledgment(
-    phone: str,
-    message_type: str,
-    conversation_id,
-) -> None:
-    """
-    Send a quick acknowledgment for media messages without text content.
-    Runs in background to not block webhook response.
-    """
-    try:
-        whatsapp = WhatsAppClient()
-        service = WhatsAppService()
-
-        ack_message = f"Received your {message_type}! Main check karke batata hoon. 🙏"
-
-        result = await whatsapp.send_text_message(to=phone, message=ack_message)
-        logger.info("Quick acknowledgment sent", message_type=message_type)
-
-        # Save acknowledgment to database
-        async with async_session_maker() as db:
-            customer, _ = await service.get_or_create_customer(db=db, phone=phone)
-            conversation = await service.get_or_create_conversation(db=db, customer_id=customer.id)
-
-            whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
-            await service.save_message(
-                db=db,
-                conversation_id=conversation.id,
-                content=ack_message,
-                sender_type=SenderType.AI,
-                message_type=MessageType.TEXT,
-                whatsapp_message_id=whatsapp_msg_id,
-            )
-
-    except Exception as e:
-        logger.error(
-            "Failed to send quick acknowledgment",
-            error=str(e),
-            phone=phone[-4:],
-        )
-
-
-def _log_background_task_error(task: asyncio.Task) -> None:
-    """
-    Callback to log exceptions from background tasks.
-
-    CRITICAL FIX: asyncio.create_task() swallows exceptions silently.
-    This callback ensures any exception is logged for debugging.
-    """
-    try:
-        exception = task.exception()
-        if exception:
-            logger.error(
-                "Background task failed",
-                task_name=task.get_name(),
-                error=str(exception),
-                traceback=traceback.format_exception(type(exception), exception, exception.__traceback__),
-            )
-    except asyncio.CancelledError:
-        # Task was cancelled, not an error
-        pass
-    except asyncio.InvalidStateError:
-        # Task not done yet (shouldn't happen in done callback)
-        pass
+# NOTE: All AI auto-reply helpers (Claude Agent dispatch, AI response
+# generation, summary/profile background updates, quick acknowledgments) were
+# removed when the WhatsApp tool was converted to a manual-only inbox.
 
 
 # ===========================================

@@ -77,19 +77,12 @@ def validate_startup_configuration() -> None:
     # Log warnings for missing optional but recommended config
     warnings = []
 
-    if not settings.anthropic_api_key:
-        if settings.is_development:
-            warnings.append("ANTHROPIC_API_KEY not configured - CLI tools may not work")
-
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         if settings.is_production:
             warnings.append("Razorpay not configured - online payments disabled")
 
     if not settings.website_api_key:
         warnings.append("Website API key not configured - website integration disabled")
-
-    if not settings.use_claude_agent:
-        warnings.append("Claude Agent is disabled - AI responses will use legacy fallback")
 
     for warning in warnings:
         logger.warning(f"Configuration warning: {warning}")
@@ -158,17 +151,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as e:
         logger.warning(f"Failed to start WebSocket cleanup task: {e}")
 
-    # Start the message batch processor worker
-    if settings.message_batch_enabled:
-        try:
-            from app.workers.batch_processor_worker import batch_processor_worker
-            await batch_processor_worker.start()
-            logger.info("Message batch processor started")
-        except Exception as e:
-            logger.warning(f"Failed to start message batch processor: {e}")
-    else:
-        logger.info("Message batching disabled - immediate processing mode")
-
     yield
 
     # Shutdown
@@ -180,15 +162,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await connection_manager.stop_cleanup_task()
     except Exception as e:
         logger.warning(f"Failed to stop WebSocket cleanup task: {e}")
-
-    # Stop the message batch processor worker
-    if settings.message_batch_enabled:
-        try:
-            from app.workers.batch_processor_worker import batch_processor_worker
-            await batch_processor_worker.stop()
-            logger.info("Message batch processor stopped")
-        except Exception as e:
-            logger.warning(f"Failed to stop message batch processor: {e}")
 
     # Stop the scheduler (only if it was started)
     if os.getenv("DISABLE_SCHEDULER", "false").lower() != "true":

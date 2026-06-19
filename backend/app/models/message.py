@@ -18,7 +18,6 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.conversation import Conversation
-    from app.models.conversation_scratchpad import ConversationScratchpad
 
 
 class SenderType(str, enum.Enum):
@@ -154,14 +153,6 @@ class Message(Base):
         remote_side=[id],
         foreign_keys=[reply_to_message_id],
         uselist=False,
-    )
-
-    # Extended thinking scratchpad for this message
-    scratchpad: Mapped[Optional["ConversationScratchpad"]] = relationship(
-        "ConversationScratchpad",
-        back_populates="message",
-        uselist=False,
-        lazy="selectin",
     )
 
     def __repr__(self) -> str:

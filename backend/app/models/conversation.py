@@ -20,15 +20,12 @@ if TYPE_CHECKING:
     from app.models.agent import Agent
     from app.models.agent_performance import ConversationRating
     from app.models.call import Call
-    from app.models.conversation_analysis import ProductionConversationAnalysis
     from app.models.conversation_lock import ConversationLock
-    from app.models.conversation_scratchpad import ConversationScratchpad
     from app.models.customer import Customer
     from app.models.lead_score import LeadScoreHistory
     from app.models.message import Message
     from app.models.order import Order
     from app.models.rolling_summary import RollingSummary
-    from app.models.rubric_score import RubricScore
 
 
 class ConversationStatus(str, enum.Enum):
@@ -255,27 +252,6 @@ class Conversation(Base):
         "ConversationLock",
         back_populates="conversation",
         uselist=False,
-    )
-
-    # Teacher AI analysis for this conversation
-    analysis: Mapped[Optional["ProductionConversationAnalysis"]] = relationship(
-        "ProductionConversationAnalysis",
-        back_populates="conversation",
-        uselist=False,
-    )
-
-    # Rubric scores from LLM-as-a-Judge evaluation
-    rubric_scores: Mapped[List["RubricScore"]] = relationship(
-        "RubricScore",
-        back_populates="conversation",
-        order_by="RubricScore.scored_at.desc()",
-    )
-
-    # Extended thinking scratchpads for reasoning storage
-    scratchpads: Mapped[List["ConversationScratchpad"]] = relationship(
-        "ConversationScratchpad",
-        back_populates="conversation",
-        order_by="ConversationScratchpad.created_at",
     )
 
     def __repr__(self) -> str:

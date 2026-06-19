@@ -91,14 +91,6 @@ services:
       WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
       WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET}
 
-      # AI Configuration
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-
-      # Claude Agent Service
-      CLAUDE_AGENT_URL: http://claude-agent:8001
-      USE_CLAUDE_AGENT: "true"
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
-
       # Application
       SECRET_KEY: ${SECRET_KEY}
       DEBUG: "false"
@@ -306,136 +298,6 @@ services:
       - carboncraft_network
 
   # ===========================================
-  # Claude Agent Service (WhatsApp AI via Claude CLI - uses Claude Max subscription)
-  # ===========================================
-  claude-agent:
-    build:
-      context: ./claude-agent
-      dockerfile: Dockerfile
-    container_name: carboncraft_claude_agent
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      backend:
-        condition: service_healthy
-    environment:
-      # Claude CLI Configuration (uses Claude Max subscription - no API costs)
-      CLAUDE_MODEL: sonnet
-      MCP_CONFIG_PATH: /app/mcp_config.json
-
-      # Database (read-only access to same DB)
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
-
-      # Redis for session management
-      REDIS_URL: redis://redis:6379
-
-      # Backend API for WhatsApp sending
-      BACKEND_URL: http://backend:8000
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
-
-      # Session management
-      SESSION_IDLE_TIMEOUT_MINUTES: 30
-      MAX_CONCURRENT_SESSIONS: 50
-      MESSAGE_BATCH_WAIT_MS: 500
-      CLEANUP_INTERVAL_SECONDS: 60
-
-      # Self-Learning System
-      LEARNING_ENABLED: ${LEARNING_ENABLED:-true}
-      LEARNING_MIN_IMPACT_SCORE: 0.6
-      LEARNING_MAX_UPDATES_PER_WEEK: 3
-
-      # Logging
-      LOG_LEVEL: INFO
-    volumes:
-      - claude_agent_logs:/app/logs
-      - claude_agent_training:/app/training
-      - /root/.claude:/root/.claude  # Bind mount host's Claude CLI config
-      - uploads_data:/app/uploads:ro  # Read-only access to uploaded images
-      - ./claude-agent/app/claude_config:/app/app/claude_config  # CLAUDE.md for learning updates
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
-    deploy:
-      resources:
-        limits:
-          # INCREASED: 4G to handle concurrent sessions (~200MB each)
-          # With MAX_CONCURRENT_SESSIONS=50, this supports ~20 active CLI sessions
-          # For higher concurrency, reduce MAX_CONCURRENT_SESSIONS in config
-          memory: 4G
-        reservations:
-          memory: 1G
-    networks:
-      - carboncraft_network
-
-  # ===========================================
-  # Training Worker (Durable Training Job Processor)
-  # ===========================================
-  training-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    # Note: No container_name because replicas > 1
-    restart: unless-stopped
-    command: ["python", "-m", "app.workers.training_worker"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      claude-agent:
-        condition: service_healthy
-    environment:
-      # Database
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
-      REDIS_URL: redis://redis:6379
-
-      # Claude Agent Service (for Teacher AI analysis)
-      CLAUDE_AGENT_URL: http://claude-agent:8001
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
-
-      # Required application settings
-      SECRET_KEY: ${SECRET_KEY}
-      ENVIRONMENT: production
-      LOG_LEVEL: INFO
-
-      # Minimal WhatsApp config (required by Settings model)
-      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}
-      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
-      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
-      WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
-      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET}
-
-      # AI
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-      USE_CLAUDE_AGENT: "true"
-
-      # CORS (not used by worker but required by config)
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
-    volumes:
-      - /root/.claude:/home/appuser/.claude  # Claude CLI config shared from host
-    healthcheck:
-      test: ["CMD-SHELL", "python -c 'import os; os.listdir(\"/proc/1\")' || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-    deploy:
-      replicas: 2  # Run 2 workers for parallelism
-      resources:
-        limits:
-          memory: 1G
-        reservations:
-          memory: 256M
-    networks:
-      - carboncraft_network
-
-  # ===========================================
   # Scheduler (Dedicated APScheduler Process)
   # ===========================================
   scheduler:
@@ -455,10 +317,6 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
       REDIS_URL: redis://redis:6379
 
-      # Claude Agent (for teacher AI)
-      CLAUDE_AGENT_URL: http://claude-agent:8001
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
-
       # Required application settings
       SECRET_KEY: ${SECRET_KEY}
       ENVIRONMENT: production
@@ -470,10 +328,6 @@ services:
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
       WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
       WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET}
-
-      # AI (for teacher service)
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-      USE_CLAUDE_AGENT: "true"
 
       # CORS (not used by scheduler but required by config)
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
@@ -510,10 +364,6 @@ volumes:
     name: carboncraft_nextjs_cache
   watchdog_logs:
     name: carboncraft_watchdog_logs
-  claude_agent_logs:
-    name: carboncraft_claude_agent_logs
-  claude_agent_training:
-    name: carboncraft_claude_agent_training
 
 # ===========================================
 # Networks
