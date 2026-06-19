@@ -32,11 +32,6 @@ from app.models import (  # noqa: F401
     Payment,
     Product,
     RollingSummary,
-    TrainingConversation,
-    ConversationAnalysis,
-    ExtractedPattern,
-    PromptVersion,
-    LearningCycle,
 )
 
 # Alembic Config object
