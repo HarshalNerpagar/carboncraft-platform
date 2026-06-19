@@ -184,9 +184,12 @@ export interface ConversationCounts {
  * Get conversation counts in a single query.
  * Use this instead of fetching all conversations just for badge counts.
  */
-export const getConversationCounts = async (brandId?: string): Promise<ConversationCounts> => {
-  const params = brandId ? `?brand_id=${encodeURIComponent(brandId)}` : '';
-  const { data } = await api.get(`/conversations/counts${params}`);
+export const getConversationCounts = async (brandId?: string, channel?: string): Promise<ConversationCounts> => {
+  const params = new URLSearchParams();
+  if (brandId) params.append('brand_id', brandId);
+  if (channel) params.append('channel', channel);
+  const qs = params.toString();
+  const { data } = await api.get(`/conversations/counts${qs ? `?${qs}` : ''}`);
   return data;
 };
 
@@ -204,7 +207,8 @@ export const getConversations = async (
   pageSize = 50,
   search?: string,
   assignedTo?: string,
-  brandId?: string
+  brandId?: string,
+  channel?: string
 ): Promise<PaginatedResponse<Conversation>> => {
   const params = new URLSearchParams({
     page: String(page),
@@ -214,6 +218,7 @@ export const getConversations = async (
   if (search?.trim()) params.append('search', search.trim());
   if (assignedTo) params.append('assigned_to', assignedTo);
   if (brandId) params.append('brand_id', brandId);
+  if (channel) params.append('channel', channel);
   const { data } = await api.get(`/conversations?${params}`);
   return data;
 };

@@ -17,6 +17,8 @@ import {
   User,
   Tag,
   Building2,
+  MessageSquare,
+  Instagram,
   ChevronDown,
   ChevronRight,
   Loader2,
@@ -41,6 +43,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
     assignmentFilter,
     selectedTag,
     selectedBrand,
+    selectedChannel,
     lockedBrand,
     expandedSections,
     searchQuery,
@@ -49,6 +52,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
     setAssignmentFilter,
     setSelectedTag,
     setSelectedBrand,
+    setSelectedChannel,
     toggleSection,
     clearFilters,
     isMobile,
@@ -86,6 +90,11 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
     setSelectedBrand(brandId);
     onFilterSelect?.();
   }, [setSelectedBrand, onFilterSelect]);
+
+  const handleSetSelectedChannel = useCallback((channel: string | null) => {
+    setSelectedChannel(channel);
+    onFilterSelect?.();
+  }, [setSelectedChannel, onFilterSelect]);
 
   // Fetch tags + brands from API
   const { data: tagsData, isLoading: tagsLoading } = useTagOptions();
@@ -288,6 +297,45 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
             )}
           </div>
         )}
+
+        {/* Channel Filters Section — separate WhatsApp vs Instagram (composes with brand) */}
+        <div className="mb-4">
+          <button
+            onClick={() => toggleSection('channels')}
+            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
+          >
+            {expandedSections.channels ? (
+              <ChevronDown className="w-3 h-3" />
+            ) : (
+              <ChevronRight className="w-3 h-3" />
+            )}
+            <MessageSquare className="w-3 h-3" />
+            Channel
+          </button>
+          {expandedSections.channels && (
+            <div className="mt-1 space-y-0.5">
+              {[
+                { id: 'whatsapp', label: 'WhatsApp', icon: <MessageSquare className="w-4 h-4 text-green-500" /> },
+                { id: 'instagram', label: 'Instagram', icon: <Instagram className="w-4 h-4 text-pink-500" /> },
+              ].map((ch) => (
+                <button
+                  key={ch.id}
+                  onClick={() => handleSetSelectedChannel(selectedChannel === ch.id ? null : ch.id)}
+                  className={clsx(
+                    'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
+                    isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
+                    selectedChannel === ch.id
+                      ? 'bg-primary-50 text-primary-700 font-medium'
+                      : 'text-gray-700'
+                  )}
+                >
+                  {ch.icon}
+                  <span className="truncate">{ch.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Tag Filters Section */}
         <div className="mb-4">

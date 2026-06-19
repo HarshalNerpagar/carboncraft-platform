@@ -13,9 +13,13 @@ export interface ExpandedSections {
   inbox: boolean;
   assignment: boolean;
   brands: boolean;
+  channels: boolean;
   tags: boolean;
   team: boolean;
 }
+
+// Channel (platform) filter
+export type ChannelFilter = 'whatsapp' | 'instagram';
 
 // Brand (internal business identity) — from API
 export interface Brand {

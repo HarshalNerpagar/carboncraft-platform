@@ -23,7 +23,7 @@ from app.core.database import get_db
 # Directory for storing uploaded files
 UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
 UPLOADS_DIR.mkdir(exist_ok=True)
-from app.models import Agent, Brand, Channel, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, Tag
+from app.models import Agent, Brand, Channel, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, ConversationChannel, Tag
 from app.integrations.whatsapp_client import whatsapp_client, whatsapp_client_for, WhatsAppAPIError
 from app.integrations.instagram_client import instagram_client_for
 from app.services.whatsapp_service import WhatsAppService
@@ -160,6 +160,7 @@ class ConversationCountsResponse(BaseModel):
 @router.get("/counts", response_model=ConversationCountsResponse)
 async def get_conversation_counts(
     brand_id: Optional[str] = Query(default=None, description="Scope counts to a brand UUID"),
+    channel: Optional[str] = Query(default=None, description="Scope counts to a channel"),
     current_agent: Agent = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
@@ -245,6 +246,13 @@ async def get_conversation_counts(
         except ValueError:
             pass  # Ignore invalid brand UUID
 
+    # Scope counts to a channel (whatsapp / instagram) when filtering by channel.
+    if channel:
+        try:
+            counts_query = counts_query.where(Conversation.channel == ConversationChannel(channel))
+        except ValueError:
+            pass  # Ignore invalid channel
+
     result = await db.execute(counts_query)
     row = result.one()
 
@@ -269,6 +277,7 @@ async def get_conversations(
     search: Optional[str] = Query(default=None, description="Search by customer name or phone"),
     assigned_to: Optional[str] = Query(default=None, description="Filter by assignment: 'me', 'unassigned', or agent_id"),
     brand_id: Optional[str] = Query(default=None, description="Filter by brand UUID"),
+    channel: Optional[str] = Query(default=None, description="Filter by channel: 'whatsapp' or 'instagram'"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
@@ -307,6 +316,15 @@ async def get_conversations(
             count_query = count_query.where(Conversation.brand_id == brand_uuid)
         except ValueError:
             pass  # Ignore invalid brand UUID
+
+    # Apply channel filter (whatsapp / instagram) — server-side
+    if channel:
+        try:
+            channel_enum = ConversationChannel(channel)
+            query = query.where(Conversation.channel == channel_enum)
+            count_query = count_query.where(Conversation.channel == channel_enum)
+        except ValueError:
+            pass  # Ignore invalid channel values
 
     # Apply search filter (server-side search by customer name or phone)
     if search and search.strip():

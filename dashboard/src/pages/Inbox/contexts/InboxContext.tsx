@@ -60,6 +60,7 @@ interface InboxContextState {
   assignmentFilter: AssignmentFilter;
   selectedTag: string | null;
   selectedBrand: string | null;
+  selectedChannel: string | null;
   lockedBrand: Brand | null; // non-null when the view is a per-brand inbox route
   expandedSections: ExpandedSections;
 
@@ -105,6 +106,7 @@ interface InboxContextState {
   setAssignmentFilter: (filter: AssignmentFilter) => void;
   setSelectedTag: (tag: string | null) => void;
   setSelectedBrand: (brandId: string | null) => void;
+  setSelectedChannel: (channel: string | null) => void;
   setSelectedConversationId: (id: string | null) => void;
   toggleSection: (section: keyof ExpandedSections) => void;
   clearFilters: () => void;
@@ -138,10 +140,12 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>('all');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
+  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<ExpandedSections>({
     inbox: true,
     assignment: true,
     brands: true,
+    channels: true,
     tags: false,
     team: false,
   });
@@ -183,8 +187,11 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   // The effective brand scope: a route-locked brand overrides the sidebar filter.
   const effectiveBrandId = lockedBrand?.id ?? (selectedBrand || undefined);
 
-  // PERFORMANCE: Fetch counts from server (single query), scoped to the brand.
-  const { data: serverCounts } = useConversationCounts(effectiveBrandId);
+  // Channel filter (whatsapp / instagram), composes with the brand scope.
+  const effectiveChannel = selectedChannel || undefined;
+
+  // PERFORMANCE: Fetch counts from server (single query), scoped to brand + channel.
+  const { data: serverCounts } = useConversationCounts(effectiveBrandId, effectiveChannel);
 
   // Use infinite scroll for conversations with server-side search
   const {
@@ -199,7 +206,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     assignedToParam,
     undefined, // status filter handled client-side for now
     100, // page size: loads 100 conversations per page
-    effectiveBrandId // brand scope applied server-side (correct with pagination)
+    effectiveBrandId, // brand scope applied server-side (correct with pagination)
+    effectiveChannel // channel scope (whatsapp/instagram) applied server-side
   );
 
   const { data: agentsData } = useAgents();
@@ -344,6 +352,11 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     setSelectedConversationId(null);
   }, []);
 
+  const handleSetSelectedChannel = useCallback((channel: string | null) => {
+    setSelectedChannel(channel);
+    setSelectedConversationId(null);
+  }, []);
+
   const handleSetSelectedConversationId = useCallback((id: string | null) => {
     setSelectedConversationId(id);
   }, []);
@@ -361,6 +374,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     setAssignmentFilter('all');
     setSelectedTag(null);
     setSelectedBrand(null);
+    setSelectedChannel(null);
     if (searchParams.has('search') || searchParams.has('conversation')) {
       setSearchParams({});
     }
@@ -389,6 +403,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       assignmentFilter,
       selectedTag,
       selectedBrand,
+      selectedChannel,
       lockedBrand,
       expandedSections,
       selectedConversationId,
@@ -416,6 +431,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       setAssignmentFilter: handleSetAssignmentFilter,
       setSelectedTag: handleSetSelectedTag,
       setSelectedBrand: handleSetSelectedBrand,
+      setSelectedChannel: handleSetSelectedChannel,
       setSelectedConversationId: handleSetSelectedConversationId,
       toggleSection,
       clearFilters,
@@ -434,6 +450,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       assignmentFilter,
       selectedTag,
       selectedBrand,
+      selectedChannel,
       lockedBrand,
       expandedSections,
       selectedConversationId,
@@ -458,6 +475,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       handleSetAssignmentFilter,
       handleSetSelectedTag,
       handleSetSelectedBrand,
+      handleSetSelectedChannel,
       handleSetSelectedConversationId,
       toggleSection,
       clearFilters,

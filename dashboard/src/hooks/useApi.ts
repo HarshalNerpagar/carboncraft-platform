@@ -66,10 +66,10 @@ export function useOrderStats() {
  * Get conversation counts for sidebar badges.
  * PERFORMANCE: Single database query instead of fetching all conversations.
  */
-export function useConversationCounts(brandId?: string) {
+export function useConversationCounts(brandId?: string, channel?: string) {
   return useQuery({
-    queryKey: ['conversation-counts', brandId],
-    queryFn: () => api.getConversationCounts(brandId),
+    queryKey: ['conversation-counts', brandId, channel],
+    queryFn: () => api.getConversationCounts(brandId, channel),
     staleTime: 60000, // Cache for 1 minute
     refetchInterval: 60000, // Light refresh every minute (not 30s)
   });
@@ -259,12 +259,13 @@ export function useInfiniteConversations(
   assignedTo?: 'me' | 'unassigned' | string,
   status?: string,
   pageSize = 50,
-  brandId?: string
+  brandId?: string,
+  channel?: string
 ) {
   return useInfiniteQuery({
-    queryKey: ['infinite-conversations', search, assignedTo, status, pageSize, brandId],
+    queryKey: ['infinite-conversations', search, assignedTo, status, pageSize, brandId, channel],
     queryFn: async ({ pageParam = 1 }) => {
-      return api.getConversations(pageParam, status, pageSize, search, assignedTo, brandId);
+      return api.getConversations(pageParam, status, pageSize, search, assignedTo, brandId, channel);
     },
     getNextPageParam: (lastPage) => {
       if (lastPage.page < lastPage.total_pages) {
