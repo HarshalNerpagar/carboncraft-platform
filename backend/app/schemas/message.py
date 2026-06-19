@@ -247,6 +247,25 @@ class WhatsAppWebhookPayload(BaseModel):
                     messages.extend(change.value.messages)
         return messages
 
+    def get_messages_with_phone_number_id(
+        self,
+    ) -> List[tuple["WhatsAppMessage", str]]:
+        """
+        Extract messages paired with the phone_number_id they arrived on.
+
+        A single webhook POST can carry messages for more than one business
+        number (multiple entries/changes), so each message must be routed by
+        ITS OWN value.metadata.phone_number_id — not a single flattened value.
+        """
+        pairs: List[tuple["WhatsAppMessage", str]] = []
+        for entry in self.entry:
+            for change in entry.changes:
+                if change.value.messages:
+                    phone_number_id = change.value.metadata.phone_number_id
+                    for message in change.value.messages:
+                        pairs.append((message, phone_number_id))
+        return pairs
+
     def get_statuses(self) -> List[WhatsAppStatusUpdate]:
         """Extract all status updates from the webhook payload."""
         statuses = []

@@ -12,8 +12,18 @@ export type AssignmentFilter = 'all' | 'my' | 'unassigned';
 export interface ExpandedSections {
   inbox: boolean;
   assignment: boolean;
+  brands: boolean;
   tags: boolean;
   team: boolean;
+}
+
+// Brand (internal business identity) — from API
+export interface Brand {
+  id: string;
+  slug: string;
+  name: string;
+  color: string; // hex
+  is_active?: boolean;
 }
 
 // Tag Definition
@@ -37,6 +47,8 @@ export interface Conversation {
   id: string;
   customer?: Customer;
   channel: 'whatsapp' | 'instagram';
+  brand?: Brand | null;
+  channel_display_number?: string | null;
   status: string;
   last_message?: string;
   ai_enabled: boolean;

@@ -21,6 +21,8 @@ from app.models import (  # noqa: F401
     Agent,
     AgentPerformanceSnapshot,
     AgentTarget,
+    Brand,
+    Channel,
     Conversation,
     ConversationRating,
     ConversationSummary,

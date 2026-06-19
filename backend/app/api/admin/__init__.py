@@ -22,6 +22,7 @@ from app.api.admin import (
     settings,
     tags,
     quick_replies,
+    brands,
 )
 
 admin_router = APIRouter()
@@ -41,3 +42,4 @@ admin_router.include_router(analytics.router)
 admin_router.include_router(settings.router)
 admin_router.include_router(tags.router)
 admin_router.include_router(quick_replies.router)
+admin_router.include_router(brands.router)

@@ -371,6 +371,22 @@ const ConversationItem = memo(function ConversationItem({
           </p>
           {/* Status badges row */}
           <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+            {/* Brand chip — which business this conversation belongs to */}
+            {conversation.brand && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1 font-medium"
+                style={{
+                  backgroundColor: `${conversation.brand.color}1a`, // ~10% alpha
+                  color: conversation.brand.color,
+                }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: conversation.brand.color }}
+                />
+                {conversation.brand.name}
+              </span>
+            )}
             {/* Assignment badge */}
             {conversation.assigned_to_id && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 flex items-center gap-0.5 font-medium">

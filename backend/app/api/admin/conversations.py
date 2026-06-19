@@ -23,8 +23,8 @@ from app.core.database import get_db
 # Directory for storing uploaded files
 UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
 UPLOADS_DIR.mkdir(exist_ok=True)
-from app.models import Agent, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, Tag
-from app.integrations.whatsapp_client import whatsapp_client, WhatsAppAPIError
+from app.models import Agent, Brand, Channel, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, Tag
+from app.integrations.whatsapp_client import whatsapp_client, whatsapp_client_for, WhatsAppAPIError
 from app.services.whatsapp_service import WhatsAppService
 from app.services.memory_service import memory_service
 from app.services.media_security_service import (
@@ -256,6 +256,7 @@ async def get_conversations(
     status: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None, description="Search by customer name or phone"),
     assigned_to: Optional[str] = Query(default=None, description="Filter by assignment: 'me', 'unassigned', or agent_id"),
+    brand_id: Optional[str] = Query(default=None, description="Filter by brand UUID"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
@@ -285,6 +286,15 @@ async def get_conversations(
             count_query = count_query.where(Conversation.status == status_enum)
         except ValueError:
             pass  # Ignore invalid status values
+
+    # Apply brand filter (server-side — must not be client-side with pagination)
+    if brand_id:
+        try:
+            brand_uuid = UUID(brand_id)
+            query = query.where(Conversation.brand_id == brand_uuid)
+            count_query = count_query.where(Conversation.brand_id == brand_uuid)
+        except ValueError:
+            pass  # Ignore invalid brand UUID
 
     # Apply search filter (server-side search by customer name or phone)
     if search and search.strip():
@@ -938,9 +948,10 @@ async def send_message(
             detail="Invalid conversation ID format",
         )
 
-    # Get conversation with customer
+    # Get conversation with customer and its connected account (for outbound identity)
     query = select(Conversation).options(
-        selectinload(Conversation.customer)
+        selectinload(Conversation.customer),
+        selectinload(Conversation.channel_account),
     ).where(Conversation.id == conv_uuid)
     result = await db.execute(query)
     conv = result.scalar_one_or_none()
@@ -1014,7 +1025,9 @@ async def send_message(
         if not phone.startswith("91"):
             phone = f"91{phone}"
 
-        wa_response = await whatsapp_client.send_text_message(
+        # Outbound-identity lock: reply from the SAME number the customer messaged.
+        wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
+        wa_response = await wa_client.send_text_message(
             to=phone,
             message=request.content,
             reply_to_whatsapp_id=reply_to_whatsapp_id,
@@ -1186,9 +1199,10 @@ async def upload_and_send_file(
             detail="Invalid conversation ID format",
         )
 
-    # Get conversation with customer
+    # Get conversation with customer and its connected account (for outbound identity)
     query = select(Conversation).options(
-        selectinload(Conversation.customer)
+        selectinload(Conversation.customer),
+        selectinload(Conversation.channel_account),
     ).where(Conversation.id == conv_uuid)
     result = await db.execute(query)
     conv = result.scalar_one_or_none()
@@ -1198,6 +1212,10 @@ async def upload_and_send_file(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
         )
+
+    # Outbound-identity lock: upload AND send must use the SAME number the customer
+    # messaged (media is uploaded to a specific number's media store).
+    wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
 
     # Validate file type
     content_type = file.content_type or "application/octet-stream"
@@ -1242,7 +1260,7 @@ async def upload_and_send_file(
     # Upload to WhatsApp
     try:
         logger.info("Starting WhatsApp media upload...", size=len(file_content))
-        media_id = await whatsapp_client.upload_media(
+        media_id = await wa_client.upload_media(
             file_content=file_content,
             mime_type=content_type,
             filename=filename,
@@ -1262,7 +1280,7 @@ async def upload_and_send_file(
         if not phone.startswith("91"):
             phone = f"91{phone}"
 
-        wa_response = await whatsapp_client.send_media_by_id(
+        wa_response = await wa_client.send_media_by_id(
             to=phone,
             media_id=media_id,
             media_type=media_type,
@@ -2444,6 +2462,21 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
     # Batch fetch all message data upfront (2 queries total)
     msg_counts, last_messages = await _batch_fetch_message_data(db, conversations)
 
+    # Batch fetch brands for these conversations (one query) so every row can show
+    # its brand chip without N+1 lookups or relying on caller-side eager loading.
+    brand_ids = {conv.brand_id for conv in conversations if conv.brand_id}
+    brands_map = {}
+    if brand_ids:
+        brand_rows = await db.execute(select(Brand).where(Brand.id.in_(brand_ids)))
+        brands_map = {b.id: b for b in brand_rows.scalars().all()}
+
+    # Batch fetch channels (one query) for the "Replying as <number>" indicator.
+    channel_ids = {conv.channel_id for conv in conversations if conv.channel_id}
+    channels_map = {}
+    if channel_ids:
+        channel_rows = await db.execute(select(Channel).where(Channel.id.in_(channel_ids)))
+        channels_map = {c.id: c for c in channel_rows.scalars().all()}
+
     # Map new statuses to frontend-friendly values
     status_map = {
         "active": "active",
@@ -2472,6 +2505,13 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
             },
             "status": status_map.get(conv.status.value, conv.status.value),
             "channel": conv.channel.value,
+            "brand": (
+                {"id": str(_b.id), "slug": _b.slug, "name": _b.name, "color": _b.color}
+                if (_b := brands_map.get(conv.brand_id)) else None
+            ),
+            "channel_display_number": (
+                _c.display_phone_number if (_c := channels_map.get(conv.channel_id)) else None
+            ),
             "ai_enabled": conv.ai_handled,
             "tags": conv.tags or [],
             "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,

@@ -41,10 +41,21 @@ class WhatsAppClient:
     Includes retry logic with exponential backoff for transient failures.
     """
 
-    def __init__(self):
-        """Initialize WhatsApp client with credentials from settings."""
-        self.access_token = settings.whatsapp_token
-        self.phone_number_id = settings.whatsapp_phone_number_id
+    def __init__(
+        self,
+        phone_number_id: Optional[str] = None,
+        access_token: Optional[str] = None,
+    ):
+        """
+        Initialize a WhatsApp client bound to a specific sending identity.
+
+        For multi-brand support, pass the connected account's phone_number_id and
+        access_token (see whatsapp_client_for). When omitted, falls back to the
+        shared settings values — preserving the single-number behaviour for callers
+        that don't carry a brand/channel context (e.g. order notifications).
+        """
+        self.access_token = access_token or settings.whatsapp_token
+        self.phone_number_id = phone_number_id or settings.whatsapp_phone_number_id
         self.base_url = f"{WHATSAPP_API_BASE}/{self.phone_number_id}"
 
         if not self.access_token:
@@ -991,5 +1002,21 @@ class WhatsAppClient:
         return result
 
 
-# Singleton instance for easy import
+# Singleton instance for easy import (bound to the shared/primary number).
+# Use whatsapp_client_for(channel) for brand-correct outbound sending.
 whatsapp_client = WhatsAppClient()
+
+
+def whatsapp_client_for(channel) -> "WhatsAppClient":
+    """
+    Build a WhatsApp client bound to a specific connected account (Channel).
+
+    This is the outbound-identity lock: replies go out from the SAME number the
+    customer messaged, so an agent can never reply to one brand's customer from
+    another brand's number. The channel's access_token overrides the shared token
+    when set; otherwise the shared settings token is used.
+    """
+    return WhatsAppClient(
+        phone_number_id=channel.phone_number_id,
+        access_token=channel.access_token,
+    )

@@ -189,6 +189,27 @@ function ChatHeader({
           )}
         </div>
       </div>
+
+      {/* Outbound-identity indicator: the brand/number this reply will send from.
+          Guardrail so an agent never replies to one brand from another's number. */}
+      {conversation.brand && (
+        <div className="flex items-center gap-1.5 mt-2 text-xs text-gray-500">
+          <span>Replying as</span>
+          <span
+            className="inline-flex items-center gap-1 font-semibold"
+            style={{ color: conversation.brand.color }}
+          >
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ backgroundColor: conversation.brand.color }}
+            />
+            {conversation.brand.name}
+          </span>
+          {conversation.channel_display_number && (
+            <span className="text-gray-400">· {conversation.channel_display_number}</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

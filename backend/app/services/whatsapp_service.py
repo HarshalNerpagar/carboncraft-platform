@@ -9,11 +9,12 @@ from uuid import UUID
 
 import structlog
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
+    Channel,
     Conversation,
-    ConversationChannel,
     ConversationStatus,
     Customer,
     CustomerSource,
@@ -22,7 +23,6 @@ from app.models import (
     SenderType,
 )
 from app.schemas.message import WhatsAppMessage
-from app.services.settings_service import settings_service
 
 logger = structlog.get_logger(__name__)
 
@@ -167,14 +167,37 @@ class WhatsAppService:
                 )
             return customer, False  # Existing customer
 
-        # Create new customer with normalized phone
+        # Create new customer with normalized phone.
+        # Guard against the create-create race: when the same brand-new person
+        # messages two brand numbers near-simultaneously, both workers can reach
+        # here and try to INSERT the same phone. The unique constraint lets exactly
+        # one win; the loser re-reads the now-existing row instead of failing.
         customer = Customer(
             phone=normalized_phone,
             name=name,
             source=CustomerSource.WHATSAPP,
         )
         db.add(customer)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            result = await db.execute(
+                select(Customer).where(Customer.phone == normalized_phone)
+            )
+            existing = result.scalar_one_or_none()
+            if existing is None:
+                # Conflict on something other than phone — surface it.
+                raise
+            logger.info(
+                "Customer create raced; using existing row",
+                customer_id=str(existing.id),
+                phone=normalized_phone,
+            )
+            if name and not existing.name:
+                existing.name = name
+                await db.commit()
+            return existing, False
         await db.refresh(customer)
 
         logger.info(
@@ -223,35 +246,57 @@ class WhatsAppService:
             # Return as-is for shorter numbers
             return digits
 
+    async def get_channel_by_phone_number_id(
+        self,
+        db: AsyncSession,
+        phone_number_id: str,
+    ) -> Optional[Channel]:
+        """
+        Resolve the connected account (Channel) an inbound webhook arrived on.
+
+        Returns None if no active channel matches — the caller MUST treat this as
+        a fail-closed condition (drop the message, alert) rather than guessing a
+        brand, to avoid misattributing a customer to the wrong business.
+        """
+        result = await db.execute(
+            select(Channel).where(
+                Channel.phone_number_id == phone_number_id,
+                Channel.is_active.is_(True),
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def get_or_create_conversation(
         self,
         db: AsyncSession,
         customer_id: UUID,
-        channel: ConversationChannel = ConversationChannel.WHATSAPP,
+        channel_account: "Channel",
     ) -> Conversation:
         """
-        Get existing conversation or create new one.
+        Get existing conversation or create new one for a customer on a specific
+        connected account (brand's WhatsApp number / channel).
 
-        Strategy: Single conversation per customer per channel.
-        - If any conversation exists, reopen/reuse it
-        - Closed conversations are reopened when customer sends new message
-        - This ensures conversation history is preserved
+        Strategy: Single conversation per customer per connected account. The same
+        person messaging two brands' numbers gets two brand-tagged threads.
+        - If a conversation exists for this (customer, channel), reopen/reuse it.
+        - Closed conversations are reopened when the customer sends a new message.
+        - Manual-only inbox: conversations always land as WAITING + needs_attention.
 
         Args:
             db: Database session
             customer_id: Customer UUID
-            channel: Communication channel
+            channel_account: The Channel (connected account) this message arrived on
 
         Returns:
             Conversation model instance
         """
-        # Try to find the most recent conversation for this customer/channel
-        # regardless of status (we'll reopen closed ones)
+        # Find the most recent conversation for this customer on this channel
+        # account, regardless of status (we'll reopen closed ones).
         result = await db.execute(
             select(Conversation)
             .where(
                 Conversation.customer_id == customer_id,
-                Conversation.channel == channel,
+                Conversation.channel_id == channel_account.id,
             )
             .order_by(Conversation.started_at.desc())
             .limit(1)
@@ -259,19 +304,17 @@ class WhatsAppService:
         conversation = result.scalar_one_or_none()
 
         if conversation:
-            # If conversation was closed, reopen it
+            # If conversation was closed, reopen it for the agent (manual inbox).
             if conversation.status == ConversationStatus.CLOSED:
-                ai_enabled = await settings_service.is_ai_enabled(db)
-                conversation.status = ConversationStatus.AI_HANDLING if ai_enabled else ConversationStatus.WAITING
-                conversation.ai_handled = ai_enabled
-                conversation.needs_attention = not ai_enabled
+                conversation.status = ConversationStatus.WAITING
+                conversation.ai_handled = False
+                conversation.needs_attention = True
                 conversation.ended_at = None
                 await db.commit()
                 logger.info(
                     "Reopened closed conversation",
                     conversation_id=str(conversation.id),
                     previous_status="closed",
-                    ai_enabled=ai_enabled,
                 )
             else:
                 logger.debug(
@@ -281,16 +324,16 @@ class WhatsAppService:
                 )
             return conversation
 
-        # Create new conversation (first time customer)
-        # Check system settings to determine if AI should handle this conversation
-        ai_enabled = await settings_service.is_ai_enabled(db)
-        initial_status = ConversationStatus.AI_HANDLING if ai_enabled else ConversationStatus.ACTIVE
-
+        # Create new conversation (first time this customer messages this channel).
+        # Manual-only inbox: new conversations need a human agent.
         conversation = Conversation(
             customer_id=customer_id,
-            channel=channel,
-            status=initial_status,
-            ai_handled=ai_enabled,
+            channel=channel_account.channel_type,
+            channel_id=channel_account.id,
+            brand_id=channel_account.brand_id,
+            status=ConversationStatus.WAITING,
+            ai_handled=False,
+            needs_attention=True,
         )
         db.add(conversation)
         await db.commit()
@@ -300,8 +343,9 @@ class WhatsAppService:
             "Created new conversation",
             conversation_id=str(conversation.id),
             customer_id=str(customer_id),
-            ai_enabled=ai_enabled,
-            status=initial_status.value,
+            channel_id=str(channel_account.id),
+            brand_id=str(channel_account.brand_id),
+            status=ConversationStatus.WAITING.value,
         )
 
         return conversation

@@ -19,7 +19,9 @@ from app.core.database import Base
 if TYPE_CHECKING:
     from app.models.agent import Agent
     from app.models.agent_performance import ConversationRating
+    from app.models.brand import Brand
     from app.models.call import Call
+    from app.models.channel import Channel
     from app.models.conversation_lock import ConversationLock
     from app.models.customer import Customer
     from app.models.lead_score import LeadScoreHistory
@@ -92,6 +94,26 @@ class Conversation(Base):
         Enum(ConversationChannel, values_callable=lambda x: [e.value for e in x]),
         default=ConversationChannel.WHATSAPP,
         nullable=False,
+    )
+
+    # Brand / Channel routing (multi-brand inbox).
+    # channel_id is the routing source of truth (which number/token to send from).
+    # brand_id is denormalized from the channel for fast inbox filtering/display;
+    # it is immutable and always equals channels[channel_id].brand_id.
+    # Both are nullable during the additive migration window, then set NOT NULL.
+    channel_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("channels.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        comment="Connected account this conversation belongs to (routing identity)",
+    )
+    brand_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("brands.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        comment="Brand this conversation belongs to (denormalized from channel)",
     )
 
     # Agent Assignment
@@ -211,6 +233,14 @@ class Conversation(Base):
     customer: Mapped["Customer"] = relationship(
         "Customer",
         back_populates="conversations",
+    )
+    channel_account: Mapped[Optional["Channel"]] = relationship(
+        "Channel",
+        foreign_keys=[channel_id],
+    )
+    brand: Mapped[Optional["Brand"]] = relationship(
+        "Brand",
+        foreign_keys=[brand_id],
     )
     assigned_agent: Mapped[Optional["Agent"]] = relationship(
         "Agent",

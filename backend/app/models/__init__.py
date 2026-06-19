@@ -6,6 +6,8 @@ Export all models for easy importing throughout the application.
 
 from app.models.agent import Agent, AgentRole
 from app.models.agent_performance import AgentPerformanceSnapshot, AgentTarget, ConversationRating
+from app.models.brand import Brand
+from app.models.channel import Channel
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
 from app.models.conversation_lock import ConversationLock, LockType
 from app.models.conversation_summary import ConversationSummary
@@ -40,6 +42,9 @@ __all__ = [
     "Conversation",
     "ConversationStatus",
     "ConversationChannel",
+    # Brand & Channel (multi-brand inbox)
+    "Brand",
+    "Channel",
     # Conversation Lock
     "ConversationLock",
     "LockType",

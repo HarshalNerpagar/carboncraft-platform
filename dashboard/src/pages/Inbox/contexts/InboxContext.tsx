@@ -57,6 +57,7 @@ interface InboxContextState {
   selectedFilter: StatusFilter;
   assignmentFilter: AssignmentFilter;
   selectedTag: string | null;
+  selectedBrand: string | null;
   expandedSections: ExpandedSections;
 
   // Selection State
@@ -100,6 +101,7 @@ interface InboxContextState {
   setSelectedFilter: (filter: StatusFilter) => void;
   setAssignmentFilter: (filter: AssignmentFilter) => void;
   setSelectedTag: (tag: string | null) => void;
+  setSelectedBrand: (brandId: string | null) => void;
   setSelectedConversationId: (id: string | null) => void;
   toggleSection: (section: keyof ExpandedSections) => void;
   clearFilters: () => void;
@@ -130,9 +132,11 @@ export function InboxProvider({ children }: InboxProviderProps) {
   const [selectedFilter, setSelectedFilter] = useState<StatusFilter>('all');
   const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>('all');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<ExpandedSections>({
     inbox: true,
     assignment: true,
+    brands: true,
     tags: false,
     team: false,
   });
@@ -179,7 +183,8 @@ export function InboxProvider({ children }: InboxProviderProps) {
     debouncedSearchQuery || undefined,
     assignedToParam,
     undefined, // status filter handled client-side for now
-    100 // page size — loads 100 conversations per page
+    100, // page size: loads 100 conversations per page
+    selectedBrand || undefined // brand filter applied server-side (correct with pagination)
   );
 
   const { data: agentsData } = useAgents();
@@ -317,6 +322,13 @@ export function InboxProvider({ children }: InboxProviderProps) {
     setAssignmentFilter('all');
   }, []);
 
+  const handleSetSelectedBrand = useCallback((brandId: string | null) => {
+    setSelectedBrand(brandId);
+    // Brand narrows whichever other filters are active; clear the open conversation
+    // so the chat doesn't show a thread from a now-hidden brand.
+    setSelectedConversationId(null);
+  }, []);
+
   const handleSetSelectedConversationId = useCallback((id: string | null) => {
     setSelectedConversationId(id);
   }, []);
@@ -333,6 +345,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
     setSelectedFilter('all');
     setAssignmentFilter('all');
     setSelectedTag(null);
+    setSelectedBrand(null);
     if (searchParams.has('search') || searchParams.has('conversation')) {
       setSearchParams({});
     }
@@ -360,6 +373,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
       selectedFilter,
       assignmentFilter,
       selectedTag,
+      selectedBrand,
       expandedSections,
       selectedConversationId,
       selectedConversation,
@@ -385,6 +399,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
       setSelectedFilter: handleSetSelectedFilter,
       setAssignmentFilter: handleSetAssignmentFilter,
       setSelectedTag: handleSetSelectedTag,
+      setSelectedBrand: handleSetSelectedBrand,
       setSelectedConversationId: handleSetSelectedConversationId,
       toggleSection,
       clearFilters,
@@ -402,6 +417,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
       selectedFilter,
       assignmentFilter,
       selectedTag,
+      selectedBrand,
       expandedSections,
       selectedConversationId,
       selectedConversation,
@@ -424,6 +440,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
       handleSetSelectedFilter,
       handleSetAssignmentFilter,
       handleSetSelectedTag,
+      handleSetSelectedBrand,
       handleSetSelectedConversationId,
       toggleSection,
       clearFilters,

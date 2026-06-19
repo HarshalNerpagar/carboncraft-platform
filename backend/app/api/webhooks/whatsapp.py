@@ -124,20 +124,23 @@ async def receive_webhook(
         logger.error("Failed to validate webhook payload", error=str(e), traceback=traceback.format_exc())
         return {"status": "error", "message": "Invalid payload format"}
 
-    # Extract messages and process in background
-    messages = payload.get_messages()
+    # Extract messages (each paired with the phone_number_id it arrived on, so we
+    # can route it to the correct brand) and process in background.
+    message_pairs = payload.get_messages_with_phone_number_id()
     statuses = payload.get_statuses()
 
     logger.info(
         "Extracted from payload",
-        message_count=len(messages) if messages else 0,
+        message_count=len(message_pairs),
         status_count=len(statuses) if statuses else 0,
     )
 
-    if messages:
+    if message_pairs:
         logger.info("=== PROCESSING MESSAGES IN BACKGROUND ===")
         # Process in background so Meta gets an immediate 200 OK (prevents retries/timeouts)
-        background_tasks.add_task(process_incoming_messages, payload=payload, messages=messages)
+        background_tasks.add_task(
+            process_incoming_messages, payload=payload, message_pairs=message_pairs
+        )
 
     if statuses:
         logger.info("=== PROCESSING STATUS UPDATES ===")
@@ -159,18 +162,22 @@ async def receive_webhook(
 
 async def process_incoming_messages(
     payload: WhatsAppWebhookPayload,
-    messages: list,
+    message_pairs: list,
 ) -> None:
     """
     Process incoming messages and save to database.
+
+    Each item in message_pairs is a (message, phone_number_id) tuple. The
+    phone_number_id identifies which brand's WhatsApp number the message arrived
+    on; we resolve it to a Channel and tag the conversation accordingly. Messages
+    for an unknown/inactive number are dropped fail-closed (never misattributed).
     """
-    logger.info("=== STARTING MESSAGE PROCESSING ===", message_count=len(messages))
+    logger.info("=== STARTING MESSAGE PROCESSING ===", message_count=len(message_pairs))
 
     service = WhatsAppService()
-    whatsapp = WhatsAppClient()
 
-    for i, message in enumerate(messages):
-        logger.info(f"=== PROCESSING MESSAGE {i+1}/{len(messages)} ===")
+    for i, (message, phone_number_id) in enumerate(message_pairs):
+        logger.info(f"=== PROCESSING MESSAGE {i+1}/{len(message_pairs)} ===")
 
         try:
             # Get sender's phone number and name
@@ -236,6 +243,33 @@ async def process_incoming_messages(
                             )
                 # Skip the rest of the message processing loop
                 continue
+
+            # === RESOLVE BRAND/CHANNEL (fail-closed) ===
+            # Match the inbound number to a connected account. An unknown/inactive
+            # phone_number_id is a misconfiguration (e.g. a new number whose channel
+            # row isn't seeded yet): drop the message and alert loudly rather than
+            # misattribute the customer to the wrong brand.
+            async with async_session_maker() as db:
+                channel = await service.get_channel_by_phone_number_id(db, phone_number_id)
+                channel_phone_number_id = channel.phone_number_id if channel else None
+                channel_access_token = channel.access_token if channel else None
+
+            if channel is None:
+                logger.error(
+                    "Inbound WhatsApp message for UNKNOWN phone_number_id — dropping "
+                    "(fail-closed). Seed an active channel row to enable this number.",
+                    phone_number_id=phone_number_id,
+                    phone=redact_phone(phone),
+                    message_id=message.id,
+                )
+                continue
+
+            # Channel-bound WhatsApp client: media is fetched using THIS brand's
+            # identity (token falls back to the shared one when the channel has none).
+            whatsapp = WhatsAppClient(
+                phone_number_id=channel_phone_number_id,
+                access_token=channel_access_token,
+            )
 
             content = parsed["content"]
 
@@ -305,10 +339,20 @@ async def process_incoming_messages(
                 customer_id = customer.id
                 logger.info("Customer ready", customer_id=str(customer.id), is_new=is_new_customer)
 
-                # Get or create conversation
+                # Re-resolve the channel inside this session so it is bound to the
+                # transaction, then get/create the brand-tagged conversation.
+                channel = await service.get_channel_by_phone_number_id(db, phone_number_id)
+                if channel is None:
+                    logger.error(
+                        "Channel disappeared mid-flight (deactivated?) — dropping",
+                        phone_number_id=phone_number_id,
+                    )
+                    continue
+
                 conversation = await service.get_or_create_conversation(
                     db=db,
                     customer_id=customer.id,
+                    channel_account=channel,
                 )
                 conversation_id = conversation.id
 

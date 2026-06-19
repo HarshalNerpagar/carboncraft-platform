@@ -202,7 +202,8 @@ export const getConversations = async (
   status?: string,
   pageSize = 50,
   search?: string,
-  assignedTo?: string
+  assignedTo?: string,
+  brandId?: string
 ): Promise<PaginatedResponse<Conversation>> => {
   const params = new URLSearchParams({
     page: String(page),
@@ -211,7 +212,21 @@ export const getConversations = async (
   if (status) params.append('status', status);
   if (search?.trim()) params.append('search', search.trim());
   if (assignedTo) params.append('assigned_to', assignedTo);
+  if (brandId) params.append('brand_id', brandId);
   const { data } = await api.get(`/conversations?${params}`);
+  return data;
+};
+
+export interface Brand {
+  id: string;
+  slug: string;
+  name: string;
+  color: string;
+  is_active?: boolean;
+}
+
+export const getBrands = async (): Promise<{ brands: Brand[] }> => {
+  const { data } = await api.get('/brands');
   return data;
 };
 

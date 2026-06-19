@@ -258,12 +258,13 @@ export function useInfiniteConversations(
   search?: string,
   assignedTo?: 'me' | 'unassigned' | string,
   status?: string,
-  pageSize = 50
+  pageSize = 50,
+  brandId?: string
 ) {
   return useInfiniteQuery({
-    queryKey: ['infinite-conversations', search, assignedTo, status, pageSize],
+    queryKey: ['infinite-conversations', search, assignedTo, status, pageSize, brandId],
     queryFn: async ({ pageParam = 1 }) => {
-      return api.getConversations(pageParam, status, pageSize, search, assignedTo);
+      return api.getConversations(pageParam, status, pageSize, search, assignedTo, brandId);
     },
     getNextPageParam: (lastPage) => {
       if (lastPage.page < lastPage.total_pages) {
@@ -544,6 +545,17 @@ export function useTagOptions() {
   return useQuery({
     queryKey: ['tags', 'options'],
     queryFn: api.getTagOptions,
+    staleTime: 300000, // Cache for 5 minutes
+  });
+}
+
+/**
+ * Brands for the inbox filter / chips. Rarely changes — cache aggressively.
+ */
+export function useBrands() {
+  return useQuery({
+    queryKey: ['brands'],
+    queryFn: api.getBrands,
     staleTime: 300000, // Cache for 5 minutes
   });
 }

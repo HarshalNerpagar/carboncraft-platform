@@ -16,6 +16,7 @@ import {
   Inbox as InboxIcon,
   User,
   Tag,
+  Building2,
   ChevronDown,
   ChevronRight,
   Loader2,
@@ -26,7 +27,7 @@ import {
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import { TEAM_MEMBERS } from '../../types';
-import { useTagOptions } from '../../../../hooks/useApi';
+import { useTagOptions, useBrands } from '../../../../hooks/useApi';
 import type { Tag as TagType } from '../../../../services/api';
 
 interface FilterSidebarProps {
@@ -39,12 +40,14 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
     selectedFilter,
     assignmentFilter,
     selectedTag,
+    selectedBrand,
     expandedSections,
     searchQuery,
     counts,
     setSelectedFilter,
     setAssignmentFilter,
     setSelectedTag,
+    setSelectedBrand,
     toggleSection,
     clearFilters,
     isMobile,
@@ -78,8 +81,15 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
     onFilterSelect?.();
   }, [setSelectedTag, onFilterSelect]);
 
-  // Fetch tags from API
+  const handleSetSelectedBrand = useCallback((brandId: string | null) => {
+    setSelectedBrand(brandId);
+    onFilterSelect?.();
+  }, [setSelectedBrand, onFilterSelect]);
+
+  // Fetch tags + brands from API
   const { data: tagsData, isLoading: tagsLoading } = useTagOptions();
+  const { data: brandsData, isLoading: brandsLoading } = useBrands();
+  const brandsList = brandsData?.brands ?? [];
 
   // Transform API tags to the format we need
   const tagsList = useMemo(() => {
@@ -217,6 +227,55 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
             </div>
           )}
         </div>
+
+        {/* Brand Filters Section — segregates the unified inbox by business */}
+        {brandsList.length > 1 && (
+          <div className="mb-4">
+            <button
+              onClick={() => toggleSection('brands')}
+              className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
+            >
+              {expandedSections.brands ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronRight className="w-3 h-3" />
+              )}
+              <Building2 className="w-3 h-3" />
+              Brands
+            </button>
+            {expandedSections.brands && (
+              <div className="mt-1 space-y-0.5">
+                {brandsLoading ? (
+                  <div className="flex items-center justify-center py-4">
+                    <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+                  </div>
+                ) : (
+                  brandsList.map((brand) => (
+                    <button
+                      key={brand.id}
+                      onClick={() =>
+                        handleSetSelectedBrand(selectedBrand === brand.id ? null : brand.id)
+                      }
+                      className={clsx(
+                        'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
+                        isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
+                        selectedBrand === brand.id
+                          ? 'bg-primary-50 text-primary-700 font-medium'
+                          : 'text-gray-700'
+                      )}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: brand.color }}
+                      />
+                      <span className="truncate">{brand.name}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Tag Filters Section */}
         <div className="mb-4">
