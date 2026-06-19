@@ -819,8 +819,9 @@ async def get_conversation(
         "customer_id": str(conv.customer_id),
         "customer": {
             "id": str(conv.customer.id),
-            "name": conv.customer.name or f"+{conv.customer.phone}",
-            "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
+            "name": (conv.customer.name or (f"@{conv.customer.instagram_username}" if conv.customer.instagram_username else None) or (f"+{conv.customer.phone}" if conv.customer.phone else "Instagram user")),
+            "phone": ((conv.customer.phone if conv.customer.phone.startswith("+") else f"+91 {conv.customer.phone}") if conv.customer.phone else None),
+            "instagram_username": conv.customer.instagram_username,
             "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
             "lead_score": conv.customer.lead_score or 0,
         },
@@ -1534,8 +1535,9 @@ async def update_conversation(
         "customer_id": str(conv.customer_id),
         "customer": {
             "id": str(conv.customer.id),
-            "name": conv.customer.name or f"+{conv.customer.phone}",
-            "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
+            "name": (conv.customer.name or (f"@{conv.customer.instagram_username}" if conv.customer.instagram_username else None) or (f"+{conv.customer.phone}" if conv.customer.phone else "Instagram user")),
+            "phone": ((conv.customer.phone if conv.customer.phone.startswith("+") else f"+91 {conv.customer.phone}") if conv.customer.phone else None),
+            "instagram_username": conv.customer.instagram_username,
             "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
             "lead_score": conv.customer.lead_score or 0,
         },
@@ -2522,15 +2524,27 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
         message_count = msg_counts.get(conv.id, 0)
         last_msg_data = last_messages.get(conv.id)
 
+        # Null-safe contact display: Instagram customers have no phone (IGSID only).
+        _cust = conv.customer
+        if _cust.phone:
+            _phone_display = _cust.phone if _cust.phone.startswith("+") else f"+91 {_cust.phone}"
+        else:
+            _phone_display = None
+        _name_display = (
+            _cust.name
+            or (f"@{_cust.instagram_username}" if _cust.instagram_username else None)
+            or (f"+{_cust.phone}" if _cust.phone else "Instagram user")
+        )
         items.append({
             "id": str(conv.id),
             "customer_id": str(conv.customer_id),
             "customer": {
-                "id": str(conv.customer.id),
-                "name": conv.customer.name or f"+{conv.customer.phone}",
-                "phone": f"+91 {conv.customer.phone}" if not conv.customer.phone.startswith("+") else conv.customer.phone,
-                "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
-                "lead_score": conv.customer.lead_score or 0,
+                "id": str(_cust.id),
+                "name": _name_display,
+                "phone": _phone_display,
+                "instagram_username": _cust.instagram_username,
+                "lead_status": _cust.lead_status.value if _cust.lead_status else "new_lead",
+                "lead_score": _cust.lead_score or 0,
             },
             "status": status_map.get(conv.status.value, conv.status.value),
             "channel": conv.channel.value,

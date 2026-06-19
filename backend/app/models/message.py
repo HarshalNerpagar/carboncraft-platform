@@ -87,9 +87,10 @@ class Message(Base):
         index=True,
         comment="Message ID from WhatsApp API",
     )
-    # Instagram Integration
+    # Instagram Integration. IG message ids (mid) are long base64-ish strings
+    # (~150+ chars), so this is wider than the WhatsApp id field.
     instagram_message_id: Mapped[Optional[str]] = mapped_column(
-        String(100),
+        String(255),
         nullable=True,
         index=True,
         comment="Message ID (mid) from Instagram messaging API",
