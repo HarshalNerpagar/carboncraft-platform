@@ -77,6 +77,34 @@ class InstagramClient:
             )
         return data
 
+    async def get_user_profile(self, igsid: str) -> Optional[Dict[str, Any]]:
+        """
+        Fetch a messaging user's public profile (username, name) by their IGSID.
+
+        Best-effort: returns None on any failure so message processing never breaks.
+        Uses the access_token as a query param (most reliable for graph.instagram.com GETs).
+        """
+        if not igsid or not self.access_token:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.get(
+                    f"{self.api_base}/{igsid}",
+                    params={"fields": "name,username", "access_token": self.access_token},
+                )
+            if response.status_code >= 400:
+                logger.warning(
+                    "Instagram profile lookup failed",
+                    igsid=igsid[-6:],
+                    status=response.status_code,
+                    body=response.text[:200],
+                )
+                return None
+            return response.json()
+        except Exception as e:
+            logger.warning("Instagram profile lookup error", igsid=igsid[-6:], error=str(e))
+            return None
+
     async def send_text_message(
         self,
         to_igsid: str,

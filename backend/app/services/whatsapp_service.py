@@ -229,6 +229,8 @@ class WhatsAppService:
         if customer:
             if username and not customer.instagram_username:
                 customer.instagram_username = username
+                if not customer.name:
+                    customer.name = username
                 await db.commit()
             return customer, False
 

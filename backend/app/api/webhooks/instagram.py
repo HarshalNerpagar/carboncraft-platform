@@ -24,6 +24,7 @@ from app.core.database import async_session_maker
 from app.models import SenderType, MessageType
 from app.models.conversation import Conversation, ConversationStatus
 from app.models.message import Message
+from app.integrations.instagram_client import instagram_client_for
 from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
 from app.websocket.manager import connection_manager
@@ -137,8 +138,13 @@ async def process_incoming_instagram_messages(events: list) -> None:
                     logger.info("Duplicate IG message, skipping", mid=mid)
                     continue
 
+                # Look up the sender's Instagram username (best-effort) so the inbox
+                # shows @handle instead of "Instagram user".
+                profile = await instagram_client_for(channel).get_user_profile(igsid)
+                username = profile.get("username") if profile else None
+
                 # Customer (by IGSID) + brand-tagged conversation.
-                customer, _ = await service.get_or_create_customer_by_instagram(db, igsid)
+                customer, _ = await service.get_or_create_customer_by_instagram(db, igsid, username)
                 conversation = await service.get_or_create_conversation(
                     db=db, customer_id=customer.id, channel_account=channel
                 )
