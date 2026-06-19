@@ -83,6 +83,28 @@
         }
     }
 
+    @neozap_portal host neozap-portal.carboncraft.in
+    handle @neozap_portal {
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        reverse_proxy neozap_partner:9100 {
+            lb_try_duration 30s
+            lb_try_interval 1s
+            fail_duration 30s
+
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+            }
+
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
     @neozap host neozap.carboncraft.in
     handle @neozap {
         # Enable compression with zstd (best) and gzip fallback
@@ -192,6 +214,56 @@
     }
 
     # ===========================================
+    # METALEXPRESS.IN (parallel NextJS site, shares carboncraft backend)
+    # ===========================================
+
+    @metalexpress host metalexpress.in www.metalexpress.in
+    handle @metalexpress {
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        @mx_nextjs_static path /_next/static/*
+        header @mx_nextjs_static Cache-Control "public, max-age=31536000, immutable"
+
+        @mx_images path /images/* /_next/image/*
+        header @mx_images Cache-Control "public, max-age=31536000, immutable"
+
+        @mx_fonts path /fonts/*
+        header @mx_fonts Cache-Control "public, max-age=31536000, immutable"
+
+        @mx_html {
+            not path /_next/*
+            not path /api/*
+            not path /images/*
+            not path /fonts/*
+        }
+        header @mx_html Cache-Control "public, s-maxage=3600, max-age=0, must-revalidate"
+
+        @mx_api_routes path /api/*
+        header @mx_api_routes Cache-Control "no-store, no-cache, must-revalidate"
+
+        reverse_proxy metalexpress_website:3000 {
+            lb_try_duration 30s
+            lb_try_interval 1s
+            fail_duration 30s
+
+            flush_interval -1
+
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+                dial_timeout 10s
+                response_header_timeout 30s
+            }
+
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # ===========================================
     # SNACQO E-COMMERCE
     # ===========================================
 
@@ -232,6 +304,166 @@
             header_up X-Real-IP {remote_host}
             header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # ===========================================
+    # GENIE AI (genie.veyu.ai)
+    # ===========================================
+
+    @genie host genie.veyu.ai
+    handle @genie {
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        @summon_nextjs_static path /_next/static/* /meta/_next/static/*
+        header @summon_nextjs_static Cache-Control "public, max-age=31536000, immutable"
+
+        @summon_images path /images/* /_next/image/* /meta/images/* /meta/_next/image/*
+        header @summon_images Cache-Control "public, max-age=31536000, immutable"
+
+        @summon_html {
+            not path /_next/*
+            not path /meta/_next/*
+            not path /images/*
+            not path /meta/images/*
+            not path /meta/api/*
+        }
+        header @summon_html Cache-Control "public, s-maxage=3600, max-age=0, must-revalidate"
+
+        # /meta and /meta/* → Veyu Ads landing on port 3200 (Next.js basePath=/meta)
+        @meta_path path /meta /meta/*
+        handle @meta_path {
+            reverse_proxy 172.18.0.1:3200 {
+                lb_try_duration 30s
+                lb_try_interval 1s
+                fail_duration 30s
+
+                flush_interval -1
+
+                transport http {
+                    keepalive 2m
+                    keepalive_idle_conns 10
+                    dial_timeout 10s
+                    response_header_timeout 30s
+                }
+
+                header_up X-Real-IP {remote_host}
+                header_up X-Forwarded-For {remote_host}
+                header_up X-Forwarded-Proto {scheme}
+            }
+        }
+
+        # Default → Genie main product on port 3100
+        handle {
+            reverse_proxy 172.18.0.1:3100 {
+                lb_try_duration 30s
+                lb_try_interval 1s
+                fail_duration 30s
+
+                flush_interval -1
+
+                transport http {
+                    keepalive 2m
+                    keepalive_idle_conns 10
+                    dial_timeout 10s
+                    response_header_timeout 30s
+                }
+
+                header_up X-Real-IP {remote_host}
+                header_up X-Forwarded-For {remote_host}
+                header_up X-Forwarded-Proto {scheme}
+            }
+        }
+    }
+
+    # ===========================================
+    # HERMES COCKPIT (app-hermes.veyu.ai + api-hermes.veyu.ai)
+    # ===========================================
+
+    # Cockpit API + WebSocket (FastAPI on host :8081)
+    @api_hermes host api-hermes.veyu.ai
+    handle @api_hermes {
+        reverse_proxy 172.18.0.1:8081 {
+            lb_try_duration 30s
+            lb_try_interval 1s
+            fail_duration 30s
+
+            # WebSocket-friendly: long timeouts on response headers
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+                dial_timeout 10s
+                response_header_timeout 60s
+            }
+
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up Host {host}
+            # CF Access headers pass through automatically (Caddy default)
+        }
+    }
+
+    # Cockpit Web (Vite SPA, static from bind-mounted dist/)
+    @app_hermes host app-hermes.veyu.ai
+    handle @app_hermes {
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        # Cache hashed assets aggressively (Vite generates content-hashed filenames)
+        @cockpit_static path /assets/*
+        header @cockpit_static Cache-Control "public, max-age=31536000, immutable"
+
+        # SPA fallback: try file, else index.html (lets React Router handle deep links)
+        root * /srv/hermes-cockpit
+        try_files {path} /index.html
+        file_server
+    }
+
+    # ===========================================
+    # REMORA.IN (perfume e-commerce)
+    # ===========================================
+    # Vite SPA frontend at /srv/remora-frontend, Express API on host :3001
+    @remora host remora.in www.remora.in
+    handle @remora {
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        # API → Express on host gateway
+        @remora_api path /api/*
+        handle @remora_api {
+            reverse_proxy 172.18.0.1:3001 {
+                lb_try_duration 30s
+                lb_try_interval 1s
+                fail_duration 30s
+
+                transport http {
+                    keepalive 2m
+                    keepalive_idle_conns 10
+                    dial_timeout 10s
+                    response_header_timeout 30s
+                }
+
+                header_up X-Real-IP {remote_host}
+                header_up X-Forwarded-For {remote_host}
+                header_up X-Forwarded-Proto {scheme}
+                header_up Host {host}
+            }
+        }
+
+        # Static SPA fallback for everything else
+        handle {
+            # Cache Vite hashed assets aggressively
+            @remora_static path /assets/*
+            header @remora_static Cache-Control "public, max-age=31536000, immutable"
+
+            root * /srv/remora-frontend
+            try_files {path} /index.html
+            file_server
         }
     }
 

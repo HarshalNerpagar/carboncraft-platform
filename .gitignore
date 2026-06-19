@@ -174,3 +174,8 @@ training_conversations.*
 CarbonCraft_performance/
 backend/scripts/output/
 **/CLAUDE_md_backup/
+
+# Timestamped backup files (never commit)
+*.bak
+*.bak.*
+*.orig
