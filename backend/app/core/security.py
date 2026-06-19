@@ -4,6 +4,8 @@ CarbonCraft AI System - Security Middleware and Utilities
 Provides request size limits, rate limiting, and security validations.
 """
 
+import hashlib
+import hmac
 from typing import Callable
 
 import structlog
@@ -12,6 +14,42 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 logger = structlog.get_logger(__name__)
+
+
+# ===========================================
+# Meta Webhook Signature Verification
+# ===========================================
+def verify_meta_webhook_signature(
+    raw_body: bytes,
+    signature_header: str,
+    app_secret: str,
+) -> bool:
+    """
+    Verify Meta's ``X-Hub-Signature-256`` header against the raw request body.
+
+    Meta signs every webhook delivery with an HMAC-SHA256 of the exact raw
+    payload bytes keyed by the app secret. The signature MUST be checked against
+    the unparsed body — re-serializing parsed JSON can change byte order/spacing
+    and break the comparison.
+
+    Fails closed: a missing secret, missing/malformed header, or any mismatch
+    returns ``False``. Uses a constant-time comparison to avoid timing leaks.
+    """
+    if not app_secret or not signature_header:
+        return False
+
+    # Expected format: "sha256=<hexdigest>"
+    prefix, _, provided = signature_header.partition("=")
+    if prefix != "sha256" or not provided:
+        return False
+
+    expected = hmac.new(
+        app_secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    return hmac.compare_digest(provided, expected)
 
 # ===========================================
 # Configuration Constants

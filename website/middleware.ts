@@ -17,7 +17,10 @@ const cspDirectives = {
   "script-src": [
     "'self'",
     "'unsafe-inline'", // Required for Next.js inline scripts
-    "'unsafe-eval'", // Required for Next.js development mode
+    // 'unsafe-eval' is only needed by Next.js/React Refresh in dev. Dropping it
+    // in production materially strengthens XSS protection. (Empty string is
+    // filtered out by the CSP builder below.)
+    process.env.NODE_ENV === "development" ? "'unsafe-eval'" : "",
     "https://checkout.razorpay.com",
     "https://api.razorpay.com",
     "https://www.googletagmanager.com",

@@ -21,6 +21,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.pii_redactor import redact_pii, redact_phone
+from app.core.security import verify_meta_webhook_signature
 from app.core.database import async_session_maker
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppAPIError
 from app.models import SenderType, MessageType
@@ -101,9 +102,27 @@ async def receive_webhook(
     """
     logger.info("=== WEBHOOK POST RECEIVED ===")
 
-    # Get raw body for logging (PII redacted for security/compliance)
+    # Read the RAW body first — the HMAC signature is computed over these exact
+    # bytes, so we must not let anything re-serialize the payload before checking.
+    raw_body = await request.body()
+
+    # Verify Meta's X-Hub-Signature-256 before doing any work (anti-forgery).
+    # Fails closed: an unsigned or wrongly-signed request is rejected outright.
+    signature = request.headers.get("X-Hub-Signature-256", "")
+    if not verify_meta_webhook_signature(raw_body, signature, settings.whatsapp_app_secret):
+        logger.warning(
+            "Webhook signature verification failed — rejecting request",
+            has_signature=bool(signature),
+            client_host=request.client.host if request.client else None,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid webhook signature",
+        )
+
+    # Parse the body we already read (PII redacted in logs for compliance)
     try:
-        body = await request.json()
+        body = json.loads(raw_body)
         logger.info("Webhook body parsed", body=json.dumps(redact_pii(body), indent=2)[:500])
     except Exception as e:
         logger.error("Failed to parse webhook body", error=str(e))

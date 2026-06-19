@@ -137,6 +137,10 @@ class Settings(BaseSettings):
         default="",
         description="WhatsApp Business Account ID",
     )
+    whatsapp_app_secret: str = Field(
+        default="",
+        description="Meta App Secret used to verify X-Hub-Signature-256 webhook signatures",
+    )
 
     # ===========================================
     # Instagram Messenger API (Optional)
@@ -395,6 +399,10 @@ class Settings(BaseSettings):
             if not self.whatsapp_verify_token or self.whatsapp_verify_token in PLACEHOLDER_VALUES:
                 missing_vars.append("WHATSAPP_VERIFY_TOKEN")
 
+            # App secret required to verify inbound webhook signatures (anti-forgery)
+            if not self.whatsapp_app_secret or self.whatsapp_app_secret in PLACEHOLDER_VALUES:
+                missing_vars.append("WHATSAPP_APP_SECRET")
+
             # CORS origins required in production
             if not self.allowed_origins:
                 missing_vars.append("ALLOWED_ORIGINS")
@@ -502,6 +510,7 @@ class Settings(BaseSettings):
             "whatsapp_token": redact(self.whatsapp_token),
             "whatsapp_phone_number_id": redact(self.whatsapp_phone_number_id),
             "whatsapp_verify_token": "(set)" if self.whatsapp_verify_token else "(not set)",
+            "whatsapp_app_secret": "(set)" if self.whatsapp_app_secret else "(not set)",
             "anthropic_api_key": "(set)" if self.anthropic_api_key else "(not set)",
             "claude_agent_url": self.claude_agent_url,
             "use_claude_agent": self.use_claude_agent,

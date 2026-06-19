@@ -679,17 +679,19 @@ async def payment_status_webhook(
     payload: PaymentWebhookPayload,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    _: Agent = Depends(get_current_agent),
 ):
     """
     Webhook endpoint for receiving payment status updates.
 
-    SECURITY: This endpoint is called internally by the WhatsApp webhook
-    processor. It now validates the amount against the stored payment record
-    to prevent spoofed webhooks from recording wrong amounts.
+    SECURITY: requires an authenticated agent (this router IS publicly
+    reachable via /admin — the previous "internal network only" claim was
+    incorrect, leaving a writable payment endpoint unauthenticated).
 
-    Authentication is provided by the internal network — this endpoint is
-    only reachable from within the Docker network. External access is
-    blocked by Caddy (not exposed in Caddyfile).
+    NOTE: this endpoint currently has no callers — the live payment flow calls
+    WhatsAppPaymentService.process_payment_webhook directly from the WhatsApp
+    webhook processor (api/webhooks/whatsapp.py). Candidate for removal in the
+    dead-code cleanup phase.
     """
     # Log source for audit trail
     client_ip = request.client.host if request.client else "unknown"

@@ -127,10 +127,11 @@ async def check_subscribe_permission(
         # Assigned to another agent — denied for regular agents
         return (False, "Conversation assigned to another agent")
     except Exception as e:
-        # Fail open: if DB query fails, allow the subscription
-        # Don't block agents from working because of a DB glitch
-        logger.error(f"Permission check DB error, allowing subscription: {e}")
-        return (True, "")
+        # Fail closed: if the permission check errors, DENY the subscription.
+        # Allowing on error could leak another agent's conversation; a denied
+        # subscribe is recoverable (client retries), a data leak is not.
+        logger.error(f"Permission check DB error, denying subscription: {e}")
+        return (False, "Permission check failed, please retry")
 
 
 @router.websocket("/ws")
