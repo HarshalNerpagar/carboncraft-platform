@@ -239,8 +239,25 @@ class Settings(BaseSettings):
     # ===========================================
     website_api_key: str = Field(
         default="",
-        description="API key for website (carboncraft.in) requests",
+        description="API key for the CarbonCraft website (carboncraft.in) requests",
     )
+    metalexpress_website_api_key: str = Field(
+        default="",
+        description="API key for the MetalExpress website (metalexpress.in) requests",
+    )
+
+    # ===========================================
+    # Email (SMTP) — order confirmations
+    # ===========================================
+    smtp_host: str = Field(default="", description="SMTP server host")
+    smtp_port: int = Field(default=587, description="SMTP server port")
+    smtp_user: str = Field(default="", description="SMTP username")
+    smtp_password: str = Field(default="", description="SMTP password")
+    smtp_from: str = Field(
+        default="",
+        description="Default From address for outbound email, e.g. 'CarbonCraft <noreply@carboncraft.in>'",
+    )
+    smtp_use_tls: bool = Field(default=True, description="Use STARTTLS for SMTP")
 
     # ===========================================
     # Alert Service Configuration

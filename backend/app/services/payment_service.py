@@ -25,7 +25,8 @@ from app.services.lead_scoring_service import score_order_event
 
 logger = structlog.get_logger(__name__)
 
-# Product price catalog — single source of truth for server-side validation
+# Product price catalog — single source of truth for server-side validation.
+# CarbonCraft catalog (unchanged — do not break the working fraud validation).
 PRODUCT_PRICE_CATALOG = {
     "matte_black_metal": {"base": Decimal("2999"), "min": Decimal("2499")},
     "glossy_metal": {"base": Decimal("2999"), "min": Decimal("2499")},
@@ -34,6 +35,23 @@ PRODUCT_PRICE_CATALOG = {
     "custom_design": {"base": Decimal("3499"), "min": Decimal("3499")},
     "nfc_card": {"base": Decimal("6999"), "min": Decimal("6499")},
 }
+
+# MetalExpress catalog (AmEx metal conversions). "min" reflects the DIY −₹500 option.
+METALEXPRESS_PRICE_CATALOG = {
+    "amex_2999": {"base": Decimal("2999"), "min": Decimal("2499")},
+    "amex_3499": {"base": Decimal("3499"), "min": Decimal("2999")},
+}
+
+# Brand slug -> price catalog. Defaults to CarbonCraft.
+_BRAND_PRICE_CATALOGS = {
+    "carboncraft": PRODUCT_PRICE_CATALOG,
+    "metalexpress": METALEXPRESS_PRICE_CATALOG,
+}
+
+
+def get_price_catalog(brand_slug: str) -> dict:
+    """Return the server-side price catalog for a brand (used for amount validation)."""
+    return _BRAND_PRICE_CATALOGS.get(brand_slug, PRODUCT_PRICE_CATALOG)
 
 
 class PaymentService:
@@ -471,6 +489,7 @@ class PaymentService:
         # 5. Create payment record with VERIFIED amount (from Razorpay, not frontend)
         payment = Payment(
             order_id=order_id,
+            brand_id=order.brand_id,
             amount=verified_amount,
             payment_type=payment_type,
             razorpay_payment_id=razorpay_payment_id,

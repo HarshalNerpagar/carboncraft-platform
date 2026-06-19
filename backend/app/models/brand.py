@@ -64,6 +64,14 @@ class Brand(Base):
         comment="Hex color for the brand chip, e.g., '#16a34a'",
     )
 
+    # Order-number prefix (e.g. 'CC', 'ME') so each brand has its own numbering
+    order_prefix: Mapped[str] = mapped_column(
+        String(8),
+        default="CC",
+        nullable=False,
+        comment="Prefix for this brand's order numbers, e.g., 'CC', 'ME'",
+    )
+
     # Soft delete flag
     is_active: Mapped[bool] = mapped_column(
         Boolean,
@@ -95,5 +103,6 @@ class Brand(Base):
             "slug": self.slug,
             "name": self.name,
             "color": self.color,
+            "order_prefix": self.order_prefix,
             "is_active": self.is_active,
         }

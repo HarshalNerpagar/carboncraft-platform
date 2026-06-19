@@ -10,13 +10,14 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
 if TYPE_CHECKING:
+    from app.models.brand import Brand
     from app.models.order import Order
     from app.models.order_item import OrderItem
 
@@ -44,6 +45,15 @@ class Product(Base):
         PGUUID(as_uuid=True),
         primary_key=True,
         default=uuid4,
+    )
+
+    # Brand ownership (which business this product belongs to)
+    brand_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("brands.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        comment="Brand this product belongs to",
     )
 
     # SKU and Names
@@ -221,6 +231,7 @@ class Product(Base):
     )
 
     # Relationships
+    brand: Mapped[Optional["Brand"]] = relationship("Brand")
     orders: Mapped[List["Order"]] = relationship(
         "Order",
         back_populates="product",

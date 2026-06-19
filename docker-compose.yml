@@ -120,6 +120,14 @@ services:
 
       # Website API
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}
+      METALEXPRESS_WEBSITE_API_KEY: ${METALEXPRESS_WEBSITE_API_KEY:-}
+      # Email (SMTP) for order confirmations — blank = email skipped (fail-open)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
     volumes:
       - uploads_data:/app/uploads
       - ./logs/backend:/app/logs

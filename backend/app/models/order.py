@@ -19,6 +19,7 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.agent import Agent
+    from app.models.brand import Brand
     from app.models.conversation import Conversation
     from app.models.customer import Customer
     from app.models.order_attachment import OrderAttachment
@@ -127,6 +128,13 @@ class Order(Base):
         ForeignKey("customers.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+    brand_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("brands.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        comment="Brand this order belongs to",
     )
     conversation_id: Mapped[Optional[UUID]] = mapped_column(
         PGUUID(as_uuid=True),
@@ -432,6 +440,7 @@ class Order(Base):
         "Customer",
         back_populates="orders",
     )
+    brand: Mapped[Optional["Brand"]] = relationship("Brand")
     conversation: Mapped[Optional["Conversation"]] = relationship(
         "Conversation",
         back_populates="orders",

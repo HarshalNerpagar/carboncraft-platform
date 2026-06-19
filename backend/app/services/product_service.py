@@ -29,11 +29,15 @@ class ProductService:
         is_active: Optional[bool] = True,
         search: Optional[str] = None,
         is_featured: Optional[bool] = None,
+        brand_id: Optional[uuid.UUID] = None,
     ) -> List[Product]:
         """List products with optional filters."""
         query = select(Product)
 
         filters = []
+
+        if brand_id is not None:
+            filters.append(Product.brand_id == brand_id)
 
         if is_active is not None:
             filters.append(Product.is_active == is_active)

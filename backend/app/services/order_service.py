@@ -14,6 +14,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.brand import Brand
 from app.models.customer import Customer
 from app.models.order import Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.schemas.order import OrderCreate, OrderStats, OrderUpdate
@@ -27,16 +28,17 @@ class OrderService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def generate_order_number(self) -> str:
+    async def generate_order_number(self, brand_prefix: str = "CC") -> str:
         """
-        Generate unique order number: CC-YYMM-NNNN
-        Example: CC-2512-0001 (December 2025, order 1)
+        Generate unique order number: <PREFIX>-YYMM-NNNN
+        Example: CC-2512-0001 (CarbonCraft), ME-2512-0001 (MetalExpress)
 
+        Numbering is per-brand-prefix (each brand has its own sequence).
         Uses MAX(order_number) to find the highest existing number,
         which is more reliable than COUNT for handling gaps and race conditions.
         """
         now = datetime.utcnow()
-        prefix = f"CC-{now.strftime('%y%m')}-"
+        prefix = f"{brand_prefix}-{now.strftime('%y%m')}-"
 
         # Get the maximum order number for this month prefix
         # Extract the numeric part and find max
@@ -131,8 +133,17 @@ class OrderService:
                 advance_paid = Decimal("0")
                 payment_status = PaymentStatus.PENDING
 
+        # Resolve the brand's order-number prefix (per-brand numbering)
+        brand_prefix = "CC"
+        if data.brand_id:
+            brand_row = (
+                await self.db.execute(select(Brand).where(Brand.id == data.brand_id))
+            ).scalar_one_or_none()
+            if brand_row:
+                brand_prefix = brand_row.order_prefix
+
         # Generate order number
-        order_number = await self.generate_order_number()
+        order_number = await self.generate_order_number(brand_prefix)
 
         # Calculate estimated delivery (5-7 working days)
         estimated_delivery = date.today() + timedelta(days=7)
@@ -149,6 +160,7 @@ class OrderService:
         order = Order(
             order_number=order_number,
             customer_id=customer_id,
+            brand_id=data.brand_id,
             conversation_id=data.conversation_id,
             agent_id=agent_id,
             # Status

@@ -145,6 +145,9 @@ class NotificationService:
         payment_type: str,  # "full", "advance", "cod"
         estimated_delivery: Optional[str] = None,
         db: Optional[AsyncSession] = None,
+        brand_name: str = "CarbonCraft",
+        track_url: Optional[str] = None,
+        client: Optional[WhatsAppClient] = None,
     ) -> bool:
         """
         Send order confirmation message to customer via WhatsApp.
@@ -178,9 +181,13 @@ class NotificationService:
         if estimated_delivery:
             delivery_info = f"\n📅 *Estimated Delivery:* {estimated_delivery}"
 
+        # Brand-aware send identity + tracking URL (multi-brand).
+        wa = client or self.whatsapp
+        track_line = f"\n📱 *Track your order:*\n{track_url}\n" if track_url else ""
+
         message = f"""🎉 *Order Confirmed!*
 
-Hi {customer_name}! Thank you for ordering from CarbonCraft.
+Hi {customer_name}! Thank you for ordering from {brand_name}.
 
 📦 *Order Details:*
 • Order Number: *{order_number}*
@@ -189,13 +196,10 @@ Hi {customer_name}! Thank you for ordering from CarbonCraft.
 
 *What's Next?*
 {next_step}
-
-📱 *Track your order:*
-https://carboncraft.in/track?order={order_number}
-
+{track_line}
 Questions? Just reply to this message!
 
-_CarbonCraft - Premium Metal Cards_ ✨"""
+_{brand_name}_ ✨"""
 
         # Template message content for inbox display
         template_content = f"""🎉 Order Confirmed!
@@ -209,45 +213,48 @@ We will let you know when your order ships.
 [Template: order_confirm]"""
 
         try:
-            # Try sending template message first (for messages outside 24-hour window)
-            try:
-                result = await self._send_order_confirmation_template(
-                    phone=phone,
-                    customer_name=customer_name,
-                    order_number=order_number,
-                    amount=amount,
-                )
-                # Save template message to inbox if db session provided
-                if db:
-                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
-                    await self._save_outbound_message(
-                        db=db,
+            # The approved WhatsApp template ("order_confirm") is registered on the
+            # CarbonCraft WABA only, so it's used only on the default (CarbonCraft)
+            # path. Brand-scoped sends (client passed) go straight to branded text.
+            if client is None:
+                try:
+                    result = await self._send_order_confirmation_template(
                         phone=phone,
-                        content=template_content,
-                        whatsapp_message_id=whatsapp_msg_id,
-                    )
-                logger.info(
-                    "Order confirmation template sent",
-                    order_number=order_number,
-                    phone=phone[-4:],
-                )
-                return True
-            except WhatsAppAPIError as e:
-                # Template not approved or error - fall back to text message
-                if e.error_code == 132001:  # Template not found/approved
-                    logger.warning(
-                        "Order confirmation template not approved, sending text",
+                        customer_name=customer_name,
                         order_number=order_number,
+                        amount=amount,
                     )
-                else:
-                    logger.warning(
-                        "Template failed, falling back to text",
-                        error_code=e.error_code,
-                        error=str(e),
+                    # Save template message to inbox if db session provided
+                    if db:
+                        whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                        await self._save_outbound_message(
+                            db=db,
+                            phone=phone,
+                            content=template_content,
+                            whatsapp_message_id=whatsapp_msg_id,
+                        )
+                    logger.info(
+                        "Order confirmation template sent",
+                        order_number=order_number,
+                        phone=phone[-4:],
                     )
+                    return True
+                except WhatsAppAPIError as e:
+                    # Template not approved or error - fall back to text message
+                    if e.error_code == 132001:  # Template not found/approved
+                        logger.warning(
+                            "Order confirmation template not approved, sending text",
+                            order_number=order_number,
+                        )
+                    else:
+                        logger.warning(
+                            "Template failed, falling back to text",
+                            error_code=e.error_code,
+                            error=str(e),
+                        )
 
             # Send as regular text message (works if customer messaged within 24 hours)
-            result = await self.whatsapp.send_text_message(
+            result = await wa.send_text_message(
                 to=phone,
                 message=message,
                 preview_url=True,

@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.api.website.deps import get_website_brand
+from app.models import Brand
 from app.services.product_service import ProductService
 
 logger = structlog.get_logger(__name__)
@@ -107,19 +109,21 @@ async def get_products(
     category: Optional[str] = None,
     featured: Optional[bool] = None,
     db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
 ):
     """
     GET /api/v1/products
-    Returns product catalog for website.
+    Returns the requesting brand's product catalog for the website.
     Same response format as Laravel for compatibility.
     """
-    logger.info("Website product list request", category=category, featured=featured)
+    logger.info("Website product list request", category=category, featured=featured, brand=brand.slug)
 
     service = ProductService(db)
     products = await service.list_products(
         category=category,
         is_active=True,
         is_featured=featured,
+        brand_id=brand.id,
     )
 
     return ProductListResponse(
@@ -130,13 +134,16 @@ async def get_products(
 
 
 @router.get("/featured", response_model=ProductListResponse)
-async def get_featured_products(db: AsyncSession = Depends(get_db)):
+async def get_featured_products(
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
     """
     GET /api/v1/products/featured
-    Returns featured products for homepage.
+    Returns the requesting brand's featured products for the homepage.
     """
     service = ProductService(db)
-    products = await service.list_products(is_active=True, is_featured=True)
+    products = await service.list_products(is_active=True, is_featured=True, brand_id=brand.id)
 
     return ProductListResponse(
         success=True,

@@ -73,6 +73,9 @@ class OrderCreate(BaseModel):
     # Link to conversation (for WhatsApp orders)
     conversation_id: Optional[UUID] = None
 
+    # Brand this order belongs to (multi-brand commerce)
+    brand_id: Optional[UUID] = None
+
     # Order details
     card_type: CardType = Field(..., examples=[CardType.AMERICAN_EXPRESS])
     service_type: ServiceType = Field(default=ServiceType.DIY)

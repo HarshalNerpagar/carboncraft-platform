@@ -17,6 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 if TYPE_CHECKING:
+    from app.models.brand import Brand
     from app.models.order import Order
 
 
@@ -72,6 +73,13 @@ class Payment(Base):
         ForeignKey("orders.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+    brand_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("brands.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        comment="Brand this payment belongs to (denormalized from order)",
     )
 
     # Amount
@@ -201,6 +209,7 @@ class Payment(Base):
         "Order",
         back_populates="payments",
     )
+    brand: Mapped[Optional["Brand"]] = relationship("Brand")
 
     @property
     def is_successful(self) -> bool:

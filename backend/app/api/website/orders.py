@@ -19,12 +19,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db, async_session_maker
+from app.api.website.deps import get_website_brand, get_brand_whatsapp_channel
+from app.integrations.whatsapp_client import whatsapp_client_for
+from app.models import Brand
 from app.models.order import CardType, ServiceType
 from app.models.payment import PaymentType
 from app.schemas.order import OrderCreate
 from app.services.order_service import OrderService
 from app.services.payment_service import PaymentService
 from app.services.notification_service import notification_service
+from app.services.email_service import email_service
+
+# Per-brand customer-facing order tracking URL base (None = omit a track link).
+BRAND_TRACK_URL = {
+    "carboncraft": "https://carboncraft.in/track?order=",
+}
 
 logger = structlog.get_logger(__name__)
 
@@ -145,16 +154,27 @@ async def _send_order_confirmation_notification(
     amount: Decimal,
     payment_type: str,
     estimated_delivery: str,
+    brand_id,
+    brand_name: str,
+    brand_color: str,
+    brand_slug: str,
+    email: Optional[str],
 ) -> None:
     """
-    Background task to send WhatsApp order confirmation.
+    Background task: send branded WhatsApp + HTML email order confirmations.
 
-    This runs asynchronously without blocking the order creation response.
-    Also saves the message to the inbox for visibility in the dashboard.
+    Runs asynchronously without blocking the order response. WhatsApp goes from
+    the brand's OWN number (never another brand's); email is brand-themed. Both
+    are best-effort — failures are logged, never raised.
     """
+    track_url_base = BRAND_TRACK_URL.get(brand_slug)
+    track_url = f"{track_url_base}{order_number}" if track_url_base else None
+
+    # --- WhatsApp (from the brand's number) ---
     try:
-        # Create a new db session for the background task
         async with async_session_maker() as db:
+            channel = await get_brand_whatsapp_channel(db, brand_id)
+            client = whatsapp_client_for(channel) if channel else None
             success = await notification_service.send_order_confirmation(
                 phone=phone,
                 customer_name=customer_name,
@@ -163,22 +183,39 @@ async def _send_order_confirmation_notification(
                 amount=amount,
                 payment_type=payment_type,
                 estimated_delivery=estimated_delivery,
-                db=db,  # Pass db session to save message to inbox
+                db=db,
+                brand_name=brand_name,
+                track_url=track_url,
+                client=client,
             )
-            if success:
-                logger.info(
-                    "WhatsApp order confirmation sent and saved to inbox",
-                    order_number=order_number,
-                    phone=phone[-4:] if len(phone) > 4 else "****",
-                )
-            else:
-                logger.warning(
-                    "WhatsApp order confirmation returned false",
-                    order_number=order_number,
-                )
+            logger.info(
+                "WhatsApp order confirmation processed",
+                order_number=order_number,
+                brand=brand_slug,
+                sent=success,
+            )
     except Exception as e:
         logger.error(
             "Failed to send WhatsApp order confirmation",
+            order_number=order_number,
+            error=str(e),
+        )
+
+    # --- Email (branded HTML, fail-open) ---
+    try:
+        await email_service.send_order_confirmation_email(
+            to_email=email,
+            brand_name=brand_name,
+            brand_color=brand_color,
+            order_number=order_number,
+            product_name=product_name,
+            amount=amount,
+            estimated_delivery=estimated_delivery,
+            track_url=track_url,
+        )
+    except Exception as e:
+        logger.error(
+            "Failed to send order confirmation email",
             order_number=order_number,
             error=str(e),
         )
@@ -188,10 +225,11 @@ async def _send_order_confirmation_notification(
 async def create_website_order(
     data: WebsiteOrderCreate,
     db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
 ):
     """
     POST /api/v1/orders/create
-    Create order from website checkout.
+    Create order from website checkout (brand resolved from the API key).
     Same request/response format as Laravel for compatibility.
     """
     logger.info(
@@ -199,6 +237,7 @@ async def create_website_order(
         customer_name=data.customerName,
         product=data.product.name,
         payment_option=data.paymentOption,
+        brand=brand.slug,
     )
 
     # Map service type
@@ -247,6 +286,7 @@ async def create_website_order(
         razorpay_payment_id=data.razorpayPaymentId,
         razorpay_order_id=data.razorpayOrderId,
         source="website",
+        brand_id=brand.id,
     )
 
     try:
@@ -323,6 +363,11 @@ async def create_website_order(
                 amount=Decimal(str(data.paymentDetails.payNow)),
                 payment_type=payment_option,
                 estimated_delivery=delivery_date.strftime("%d %B %Y"),
+                brand_id=brand.id,
+                brand_name=brand.name,
+                brand_color=brand.color,
+                brand_slug=brand.slug,
+                email=data.email,
             )
         )
 
@@ -405,17 +450,20 @@ async def track_order(
 async def create_razorpay_order_for_checkout(
     amount: float = Query(..., gt=0, description="Amount in INR"),
     db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
 ):
     """
     Create Razorpay order for website checkout.
     Called before payment to get razorpay_order_id.
 
-    SECURITY: Validates that the requested amount matches a valid product price.
-    Rejects arbitrary amounts that don't correspond to catalog prices.
+    SECURITY: Validates that the requested amount matches a valid product price
+    for the requesting brand. Rejects arbitrary amounts (price manipulation).
     """
-    from app.services.payment_service import PRODUCT_PRICE_CATALOG
+    from app.services.payment_service import get_price_catalog
 
-    logger.info("Creating Razorpay order for website", amount=amount)
+    PRODUCT_PRICE_CATALOG = get_price_catalog(brand.slug)
+
+    logger.info("Creating Razorpay order for website", amount=amount, brand=brand.slug)
 
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         raise HTTPException(

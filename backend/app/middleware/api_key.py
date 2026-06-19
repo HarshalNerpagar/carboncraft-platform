@@ -59,12 +59,19 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         if path.startswith("/api/v1/"):
             api_key = request.headers.get("X-API-Key")
 
-            # Check against configured API key
-            if not settings.website_api_key:
-                # In production/staging, reject requests when no API key is configured
+            # Map each configured website key to the brand it authenticates.
+            # The key identifies the brand — we never trust a client-sent brand.
+            valid_keys = {}
+            if settings.website_api_key:
+                valid_keys[settings.website_api_key] = "carboncraft"
+            if settings.metalexpress_website_api_key:
+                valid_keys[settings.metalexpress_website_api_key] = "metalexpress"
+
+            # No keys configured at all
+            if not valid_keys:
                 if settings.is_production or settings.is_staging:
                     logger.error(
-                        "Website API key not configured in production/staging - rejecting request",
+                        "No website API keys configured in production/staging - rejecting request",
                         path=path,
                     )
                     return JSONResponse(
@@ -75,11 +82,12 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
                             "message": "API key not configured",
                         },
                     )
-                # In development, allow requests but warn
+                # In development, allow requests but warn; default to CarbonCraft.
                 logger.warning(
-                    "Website API key not configured (dev mode) - allowing request",
+                    "No website API keys configured (dev mode) - allowing request",
                     path=path,
                 )
+                request.state.brand_slug = "carboncraft"
                 return await call_next(request)
 
             if not api_key:
@@ -97,7 +105,8 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
                     },
                 )
 
-            if api_key != settings.website_api_key:
+            brand_slug = valid_keys.get(api_key)
+            if brand_slug is None:
                 logger.warning(
                     "Invalid API key for website endpoint",
                     path=path,
@@ -111,5 +120,8 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
                         "message": "The provided API key is invalid",
                     },
                 )
+
+            # Authenticated: tag the request with the brand its key belongs to.
+            request.state.brand_slug = brand_slug
 
         return await call_next(request)
