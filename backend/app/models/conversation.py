@@ -170,6 +170,11 @@ class Conversation(Base):
         index=True,  # Frequently filtered for agent attention queue
         comment="Flag if conversation needs human attention",
     )
+    last_greeted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When an auto-greeting was last sent (dedup + re-greet cooldown)",
+    )
     ai_confidence_low: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

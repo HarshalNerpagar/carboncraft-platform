@@ -29,6 +29,7 @@ from app.models.message import Message
 from app.schemas.message import WhatsAppWebhookPayload
 from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
+from app.services.greeting_service import should_greet as greeting_should_greet, send_greeting
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
 from app.services.deduplication_service import deduplication_service
 from app.websocket.manager import connection_manager
@@ -183,6 +184,7 @@ async def process_incoming_messages(
             # Get sender's phone number and name
             phone = message.from_
             contact_name = payload.get_contact_name(phone)
+            greet_ctx = None  # set if an auto-greeting should be delivered post-commit
 
             logger.info(
                 "Message details",
@@ -406,6 +408,13 @@ async def process_incoming_messages(
                 conv_locked.needs_attention = True
                 logger.info("Conversation status: WAITING", status=conv_locked.status.value)
 
+                # Decide auto-greeting WITHIN the lock (so concurrent messages can't
+                # double-greet); the actual send happens after commit. Does not clear
+                # needs_attention — a human still handles the conversation.
+                if greeting_should_greet(channel, conv_locked, now):
+                    conv_locked.last_greeted_at = now
+                    greet_ctx = (conversation.id, channel.id, customer.id)
+
                 # Extract reply context if customer is replying to a specific message
                 reply_to_message_id = None
                 if message.context:
@@ -523,8 +532,12 @@ async def process_incoming_messages(
             # This prevents blue ticks from appearing before an agent actually sees the message.
             # Blue ticks should only appear when an agent opens the conversation or replies.
             #
-            # Manual-only inbox: there is no automated reply or greeting. Incoming
-            # messages are saved and broadcast to the dashboard for a human agent.
+            # Manual inbox: a human handles every conversation. The only automated
+            # send is an optional first-touch greeting (if the channel enables it),
+            # delivered after the inbound is committed. It is NOT a human reply —
+            # the conversation stays flagged for an agent.
+            if greet_ctx is not None:
+                await send_greeting(*greet_ctx)
 
         except Exception as e:
             logger.error(

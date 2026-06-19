@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -91,6 +91,21 @@ class Channel(Base):
         default=True,
         nullable=False,
         comment="Whether this channel is active for routing",
+    )
+
+    # Auto-greeting: a one-time first-touch reply sent when a customer messages.
+    # Deterministic (not AI) — just acknowledges + sets expectations; a human still
+    # handles the conversation. Configurable per channel (WhatsApp vs Instagram).
+    greeting_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Whether to auto-send a greeting on first contact for this channel",
+    )
+    greeting_message: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Greeting text sent to new customers (per channel; WhatsApp may use *bold*)",
     )
 
     # Audit fields

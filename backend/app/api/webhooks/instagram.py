@@ -27,6 +27,7 @@ from app.models.message import Message
 from app.integrations.instagram_client import instagram_client_for
 from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
+from app.services.greeting_service import should_greet as greeting_should_greet, send_greeting
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, ConversationListUpdateEvent
 
@@ -157,10 +158,17 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 ).scalar_one_or_none()
                 if conv_locked is None:
                     continue
-                conv_locked.last_customer_message_at = datetime.now(timezone.utc)
+                now = datetime.now(timezone.utc)
+                conv_locked.last_customer_message_at = now
                 if conv_locked.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
                     conv_locked.status = ConversationStatus.WAITING
                 conv_locked.needs_attention = True
+
+                # Decide auto-greeting within the lock; deliver after commit.
+                greet_ctx = None
+                if greeting_should_greet(channel, conv_locked, now):
+                    conv_locked.last_greeted_at = now
+                    greet_ctx = (conversation.id, channel.id, customer.id)
 
                 incoming_msg = await service.save_message(
                     db=db,
@@ -216,6 +224,10 @@ async def process_incoming_instagram_messages(events: list) -> None:
                         logger.info("Lead score updated (IG)", customer_id=str(customer.id))
                 except Exception as e:
                     logger.error("Lead scoring failed (IG)", error=str(e))
+
+                # Auto-greeting (best-effort) — first-touch reply, not a human reply.
+                if greet_ctx is not None:
+                    await send_greeting(*greet_ctx)
 
         except Exception as e:
             logger.error(
