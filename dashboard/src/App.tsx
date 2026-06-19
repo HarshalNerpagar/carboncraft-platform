@@ -43,6 +43,7 @@ function App() {
             <Route element={<ProtectedRoute />}>
               <Route element={<Layout />}>
                 <Route path="/inbox" element={<Inbox />} />
+                <Route path="/inbox/:brandSlug" element={<Inbox />} />
                 <Route path="/my-stats" element={<MyStats />} />
                 <Route path="/my-conversions" element={<MyConversions />} />
                 <Route path="/tools" element={<Tools />} />

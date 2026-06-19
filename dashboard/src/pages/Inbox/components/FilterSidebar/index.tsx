@@ -41,6 +41,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
     assignmentFilter,
     selectedTag,
     selectedBrand,
+    lockedBrand,
     expandedSections,
     searchQuery,
     counts,
@@ -119,7 +120,17 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
       {/* Title hidden on mobile (bottom sheet has its own title) */}
       {!isMobile && (
         <div className="p-4 border-b border-gray-100">
-          <h2 className="font-semibold text-gray-900">Inbox</h2>
+          {lockedBrand ? (
+            <h2 className="font-semibold text-gray-900 flex items-center gap-2">
+              <span
+                className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                style={{ backgroundColor: lockedBrand.color }}
+              />
+              {lockedBrand.name}
+            </h2>
+          ) : (
+            <h2 className="font-semibold text-gray-900">Inbox</h2>
+          )}
         </div>
       )}
 
@@ -228,8 +239,9 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
           )}
         </div>
 
-        {/* Brand Filters Section — segregates the unified inbox by business */}
-        {brandsList.length > 1 && (
+        {/* Brand Filters Section — segregates the unified inbox by business.
+            Hidden in per-brand inbox views (the route already locks the brand). */}
+        {!lockedBrand && brandsList.length > 1 && (
           <div className="mb-4">
             <button
               onClick={() => toggleSection('brands')}

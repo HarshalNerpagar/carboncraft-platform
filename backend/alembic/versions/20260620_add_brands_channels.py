@@ -107,7 +107,7 @@ def upgrade() -> None:
         sa.text(
             "INSERT INTO brands (id, slug, name, color, is_active, created_at) VALUES "
             "(CAST(:cc_id AS uuid), 'carboncraft', 'CarbonCraft', '#16a34a', true, now()), "
-            "(CAST(:me_id AS uuid), 'metalexpress', 'Metal Express', '#a16207', true, now())"
+            "(CAST(:me_id AS uuid), 'metalexpress', 'MetalExpress', '#a16207', true, now())"
         ).bindparams(cc_id=CARBONCRAFT_BRAND_ID, me_id=METALEXPRESS_BRAND_ID)
     )
 

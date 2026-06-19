@@ -6,6 +6,7 @@
  * - expanded: Full width with labels (for mobile drawer)
  */
 
+import { Fragment } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../../contexts/AuthContext';
+import { useBrands } from '../../hooks/useApi';
 
 interface SidebarProps {
   /** Sidebar display variant */
@@ -61,6 +63,12 @@ export default function Sidebar({ variant = 'compact', onNavigate }: SidebarProp
   // Show different nav items based on role
   const navItems = isAdmin ? adminNavItems : agentNavItems;
   const isExpanded = variant === 'expanded';
+
+  // Per-brand inbox links (rendered right under "Inbox"). Only meaningful when
+  // there is more than one brand to segregate.
+  const { data: brandsData } = useBrands();
+  const brands = (brandsData?.brands ?? []).filter((b) => b.is_active !== false);
+  const showBrandLinks = brands.length > 1;
 
   const handleLogout = async () => {
     onNavigate?.();
@@ -113,32 +121,71 @@ export default function Sidebar({ variant = 'compact', onNavigate }: SidebarProp
         )}
       >
         {navItems.map((item) => (
-          <NavLink
-            key={item.path}
-            to={item.path}
-            onClick={handleNavClick}
-            className={({ isActive }) =>
-              clsx(
-                'rounded-lg flex items-center transition-colors',
-                isExpanded
-                  ? 'px-3 py-3 gap-3'
-                  : 'w-10 h-10 justify-center group relative',
-                isActive
-                  ? 'bg-primary-50 text-primary-600'
-                  : 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
-              )
-            }
-          >
-            <item.icon className="w-5 h-5 flex-shrink-0" />
-            {isExpanded ? (
-              <span className="text-sm font-medium">{item.label}</span>
-            ) : (
-              /* Tooltip for compact mode */
-              <span className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all whitespace-nowrap">
-                {item.label}
-              </span>
-            )}
-          </NavLink>
+          <Fragment key={item.path}>
+            <NavLink
+              to={item.path}
+              // Exact match so "Inbox" (all) isn't highlighted on /inbox/:brand routes
+              end={item.path === '/inbox'}
+              onClick={handleNavClick}
+              className={({ isActive }) =>
+                clsx(
+                  'rounded-lg flex items-center transition-colors',
+                  isExpanded
+                    ? 'px-3 py-3 gap-3'
+                    : 'w-10 h-10 justify-center group relative',
+                  isActive
+                    ? 'bg-primary-50 text-primary-600'
+                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
+                )
+              }
+            >
+              <item.icon className="w-5 h-5 flex-shrink-0" />
+              {isExpanded ? (
+                <span className="text-sm font-medium">{item.label}</span>
+              ) : (
+                /* Tooltip for compact mode */
+                <span className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all whitespace-nowrap">
+                  {item.label}
+                </span>
+              )}
+            </NavLink>
+
+            {/* Per-brand inbox links, indented under "Inbox" */}
+            {item.path === '/inbox' && showBrandLinks && brands.map((brand) => (
+              <NavLink
+                key={brand.slug}
+                to={`/inbox/${brand.slug}`}
+                onClick={handleNavClick}
+                className={({ isActive }) =>
+                  clsx(
+                    'rounded-lg flex items-center transition-colors',
+                    isExpanded
+                      ? 'px-3 py-2 gap-3 ml-3'
+                      : 'w-10 h-10 justify-center group relative',
+                    isActive
+                      ? 'bg-gray-100 text-gray-900 font-medium'
+                      : 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
+                  )
+                }
+              >
+                {/* Brand dot (compact) / colored bullet (expanded) */}
+                <span
+                  className={clsx(
+                    'rounded-full flex-shrink-0',
+                    isExpanded ? 'w-2.5 h-2.5' : 'w-3 h-3'
+                  )}
+                  style={{ backgroundColor: brand.color }}
+                />
+                {isExpanded ? (
+                  <span className="text-sm">{brand.name}</span>
+                ) : (
+                  <span className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all whitespace-nowrap">
+                    {brand.name}
+                  </span>
+                )}
+              </NavLink>
+            ))}
+          </Fragment>
         ))}
       </nav>
 

@@ -23,12 +23,14 @@ import type {
   ExpandedSections,
   Conversation,
   Agent,
+  Brand,
 } from '../types';
 import { TAG_DEFINITIONS } from '../types';
 import {
   useInfiniteConversations,
   useAgents,
   useConversationCounts,
+  useBrands,
 } from '../../../hooks/useApi';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useIsMobile } from '../../../hooks/useMediaQuery';
@@ -58,6 +60,7 @@ interface InboxContextState {
   assignmentFilter: AssignmentFilter;
   selectedTag: string | null;
   selectedBrand: string | null;
+  lockedBrand: Brand | null; // non-null when the view is a per-brand inbox route
   expandedSections: ExpandedSections;
 
   // Selection State
@@ -118,9 +121,11 @@ const InboxContext = createContext<InboxContextState | undefined>(undefined);
 
 interface InboxProviderProps {
   children: ReactNode;
+  /** When set (from the /inbox/:brandSlug route), the whole view is locked to this brand. */
+  lockedBrandSlug?: string;
 }
 
-export function InboxProvider({ children }: InboxProviderProps) {
+export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps) {
   const { agent, isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -168,8 +173,18 @@ export function InboxProvider({ children }: InboxProviderProps) {
     return undefined;
   }, [assignmentFilter]);
 
-  // PERFORMANCE: Fetch counts from server (single query)
-  const { data: serverCounts } = useConversationCounts();
+  // Resolve the route-locked brand (from /inbox/:brandSlug) to a Brand object.
+  const { data: brandsData } = useBrands();
+  const lockedBrand = useMemo<Brand | null>(() => {
+    if (!lockedBrandSlug) return null;
+    return brandsData?.brands.find((b) => b.slug === lockedBrandSlug) ?? null;
+  }, [lockedBrandSlug, brandsData]);
+
+  // The effective brand scope: a route-locked brand overrides the sidebar filter.
+  const effectiveBrandId = lockedBrand?.id ?? (selectedBrand || undefined);
+
+  // PERFORMANCE: Fetch counts from server (single query), scoped to the brand.
+  const { data: serverCounts } = useConversationCounts(effectiveBrandId);
 
   // Use infinite scroll for conversations with server-side search
   const {
@@ -184,7 +199,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
     assignedToParam,
     undefined, // status filter handled client-side for now
     100, // page size: loads 100 conversations per page
-    selectedBrand || undefined // brand filter applied server-side (correct with pagination)
+    effectiveBrandId // brand scope applied server-side (correct with pagination)
   );
 
   const { data: agentsData } = useAgents();
@@ -374,6 +389,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
       assignmentFilter,
       selectedTag,
       selectedBrand,
+      lockedBrand,
       expandedSections,
       selectedConversationId,
       selectedConversation,
@@ -418,6 +434,7 @@ export function InboxProvider({ children }: InboxProviderProps) {
       assignmentFilter,
       selectedTag,
       selectedBrand,
+      lockedBrand,
       expandedSections,
       selectedConversationId,
       selectedConversation,

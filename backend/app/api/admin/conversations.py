@@ -158,6 +158,7 @@ class ConversationCountsResponse(BaseModel):
 
 @router.get("/counts", response_model=ConversationCountsResponse)
 async def get_conversation_counts(
+    brand_id: Optional[str] = Query(default=None, description="Scope counts to a brand UUID"),
     current_agent: Agent = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
@@ -167,6 +168,9 @@ async def get_conversation_counts(
     PERFORMANCE: This endpoint returns counts in a single database query,
     avoiding the need to fetch all conversations just to count them.
     Use this instead of fetching all conversations for sidebar badge counts.
+
+    When brand_id is provided, all counts are scoped to that brand (used by the
+    per-brand inbox views).
     """
     # Single query with conditional aggregation for all counts
     counts_query = select(
@@ -232,6 +236,13 @@ async def get_conversation_counts(
             Conversation.status != ConversationStatus.CLOSED
         ).label('replied_waiting_count'),
     ).select_from(Conversation)
+
+    # Scope every count to a single brand for the per-brand inbox views.
+    if brand_id:
+        try:
+            counts_query = counts_query.where(Conversation.brand_id == UUID(brand_id))
+        except ValueError:
+            pass  # Ignore invalid brand UUID
 
     result = await db.execute(counts_query)
     row = result.one()

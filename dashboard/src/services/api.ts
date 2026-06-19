@@ -184,8 +184,9 @@ export interface ConversationCounts {
  * Get conversation counts in a single query.
  * Use this instead of fetching all conversations just for badge counts.
  */
-export const getConversationCounts = async (): Promise<ConversationCounts> => {
-  const { data } = await api.get('/conversations/counts');
+export const getConversationCounts = async (brandId?: string): Promise<ConversationCounts> => {
+  const params = brandId ? `?brand_id=${encodeURIComponent(brandId)}` : '';
+  const { data } = await api.get(`/conversations/counts${params}`);
   return data;
 };
 

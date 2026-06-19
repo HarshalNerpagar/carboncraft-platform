@@ -66,10 +66,10 @@ export function useOrderStats() {
  * Get conversation counts for sidebar badges.
  * PERFORMANCE: Single database query instead of fetching all conversations.
  */
-export function useConversationCounts() {
+export function useConversationCounts(brandId?: string) {
   return useQuery({
-    queryKey: ['conversation-counts'],
-    queryFn: api.getConversationCounts,
+    queryKey: ['conversation-counts', brandId],
+    queryFn: () => api.getConversationCounts(brandId),
     staleTime: 60000, // Cache for 1 minute
     refetchInterval: 60000, // Light refresh every minute (not 30s)
   });

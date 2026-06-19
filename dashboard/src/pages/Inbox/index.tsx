@@ -19,7 +19,7 @@
  */
 
 import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useParams } from 'react-router-dom';
 import { Loader2, AlertCircle, Filter, SlidersHorizontal, Menu } from 'lucide-react';
 import clsx from 'clsx';
 import { InboxProvider, useInbox } from './contexts/InboxContext';
@@ -450,8 +450,10 @@ function InboxContent() {
 
 // Main export with Provider wrapper
 export default function Inbox() {
+  // When the route is /inbox/:brandSlug, lock the whole view to that brand.
+  const { brandSlug } = useParams<{ brandSlug?: string }>();
   return (
-    <InboxProvider>
+    <InboxProvider lockedBrandSlug={brandSlug}>
       <InboxContent />
     </InboxProvider>
   );
