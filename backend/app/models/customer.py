@@ -59,12 +59,28 @@ class Customer(Base):
         default=uuid4,
     )
 
-    # Contact Information
-    phone: Mapped[str] = mapped_column(
+    # Contact Information.
+    # phone is nullable so Instagram-origin customers (who have no phone, only an
+    # IGSID) can exist. UNIQUE is kept — Postgres allows many NULLs, so WhatsApp
+    # de-duplication by phone still holds.
+    phone: Mapped[Optional[str]] = mapped_column(
         String(15),
         unique=True,
         index=True,
-        nullable=False,
+        nullable=True,
+    )
+    # Instagram-scoped user id (IGSID) — the identity key for Instagram customers.
+    instagram_id: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        unique=True,
+        index=True,
+        nullable=True,
+        comment="Instagram-scoped ID (IGSID) for Instagram-origin customers",
+    )
+    instagram_username: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        comment="Instagram @username (display only)",
     )
     name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)

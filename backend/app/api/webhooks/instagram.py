@@ -1,0 +1,215 @@
+"""
+CarbonCraft AI System - Instagram Webhook Handler
+
+Handles incoming Instagram Direct Messages via Meta's webhooks. Manual-only inbox:
+messages are saved and broadcast to agents; no AI auto-reply. Mirrors the WhatsApp
+handler and reuses the channel-agnostic services (conversation, save, broadcast,
+lead scoring); only customer identity (IGSID) and the message-id field differ.
+"""
+
+import json
+import traceback
+from datetime import datetime, timezone
+from uuid import UUID
+
+import structlog
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.core.pii_redactor import redact_pii
+from app.core.security import verify_meta_webhook_signature
+from app.core.database import async_session_maker
+from app.models import SenderType, MessageType
+from app.models.conversation import Conversation, ConversationStatus
+from app.models.message import Message
+from app.services.whatsapp_service import WhatsAppService
+from app.services.lead_scoring_service import LeadScoringService
+from app.websocket.manager import connection_manager
+from app.websocket.events import NewMessageEvent, ConversationListUpdateEvent
+
+logger = structlog.get_logger(__name__)
+
+router = APIRouter(prefix="/instagram", tags=["Instagram Webhook"])
+
+
+def _verify_token() -> str:
+    """Instagram verify token, falling back to the shared WhatsApp one if unset."""
+    return settings.instagram_verify_token or settings.whatsapp_verify_token
+
+
+@router.get("", response_class=PlainTextResponse)
+async def verify_webhook(
+    hub_mode: str = Query(alias="hub.mode"),
+    hub_challenge: str = Query(alias="hub.challenge"),
+    hub_verify_token: str = Query(alias="hub.verify_token"),
+) -> str:
+    """Instagram webhook verification endpoint."""
+    if hub_mode != "subscribe" or hub_verify_token != _verify_token():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Verification failed")
+    logger.info("=== INSTAGRAM WEBHOOK VERIFIED ===")
+    return hub_challenge
+
+
+@router.post("", status_code=status.HTTP_200_OK)
+async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -> dict:
+    """Receive incoming Instagram messages (same Meta app → shared app secret)."""
+    logger.info("=== INSTAGRAM WEBHOOK POST RECEIVED ===")
+
+    raw_body = await request.body()
+    signature = request.headers.get("X-Hub-Signature-256", "")
+    if not verify_meta_webhook_signature(raw_body, signature, settings.whatsapp_app_secret):
+        logger.warning("Instagram webhook signature verification failed — rejecting")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid webhook signature")
+
+    try:
+        body = json.loads(raw_body)
+        logger.info("IG webhook body parsed", body=json.dumps(redact_pii(body), indent=2)[:500])
+    except Exception as e:
+        logger.error("Failed to parse IG webhook body", error=str(e))
+        return {"status": "error", "message": "Invalid JSON"}
+
+    # Extract (igsid, ig_account_id, mid, text) tuples, pairing each message with
+    # the IG account it arrived on (entry[].messaging[]).
+    events = []
+    for entry in body.get("entry", []):
+        for m in entry.get("messaging", []):
+            msg = m.get("message")
+            if not msg or msg.get("is_echo"):
+                continue  # skip our own echoes, reactions, reads, postbacks
+            sender = (m.get("sender") or {}).get("id")
+            recipient = (m.get("recipient") or {}).get("id")
+            text = msg.get("text")
+            mid = msg.get("mid")
+            if sender and recipient and mid:
+                events.append(
+                    {
+                        "igsid": sender,
+                        "ig_account_id": recipient,
+                        "mid": mid,
+                        "text": text or "[media]",
+                        "has_media": bool(msg.get("attachments")),
+                    }
+                )
+
+    if events:
+        logger.info("=== PROCESSING IG MESSAGES IN BACKGROUND ===", count=len(events))
+        background_tasks.add_task(process_incoming_instagram_messages, events=events)
+
+    return {"status": "ok"}
+
+
+async def process_incoming_instagram_messages(events: list) -> None:
+    """Persist incoming Instagram messages and broadcast to the dashboard."""
+    logger.info("=== STARTING IG MESSAGE PROCESSING ===", count=len(events))
+    service = WhatsAppService()
+
+    for ev in events:
+        try:
+            igsid = ev["igsid"]
+            ig_account_id = ev["ig_account_id"]
+            mid = ev["mid"]
+            content = ev["text"]
+
+            async with async_session_maker() as db:
+                # Resolve the connected Instagram account (fail-closed on unknown).
+                channel = await service.get_channel_by_phone_number_id(db, ig_account_id)
+                if channel is None or channel.channel_type.value != "instagram":
+                    logger.error(
+                        "Inbound IG message for UNKNOWN/invalid account — dropping (fail-closed). "
+                        "Seed an active instagram channel row to enable this account.",
+                        ig_account_id=ig_account_id,
+                        mid=mid,
+                    )
+                    continue
+
+                # Dedup by Instagram message id.
+                existing = (
+                    await db.execute(select(Message).where(Message.instagram_message_id == mid))
+                ).scalar_one_or_none()
+                if existing is not None:
+                    logger.info("Duplicate IG message, skipping", mid=mid)
+                    continue
+
+                # Customer (by IGSID) + brand-tagged conversation.
+                customer, _ = await service.get_or_create_customer_by_instagram(db, igsid)
+                conversation = await service.get_or_create_conversation(
+                    db=db, customer_id=customer.id, channel_account=channel
+                )
+
+                # Manual-only inbox: every inbound message needs agent attention.
+                conv_locked = (
+                    await db.execute(
+                        select(Conversation).where(Conversation.id == conversation.id).with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if conv_locked is None:
+                    continue
+                conv_locked.last_customer_message_at = datetime.now(timezone.utc)
+                if conv_locked.status not in [ConversationStatus.ACTIVE, ConversationStatus.ESCALATED]:
+                    conv_locked.status = ConversationStatus.WAITING
+                conv_locked.needs_attention = True
+
+                incoming_msg = await service.save_message(
+                    db=db,
+                    conversation_id=conversation.id,
+                    content=content,
+                    sender_type=SenderType.CUSTOMER,
+                    message_type=MessageType.TEXT,
+                    instagram_message_id=mid,
+                )
+                await db.commit()
+                logger.info("IG message saved", message_id=str(incoming_msg.id), conversation_id=str(conversation.id))
+
+                # Broadcast to the dashboard (same events as WhatsApp).
+                try:
+                    sender_name = customer.instagram_username or customer.name or "Instagram user"
+                    ws_event = NewMessageEvent.create(
+                        message_id=str(incoming_msg.id),
+                        conversation_id=str(conversation.id),
+                        customer_id=str(customer.id),
+                        content=content,
+                        message_type=MessageType.TEXT.value,
+                        direction="inbound",
+                        sender_name=sender_name,
+                        media_url=None,
+                        created_at=incoming_msg.created_at.isoformat() if incoming_msg.created_at else None,
+                        is_ai_generated=False,
+                    )
+                    ws_list_event = ConversationListUpdateEvent.create(
+                        conversation_id=str(conversation.id),
+                        last_message_preview=content or "[media]",
+                        last_message_at=incoming_msg.created_at.isoformat()
+                        if incoming_msg.created_at
+                        else datetime.now(timezone.utc).isoformat(),
+                        direction="inbound",
+                        sender_name=sender_name,
+                        is_ai_generated=False,
+                    )
+                    await connection_manager.broadcast_new_message(
+                        conversation_id=conversation.id,
+                        full_event=ws_event,
+                        list_event=ws_list_event,
+                        assigned_agent_id=conversation.assigned_to_id,
+                    )
+                except Exception as e:
+                    logger.warning("Failed to broadcast IG message", error=str(e))
+
+                # Lead scoring (channel-agnostic).
+                try:
+                    score_events = await LeadScoringService(db).process_message(
+                        customer=customer, message=incoming_msg, conversation=conversation
+                    )
+                    if score_events:
+                        logger.info("Lead score updated (IG)", customer_id=str(customer.id))
+                except Exception as e:
+                    logger.error("Lead scoring failed (IG)", error=str(e))
+
+        except Exception as e:
+            logger.error(
+                "=== FAILED TO PROCESS IG MESSAGE ===",
+                mid=ev.get("mid"),
+                error=str(e),
+                traceback=traceback.format_exc(),
+            )

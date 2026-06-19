@@ -118,6 +118,10 @@ services:
       SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
       SHIPROCKET_PICKUP_LOCATION: ${SHIPROCKET_PICKUP_LOCATION:-work}
 
+      # Instagram (webhook verify token; per-account token lives on the channel row)
+      INSTAGRAM_VERIFY_TOKEN: ${INSTAGRAM_VERIFY_TOKEN:-}
+      INSTAGRAM_API_BASE: ${INSTAGRAM_API_BASE:-https://graph.facebook.com/v21.0}
+
       # Website API
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}
       METALEXPRESS_WEBSITE_API_KEY: ${METALEXPRESS_WEBSITE_API_KEY:-}

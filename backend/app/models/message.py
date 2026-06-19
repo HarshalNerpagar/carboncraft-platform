@@ -87,6 +87,13 @@ class Message(Base):
         index=True,
         comment="Message ID from WhatsApp API",
     )
+    # Instagram Integration
+    instagram_message_id: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        index=True,
+        comment="Message ID (mid) from Instagram messaging API",
+    )
 
     # Reply threading - reference to message being replied to
     reply_to_message_id: Mapped[Optional[UUID]] = mapped_column(

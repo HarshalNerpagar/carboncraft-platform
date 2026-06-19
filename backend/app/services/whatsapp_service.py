@@ -209,6 +209,50 @@ class WhatsAppService:
 
         return customer, True  # New customer
 
+    async def get_or_create_customer_by_instagram(
+        self,
+        db: AsyncSession,
+        igsid: str,
+        username: Optional[str] = None,
+    ) -> Tuple[Customer, bool]:
+        """
+        Get or create a customer keyed by Instagram-scoped ID (IGSID).
+
+        Separate from the phone-based path: Instagram users have no phone. The
+        same create-create race guard as get_or_create_customer applies (the
+        unique instagram_id constraint lets exactly one writer win).
+        """
+        result = await db.execute(
+            select(Customer).where(Customer.instagram_id == igsid)
+        )
+        customer = result.scalar_one_or_none()
+        if customer:
+            if username and not customer.instagram_username:
+                customer.instagram_username = username
+                await db.commit()
+            return customer, False
+
+        customer = Customer(
+            instagram_id=igsid,
+            instagram_username=username,
+            name=username,
+            source=CustomerSource.INSTAGRAM,
+        )
+        db.add(customer)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            existing = (
+                await db.execute(select(Customer).where(Customer.instagram_id == igsid))
+            ).scalar_one_or_none()
+            if existing is None:
+                raise
+            return existing, False
+        await db.refresh(customer)
+        logger.info("Created new Instagram customer", customer_id=str(customer.id), igsid=igsid[-6:])
+        return customer, True
+
     def _normalize_indian_phone(self, phone: str) -> str:
         """
         Normalize phone number to consistent 10-digit Indian format.
@@ -358,6 +402,7 @@ class WhatsAppService:
         sender_type: SenderType,
         message_type: MessageType = MessageType.TEXT,
         whatsapp_message_id: Optional[str] = None,
+        instagram_message_id: Optional[str] = None,
         media_url: Optional[str] = None,
         reply_to_message_id: Optional[UUID] = None,
     ) -> Message:
@@ -371,6 +416,7 @@ class WhatsAppService:
             sender_type: Who sent the message
             message_type: Type of message
             whatsapp_message_id: WhatsApp's message ID
+            instagram_message_id: Instagram's message id (mid)
             media_url: URL for media content (images, documents, etc.)
             reply_to_message_id: UUID of message being replied to (for threading)
 
@@ -383,6 +429,7 @@ class WhatsAppService:
             sender_type=sender_type,
             message_type=message_type,
             whatsapp_message_id=whatsapp_message_id,
+            instagram_message_id=instagram_message_id,
             media_url=media_url,
             reply_to_message_id=reply_to_message_id,
         )

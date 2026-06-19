@@ -147,11 +147,19 @@ class Settings(BaseSettings):
     # ===========================================
     instagram_page_id: str = Field(
         default="",
-        description="Instagram page ID",
+        description="Instagram account/page ID (fallback when a channel has none)",
     )
     instagram_access_token: str = Field(
         default="",
-        description="Instagram access token",
+        description="Instagram access token (fallback when a channel has none)",
+    )
+    instagram_verify_token: str = Field(
+        default="",
+        description="Instagram webhook verify token (falls back to whatsapp_verify_token if empty)",
+    )
+    instagram_api_base: str = Field(
+        default="https://graph.facebook.com/v21.0",
+        description="Base URL for the Instagram messaging Graph API",
     )
 
     # ===========================================

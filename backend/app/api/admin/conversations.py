@@ -25,6 +25,7 @@ UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
 UPLOADS_DIR.mkdir(exist_ok=True)
 from app.models import Agent, Brand, Channel, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, Tag
 from app.integrations.whatsapp_client import whatsapp_client, whatsapp_client_for, WhatsAppAPIError
+from app.integrations.instagram_client import instagram_client_for
 from app.services.whatsapp_service import WhatsAppService
 from app.services.memory_service import memory_service
 from app.services.media_security_service import (
@@ -1029,25 +1030,41 @@ async def send_message(
         reply_to=request.reply_to_message_id,
     )
 
-    # Send message via WhatsApp
+    # Send the reply on the conversation's own channel (WhatsApp or Instagram),
+    # from the brand's own connected account (outbound-identity lock).
+    whatsapp_message_id = None
+    instagram_message_id = None
+    channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
     try:
-        # Format phone number with country code
-        phone = conv.customer.phone
-        if not phone.startswith("91"):
-            phone = f"91{phone}"
-
-        # Outbound-identity lock: reply from the SAME number the customer messaged.
-        wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
-        wa_response = await wa_client.send_text_message(
-            to=phone,
-            message=request.content,
-            reply_to_whatsapp_id=reply_to_whatsapp_id,
-        )
-        whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
+        if channel_type == "instagram":
+            igsid = conv.customer.instagram_id
+            if not igsid:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Customer has no Instagram id to reply to",
+                )
+            ig_client = instagram_client_for(conv.channel_account)
+            ig_response = await ig_client.send_text_message(to_igsid=igsid, message=request.content)
+            instagram_message_id = ig_response.get("message_id") or ig_response.get("mid")
+        else:
+            # WhatsApp: format phone with country code and send from the brand's number.
+            phone = conv.customer.phone
+            if not phone.startswith("91"):
+                phone = f"91{phone}"
+            wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
+            wa_response = await wa_client.send_text_message(
+                to=phone,
+                message=request.content,
+                reply_to_whatsapp_id=reply_to_whatsapp_id,
+            )
+            whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(
-            "Failed to send WhatsApp message",
+            "Failed to send message",
             error=str(e),
+            channel=channel_type,
             conversation_id=conversation_id,
         )
         raise HTTPException(
@@ -1084,6 +1101,7 @@ async def send_message(
         sender_type=SenderType.AGENT,
         message_type=MessageType.TEXT,
         whatsapp_message_id=whatsapp_message_id,
+        instagram_message_id=instagram_message_id,
         reply_to_message_id=reply_to_message_uuid,
     )
 
