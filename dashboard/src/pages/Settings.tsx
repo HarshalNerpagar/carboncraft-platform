@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Bot, Bell, Key, MessageSquare, Clock, Users, Loader2, Tag as TagIcon, Plus, Trash2, RotateCcw, X, Edit3, Check } from 'lucide-react';
+import { Bell, Key, MessageSquare, Clock, Users, Loader2, Tag as TagIcon, Plus, Trash2, RotateCcw, X, Edit3, Check } from 'lucide-react';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { useSettings, useUpdateAISettings, useToggleAI, useUpdateBusinessHours, useUpdateGreetings, useUpdateLeadScoring } from '../hooks/useSettings';
@@ -58,8 +58,6 @@ function getTagColorClasses(color: string) {
 
 export default function Settings() {
   const { data: settings, isLoading, error } = useSettings();
-  const updateAI = useUpdateAISettings();
-  const toggleAI = useToggleAI();
   const updateBusinessHours = useUpdateBusinessHours();
   const updateGreetings = useUpdateGreetings();
   const updateLeadScoring = useUpdateLeadScoring();
@@ -108,14 +106,6 @@ export default function Settings() {
       setHasChanges(false);
     }
   }, [settings]);
-
-  const handleAIToggle = async () => {
-    try {
-      await toggleAI.mutateAsync();
-    } catch (err) {
-      console.error('Failed to toggle AI:', err);
-    }
-  };
 
   // Tag handlers
   const handleCreateTag = async () => {
@@ -173,15 +163,6 @@ export default function Settings() {
 
     try {
       // Only update sections that changed
-      if (JSON.stringify(localSettings.ai) !== JSON.stringify(settings.ai)) {
-        await updateAI.mutateAsync({
-          model: localSettings.ai.model,
-          temperature: localSettings.ai.temperature,
-          max_tokens: localSettings.ai.max_tokens,
-          confidence_threshold: localSettings.ai.confidence_threshold,
-        });
-      }
-
       if (JSON.stringify(localSettings.business_hours) !== JSON.stringify(settings.business_hours)) {
         await updateBusinessHours.mutateAsync({
           enabled: localSettings.business_hours.enabled,
@@ -234,7 +215,7 @@ export default function Settings() {
     );
   }
 
-  const isSaving = updateAI.isPending || updateBusinessHours.isPending ||
+  const isSaving = updateBusinessHours.isPending ||
                    updateGreetings.isPending || updateLeadScoring.isPending;
 
   return (
@@ -246,75 +227,6 @@ export default function Settings() {
       </div>
 
       <div className="space-y-4 sm:space-y-6">
-        {/* AI Settings */}
-        <Card className="p-4 sm:p-6">
-          <div className="flex items-start gap-3 sm:gap-4">
-            <div className="p-1.5 sm:p-2 bg-cyan-100 rounded-lg flex-shrink-0">
-              <Bot className="w-5 h-5 sm:w-6 sm:h-6 text-cyan-600" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <h3 className="text-base sm:text-lg font-medium text-gray-900">AI Assistant</h3>
-              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 sm:mt-1">Configure AI-powered responses</p>
-
-              <div className="mt-4 space-y-4">
-                <div className="flex items-center justify-between py-3 border-b border-gray-100">
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">Enable AI Responses</p>
-                    <p className="text-xs text-gray-500">AI will automatically respond to customer messages</p>
-                  </div>
-                  <Toggle
-                    enabled={localSettings.ai.enabled}
-                    onChange={handleAIToggle}
-                    disabled={toggleAI.isPending}
-                  />
-                </div>
-
-                <div className="py-3 border-b border-gray-100">
-                  <p className="text-sm font-medium text-gray-900 mb-2">AI Model</p>
-                  <select
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    value={localSettings.ai.model}
-                    onChange={(e) => handleSettingChange('ai', 'model', e.target.value)}
-                  >
-                    <option value="sarvam-m">Sarvam M (Hindi/Hinglish optimized)</option>
-                    <option value="claude-sonnet-4-20250514">Claude 4 Sonnet</option>
-                    <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet (Fallback)</option>
-                  </select>
-                </div>
-
-                <div className="py-3 border-b border-gray-100">
-                  <p className="text-sm font-medium text-gray-900 mb-2">Temperature: {localSettings.ai.temperature}</p>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    value={localSettings.ai.temperature}
-                    onChange={(e) => handleSettingChange('ai', 'temperature', parseFloat(e.target.value))}
-                    className="w-full"
-                  />
-                  <div className="flex justify-between text-xs text-gray-400">
-                    <span>Precise</span>
-                    <span>Creative</span>
-                  </div>
-                </div>
-
-                <div className="py-3">
-                  <p className="text-sm font-medium text-gray-900 mb-2">Max Tokens</p>
-                  <input
-                    type="number"
-                    min="100"
-                    max="4096"
-                    value={localSettings.ai.max_tokens}
-                    onChange={(e) => handleSettingChange('ai', 'max_tokens', parseInt(e.target.value))}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </Card>
-
         {/* Business Hours */}
         <Card className="p-4 sm:p-6">
           <div className="flex items-start gap-3 sm:gap-4">
@@ -1021,28 +933,8 @@ export default function Settings() {
                 <div className="py-3 border-b border-gray-100">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-sm font-medium text-gray-900">Sarvam AI API Key</p>
-                      <code className="text-xs text-gray-500">sk_ijema2t4_****</code>
-                    </div>
-                    <span className="px-2 py-1 bg-green-100 text-green-700 text-xs rounded-full">Active</span>
-                  </div>
-                </div>
-
-                <div className="py-3 border-b border-gray-100">
-                  <div className="flex items-center justify-between">
-                    <div>
                       <p className="text-sm font-medium text-gray-900">WhatsApp API Token</p>
                       <code className="text-xs text-gray-500">EAAIo0kyGbwM****</code>
-                    </div>
-                    <span className="px-2 py-1 bg-green-100 text-green-700 text-xs rounded-full">Active</span>
-                  </div>
-                </div>
-
-                <div className="py-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-gray-900">Anthropic API Key</p>
-                      <code className="text-xs text-gray-500">sk-ant-api03-****</code>
                     </div>
                     <span className="px-2 py-1 bg-green-100 text-green-700 text-xs rounded-full">Active</span>
                   </div>
