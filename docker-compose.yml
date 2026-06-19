@@ -122,7 +122,7 @@ services:
       # per-account token lives on the channel row)
       INSTAGRAM_VERIFY_TOKEN: ${INSTAGRAM_VERIFY_TOKEN:-}
       INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
-      INSTAGRAM_API_BASE: ${INSTAGRAM_API_BASE:-https://graph.facebook.com/v21.0}
+      INSTAGRAM_API_BASE: ${INSTAGRAM_API_BASE:-https://graph.instagram.com/v21.0}
 
       # Website API
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}

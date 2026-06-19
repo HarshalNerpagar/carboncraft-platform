@@ -49,7 +49,7 @@ class InstagramClient:
         self.ig_account_id = ig_account_id or settings.instagram_page_id
         self.access_token = access_token or settings.instagram_access_token
         base = getattr(settings, "instagram_api_base", "") or DEFAULT_INSTAGRAM_API_BASE
-        self.base_url = f"{base.rstrip('/')}/{self.ig_account_id}"
+        self.api_base = base.rstrip("/")
 
         if not self.access_token:
             logger.warning("Instagram access token not configured")
@@ -94,9 +94,11 @@ class InstagramClient:
             "message": {"text": message},
             "messaging_type": "RESPONSE",
         }
+        # Instagram Login flow: send via /me/messages — the token identifies the
+        # account, avoiding any account-id ambiguity.
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
-                f"{self.base_url}/messages",
+                f"{self.api_base}/me/messages",
                 headers=self._get_headers(),
                 json=payload,
             )
