@@ -89,20 +89,27 @@ async def import_channel(channel: Channel) -> None:
                 igsid = str(customer_p["id"])
                 username = customer_p.get("username")
 
-                # message id list for this conversation (newest first)
-                msg_ids = []
-                m_url = f"{API_BASE}/{cid}/messages"
-                m_params = {"access_token": token}
+                # Fetch ALL messages for this conversation in ONE call (nested field
+                # expansion) — far fewer API calls than per-message fetches, so we can
+                # import the whole inbox without burning the rate limit. Paginate the
+                # nested messages edge for long threads.
+                messages = []
+                m_url = f"{API_BASE}/{cid}"
+                m_params = {
+                    "fields": "messages.limit(50){id,created_time,from,to,message,is_unsupported}",
+                    "access_token": token,
+                }
                 mpage = 0
-                while m_url and len(msg_ids) < MAX_MESSAGES_PER_CONVO and mpage < 50:
+                while m_url and len(messages) < MAX_MESSAGES_PER_CONVO and mpage < 30:
                     mdata = await _get(client, m_url, m_params)
-                    for m in mdata.get("data", []):
-                        msg_ids.append(m["id"])
-                    m_url = (mdata.get("paging") or {}).get("next")
+                    block = (mdata.get("messages") or mdata) if mpage == 0 else mdata
+                    page_msgs = block.get("data", [])
+                    messages.extend(page_msgs)
+                    m_url = (block.get("paging") or {}).get("next")
                     m_params = {}  # 'next' is a full URL
                     mpage += 1
 
-                if not msg_ids:
+                if not messages:
                     continue
 
                 async with async_session_maker() as db:
@@ -116,24 +123,21 @@ async def import_channel(channel: Channel) -> None:
                     latest_overall_at = None
 
                     # oldest first so created_at ordering reads naturally
-                    for mid in reversed(msg_ids):
+                    for m in reversed(messages):
+                        mid = m.get("id")
+                        if not mid:
+                            continue
                         exists = (
                             await db.execute(select(Message).where(Message.instagram_message_id == mid))
                         ).scalar_one_or_none()
                         if exists:
                             continue
-                        detail = await _get(
-                            client, f"{API_BASE}/{mid}",
-                            {"fields": "id,created_time,from,to,message", "access_token": token},
-                        )
-                        if not detail:
-                            continue
-                        text = detail.get("message")
+                        text = m.get("message")
                         if not text:
-                            text = "[unsupported message]" if detail.get("is_unsupported") else "[media]"
-                        from_id = str((detail.get("from") or {}).get("id"))
+                            text = "[unsupported message]" if m.get("is_unsupported") else "[media]"
+                        from_id = str((m.get("from") or {}).get("id"))
                         is_from_business = from_id == str(ig_account_id)
-                        created = _parse_time(detail.get("created_time", ""))
+                        created = _parse_time(m.get("created_time", ""))
 
                         msg = Message(
                             conversation_id=conversation.id,
