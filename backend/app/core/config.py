@@ -157,6 +157,11 @@ class Settings(BaseSettings):
         default="",
         description="Instagram webhook verify token (falls back to whatsapp_verify_token if empty)",
     )
+    instagram_app_secret: str = Field(
+        default="",
+        description="Instagram (Chat_Bot-IG) app secret for webhook signature verification; "
+        "falls back to whatsapp_app_secret if empty",
+    )
     instagram_api_base: str = Field(
         default="https://graph.facebook.com/v21.0",
         description="Base URL for the Instagram messaging Graph API",

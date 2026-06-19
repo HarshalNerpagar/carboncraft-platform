@@ -118,8 +118,10 @@ services:
       SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
       SHIPROCKET_PICKUP_LOCATION: ${SHIPROCKET_PICKUP_LOCATION:-work}
 
-      # Instagram (webhook verify token; per-account token lives on the channel row)
+      # Instagram (Chat_Bot-IG is a SEPARATE Meta app → its own app secret;
+      # per-account token lives on the channel row)
       INSTAGRAM_VERIFY_TOKEN: ${INSTAGRAM_VERIFY_TOKEN:-}
+      INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
       INSTAGRAM_API_BASE: ${INSTAGRAM_API_BASE:-https://graph.facebook.com/v21.0}
 
       # Website API

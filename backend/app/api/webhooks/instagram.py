@@ -39,6 +39,11 @@ def _verify_token() -> str:
     return settings.instagram_verify_token or settings.whatsapp_verify_token
 
 
+def _app_secret() -> str:
+    """Instagram app secret (Chat_Bot-IG is a separate Meta app), fallback to WhatsApp's."""
+    return settings.instagram_app_secret or settings.whatsapp_app_secret
+
+
 @router.get("", response_class=PlainTextResponse)
 async def verify_webhook(
     hub_mode: str = Query(alias="hub.mode"),
@@ -59,7 +64,7 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -
 
     raw_body = await request.body()
     signature = request.headers.get("X-Hub-Signature-256", "")
-    if not verify_meta_webhook_signature(raw_body, signature, settings.whatsapp_app_secret):
+    if not verify_meta_webhook_signature(raw_body, signature, _app_secret()):
         logger.warning("Instagram webhook signature verification failed — rejecting")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid webhook signature")
 
