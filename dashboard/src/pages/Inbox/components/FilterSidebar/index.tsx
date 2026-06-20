@@ -24,6 +24,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/react';
 import WhatsappIcon from '../../../../components/WhatsappIcon';
 import { useInbox } from '../../contexts/InboxContext';
 import { useTagOptions, useBrands } from '../../../../hooks/useApi';
@@ -135,16 +136,8 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
         <div className="space-y-3">
           <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Filter</p>
 
-          {/* Channel segmented control */}
-          <div className="flex items-center gap-0.5 p-0.5 bg-surface-inset rounded-lg">
-            <SegButton active={!selectedChannel} onClick={() => selectChannel(null)}>All</SegButton>
-            <SegButton active={selectedChannel === 'whatsapp'} onClick={() => selectChannel('whatsapp')}>
-              <WhatsappIcon className="w-3.5 h-3.5 text-green-500" /> WhatsApp
-            </SegButton>
-            <SegButton active={selectedChannel === 'instagram'} onClick={() => selectChannel('instagram')}>
-              <Instagram className="w-3.5 h-3.5 text-pink-500" />
-            </SegButton>
-          </div>
+          {/* Channel dropdown */}
+          <ChannelDropdown value={selectedChannel} onChange={selectChannel} />
 
           {/* Quick chips */}
           <div className="flex flex-wrap gap-1.5">
@@ -153,12 +146,14 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
               onClick={() => toggleChip('unreplied')}
               icon={<Clock className="w-3 h-3" />}
               label="Unreplied"
+              count={counts.unreplied}
             />
             <ChipButton
               active={activeChips.has('expiring')}
               onClick={() => toggleChip('expiring')}
               icon={<AlertTriangle className="w-3 h-3" />}
               label="Expiring"
+              count={counts.expiring}
             />
           </div>
 
@@ -292,23 +287,44 @@ const FolderButton = memo(function FolderButton({
   );
 });
 
-interface SegButtonProps {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}
+// Channel selector — a grey/white dropdown (selected option shown white), mirroring
+// the segmented-control look but compact.
+const CHANNELS: { value: string | null; label: string; icon: React.ReactNode }[] = [
+  { value: null, label: 'All channels', icon: null },
+  { value: 'whatsapp', label: 'WhatsApp', icon: <WhatsappIcon className="w-3.5 h-3.5 text-green-500" /> },
+  { value: 'instagram', label: 'Instagram', icon: <Instagram className="w-3.5 h-3.5 text-pink-500" /> },
+];
 
-function SegButton({ active, onClick, children }: SegButtonProps) {
+function ChannelDropdown({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+  const current = CHANNELS.find((c) => c.value === value) ?? CHANNELS[0];
   return (
-    <button
-      onClick={onClick}
-      className={clsx(
-        'flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-colors',
-        active ? 'bg-surface text-ink shadow-card' : 'text-ink-muted hover:text-ink'
-      )}
-    >
-      {children}
-    </button>
+    <Listbox value={value} onChange={onChange}>
+      <ListboxButton className="w-full flex items-center gap-2 p-1 pr-2 rounded-lg bg-surface-inset text-sm focus:outline-none">
+        <span className="flex-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-surface shadow-card text-ink font-medium">
+          {current.icon}
+          {current.label}
+        </span>
+        <ChevronDown className="w-4 h-4 text-ink-faint flex-shrink-0" />
+      </ListboxButton>
+      <ListboxOptions
+        anchor="bottom start"
+        className="z-50 w-[var(--button-width)] mt-1 p-1 rounded-lg bg-surface-inset border border-hairline shadow-card focus:outline-none"
+      >
+        {CHANNELS.map((c) => (
+          <ListboxOption key={c.label} value={c.value} className="focus:outline-none">
+            {({ selected }) => (
+              <div className={clsx(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm cursor-pointer',
+                selected ? 'bg-surface shadow-card text-ink font-medium' : 'text-ink-muted hover:bg-surface/60'
+              )}>
+                {c.icon}
+                {c.label}
+              </div>
+            )}
+          </ListboxOption>
+        ))}
+      </ListboxOptions>
+    </Listbox>
   );
 }
 
@@ -317,9 +333,10 @@ interface ChipButtonProps {
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
+  count?: number;
 }
 
-function ChipButton({ active, onClick, icon, label }: ChipButtonProps) {
+function ChipButton({ active, onClick, icon, label, count }: ChipButtonProps) {
   return (
     <button
       onClick={onClick}
@@ -332,6 +349,11 @@ function ChipButton({ active, onClick, icon, label }: ChipButtonProps) {
     >
       {icon}
       {label}
+      {count != null && count > 0 && (
+        <span className={clsx('tabular-nums font-semibold', active ? 'text-accent' : 'text-ink')}>
+          {count}
+        </span>
+      )}
     </button>
   );
 }

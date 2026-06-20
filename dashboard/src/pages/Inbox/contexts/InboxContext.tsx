@@ -105,6 +105,8 @@ interface InboxContextState {
     my: number;
     unassigned: number;
     resolved: number;
+    unreplied: number;
+    expiring: number;
     tagCounts: Record<string, number>;
   };
 
@@ -261,6 +263,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       my: serverCounts?.my ?? 0,
       unassigned: serverCounts?.unassigned ?? 0,
       resolved: resolvedCount ?? 0,
+      unreplied: serverCounts?.window_active ?? 0,
+      expiring: serverCounts?.window_expiring ?? 0,
       tagCounts,
     };
   }, [serverCounts, resolvedCount, totalConversations, allConversations]);
