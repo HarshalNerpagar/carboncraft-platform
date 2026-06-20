@@ -682,8 +682,8 @@ async def update_order_status(
             detail="Order not found",
         )
 
-    # Block shipping if balance is not paid
-    if data.status == OrderStatus.SHIPPED and not order.is_fully_paid:
+    # Block shipping if balance is not paid (COD collects on delivery, so it ships unpaid).
+    if data.status == OrderStatus.SHIPPED and not order.is_fully_paid and not order.is_cod:
         balance_due = order.balance_due
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -830,8 +830,8 @@ async def add_order_tracking(
             detail="Order not found",
         )
 
-    # Block shipping if balance is not paid
-    if not order.is_fully_paid:
+    # Block shipping if balance is not paid (COD collects on delivery, so it ships unpaid).
+    if not order.is_fully_paid and not order.is_cod:
         balance_due = order.balance_due
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

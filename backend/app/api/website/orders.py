@@ -10,7 +10,7 @@ import asyncio
 import hashlib
 import hmac
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Union
 
 import razorpay
@@ -37,6 +37,9 @@ from app.services.email_service import email_service
 BRAND_TRACK_URL = {
     "carboncraft": "https://carboncraft.in/track?order=",
 }
+
+# Cash-on-delivery surcharge (+20%) applied to the card price, server-side.
+COD_SURCHARGE_MULTIPLIER = Decimal("1.20")
 
 logger = structlog.get_logger(__name__)
 
@@ -339,12 +342,19 @@ async def create_website_order(
     # Create order
     order_service = OrderService(db)
 
-    # Calculate subtotal: product price + pickup fee if applicable.
-    # The doorstep-pickup add-on is brand-specific (CC ₹350 / ME ₹400) and is
-    # paid up-front (in the advance/full "pay now"). It must be included in
-    # order.amount so balance = amount - paid is correct.
+    # Calculate subtotal: (card price [+20% for COD]) + pickup fee if applicable.
+    # COD carries a +20% surcharge applied SERVER-SIDE (the client only sends the
+    # base price + the "cod" option) — the surcharged total is what the courier
+    # collects on delivery. The doorstep-pickup add-on is brand-specific
+    # (CC ₹350 / ME ₹400). All of this is folded into order.amount so
+    # balance = amount - paid stays correct.
     PICKUP_FEE = get_pickup_fee(brand.slug)
-    subtotal = Decimal(str(data.paymentDetails.price))
+    card_price = Decimal(str(data.paymentDetails.price))
+    if payment_option == "cod":
+        card_price = (card_price * COD_SURCHARGE_MULTIPLIER).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    subtotal = card_price
     if data.needsPickup:
         subtotal += PICKUP_FEE
 

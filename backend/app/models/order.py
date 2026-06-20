@@ -494,6 +494,11 @@ class Order(Base):
         return self.balance_due <= Decimal("0.00")
 
     @property
+    def is_cod(self) -> bool:
+        """Cash-on-delivery order — payment is collected at delivery, not before dispatch."""
+        return self.payment_status == PaymentStatus.COD
+
+    @property
     def total_paid(self) -> Decimal:
         """Calculate total amount paid."""
         return self.advance_paid + self.balance_paid
