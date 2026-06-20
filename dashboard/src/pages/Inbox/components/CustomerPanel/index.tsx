@@ -58,8 +58,13 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
 
   const sections = (
     <>
-      {/* Customer snapshot */}
+      {/* Contact & identity */}
       <CustomerInfo customer={customer} />
+
+      <hr className="border-hairline" />
+
+      {/* Orders & payment (balance due) */}
+      {customer?.id && <OrderHistory customerId={customer.id} />}
 
       <hr className="border-hairline" />
 
@@ -68,11 +73,6 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
         conversationId={conversation.id}
         tags={conversation.tags || []}
       />
-
-      <hr className="border-hairline" />
-
-      {/* Recent orders + balance due */}
-      {customer?.id && <OrderHistory customerId={customer.id} />}
 
       <hr className="border-hairline" />
 

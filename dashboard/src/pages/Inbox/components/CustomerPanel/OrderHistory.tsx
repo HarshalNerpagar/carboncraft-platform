@@ -1,13 +1,13 @@
 /**
- * CarbonCraft Inbox - Order History
+ * CarbonCraft Inbox - Orders & payment
  *
- * Recent orders for the customer, surfacing outstanding balance (key follow-up
- * signal: which orders still owe money before dispatch).
+ * Leads with outstanding BALANCE DUE (the key follow-up signal: collect before
+ * dispatch), then a compact recent-orders list.
  */
 
 import { memo } from 'react';
 import type { ElementType } from 'react';
-import { Package, Truck, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { Package, Truck, CheckCircle2, Clock, AlertCircle, IndianRupee } from 'lucide-react';
 import { useCustomerOrders } from '../../../../hooks/useApi';
 import type { Order } from '../../../../types';
 
@@ -21,6 +21,12 @@ const statusConfig: Record<string, { tone: string; icon: ElementType; label: str
   cancelled: { tone: 'bg-status-urgent-tint text-status-urgent', icon: AlertCircle, label: 'Cancelled' },
 };
 
+const inr = (v: string | number) => `₹${Number(v).toLocaleString('en-IN')}`;
+const balanceOf = (o: Order) =>
+  o.payment_status !== 'paid' && o.status !== 'cancelled' && o.balance_amount != null
+    ? Number(o.balance_amount)
+    : 0;
+
 interface OrderHistoryProps {
   customerId: string;
 }
@@ -28,27 +34,44 @@ interface OrderHistoryProps {
 function OrderHistory({ customerId }: OrderHistoryProps) {
   const { data: orders, isLoading } = useCustomerOrders(customerId);
 
+  const sorted = (orders ?? []).slice().sort((a, b) =>
+    new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+  );
+  const outstanding = sorted.reduce((sum, o) => sum + balanceOf(o), 0);
+
   return (
     <div>
-      <h3 className="text-[11px] font-semibold text-ink-faint uppercase tracking-wider mb-2">
-        Orders{orders && orders.length ? ` (${orders.length})` : ''}
-      </h3>
+      <p className="text-[11px] font-semibold text-ink-faint uppercase tracking-wider mb-2">
+        Orders &amp; payment{sorted.length ? ` (${sorted.length})` : ''}
+      </p>
 
       {isLoading ? (
         <p className="text-sm text-ink-faint">Loading…</p>
-      ) : !orders || orders.length === 0 ? (
+      ) : sorted.length === 0 ? (
         <p className="text-sm text-ink-faint">No orders yet</p>
       ) : (
         <div className="space-y-2">
-          {orders.slice(0, 5).map((order: Order) => {
+          {/* Outstanding balance — the hero follow-up signal */}
+          {outstanding > 0 && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-status-urgent-tint">
+              <IndianRupee className="w-4 h-4 text-status-urgent flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-status-urgent tabular-nums leading-tight">
+                  {inr(outstanding)} balance due
+                </p>
+                <p className="text-[11px] text-status-urgent/80 leading-tight">Collect before dispatch</p>
+              </div>
+            </div>
+          )}
+
+          {/* Recent orders */}
+          {sorted.slice(0, 5).map((order: Order) => {
             const config = statusConfig[order.status] || statusConfig.pending;
             const StatusIcon = config.icon;
-            const amount = order.amount ? `₹${Number(order.amount).toLocaleString('en-IN')}` : '';
             const date = order.created_at
               ? new Date(order.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
               : '';
-            const balanceNum = order.balance_amount != null ? Number(order.balance_amount) : NaN;
-            const showBalance = order.payment_status !== 'paid' && !Number.isNaN(balanceNum) && balanceNum > 0;
+            const bal = balanceOf(order);
 
             return (
               <div key={order.id} className="p-2.5 bg-surface-subtle rounded-lg">
@@ -65,11 +88,11 @@ function OrderHistory({ customerId }: OrderHistoryProps) {
                   <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${config.tone}`}>
                     {config.label}
                   </span>
-                  {amount && <span className="text-xs font-medium text-ink tabular-nums">{amount}</span>}
+                  {order.amount && <span className="text-xs font-medium text-ink tabular-nums">{inr(order.amount)}</span>}
                 </div>
-                {showBalance && (
+                {bal > 0 && (
                   <div className="mt-1.5 text-xs font-medium text-status-urgent tabular-nums">
-                    ₹{balanceNum.toLocaleString('en-IN')} balance due
+                    {inr(bal)} due
                   </div>
                 )}
               </div>
