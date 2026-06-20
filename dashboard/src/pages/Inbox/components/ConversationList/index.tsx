@@ -75,7 +75,7 @@ function ConversationList() {
     // View scope (drives which contextual signals the card shows)
     selectedBrand,
     lockedBrand,
-    assignmentFilter,
+    folder,
     // Infinite scroll
     hasNextPage,
     isFetchingNextPage,
@@ -91,7 +91,7 @@ function ConversationList() {
   // Brand stripe only matters in the all-brands cockpit; assignee avatar only in
   // shared views (it is redundant in "Mine").
   const showBrandStripe = !lockedBrand && !selectedBrand;
-  const showAssignee = assignmentFilter !== 'my';
+  const showAssignee = folder !== 'mine';
 
   // Parent ref for virtualization
   const parentRef = useRef<HTMLDivElement>(null);

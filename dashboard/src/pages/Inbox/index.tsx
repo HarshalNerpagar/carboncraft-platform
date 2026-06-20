@@ -42,7 +42,7 @@ import CollapsedStrip from './components/CustomerPanel/CollapsedStrip';
 function LoadingFallback() {
   return (
     <div className="flex items-center justify-center h-full">
-      <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
+      <Loader2 className="w-6 h-6 text-ink-faint animate-spin" />
     </div>
   );
 }
@@ -58,8 +58,8 @@ function InboxContent() {
     error,
     searchQuery,
     setSearchQuery,
-    setSelectedFilter,
-    setAssignmentFilter,
+    setFolder,
+    setChips,
     setSelectedTag,
     clearFilters,
     // Mobile state
@@ -163,12 +163,13 @@ function InboxContent() {
 
         // Filters
         case ShortcutAction.FILTER_ALL:
-          setSelectedFilter('all');
-          setAssignmentFilter('all');
+          setFolder('all');
+          setChips([]);
           setSelectedTag(null);
           break;
         case ShortcutAction.FILTER_UNREAD:
-          setSelectedFilter('needs_escalation');
+          setFolder('all');
+          setChips(['unreplied']);
           break;
         case ShortcutAction.FILTER_HOT_LEADS:
           setSelectedTag('hot_lead');
@@ -210,8 +211,8 @@ function InboxContent() {
       selectedConversationId,
       selectedConversation,
       setSelectedConversationId,
-      setSelectedFilter,
-      setAssignmentFilter,
+      setFolder,
+      setChips,
       setSelectedTag,
       searchQuery,
       clearFilters,
@@ -234,15 +235,14 @@ function InboxContent() {
 
     if (searchParam) {
       setSearchQuery(searchParam);
-      setSelectedFilter('all');
-      setAssignmentFilter('all');
+      setFolder('all');
       setSelectedTag(null);
     }
 
     if (conversationParam) {
       setSelectedConversationId(conversationParam);
     }
-  }, [searchParams, setSearchQuery, setSelectedFilter, setAssignmentFilter, setSelectedTag, setSelectedConversationId]);
+  }, [searchParams, setSearchQuery, setFolder, setSelectedTag, setSelectedConversationId]);
 
   // Select first conversation by default (only if no URL params)
   useEffect(() => {
@@ -328,15 +328,15 @@ function InboxContent() {
           {mobileView === 'list' && (
             <div className="flex-1 flex flex-col">
               {/* Mobile Header with hamburger menu */}
-              <header className="sticky top-0 z-40 bg-white border-b border-gray-200 px-4 h-14 flex items-center gap-3">
+              <header className="sticky top-0 z-40 bg-surface border-b border-hairline px-4 h-14 flex items-center gap-3">
                 <button
                   onClick={openDrawer}
-                  className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors touch-target"
+                  className="p-2 -ml-2 text-ink-muted hover:bg-surface-subtle active:bg-surface-inset rounded-lg transition-colors touch-target"
                   aria-label="Open menu"
                 >
                   <Menu className="w-5 h-5" />
                 </button>
-                <h1 className="flex-1 font-semibold text-gray-900">Inbox</h1>
+                <h1 className="flex-1 font-semibold text-ink">Inbox</h1>
               </header>
 
               <Suspense fallback={<div className="flex-1 bg-white"><LoadingFallback /></div>}>
@@ -348,16 +348,16 @@ function InboxContent() {
                 onClick={() => setShowFilterSheet(true)}
                 className={clsx(
                   'fixed bottom-6 right-6 w-14 h-14 rounded-full shadow-lg',
-                  'bg-primary-600 text-white',
+                  'bg-accent text-white',
                   'flex items-center justify-center',
-                  'hover:bg-primary-700 active:scale-95 transition-all',
+                  'hover:bg-accent-strong active:scale-95 transition-all',
                   'z-40'
                 )}
                 aria-label="Open filters"
               >
                 <SlidersHorizontal className="w-6 h-6" />
                 {activeFilterCount > 0 && (
-                  <span className="absolute top-0 right-0 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white">
+                  <span className="absolute top-0 right-0 w-4 h-4 bg-status-urgent text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-surface">
                     {activeFilterCount}
                   </span>
                 )}

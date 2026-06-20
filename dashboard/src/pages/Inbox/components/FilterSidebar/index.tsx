@@ -1,36 +1,33 @@
 /**
  * CarbonCraft Inbox - Filter Sidebar
  *
- * Left sidebar / bottom sheet with all filter options:
- * - Inbox section (All, Active, AI Handling, Waiting, Unread)
- * - Assignment section (My Chats, Unassigned)
- * - AI Agents section
- * - Tag Filters section (now fetched from API)
- * - Team Inbox section
+ * Slim left rail:
+ * - Primary folders (Unassigned / Mine / All / Resolved) — mutually exclusive
+ * - Filter group: channel segmented control, brand pills (all-brands only),
+ *   quick chips (Unreplied / Expiring), collapsible Tags
  *
- * Responsive: Fixed width sidebar on desktop, full-width in bottom sheet on mobile.
+ * Responsive: fixed width on desktop, full-width inside a bottom sheet on mobile.
  */
 
 import { memo, useMemo, useCallback } from 'react';
 import {
   Inbox as InboxIcon,
   User,
-  Tag,
-  Building2,
+  Layers,
+  CheckCircle2,
   MessageSquare,
   Instagram,
+  Tag,
   ChevronDown,
   ChevronRight,
   Loader2,
-  AlertTriangle,
   Clock,
-  CheckCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
-import { TEAM_MEMBERS } from '../../types';
 import { useTagOptions, useBrands } from '../../../../hooks/useApi';
-import type { Tag as TagType } from '../../../../services/api';
+import type { InboxFolder, QuickChip } from '../../types';
 
 interface FilterSidebarProps {
   /** Callback when a filter is selected (for closing bottom sheet on mobile) */
@@ -39,388 +36,212 @@ interface FilterSidebarProps {
 
 function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
   const {
-    selectedFilter,
-    assignmentFilter,
+    folder,
+    activeChips,
     selectedTag,
     selectedBrand,
     selectedChannel,
     lockedBrand,
     expandedSections,
-    searchQuery,
     counts,
-    setSelectedFilter,
-    setAssignmentFilter,
+    setFolder,
+    toggleChip,
     setSelectedTag,
     setSelectedBrand,
     setSelectedChannel,
     toggleSection,
-    clearFilters,
     isMobile,
   } = useInbox();
 
-  // Wrap filter actions to close bottom sheet on mobile after selection
-  const handleFilterSelect = useCallback((action: () => void) => {
-    action();
-    onFilterSelect?.();
-  }, [onFilterSelect]);
+  const close = onFilterSelect;
 
-  const handleClearFilters = useCallback(() => {
-    clearFilters();
-    setSelectedFilter('all');
-    onFilterSelect?.();
-  }, [clearFilters, setSelectedFilter, onFilterSelect]);
-
-  const handleSetSelectedFilter = useCallback((filter: typeof selectedFilter) => {
-    clearFilters();
-    setSelectedFilter(filter);
-    onFilterSelect?.();
-  }, [clearFilters, setSelectedFilter, onFilterSelect]);
-
-  const handleSetAssignmentFilter = useCallback((filter: typeof assignmentFilter) => {
-    setAssignmentFilter(filter);
-    onFilterSelect?.();
-  }, [setAssignmentFilter, onFilterSelect]);
-
-  const handleSetSelectedTag = useCallback((tag: string | null) => {
-    setSelectedTag(tag);
-    onFilterSelect?.();
-  }, [setSelectedTag, onFilterSelect]);
-
-  const handleSetSelectedBrand = useCallback((brandId: string | null) => {
-    setSelectedBrand(brandId);
-    onFilterSelect?.();
-  }, [setSelectedBrand, onFilterSelect]);
-
-  const handleSetSelectedChannel = useCallback((channel: string | null) => {
-    setSelectedChannel(channel);
-    onFilterSelect?.();
-  }, [setSelectedChannel, onFilterSelect]);
+  const handleFolder = useCallback((f: InboxFolder) => { setFolder(f); close?.(); }, [setFolder, close]);
+  const selectChannel = useCallback((c: string | null) => { setSelectedChannel(c); close?.(); }, [setSelectedChannel, close]);
+  const handleBrand = useCallback((id: string) => { setSelectedBrand(selectedBrand === id ? null : id); close?.(); }, [setSelectedBrand, selectedBrand, close]);
+  const handleTag = useCallback((id: string) => { setSelectedTag(selectedTag === id ? null : id); close?.(); }, [setSelectedTag, selectedTag, close]);
 
   // Fetch tags + brands from API
   const { data: tagsData, isLoading: tagsLoading } = useTagOptions();
   const { data: brandsData, isLoading: brandsLoading } = useBrands();
   const brandsList = brandsData?.brands ?? [];
 
-  // Transform API tags to the format we need
   const tagsList = useMemo(() => {
     if (!tagsData?.tags) return [];
     return tagsData.tags.map((tag) => ({
       id: tag.name,
       label: tag.label,
       emoji: tag.emoji || '',
-      color: tag.color,
     }));
   }, [tagsData?.tags]);
 
-  // Helper to determine if no filters are active
-  const isAllConversationsActive =
-    selectedFilter === 'all' &&
-    !selectedTag &&
-    assignmentFilter === 'all' &&
-    !searchQuery;
-
   return (
     <div className={clsx(
-      "bg-white flex flex-col",
-      // Desktop: fixed width with border
-      // Mobile: full width (bottom sheet provides container)
-      isMobile ? "w-full" : "w-56 border-r border-gray-200"
+      "bg-surface flex flex-col",
+      isMobile ? "w-full" : "w-56 border-r border-hairline"
     )}>
-      {/* Title hidden on mobile (bottom sheet has its own title) */}
+      {/* Title (hidden on mobile — the bottom sheet has its own) */}
       {!isMobile && (
-        <div className="p-4 border-b border-gray-100">
+        <div className="px-4 h-14 flex items-center border-b border-hairline">
           {lockedBrand ? (
-            <h2 className="font-semibold text-gray-900 flex items-center gap-2">
-              <span
-                className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                style={{ backgroundColor: lockedBrand.color }}
-              />
-              {lockedBrand.name}
+            <h2 className="font-semibold text-ink flex items-center gap-2 truncate">
+              <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: lockedBrand.color }} />
+              <span className="truncate">{lockedBrand.name}</span>
             </h2>
           ) : (
-            <h2 className="font-semibold text-gray-900">Inbox</h2>
+            <h2 className="font-semibold text-ink">Inbox</h2>
           )}
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-2">
-        {/* Main Inbox Section */}
-        <div className="mb-4">
-          <button
-            onClick={() => toggleSection('inbox')}
-            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
-          >
-            {expandedSections.inbox ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronRight className="w-3 h-3" />
-            )}
-            Inbox
-          </button>
-          {expandedSections.inbox && (
-            <div className="mt-1 space-y-0.5">
-              <FilterButton
-                icon={<InboxIcon className="w-4 h-4" />}
-                label="All Conversations"
-                count={counts.all}
-                isActive={isAllConversationsActive}
-                onClick={handleClearFilters}
-                isMobile={isMobile}
-              />
-              <FilterButton
-                icon={<AlertTriangle className="w-4 h-4" />}
-                label="Needs Reply"
-                count={counts.needsEscalation}
-                isActive={selectedFilter === 'needs_escalation' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('needs_escalation')}
-                countVariant={counts.needsEscalation > 0 ? 'red' : 'default'}
-                isMobile={isMobile}
-              />
-              <FilterButton
-                icon={<Clock className="w-4 h-4" />}
-                label="Active Window"
-                count={counts.windowActive}
-                isActive={selectedFilter === 'window_active' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('window_active')}
-                countVariant={counts.windowActive > 0 ? 'green' : 'default'}
-                isMobile={isMobile}
-              />
-              {counts.windowExpiring > 0 && (
-                <FilterButton
-                  icon={<AlertTriangle className="w-4 h-4" />}
-                  label="Expiring Soon"
-                  count={counts.windowExpiring}
-                  isActive={selectedFilter === 'window_expiring' && assignmentFilter === 'all'}
-                  onClick={() => handleSetSelectedFilter('window_expiring')}
-                  countVariant="red"
-                  isMobile={isMobile}
-                />
-              )}
-              <FilterButton
-                icon={<CheckCircle className="w-4 h-4" />}
-                label="You Replied"
-                count={counts.repliedWaiting}
-                isActive={selectedFilter === 'replied_waiting' && assignmentFilter === 'all'}
-                onClick={() => handleSetSelectedFilter('replied_waiting')}
-                countVariant="default"
-                isMobile={isMobile}
-              />
-            </div>
-          )}
+      <div className="flex-1 overflow-y-auto p-2 space-y-5">
+        {/* Primary folders */}
+        <div className="space-y-0.5">
+          <FolderButton
+            icon={<InboxIcon className="w-4 h-4" />}
+            label="Unassigned"
+            count={counts.unassigned}
+            active={folder === 'unassigned'}
+            onClick={() => handleFolder('unassigned')}
+            emphasis
+            isMobile={isMobile}
+          />
+          <FolderButton
+            icon={<User className="w-4 h-4" />}
+            label="Mine"
+            count={counts.my}
+            active={folder === 'mine'}
+            onClick={() => handleFolder('mine')}
+            isMobile={isMobile}
+          />
+          <FolderButton
+            icon={<Layers className="w-4 h-4" />}
+            label="All"
+            count={counts.all}
+            active={folder === 'all'}
+            onClick={() => handleFolder('all')}
+            isMobile={isMobile}
+          />
+          <FolderButton
+            icon={<CheckCircle2 className="w-4 h-4" />}
+            label="Resolved"
+            count={counts.resolved}
+            active={folder === 'resolved'}
+            onClick={() => handleFolder('resolved')}
+            isMobile={isMobile}
+          />
         </div>
 
-        {/* Assignment Section */}
-        <div className="mb-4">
-          <button
-            onClick={() => toggleSection('assignment')}
-            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
-          >
-            {expandedSections.assignment ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronRight className="w-3 h-3" />
-            )}
-            Assignment
-          </button>
-          {expandedSections.assignment && (
-            <div className="mt-1 space-y-0.5">
-              <FilterButton
-                icon={<User className="w-4 h-4" />}
-                label="My Chats"
-                count={counts.my}
-                isActive={assignmentFilter === 'my'}
-                onClick={() => handleSetAssignmentFilter('my')}
-                countVariant={counts.my > 0 ? 'primary' : 'default'}
-                hasRing
-                isMobile={isMobile}
-              />
-              <FilterButton
-                icon={<InboxIcon className="w-4 h-4" />}
-                label="Unassigned"
-                count={counts.unassigned}
-                isActive={assignmentFilter === 'unassigned'}
-                onClick={() => handleSetAssignmentFilter('unassigned')}
-                countVariant={counts.unassigned > 0 ? 'orange' : 'default'}
-                hasRing
-                isMobile={isMobile}
-              />
-            </div>
-          )}
-        </div>
+        {/* Filters */}
+        <div className="space-y-3">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Filter</p>
 
-        {/* Brand Filters Section — segregates the unified inbox by business.
-            Hidden in per-brand inbox views (the route already locks the brand). */}
-        {!lockedBrand && brandsList.length > 1 && (
-          <div className="mb-4">
-            <button
-              onClick={() => toggleSection('brands')}
-              className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
-            >
-              {expandedSections.brands ? (
-                <ChevronDown className="w-3 h-3" />
-              ) : (
-                <ChevronRight className="w-3 h-3" />
-              )}
-              <Building2 className="w-3 h-3" />
-              Brands
-            </button>
-            {expandedSections.brands && (
-              <div className="mt-1 space-y-0.5">
-                {brandsLoading ? (
-                  <div className="flex items-center justify-center py-4">
-                    <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
-                  </div>
-                ) : (
-                  brandsList.map((brand) => (
-                    <button
-                      key={brand.id}
-                      onClick={() =>
-                        handleSetSelectedBrand(selectedBrand === brand.id ? null : brand.id)
-                      }
-                      className={clsx(
-                        'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
-                        isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
-                        selectedBrand === brand.id
-                          ? 'bg-primary-50 text-primary-700 font-medium'
-                          : 'text-gray-700'
-                      )}
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                        style={{ backgroundColor: brand.color }}
-                      />
-                      <span className="truncate">{brand.name}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
+          {/* Channel segmented control */}
+          <div className="flex items-center gap-0.5 p-0.5 bg-surface-inset rounded-lg">
+            <SegButton active={!selectedChannel} onClick={() => selectChannel(null)}>All</SegButton>
+            <SegButton active={selectedChannel === 'whatsapp'} onClick={() => selectChannel('whatsapp')}>
+              <MessageSquare className="w-3.5 h-3.5 text-green-500" /> WhatsApp
+            </SegButton>
+            <SegButton active={selectedChannel === 'instagram'} onClick={() => selectChannel('instagram')}>
+              <Instagram className="w-3.5 h-3.5 text-pink-500" />
+            </SegButton>
           </div>
-        )}
 
-        {/* Channel Filters Section — separate WhatsApp vs Instagram (composes with brand) */}
-        <div className="mb-4">
-          <button
-            onClick={() => toggleSection('channels')}
-            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
-          >
-            {expandedSections.channels ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronRight className="w-3 h-3" />
-            )}
-            <MessageSquare className="w-3 h-3" />
-            Channel
-          </button>
-          {expandedSections.channels && (
-            <div className="mt-1 space-y-0.5">
-              {[
-                { id: 'whatsapp', label: 'WhatsApp', icon: <MessageSquare className="w-4 h-4 text-green-500" /> },
-                { id: 'instagram', label: 'Instagram', icon: <Instagram className="w-4 h-4 text-pink-500" /> },
-              ].map((ch) => (
-                <button
-                  key={ch.id}
-                  onClick={() => handleSetSelectedChannel(selectedChannel === ch.id ? null : ch.id)}
-                  className={clsx(
-                    'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
-                    isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
-                    selectedChannel === ch.id
-                      ? 'bg-primary-50 text-primary-700 font-medium'
-                      : 'text-gray-700'
-                  )}
-                >
-                  {ch.icon}
-                  <span className="truncate">{ch.label}</span>
-                </button>
-              ))}
+          {/* Quick chips */}
+          <div className="flex flex-wrap gap-1.5">
+            <ChipButton
+              active={activeChips.has('unreplied')}
+              onClick={() => toggleChip('unreplied')}
+              icon={<Clock className="w-3 h-3" />}
+              label="Unreplied"
+            />
+            <ChipButton
+              active={activeChips.has('expiring')}
+              onClick={() => toggleChip('expiring')}
+              icon={<AlertTriangle className="w-3 h-3" />}
+              label="Expiring"
+            />
+          </div>
+
+          {/* Brand pills — only in the all-brands cockpit (route-locked views skip this) */}
+          {!lockedBrand && brandsList.length > 1 && (
+            <div className="space-y-1.5">
+              <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Brand</p>
+              {brandsLoading ? (
+                <div className="flex items-center justify-center py-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-ink-faint" />
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {brandsList.map((brand) => {
+                    const active = selectedBrand === brand.id;
+                    return (
+                      <button
+                        key={brand.id}
+                        onClick={() => handleBrand(brand.id)}
+                        className={clsx(
+                          'inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-medium border transition-colors',
+                          active
+                            ? 'bg-accent-soft text-accent border-accent/30'
+                            : 'bg-surface-inset text-ink-muted border-transparent hover:text-ink'
+                        )}
+                      >
+                        <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: brand.color }} />
+                        {brand.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Tag Filters Section */}
-        <div className="mb-4">
+        {/* Tags (collapsible) */}
+        <div>
           <button
             onClick={() => toggleSection('tags')}
-            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
+            className="flex items-center gap-2 w-full px-1 py-2 text-[11px] font-semibold text-ink-faint uppercase tracking-wider hover:text-ink-muted transition-colors"
           >
-            {expandedSections.tags ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronRight className="w-3 h-3" />
-            )}
+            {expandedSections.tags ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
             <Tag className="w-3 h-3" />
-            Tag Filters
+            Tags
           </button>
           {expandedSections.tags && (
             <div className="mt-1 space-y-0.5">
               {tagsLoading ? (
-                <div className="flex items-center justify-center py-4">
-                  <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+                <div className="flex items-center justify-center py-3">
+                  <Loader2 className="w-4 h-4 animate-spin text-ink-faint" />
                 </div>
               ) : tagsList.length > 0 ? (
-                tagsList.map((tag) => (
-                  <button
-                    key={tag.id}
-                    onClick={() => handleSetSelectedTag(selectedTag === tag.id ? null : tag.id)}
-                    className={clsx(
-                      'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
-                      // Touch-friendly padding on mobile
-                      isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
-                      selectedTag === tag.id
-                        ? 'bg-primary-50 text-primary-700'
-                        : 'text-gray-700'
-                    )}
-                  >
-                    <span>{tag.emoji || '🏷️'}</span>
-                    <span className="truncate">{tag.label}</span>
-                    <span
+                tagsList.map((tag) => {
+                  const active = selectedTag === tag.id;
+                  const count = counts.tagCounts[tag.id] || 0;
+                  return (
+                    <button
+                      key={tag.id}
+                      onClick={() => handleTag(tag.id)}
                       className={clsx(
-                        'ml-auto text-xs px-2 py-0.5 rounded-full',
-                        counts.tagCounts[tag.id] > 0
-                          ? 'bg-primary-100 text-primary-700 font-medium'
-                          : 'bg-gray-100 text-gray-600'
+                        'flex items-center gap-2 w-full px-2.5 rounded-lg text-sm transition-colors',
+                        isMobile ? 'py-3 active:bg-surface-subtle' : 'py-2 hover:bg-surface-subtle',
+                        active ? 'bg-accent-soft text-accent font-medium' : 'text-ink-muted'
                       )}
                     >
-                      {counts.tagCounts[tag.id] || 0}
-                    </span>
-                  </button>
-                ))
+                      <span>{tag.emoji || '🏷️'}</span>
+                      <span className="flex-1 text-left truncate">{tag.label}</span>
+                      {count > 0 && (
+                        <span className={clsx(
+                          'text-xs px-1.5 py-0.5 rounded-full tabular-nums',
+                          active ? 'bg-accent/10 text-accent' : 'bg-surface-inset text-ink-muted'
+                        )}>
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
               ) : (
-                <p className="text-xs text-gray-400 text-center py-2">No tags available</p>
+                <p className="text-xs text-ink-faint text-center py-2">No tags available</p>
               )}
-            </div>
-          )}
-        </div>
-
-        {/* Team Inbox Section */}
-        <div className="mb-4">
-          <button
-            onClick={() => toggleSection('team')}
-            className="flex items-center gap-2 w-full px-2 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider hover:bg-gray-50 active:bg-gray-100 rounded min-h-[44px]"
-          >
-            {expandedSections.team ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronRight className="w-3 h-3" />
-            )}
-            Team Inbox
-          </button>
-          {expandedSections.team && (
-            <div className="mt-1 space-y-0.5">
-              {TEAM_MEMBERS.map((member) => (
-                <button
-                  key={member.id}
-                  className="flex items-center gap-2 w-full px-3 py-2 text-sm rounded-lg text-gray-700 hover:bg-gray-50"
-                >
-                  <div className="w-6 h-6 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 text-xs font-medium">
-                    {member.avatar}
-                  </div>
-                  <span>{member.name}</span>
-                  <span className="ml-auto text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">
-                    {member.count}
-                  </span>
-                </button>
-              ))}
             </div>
           )}
         </div>
@@ -429,61 +250,90 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
   );
 }
 
-// Filter Button Sub-component
-interface FilterButtonProps {
+// --- Sub-components ---
+
+interface FolderButtonProps {
   icon: React.ReactNode;
   label: string;
   count: number;
-  isActive: boolean;
+  active: boolean;
   onClick: () => void;
-  countVariant?: 'default' | 'primary' | 'orange' | 'red' | 'cyan' | 'green';
-  hasRing?: boolean;
+  emphasis?: boolean; // draws the eye to the action queue (Unassigned)
   isMobile?: boolean;
 }
 
-const FilterButton = memo(function FilterButton({
-  icon,
-  label,
-  count,
-  isActive,
-  onClick,
-  countVariant = 'default',
-  hasRing = false,
-  isMobile = false,
-}: FilterButtonProps) {
-  const countClasses = {
-    default: 'bg-gray-100 text-gray-600',
-    primary: 'bg-primary-100 text-primary-700 font-medium',
-    orange: 'bg-orange-100 text-orange-700 font-medium',
-    red: 'bg-red-100 text-red-700 font-medium',
-    cyan: 'bg-cyan-100 text-cyan-700 font-medium',
-    green: 'bg-green-100 text-green-700 font-medium',
-  };
-
+const FolderButton = memo(function FolderButton({
+  icon, label, count, active, onClick, emphasis = false, isMobile = false,
+}: FolderButtonProps) {
   return (
     <button
       onClick={onClick}
       className={clsx(
-        'flex items-center gap-2 w-full px-3 text-sm rounded-lg transition-colors',
-        // Touch-friendly padding on mobile
-        isMobile ? 'py-3 active:bg-gray-100' : 'py-2 hover:bg-gray-50',
-        isActive
-          ? `bg-primary-50 text-primary-700 ${hasRing ? 'ring-1 ring-primary-200' : ''}`
-          : 'text-gray-700'
+        'flex items-center gap-2.5 w-full px-2.5 rounded-lg text-sm transition-colors',
+        isMobile ? 'py-3 active:bg-surface-subtle' : 'py-2 hover:bg-surface-subtle',
+        active ? 'bg-accent-soft text-accent font-medium' : 'text-ink-muted'
+      )}
+    >
+      <span className={clsx('flex-shrink-0', active ? 'text-accent' : 'text-ink-faint')}>{icon}</span>
+      <span className="flex-1 text-left truncate">{label}</span>
+      {count > 0 && (
+        <span className={clsx(
+          'text-xs px-1.5 py-0.5 rounded-full tabular-nums',
+          active
+            ? 'bg-accent/10 text-accent'
+            : emphasis
+              ? 'bg-status-waiting-tint text-status-waiting font-medium'
+              : 'bg-surface-inset text-ink-muted'
+        )}>
+          {count}
+        </span>
+      )}
+    </button>
+  );
+});
+
+interface SegButtonProps {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}
+
+function SegButton({ active, onClick, children }: SegButtonProps) {
+  return (
+    <button
+      onClick={onClick}
+      className={clsx(
+        'flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-colors',
+        active ? 'bg-surface text-ink shadow-card' : 'text-ink-muted hover:text-ink'
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+interface ChipButtonProps {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}
+
+function ChipButton({ active, onClick, icon, label }: ChipButtonProps) {
+  return (
+    <button
+      onClick={onClick}
+      className={clsx(
+        'inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium border transition-colors',
+        active
+          ? 'bg-accent-soft text-accent border-accent/30'
+          : 'bg-surface-inset text-ink-muted border-transparent hover:text-ink'
       )}
     >
       {icon}
       {label}
-      <span
-        className={clsx(
-          'ml-auto text-xs px-2 py-0.5 rounded-full',
-          count > 0 ? countClasses[countVariant] : countClasses.default
-        )}
-      >
-        {count}
-      </span>
     </button>
   );
-});
+}
 
 export default memo(FilterSidebar);

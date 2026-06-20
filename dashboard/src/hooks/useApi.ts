@@ -75,6 +75,23 @@ export function useConversationCounts(brandId?: string, channel?: string) {
   });
 }
 
+/**
+ * Resolved (closed) conversation count for the sidebar "Resolved" folder badge.
+ * The counts endpoint has no closed count, so derive it cheaply from the list total
+ * (page_size=1 keeps it light). Invalidated by useUpdateConversation (resolve/reopen).
+ */
+export function useResolvedCount(brandId?: string, channel?: string) {
+  return useQuery({
+    queryKey: ['resolved-count', brandId, channel],
+    queryFn: async () => {
+      const res = await api.getConversations(1, 'closed', 1, undefined, undefined, brandId, channel);
+      return res.total;
+    },
+    staleTime: 60000,
+    refetchInterval: 60000,
+  });
+}
+
 export function useConversations(page = 1, status?: string, pageSize = 50) {
   return useQuery({
     queryKey: ['conversations', page, status, pageSize],
@@ -192,6 +209,9 @@ export function useUpdateConversation() {
       });
       queryClient.invalidateQueries({
         queryKey: ['conversation-counts'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['resolved-count'],
       });
     },
   });

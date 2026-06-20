@@ -4,18 +4,13 @@
  * Centralizes all type definitions used across Inbox components.
  */
 
-// Filter and Status Types
-export type StatusFilter = 'all' | 'needs_escalation' | 'window_active' | 'window_expiring' | 'replied_waiting';
-export type AssignmentFilter = 'all' | 'my' | 'unassigned';
+// Inbox folder (mutually-exclusive primary view) + quick chips that narrow it
+export type InboxFolder = 'unassigned' | 'mine' | 'all' | 'resolved';
+export type QuickChip = 'unreplied' | 'expiring';
 
-// Expanded Sections State
+// Expanded Sections State (only the Tags group is collapsible now)
 export interface ExpandedSections {
-  inbox: boolean;
-  assignment: boolean;
-  brands: boolean;
-  channels: boolean;
   tags: boolean;
-  team: boolean;
 }
 
 // Channel (platform) filter
@@ -38,14 +33,6 @@ export interface TagDefinition {
   color: string;
 }
 
-// Team Member
-export interface TeamMember {
-  id: string;
-  name: string;
-  avatar: string;
-  count: number;
-}
-
 // Conversation (from API)
 export interface Conversation {
   id: string;
@@ -55,7 +42,7 @@ export interface Conversation {
   channel_display_number?: string | null;
   status: string;
   last_message?: string;
-  ai_enabled: boolean;
+  ai_enabled?: boolean;
   assigned_to_id?: string;
   needs_attention?: boolean;
   unread?: number;
@@ -125,8 +112,8 @@ export interface Agent {
 // Inbox Filter State
 export interface InboxFilterState {
   searchQuery: string;
-  selectedFilter: StatusFilter;
-  assignmentFilter: AssignmentFilter;
+  folder: InboxFolder;
+  activeChips: QuickChip[];
   selectedTag: string | null;
   expandedSections: ExpandedSections;
 }
@@ -137,29 +124,10 @@ export interface InboxSelectionState {
   selectedConversation: Conversation | null;
 }
 
-// Inbox Input State
-export interface InboxInputState {
-  messageInput: string;
-  aiSuggestions: string[];
-  showSuggestions: boolean;
-}
-
 // Inbox Modal State
 export interface InboxModalState {
   showTransferModal: boolean;
   showCreateOrderModal: boolean;
-}
-
-// Inbox Counts
-export interface InboxCounts {
-  allChatsCount: number;
-  myChatsCount: number;
-  unassignedCount: number;
-  needsEscalationCount: number;
-  windowActiveCount: number;
-  windowExpiringCount: number;
-  repliedWaitingCount: number;
-  tagCounts: Record<string, number>;
 }
 
 // Quick Emojis
@@ -193,11 +161,4 @@ export const TAG_DEFINITIONS: TagDefinition[] = [
   { id: 'custom_design', label: 'Custom Design', emoji: '🎨', color: 'pink' },
   { id: 'returning_customer', label: 'Returning', emoji: '🔄', color: 'teal' },
   { id: 'vip', label: 'VIP', emoji: '⭐', color: 'gold' },
-];
-
-// Team Members (static data - TODO: fetch from API)
-export const TEAM_MEMBERS: TeamMember[] = [
-  { id: '1', name: 'Rohit', avatar: 'R', count: 5 },
-  { id: '2', name: 'Anita', avatar: 'A', count: 3 },
-  { id: '3', name: 'Karan', avatar: 'K', count: 7 },
 ];

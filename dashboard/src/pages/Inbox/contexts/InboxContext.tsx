@@ -13,13 +13,12 @@ import {
   useCallback,
   useMemo,
   useEffect,
-  useRef,
 } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type {
-  StatusFilter,
-  AssignmentFilter,
+  InboxFolder,
+  QuickChip,
   ExpandedSections,
   Conversation,
   Agent,
@@ -30,6 +29,7 @@ import {
   useInfiniteConversations,
   useAgents,
   useConversationCounts,
+  useResolvedCount,
   useBrands,
 } from '../../../hooks/useApi';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -45,6 +45,23 @@ function useDebounce<T>(value: T, delay: number): T {
   return debouncedValue;
 }
 
+// --- Quick-chip predicates (client-side narrowing of the current folder) ---
+function lastReplyTime(conv: Conversation): number {
+  const a = conv.last_agent_reply_at ? new Date(conv.last_agent_reply_at).getTime() : 0;
+  const b = conv.last_ai_reply_at ? new Date(conv.last_ai_reply_at).getTime() : 0;
+  return Math.max(a, b);
+}
+function isUnreplied(conv: Conversation): boolean {
+  if (!conv.last_customer_message_at) return false;
+  return new Date(conv.last_customer_message_at).getTime() > lastReplyTime(conv);
+}
+function isExpiring(conv: Conversation): boolean {
+  if (!isUnreplied(conv)) return false;
+  const remaining =
+    new Date(conv.last_customer_message_at as string).getTime() + 24 * 60 * 60 * 1000 - Date.now();
+  return remaining <= 2 * 60 * 60 * 1000; // within 2h of close (includes closed)
+}
+
 // Mobile view types for navigation between panels
 export type MobileView = 'list' | 'chat';
 
@@ -56,8 +73,8 @@ interface InboxContextState {
 
   // Filter State
   searchQuery: string;
-  selectedFilter: StatusFilter;
-  assignmentFilter: AssignmentFilter;
+  folder: InboxFolder;
+  activeChips: Set<QuickChip>;
   selectedTag: string | null;
   selectedBrand: string | null;
   selectedChannel: string | null;
@@ -87,10 +104,7 @@ interface InboxContextState {
     all: number;
     my: number;
     unassigned: number;
-    needsEscalation: number;
-    windowActive: number;
-    windowExpiring: number;
-    repliedWaiting: number;
+    resolved: number;
     tagCounts: Record<string, number>;
   };
 
@@ -102,8 +116,9 @@ interface InboxContextState {
 
   // Actions
   setSearchQuery: (query: string) => void;
-  setSelectedFilter: (filter: StatusFilter) => void;
-  setAssignmentFilter: (filter: AssignmentFilter) => void;
+  setFolder: (folder: InboxFolder) => void;
+  toggleChip: (chip: QuickChip) => void;
+  setChips: (chips: QuickChip[]) => void;
   setSelectedTag: (tag: string | null) => void;
   setSelectedBrand: (brandId: string | null) => void;
   setSelectedChannel: (channel: string | null) => void;
@@ -136,18 +151,13 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
 
   // Filter State
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState<StatusFilter>('all');
-  const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>('all');
+  const [folder, setFolderState] = useState<InboxFolder>('all');
+  const [activeChips, setActiveChips] = useState<Set<QuickChip>>(() => new Set());
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<ExpandedSections>({
-    inbox: true,
-    assignment: true,
-    brands: true,
-    channels: true,
     tags: false,
-    team: false,
   });
 
   // Selection State
@@ -170,12 +180,23 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   // Debounce search query for server-side search (300ms delay)
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
-  // Map assignment filter to API parameter
-  const assignedToParam = useMemo(() => {
-    if (assignmentFilter === 'my') return 'me';
-    if (assignmentFilter === 'unassigned') return 'unassigned';
-    return undefined;
-  }, [assignmentFilter]);
+  // Map the active folder to server query params (assignment + status).
+  // NOTE: the list endpoint filters resolved conversations by the enum value
+  // "closed" (it silently ignores "resolved"); the resolve *write* still uses
+  // "resolved". Keep this asymmetry.
+  const folderParams = useMemo<{ assignedTo?: 'me' | 'unassigned'; status?: string }>(() => {
+    switch (folder) {
+      case 'unassigned':
+        return { assignedTo: 'unassigned', status: undefined };
+      case 'mine':
+        return { assignedTo: 'me', status: undefined };
+      case 'resolved':
+        return { assignedTo: undefined, status: 'closed' };
+      case 'all':
+      default:
+        return { assignedTo: undefined, status: undefined };
+    }
+  }, [folder]);
 
   // Resolve the route-locked brand (from /inbox/:brandSlug) to a Brand object.
   const { data: brandsData } = useBrands();
@@ -192,6 +213,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
 
   // PERFORMANCE: Fetch counts from server (single query), scoped to brand + channel.
   const { data: serverCounts } = useConversationCounts(effectiveBrandId, effectiveChannel);
+  const { data: resolvedCount } = useResolvedCount(effectiveBrandId, effectiveChannel);
 
   // Use infinite scroll for conversations with server-side search
   const {
@@ -203,8 +225,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     fetchNextPage: fetchNextPageRaw,
   } = useInfiniteConversations(
     debouncedSearchQuery || undefined,
-    assignedToParam,
-    undefined, // status filter handled client-side for now
+    folderParams.assignedTo,
+    folderParams.status, // status applied server-side ("closed" for the Resolved folder)
     100, // page size: loads 100 conversations per page
     effectiveBrandId, // brand scope applied server-side (correct with pagination)
     effectiveChannel // channel scope (whatsapp/instagram) applied server-side
@@ -238,61 +260,20 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       all: serverCounts?.all ?? totalConversations,
       my: serverCounts?.my ?? 0,
       unassigned: serverCounts?.unassigned ?? 0,
-      needsEscalation: serverCounts?.needs_escalation ?? 0,
-      windowActive: serverCounts?.window_active ?? 0,
-      windowExpiring: serverCounts?.window_expiring ?? 0,
-      repliedWaiting: serverCounts?.replied_waiting ?? 0,
+      resolved: resolvedCount ?? 0,
       tagCounts,
     };
-  }, [serverCounts, totalConversations, allConversations]);
+  }, [serverCounts, resolvedCount, totalConversations, allConversations]);
 
-  // Client-side filter for status and tags (server-side search already applied)
+  // Client-side narrowing: tag + quick chips (server already applied folder/search).
   const filteredConversations = useMemo(() => {
     return allConversations.filter((conv) => {
-      // Filter by selected tag
-      if (selectedTag) {
-        if (!(conv.tags || []).includes(selectedTag)) return false;
-      }
-
-      // Filter by status
-      if (selectedFilter === 'needs_escalation') {
-        return conv.status === 'escalated' || conv.needs_attention;
-      }
-
-      if (selectedFilter === 'window_active') {
-        // Customer messaged within 24h and no reply
-        const lastCustomer = conv.last_customer_message_at ? new Date(conv.last_customer_message_at).getTime() : 0;
-        const lastReply = Math.max(
-          conv.last_agent_reply_at ? new Date(conv.last_agent_reply_at).getTime() : 0,
-          conv.last_ai_reply_at ? new Date(conv.last_ai_reply_at).getTime() : 0
-        );
-        const withinWindow = lastCustomer > (Date.now() - 24 * 60 * 60 * 1000);
-        return withinWindow && lastCustomer > lastReply;
-      }
-
-      if (selectedFilter === 'window_expiring') {
-        const lastCustomer = conv.last_customer_message_at ? new Date(conv.last_customer_message_at).getTime() : 0;
-        const lastReply = Math.max(
-          conv.last_agent_reply_at ? new Date(conv.last_agent_reply_at).getTime() : 0,
-          conv.last_ai_reply_at ? new Date(conv.last_ai_reply_at).getTime() : 0
-        );
-        const age = Date.now() - lastCustomer;
-        const isExpiring = age > 22 * 60 * 60 * 1000 && age < 24 * 60 * 60 * 1000;
-        return isExpiring && lastCustomer > lastReply;
-      }
-
-      if (selectedFilter === 'replied_waiting') {
-        const lastCustomer = conv.last_customer_message_at ? new Date(conv.last_customer_message_at).getTime() : 0;
-        const lastReply = Math.max(
-          conv.last_agent_reply_at ? new Date(conv.last_agent_reply_at).getTime() : 0,
-          conv.last_ai_reply_at ? new Date(conv.last_ai_reply_at).getTime() : 0
-        );
-        return lastReply > lastCustomer && lastCustomer > 0;
-      }
-
+      if (selectedTag && !(conv.tags || []).includes(selectedTag)) return false;
+      if (activeChips.has('unreplied') && !isUnreplied(conv)) return false;
+      if (activeChips.has('expiring') && !isExpiring(conv)) return false;
       return true;
     });
-  }, [allConversations, selectedTag, selectedFilter]);
+  }, [allConversations, selectedTag, activeChips]);
 
   // Selected conversation object — search filtered list first, then all loaded conversations.
   // This prevents the chat from going blank when an assignment/status change causes
@@ -327,22 +308,29 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     setSearchQuery(query);
   }, []);
 
-  const handleSetSelectedFilter = useCallback((filter: StatusFilter) => {
-    setSelectedFilter(filter);
-    setSelectedTag(null);
-  }, []);
-
-  const handleSetAssignmentFilter = useCallback((filter: AssignmentFilter) => {
-    setAssignmentFilter(filter);
-    setSelectedFilter('all');
-    setSelectedTag(null);
+  // Switching folder is a context switch — drop the open conversation so the chat
+  // shows the new folder's first item (handled by the default-select effect).
+  const setFolder = useCallback((next: InboxFolder) => {
+    setFolderState(next);
     setSelectedConversationId(null);
   }, []);
 
+  const toggleChip = useCallback((chip: QuickChip) => {
+    setActiveChips((prev) => {
+      const next = new Set(prev);
+      if (next.has(chip)) next.delete(chip);
+      else next.add(chip);
+      return next;
+    });
+  }, []);
+
+  const setChips = useCallback((chips: QuickChip[]) => {
+    setActiveChips(new Set(chips));
+  }, []);
+
+  // Tags compose with the current folder; they no longer reset it.
   const handleSetSelectedTag = useCallback((tag: string | null) => {
     setSelectedTag(tag);
-    setSelectedFilter('all');
-    setAssignmentFilter('all');
   }, []);
 
   const handleSetSelectedBrand = useCallback((brandId: string | null) => {
@@ -370,8 +358,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
 
   const clearFilters = useCallback(() => {
     setSearchQuery('');
-    setSelectedFilter('all');
-    setAssignmentFilter('all');
+    setFolderState('all');
+    setActiveChips(new Set());
     setSelectedTag(null);
     setSelectedBrand(null);
     setSelectedChannel(null);
@@ -399,8 +387,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       agent: agent as Agent | null,
       isAdmin,
       searchQuery,
-      selectedFilter,
-      assignmentFilter,
+      folder,
+      activeChips,
       selectedTag,
       selectedBrand,
       selectedChannel,
@@ -427,8 +415,9 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       showFilterSheet,
       // Actions
       setSearchQuery: handleSetSearchQuery,
-      setSelectedFilter: handleSetSelectedFilter,
-      setAssignmentFilter: handleSetAssignmentFilter,
+      setFolder,
+      toggleChip,
+      setChips,
       setSelectedTag: handleSetSelectedTag,
       setSelectedBrand: handleSetSelectedBrand,
       setSelectedChannel: handleSetSelectedChannel,
@@ -446,8 +435,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       agent,
       isAdmin,
       searchQuery,
-      selectedFilter,
-      assignmentFilter,
+      folder,
+      activeChips,
       selectedTag,
       selectedBrand,
       selectedChannel,
@@ -471,8 +460,9 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       showCustomerSheet,
       showFilterSheet,
       handleSetSearchQuery,
-      handleSetSelectedFilter,
-      handleSetAssignmentFilter,
+      setFolder,
+      toggleChip,
+      setChips,
       handleSetSelectedTag,
       handleSetSelectedBrand,
       handleSetSelectedChannel,
