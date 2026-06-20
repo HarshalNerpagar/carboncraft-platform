@@ -232,24 +232,6 @@ export function useMarkNeedsAttention() {
   });
 }
 
-// Toggle AI Auto-Reply for a conversation
-export function useToggleConversationAI() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, aiEnabled }: { id: string; aiEnabled: boolean }) =>
-      api.toggleConversationAI(id, aiEnabled),
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['conversation', variables.id] });
-      queryClient.invalidateQueries({ queryKey: ['conversations'] });
-      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
-      queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
-      queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
-      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
-    },
-  });
-}
-
 // My conversations (assigned to current agent)
 export function useMyConversations(page = 1, status?: string, pageSize = 50) {
   return useQuery({
@@ -497,13 +479,6 @@ export function useUpdateOrder() {
         queryKey: ['orders'],
       });
     },
-  });
-}
-
-// AI Suggestions hook
-export function useAISuggestions() {
-  return useMutation({
-    mutationFn: (conversationId: string) => api.getAISuggestions(conversationId),
   });
 }
 

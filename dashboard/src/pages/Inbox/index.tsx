@@ -20,7 +20,7 @@
 
 import { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
-import { Loader2, AlertCircle, Filter, SlidersHorizontal, Menu, PanelRightOpen } from 'lucide-react';
+import { Loader2, AlertCircle, SlidersHorizontal, Menu, PanelRightOpen } from 'lucide-react';
 import clsx from 'clsx';
 import { InboxProvider, useInbox } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';

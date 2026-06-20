@@ -355,15 +355,6 @@ export const updateConversationStatus = async (
   return data;
 };
 
-// Toggle AI Auto-Reply for a conversation
-export const toggleConversationAI = async (
-  id: string,
-  aiEnabled: boolean
-): Promise<Conversation> => {
-  const { data } = await api.patch(`/conversations/${id}`, { ai_enabled: aiEnabled });
-  return data;
-};
-
 // My Conversations (assigned to current agent)
 export const getMyConversations = async (
   page = 1,
@@ -487,19 +478,6 @@ export const updateOrder = async (
 
 export const getCustomerOrders = async (customerId: string): Promise<Order[]> => {
   const { data } = await api.get(`/orders/customer/${customerId}`);
-  return data;
-};
-
-// AI Suggestions
-export interface AISuggestionsResponse {
-  suggestions: string[];
-  conversation_id: string;
-}
-
-export const getAISuggestions = async (
-  conversationId: string
-): Promise<AISuggestionsResponse> => {
-  const { data } = await api.post(`/conversations/${conversationId}/ai-suggest`);
   return data;
 };
 
