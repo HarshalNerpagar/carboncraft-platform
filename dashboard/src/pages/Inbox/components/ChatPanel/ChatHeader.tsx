@@ -1,17 +1,16 @@
 /**
  * CarbonCraft Inbox - Chat Header
  *
- * Header showing customer info, AI status, and assignment controls.
- * On mobile: includes back button and customer info is tappable to show details.
+ * Single 56px toolbar: customer (tappable to open the context panel) + the live
+ * 24h-window status, then the assignment control, Resolve/Reopen, and a ⋮ menu.
+ * The "Replying as <brand>" guardrail now lives by the composer (where you reply).
  */
 
 import { memo } from 'react';
 import {
-  Phone,
   UserPlus,
-  UserMinus,
-  ArrowRightLeft,
-  Inbox as InboxIcon,
+  Check,
+  RotateCcw,
   ArrowLeft,
   ChevronRight,
 } from 'lucide-react';
@@ -39,6 +38,18 @@ interface ChatHeaderProps {
   isResolving?: boolean;
 }
 
+// Live 24h messaging-window status (from the customer's last message).
+function getWindowPill(conversation: Conversation): { text: string; urgent: boolean } | null {
+  if (!conversation.last_customer_message_at) return null;
+  const remaining =
+    new Date(conversation.last_customer_message_at).getTime() + 24 * 60 * 60 * 1000 - Date.now();
+  if (remaining <= 0) return { text: 'Window closed', urgent: true };
+  const h = Math.floor(remaining / (60 * 60 * 1000));
+  const m = Math.floor((remaining % (60 * 60 * 1000)) / 60000);
+  if (h < 2) return { text: `${h > 0 ? `${h}h ` : ''}${m}m left`, urgent: true };
+  return { text: `${h}h left`, urgent: false };
+}
+
 function ChatHeader({
   conversation,
   agents,
@@ -50,7 +61,6 @@ function ChatHeader({
   onShowCustomerPanel,
   onBack,
   isAssigning,
-  isUnassigning,
   onMarkResolved,
   onReopen,
   onMarkUnread,
@@ -58,162 +68,122 @@ function ChatHeader({
 }: ChatHeaderProps) {
   const isMobile = useIsMobile();
   const isAssignedToMe = conversation.assigned_to_id === currentAgentId;
-  const assignedAgentName = conversation.assigned_to_id
-    ? isAssignedToMe
-      ? 'You'
-      : agents.find((a) => a.id === conversation.assigned_to_id)?.name || 'Agent'
+  const assignedAgent = conversation.assigned_to_id
+    ? agents.find((a) => a.id === conversation.assigned_to_id)
+    : undefined;
+  const assigneeLabel = conversation.assigned_to_id
+    ? isAssignedToMe ? 'You' : (assignedAgent?.name?.split(' ')[0] || 'Agent')
     : null;
+  const isResolved = conversation.status === 'resolved';
+  const isInstagram = conversation.channel === 'instagram';
+  const identifier = isInstagram
+    ? (conversation.customer?.instagram_username
+        ? `@${conversation.customer.instagram_username}`
+        : (conversation.customer?.phone || 'Instagram'))
+    : (conversation.customer?.phone || 'No phone');
+  const windowPill = getWindowPill(conversation);
 
   return (
-    <div className="px-3 sm:px-4 py-3 bg-white border-b border-gray-200 overflow-hidden">
-      <div className="flex items-center justify-between gap-1">
-        {/* Left side: Back button (mobile) + Customer Info */}
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          {/* Back button - Mobile only */}
-          {isMobile && onBack && (
-            <button
-              onClick={onBack}
-              className="p-2.5 -ml-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors"
-              aria-label="Go back"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-          )}
-
-          {/* Customer Info - Tappable to toggle customer panel */}
-          <button
-            onClick={onShowCustomerPanel || undefined}
-            className={clsx(
-              "flex items-center gap-3 min-w-0",
-              onShowCustomerPanel && "active:bg-gray-50 rounded-lg p-1 -m-1 transition-colors cursor-pointer"
-            )}
-            disabled={!onShowCustomerPanel}
-          >
-            <Avatar
-              name={conversation.customer?.name}
-              src={conversation.customer?.profile_picture_url}
-              sizeClassName="w-10 h-10 text-base"
-              className="flex-shrink-0"
-            />
-            <div className="min-w-0 text-left">
-              <p className="font-medium text-gray-900 truncate">
-                {conversation.customer?.name || 'Unknown'}
-              </p>
-              <p className="text-sm text-gray-500 flex items-center gap-1">
-                <Phone className="w-3 h-3 flex-shrink-0" />
-                <span className="truncate">{conversation.customer?.phone || 'No phone'}</span>
-              </p>
-            </div>
-            {/* Chevron indicator — shows customer panel can be toggled */}
-            {onShowCustomerPanel && (
-              <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0 hidden sm:block" />
-            )}
-          </button>
-        </div>
-
-        {/* Right side controls */}
-        <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0 ml-1">
-          <ConversationMenu
-            conversation={conversation}
-            isAdmin={isAdmin}
-            hasMultipleAgents={(agents?.length || 0) > 1}
-            onMarkResolved={onMarkResolved || (() => {})}
-            onReopen={onReopen || (() => {})}
-            onMarkUnread={onMarkUnread || (() => {})}
-            onTransfer={onTransfer}
-            isResolving={isResolving}
-          />
-        </div>
-      </div>
-
-      {/* Assignment Bar - Simplified on mobile */}
-      <div className={clsx(
-        "flex items-center justify-between mt-2 pt-2 border-t border-gray-100",
-        isMobile && "flex-wrap gap-2"
-      )}>
-        <div className="flex items-center gap-2 text-sm">
-          {assignedAgentName ? (
-            <>
-              <span className="text-gray-500">Assigned to:</span>
-              <span className="font-medium text-gray-900">{assignedAgentName}</span>
-            </>
-          ) : (
-            <span className="text-orange-600 font-medium flex items-center gap-1">
-              <InboxIcon className="w-4 h-4" />
-              Unassigned
-            </span>
-          )}
-        </div>
-
-        {/* Assignment Actions */}
-        <div className={clsx(
-          "flex items-center gap-2",
-          isMobile && "w-full"
-        )}>
-          {!conversation.assigned_to_id ? (
-            <button
-              onClick={onAssignToMe}
-              disabled={isAssigning}
-              className={clsx(
-                "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-primary-600 text-white rounded-lg hover:bg-primary-700 active:bg-primary-800 transition-colors disabled:opacity-50",
-                isMobile && "flex-1 py-2"
-              )}
-            >
-              <UserPlus className="w-4 h-4" />
-              Assign to Me
-            </button>
-          ) : (
-            <>
-              {isAssignedToMe && (
-                <button
-                  onClick={onUnassign}
-                  disabled={isUnassigning}
-                  className={clsx(
-                    "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50",
-                    isMobile && "flex-1 py-2.5"
-                  )}
-                >
-                  <UserMinus className="w-4 h-4" />
-                  Unassign
-                </button>
-              )}
-              {isAdmin && agents.length > 1 && (
-                <button
-                  onClick={onTransfer}
-                  className={clsx(
-                    "flex items-center justify-center gap-1 px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors",
-                    isMobile && "flex-1 py-2.5"
-                  )}
-                >
-                  <ArrowRightLeft className="w-4 h-4" />
-                  Transfer
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Outbound-identity indicator: the brand/number this reply will send from.
-          Guardrail so an agent never replies to one brand from another's number. */}
-      {conversation.brand && (
-        <div className="flex items-center gap-1.5 mt-2 text-xs text-gray-500">
-          <span>Replying as</span>
-          <span
-            className="inline-flex items-center gap-1 font-semibold"
-            style={{ color: conversation.brand.color }}
-          >
-            <span
-              className="w-2 h-2 rounded-full"
-              style={{ backgroundColor: conversation.brand.color }}
-            />
-            {conversation.brand.name}
-          </span>
-          {conversation.channel_display_number && (
-            <span className="text-gray-400">· {conversation.channel_display_number}</span>
-          )}
-        </div>
+    <div className="px-2 sm:px-3 h-14 flex items-center gap-2 bg-surface border-b border-hairline">
+      {/* Back button — mobile only */}
+      {isMobile && onBack && (
+        <button
+          onClick={onBack}
+          className="p-2.5 -ml-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-ink-muted hover:bg-surface-subtle active:bg-surface-inset rounded-lg transition-colors"
+          aria-label="Go back"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
       )}
+
+      {/* Customer info — tappable to toggle the context panel */}
+      <button
+        onClick={onShowCustomerPanel || undefined}
+        disabled={!onShowCustomerPanel}
+        className={clsx(
+          'flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg px-1.5 py-1 -mx-1',
+          onShowCustomerPanel && 'hover:bg-surface-subtle transition-colors cursor-pointer'
+        )}
+      >
+        <Avatar
+          name={conversation.customer?.name}
+          src={conversation.customer?.profile_picture_url}
+          sizeClassName="w-9 h-9 text-sm"
+          className="flex-shrink-0"
+        />
+        <div className="min-w-0">
+          <p className="font-semibold text-ink truncate text-sm leading-tight">
+            {conversation.customer?.name || 'Unknown'}
+          </p>
+          <p className="text-xs text-ink-muted flex items-center gap-1.5 truncate leading-tight mt-0.5">
+            <span className="truncate">{identifier}</span>
+            {windowPill && (
+              <>
+                <span className="text-ink-faint">·</span>
+                <span className={clsx('flex-shrink-0', windowPill.urgent ? 'text-status-urgent font-medium' : 'text-ink-faint')}>
+                  {windowPill.text}
+                </span>
+              </>
+            )}
+          </p>
+        </div>
+        {onShowCustomerPanel && (
+          <ChevronRight className="w-4 h-4 text-ink-faint flex-shrink-0 hidden sm:block" />
+        )}
+      </button>
+
+      {/* Right cluster: assignment · resolve · menu */}
+      <div className="flex items-center gap-1.5 flex-shrink-0">
+        {!conversation.assigned_to_id ? (
+          <button
+            onClick={onAssignToMe}
+            disabled={isAssigning}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg bg-accent text-white hover:bg-accent-strong transition-colors disabled:opacity-50"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span className="hidden md:inline">Assign to me</span>
+          </button>
+        ) : (
+          <span
+            className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-lg bg-surface-inset"
+            title={isAssignedToMe ? 'Assigned to you' : `Assigned to ${assigneeLabel}`}
+          >
+            <Avatar name={assignedAgent?.name || 'Agent'} sizeClassName="w-5 h-5 text-[9px]" />
+            <span className="text-xs font-medium text-ink-muted hidden md:inline">{assigneeLabel}</span>
+          </span>
+        )}
+
+        {!isResolved ? (
+          <button
+            onClick={onMarkResolved}
+            disabled={isResolving}
+            title="Resolve (Ctrl+Shift+R)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-hairline text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors disabled:opacity-50"
+          >
+            <Check className="w-4 h-4" />
+            <span className="hidden lg:inline">Resolve</span>
+          </button>
+        ) : (
+          <button
+            onClick={onReopen}
+            title="Reopen conversation"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-hairline text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span className="hidden lg:inline">Reopen</span>
+          </button>
+        )}
+
+        <ConversationMenu
+          conversation={conversation}
+          isAdmin={isAdmin}
+          hasMultipleAgents={(agents?.length || 0) > 1}
+          isAssignedToMe={isAssignedToMe}
+          onMarkUnread={onMarkUnread || (() => {})}
+          onUnassign={onUnassign}
+          onTransfer={onTransfer}
+        />
+      </div>
     </div>
   );
 }

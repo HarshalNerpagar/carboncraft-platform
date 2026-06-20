@@ -12,7 +12,7 @@ import { memo, useRef, useState, useCallback, useMemo } from 'react';
 import { Paperclip, Smile, Send, Loader2, X, Reply } from 'lucide-react';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { QUICK_EMOJIS } from '../../../types';
-import type { Message } from '../../../types';
+import type { Message, Conversation } from '../../../types';
 import { useQuickRepliesByCategory } from '../../../../../hooks/useQuickReplies';
 import { useIsMobile } from '../../../../../hooks/useMediaQuery';
 
@@ -25,6 +25,7 @@ interface MessageInputProps {
   isUploading: boolean;
   replyToMessage?: Message | null;
   onCancelReply?: () => void;
+  conversation: Conversation;
 }
 
 function MessageInput({
@@ -36,6 +37,7 @@ function MessageInput({
   isUploading,
   replyToMessage,
   onCancelReply,
+  conversation,
 }: MessageInputProps) {
   const isMobile = useIsMobile();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -127,6 +129,20 @@ function MessageInput({
 
   return (
     <div className="p-3 sm:p-4 bg-white border-t border-gray-200 pb-safe">
+      {/* Outbound-identity guardrail: which brand/number this reply sends from */}
+      {conversation.brand && (
+        <div className="flex items-center gap-1.5 mb-2 px-1 text-xs text-ink-muted">
+          <span>Replying as</span>
+          <span className="inline-flex items-center gap-1 font-medium" style={{ color: conversation.brand.color }}>
+            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: conversation.brand.color }} />
+            {conversation.brand.name}
+          </span>
+          {conversation.channel_display_number && (
+            <span className="text-ink-faint">· {conversation.channel_display_number}</span>
+          )}
+        </div>
+      )}
+
       {/* Reply preview banner */}
       {replyToMessage && (
         <div className="flex items-start gap-2 sm:gap-3 mb-3 px-2 sm:px-3 py-2 bg-gray-50 rounded-lg border-l-4 border-primary-500 max-w-full overflow-hidden">

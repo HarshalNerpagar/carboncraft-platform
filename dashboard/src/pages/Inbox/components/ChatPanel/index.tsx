@@ -286,6 +286,7 @@ function ChatPanel({
         isUploading={uploadFileMutation.isPending}
         replyToMessage={replyToMessage}
         onCancelReply={handleCancelReply}
+        conversation={selectedConversation}
       />
     </div>
   );
