@@ -1,15 +1,14 @@
 /**
  * CarbonCraft Inbox - Message Input
  *
- * Message input area with:
- * - File attachment button
- * - Text input
- * - Emoji picker
- * - Send button
+ * Composer with:
+ * - "Replying as <brand>" identity guardrail + 24h-window notice
+ * - File attachment, Templates picker, text input, emoji, send
+ * - Slash (/) quick-reply menu
  */
 
 import { memo, useRef, useState, useCallback, useMemo } from 'react';
-import { Paperclip, Smile, Send, Loader2, X, Reply } from 'lucide-react';
+import { Paperclip, Smile, Send, Loader2, X, Reply, FileText, AlertTriangle } from 'lucide-react';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { QUICK_EMOJIS } from '../../../types';
 import type { Message, Conversation } from '../../../types';
@@ -46,6 +45,16 @@ function MessageInput({
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
 
   const { data: quickRepliesData, isLoading: isLoadingReplies } = useQuickRepliesByCategory();
+
+  // Whether the WhatsApp/Instagram 24h free-form window has closed.
+  const windowClosed = useMemo(() => {
+    const t = conversation.last_customer_message_at;
+    if (!t) return false; // no customer message yet — don't warn
+    return Date.now() - new Date(t).getTime() > 24 * 60 * 60 * 1000;
+  }, [conversation.last_customer_message_at]);
+
+  const replyCategories = quickRepliesData?.categories ?? {};
+  const hasReplies = Object.keys(replyCategories).length > 0;
 
   const filteredReplies = useMemo(() => {
     if (!quickRepliesData?.categories || !showSlashMenu) return [];
@@ -128,7 +137,7 @@ function MessageInput({
   );
 
   return (
-    <div className="p-3 sm:p-4 bg-white border-t border-gray-200 pb-safe">
+    <div className="p-3 sm:p-4 bg-surface border-t border-hairline pb-safe">
       {/* Outbound-identity guardrail: which brand/number this reply sends from */}
       {conversation.brand && (
         <div className="flex items-center gap-1.5 mb-2 px-1 text-xs text-ink-muted">
@@ -143,22 +152,30 @@ function MessageInput({
         </div>
       )}
 
+      {/* Out-of-window notice */}
+      {windowClosed && (
+        <div className="flex items-start gap-2 mb-2 px-2.5 py-1.5 rounded-lg bg-status-urgent-tint text-status-urgent text-xs">
+          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+          <span>Outside the 24-hour window — your reply may not be delivered until the customer messages again.</span>
+        </div>
+      )}
+
       {/* Reply preview banner */}
       {replyToMessage && (
-        <div className="flex items-start gap-2 sm:gap-3 mb-3 px-2 sm:px-3 py-2 bg-gray-50 rounded-lg border-l-4 border-primary-500 max-w-full overflow-hidden">
-          <Reply className="w-4 h-4 text-primary-500 flex-shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2 sm:gap-3 mb-3 px-2 sm:px-3 py-2 bg-surface-subtle rounded-lg border-l-4 border-accent max-w-full overflow-hidden">
+          <Reply className="w-4 h-4 text-accent flex-shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-primary-600 mb-0.5">
+            <p className="text-xs font-medium text-accent mb-0.5">
               Replying to {replyToMessage.direction === 'inbound' ? 'Customer' : 'your message'}
             </p>
-            <p className="text-sm text-gray-600 line-clamp-2 break-words whitespace-pre-wrap">
+            <p className="text-sm text-ink-muted line-clamp-2 break-words whitespace-pre-wrap">
               {replyToMessage.content || '[Media]'}
             </p>
           </div>
           {onCancelReply && (
             <button
               onClick={onCancelReply}
-              className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-200 active:bg-gray-300 rounded transition-colors flex-shrink-0"
+              className="p-1.5 text-ink-faint hover:text-ink hover:bg-surface-inset rounded transition-colors flex-shrink-0"
               title="Cancel reply"
             >
               <X className="w-4 h-4" />
@@ -181,7 +198,7 @@ function MessageInput({
         <button
           onClick={handleAttachClick}
           disabled={isUploading}
-          className="p-2.5 sm:p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors disabled:opacity-50 flex-shrink-0"
+          className="p-2.5 sm:p-2 text-ink-faint hover:text-ink hover:bg-surface-subtle active:bg-surface-inset rounded-lg transition-colors disabled:opacity-50 flex-shrink-0"
           title="Attach file"
         >
           {isUploading ? (
@@ -191,17 +208,60 @@ function MessageInput({
           )}
         </button>
 
+        {/* Templates Button */}
+        <Popover className="relative flex-shrink-0">
+          <PopoverButton
+            className="p-2.5 sm:p-2 text-ink-faint hover:text-ink hover:bg-surface-subtle active:bg-surface-inset rounded-lg transition-colors focus:outline-none"
+            title="Insert a template"
+          >
+            <FileText className="w-5 h-5" />
+          </PopoverButton>
+          <PopoverPanel
+            anchor="top start"
+            className="z-50 bg-surface rounded-xl shadow-card border border-hairline w-[calc(100vw-2rem)] sm:w-80 max-h-80 overflow-y-auto p-1"
+          >
+            {({ close }) => (
+              <>{
+              isLoadingReplies ? (
+                <div className="flex items-center justify-center py-6 text-ink-faint">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                </div>
+              ) : !hasReplies ? (
+                <p className="text-sm text-ink-faint text-center py-6">No templates yet</p>
+              ) : (
+                Object.entries(replyCategories).map(([category, replies]) => (
+                  <div key={category} className="mb-1 last:mb-0">
+                    <p className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+                      {category}
+                    </p>
+                    {replies.map((reply, index) => (
+                      <button
+                        key={`${category}-${index}`}
+                        onClick={() => { onChange(reply.text); close(); }}
+                        className="w-full text-left px-2 py-2 text-sm text-ink-muted hover:bg-surface-subtle hover:text-ink rounded-lg transition-colors"
+                      >
+                        <span className="block line-clamp-2">{reply.text}</span>
+                      </button>
+                    ))}
+                  </div>
+                ))
+              )
+              }</>
+            )}
+          </PopoverPanel>
+        </Popover>
+
         {/* Text Input with Emoji */}
         <div className="flex-1 relative min-w-0">
           {/* Slash command quick replies dropdown */}
           {showSlashMenu && (
-            <div className="absolute bottom-full left-0 right-0 mb-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-64 overflow-y-auto z-50">
-              <div className="px-3 py-2 border-b border-gray-100">
-                <span className="text-xs font-medium text-gray-500">Quick Replies</span>
-                {slashQuery && <span className="text-xs text-gray-400 ml-2">matching &ldquo;{slashQuery}&rdquo;</span>}
+            <div className="absolute bottom-full left-0 right-0 mb-1 bg-surface border border-hairline rounded-lg shadow-card max-h-64 overflow-y-auto z-50">
+              <div className="px-3 py-2 border-b border-hairline">
+                <span className="text-xs font-medium text-ink-muted">Quick Replies</span>
+                {slashQuery && <span className="text-xs text-ink-faint ml-2">matching &ldquo;{slashQuery}&rdquo;</span>}
               </div>
               {isLoadingReplies ? (
-                <div className="px-3 py-4 text-sm text-gray-400 text-center flex items-center justify-center gap-2">
+                <div className="px-3 py-4 text-sm text-ink-faint text-center flex items-center justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   Loading...
                 </div>
@@ -209,8 +269,8 @@ function MessageInput({
                 filteredReplies.map((reply, index) => (
                   <button
                     key={`${reply.category}-${index}`}
-                    className={`w-full text-left px-3 py-2 text-sm hover:bg-gray-50 transition-colors ${
-                      index === slashSelectedIndex ? 'bg-primary-50 text-primary-900' : 'text-gray-700'
+                    className={`w-full text-left px-3 py-2 text-sm transition-colors ${
+                      index === slashSelectedIndex ? 'bg-accent-soft text-accent' : 'text-ink-muted hover:bg-surface-subtle'
                     }`}
                     onMouseDown={(e) => {
                       e.preventDefault();
@@ -221,11 +281,11 @@ function MessageInput({
                     onMouseEnter={() => setSlashSelectedIndex(index)}
                   >
                     <span className="block truncate">{reply.text}</span>
-                    <span className="text-xs text-gray-400">{reply.category}</span>
+                    <span className="text-xs text-ink-faint">{reply.category}</span>
                   </button>
                 ))
               ) : (
-                <div className="px-3 py-3 text-sm text-gray-400 text-center">
+                <div className="px-3 py-3 text-sm text-ink-faint text-center">
                   No matching quick replies
                 </div>
               )}
@@ -238,7 +298,7 @@ function MessageInput({
             onKeyDown={handleKeyDown}
             placeholder="Type a message... (Shift+Enter for new line)"
             rows={1}
-            className="w-full px-3 sm:px-4 py-2.5 sm:py-2 border border-gray-200 rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-base pr-2 sm:pr-24 resize-none overflow-hidden"
+            className="w-full px-3 sm:px-4 py-2.5 sm:py-2 border border-hairline rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent text-base pr-2 sm:pr-12 resize-none overflow-hidden text-ink placeholder:text-ink-faint"
             style={{ maxHeight: '120px', overflowY: value.split('\n').length > 4 ? 'auto' : 'hidden', height: 'auto', minHeight: '40px' }}
             ref={(el) => {
               if (el) {
@@ -248,23 +308,22 @@ function MessageInput({
             }}
           />
 
-          {/* Desktop-only inline icons */}
+          {/* Desktop-only inline emoji */}
           <div className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 items-center gap-1">
-            {/* Emoji Picker */}
             <Popover className="relative">
-              <PopoverButton className="p-1.5 text-gray-400 hover:text-gray-600 transition-colors focus:outline-none">
+              <PopoverButton className="p-1.5 text-ink-faint hover:text-ink transition-colors focus:outline-none">
                 <Smile className="w-5 h-5" />
               </PopoverButton>
               <PopoverPanel
                 anchor="top end"
-                className="z-50 bg-white rounded-lg shadow-lg border border-gray-200 p-3 w-[calc(100vw-2rem)] sm:w-72"
+                className="z-50 bg-surface rounded-lg shadow-card border border-hairline p-3 w-[calc(100vw-2rem)] sm:w-72"
               >
                 <div className="grid grid-cols-8 gap-1">
                   {QUICK_EMOJIS.map((emoji) => (
                     <button
                       key={emoji}
                       onClick={() => handleEmojiClick(emoji)}
-                      className="w-10 h-10 flex items-center justify-center text-xl hover:bg-gray-100 active:bg-gray-200 rounded transition-colors"
+                      className="w-10 h-10 flex items-center justify-center text-xl hover:bg-surface-subtle active:bg-surface-inset rounded transition-colors"
                     >
                       {emoji}
                     </button>
@@ -272,7 +331,6 @@ function MessageInput({
                 </div>
               </PopoverPanel>
             </Popover>
-
           </div>
         </div>
 
@@ -280,7 +338,7 @@ function MessageInput({
         <button
           onClick={onSend}
           disabled={isSending || !value.trim()}
-          className="p-2.5 bg-primary-600 text-white rounded-xl sm:rounded-lg hover:bg-primary-700 active:bg-primary-800 transition-colors disabled:opacity-50 disabled:bg-gray-300 flex-shrink-0"
+          className="p-2.5 bg-accent text-white rounded-xl sm:rounded-lg hover:bg-accent-strong active:bg-accent-strong transition-colors disabled:opacity-50 disabled:bg-hairline disabled:text-ink-faint flex-shrink-0"
         >
           {isSending ? (
             <Loader2 className="w-5 h-5 animate-spin" />
@@ -289,7 +347,6 @@ function MessageInput({
           )}
         </button>
       </div>
-
     </div>
   );
 }
