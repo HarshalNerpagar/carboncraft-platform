@@ -119,9 +119,11 @@ class OrderService:
             advance_paid = total if data.razorpay_payment_id else Decimal("0")
             payment_status = PaymentStatus.FULLY_PAID if data.razorpay_payment_id else PaymentStatus.PENDING
         elif data.payment_option == "cod":
-            advance_amount = Decimal("0")
-            balance_amount = total
-            advance_paid = Decimal("0")
+            # COD still takes the compulsory ₹1,000 advance online; only the
+            # remaining (surcharged) balance is collected in cash on delivery.
+            advance_amount = Decimal("1000")
+            balance_amount = total - advance_amount
+            advance_paid = advance_amount if data.razorpay_payment_id else Decimal("0")
             payment_status = PaymentStatus.COD
         else:  # advance
             advance_amount = Decimal("1000")

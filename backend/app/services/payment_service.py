@@ -423,8 +423,11 @@ class PaymentService:
             order.payment_status = PaymentStatus.FULLY_PAID
             order.advance_paid = verified_amount
         elif payment_type == PaymentType.ADVANCE:
-            order.payment_status = PaymentStatus.ADVANCE_PAID
             order.advance_paid = verified_amount
+            # COD keeps its status (the remaining balance is collected as cash on
+            # delivery, not before dispatch); a normal advance moves to ADVANCE_PAID.
+            if order.payment_status != PaymentStatus.COD:
+                order.payment_status = PaymentStatus.ADVANCE_PAID
         elif payment_type == PaymentType.BALANCE:
             total_paid = await self._get_total_paid(order_id) + verified_amount
             if total_paid >= order.amount:
@@ -532,8 +535,11 @@ class PaymentService:
             order.payment_status = PaymentStatus.FULLY_PAID
             order.advance_paid = verified_amount
         elif payment_type == PaymentType.ADVANCE:
-            order.payment_status = PaymentStatus.ADVANCE_PAID
             order.advance_paid = verified_amount
+            # COD keeps its status (the remaining balance is collected as cash on
+            # delivery, not before dispatch); a normal advance moves to ADVANCE_PAID.
+            if order.payment_status != PaymentStatus.COD:
+                order.payment_status = PaymentStatus.ADVANCE_PAID
         elif payment_type == PaymentType.BALANCE:
             total_paid = await self._get_total_paid(order_id) + verified_amount
             if total_paid >= order.amount:
