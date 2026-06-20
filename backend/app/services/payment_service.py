@@ -56,6 +56,22 @@ def get_price_catalog(brand_slug: str) -> dict:
     return _BRAND_PRICE_CATALOGS.get(brand_slug, PRODUCT_PRICE_CATALOG)
 
 
+# Doorstep card-pickup add-on fee per brand (₹). The customer can opt in at
+# checkout to have us collect their card instead of couriering it themselves.
+# CarbonCraft = ₹350 (existing); MetalExpress = ₹400. Server-side truth — the
+# client never sets the fee (it only sends a needsPickup flag).
+DEFAULT_PICKUP_FEE = Decimal("400")
+_BRAND_PICKUP_FEE = {
+    "carboncraft": Decimal("350"),
+    "metalexpress": Decimal("400"),
+}
+
+
+def get_pickup_fee(brand_slug: str) -> Decimal:
+    """Return the doorstep-pickup add-on fee for a brand."""
+    return _BRAND_PICKUP_FEE.get(brand_slug, DEFAULT_PICKUP_FEE)
+
+
 class PaymentService:
     """Service for managing payments with Razorpay integration."""
 
@@ -78,8 +94,10 @@ class PaymentService:
     # SECURITY: Server-side verification helpers
     # =========================================================================
 
-    # Maximum pickup fee that can be added on top of order amount
-    PICKUP_FEE = Decimal("350")
+    # Maximum pickup fee that can be added on top of order amount. This is a
+    # verification *buffer* (the largest add-on across all brands — see
+    # get_pickup_fee); order.amount already includes the brand's actual fee.
+    PICKUP_FEE = Decimal("400")
 
     def _verify_razorpay_amount(
         self,

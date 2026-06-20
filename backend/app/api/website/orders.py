@@ -29,7 +29,7 @@ from app.models.payment import PaymentType
 from app.schemas.order import OrderCreate
 from app.utils.phone import normalize_phone_for_db
 from app.services.order_service import OrderService
-from app.services.payment_service import PaymentService
+from app.services.payment_service import PaymentService, get_pickup_fee
 from app.services.notification_service import notification_service
 from app.services.email_service import email_service
 
@@ -339,10 +339,11 @@ async def create_website_order(
     # Create order
     order_service = OrderService(db)
 
-    # Calculate subtotal: product price + pickup fee if applicable
-    # The pickup fee (₹350) is an add-on service charged in the advance payment.
-    # It must be included in order.amount so balance = amount - paid is correct.
-    PICKUP_FEE = Decimal("350")
+    # Calculate subtotal: product price + pickup fee if applicable.
+    # The doorstep-pickup add-on is brand-specific (CC ₹350 / ME ₹400) and is
+    # paid up-front (in the advance/full "pay now"). It must be included in
+    # order.amount so balance = amount - paid is correct.
+    PICKUP_FEE = get_pickup_fee(brand.slug)
     subtotal = Decimal(str(data.paymentDetails.price))
     if data.needsPickup:
         subtotal += PICKUP_FEE
@@ -658,6 +659,8 @@ async def create_razorpay_order_for_checkout(
     from app.services.payment_service import get_price_catalog
 
     PRODUCT_PRICE_CATALOG = get_price_catalog(brand.slug)
+    pickup_fee = get_pickup_fee(brand.slug)
+    advance_with_pickup = Decimal("1000") + pickup_fee
 
     logger.info("Creating Razorpay order for website", amount=amount, brand=brand.slug)
 
@@ -679,10 +682,10 @@ async def create_razorpay_order_for_checkout(
         valid_amounts.add(base)
         valid_amounts.add(min_price)
         valid_amounts.add(Decimal("1000"))  # Standard advance
-        # Also allow amounts with ₹350 pickup fee added
-        valid_amounts.add(base + Decimal("350"))
-        valid_amounts.add(min_price + Decimal("350"))
-        valid_amounts.add(Decimal("1350"))  # Advance + pickup
+        # Also allow amounts with the brand's pickup fee added
+        valid_amounts.add(base + pickup_fee)
+        valid_amounts.add(min_price + pickup_fee)
+        valid_amounts.add(advance_with_pickup)  # Advance + pickup
 
     # Check if amount is valid (exact match against any valid price point)
     # Allow any amount that falls within a product's min-max range
@@ -691,11 +694,11 @@ async def create_razorpay_order_for_checkout(
         base = prices["base"]
         min_price = prices["min"]
         # Full payment range (with/without pickup)
-        if min_price <= requested <= base + Decimal("350"):
+        if min_price <= requested <= base + pickup_fee:
             amount_valid = True
             break
-        # Standard advance (₹1000 or ₹1350 with pickup)
-        if requested in (Decimal("1000"), Decimal("1350")):
+        # Standard advance (₹1000, or ₹1000 + pickup fee)
+        if requested in (Decimal("1000"), advance_with_pickup):
             amount_valid = True
             break
 
