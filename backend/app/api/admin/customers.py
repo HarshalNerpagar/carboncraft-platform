@@ -162,6 +162,7 @@ async def get_customer(
         "city": cust.city,
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
         "lead_score": cust.lead_score or 0,
+        "notes": cust.notes,
         "total_orders": 0,
         "total_spent": "₹0",
         "created_at": cust.created_at.isoformat() if cust.created_at else None,
@@ -176,6 +177,7 @@ class UpdateCustomerRequest(BaseModel):
     city: Optional[str] = None
     lead_status: Optional[str] = None
     lead_score: Optional[int] = None
+    notes: Optional[str] = None
 
 
 @router.patch("/{customer_id}")
@@ -229,6 +231,8 @@ async def update_customer(
             )
     if request.lead_score is not None:
         cust.lead_score = request.lead_score
+    if request.notes is not None:
+        cust.notes = request.notes
 
     await db.commit()
     await db.refresh(cust)
@@ -241,6 +245,7 @@ async def update_customer(
         "city": cust.city,
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
         "lead_score": cust.lead_score or 0,
+        "notes": cust.notes,
         "total_orders": 0,
         "total_spent": "₹0",
         "created_at": cust.created_at.isoformat() if cust.created_at else None,

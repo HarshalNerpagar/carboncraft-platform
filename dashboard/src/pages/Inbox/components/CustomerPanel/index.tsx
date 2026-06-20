@@ -14,6 +14,7 @@ import type { Conversation } from '../../types';
 import CustomerInfo from './CustomerInfo';
 import TagsManager from './TagsManager';
 import OrderHistory from './OrderHistory';
+import CustomerNotes from './CustomerNotes';
 import QuickActions from './QuickActions';
 
 interface CustomerPanelProps {
@@ -65,6 +66,11 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
 
       {/* Orders & payment (balance due) */}
       {customer?.id && <OrderHistory customerId={customer.id} />}
+
+      <hr className="border-hairline" />
+
+      {/* Agent notes */}
+      {customer?.id && <CustomerNotes customerId={customer.id} />}
 
       <hr className="border-hairline" />
 
