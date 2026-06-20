@@ -4,116 +4,64 @@
  * Displays the list of conversations with:
  * - Search input
  * - Virtualized list for performance
- * - Conversation item cards
+ * - Calm conversation cards (name + preview + ONE priority chip)
  * - Full-width on mobile with touch-optimized items
  */
 
 import { memo, useCallback, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Search, Loader2, MessageSquare, Instagram, User } from 'lucide-react';
+import { Search, Loader2, MessageSquare, Instagram, Clock, AlertTriangle } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext, ConnectionState } from '../../../../contexts/WebSocketContext';
 import Avatar from '../../../../components/Avatar';
 import type { Conversation } from '../../types';
 
-function formatWaitingTime(timestamp: string | undefined | null): { text: string; color: string } {
-  if (!timestamp) return { text: '', color: 'text-gray-400' };
-
-  const now = Date.now();
-  const then = new Date(timestamp).getTime();
-  const diffMs = now - then;
+// Relative "time ago" label for the row timestamp. Neutral colour only —
+// urgency is expressed by the single priority chip, never the timestamp.
+function formatTimeAgo(timestamp: string | undefined | null): string {
+  if (!timestamp) return '';
+  const diffMs = Date.now() - new Date(timestamp).getTime();
   const diffMin = Math.floor(diffMs / 60000);
   const diffHours = Math.floor(diffMs / 3600000);
   const diffDays = Math.floor(diffMs / 86400000);
-
-  let text: string;
-  if (diffMin < 1) text = 'Just now';
-  else if (diffMin < 60) text = `${diffMin}m`;
-  else if (diffHours < 24) text = `${diffHours}h`;
-  else if (diffDays < 7) text = `${diffDays}d`;
-  else text = new Date(timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-
-  let color: string;
-  if (diffMin < 15) color = 'text-gray-400';
-  else if (diffMin < 60) color = 'text-yellow-600';
-  else if (diffHours < 4) color = 'text-orange-600';
-  else color = 'text-red-600';
-
-  return { text, color };
+  if (diffMin < 1) return 'now';
+  if (diffMin < 60) return `${diffMin}m`;
+  if (diffHours < 24) return `${diffHours}h`;
+  if (diffDays < 7) return `${diffDays}d`;
+  return new Date(timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
-function getWaitingStatus(conversation: Conversation): { isWaiting: boolean; minutes: number; level: 'ok' | 'warning' | 'urgent' | 'expired' } {
+// Is the customer waiting on us? (no agent reply after their last message)
+function isCustomerWaiting(conversation: Conversation): { waiting: boolean; minutes: number } {
   const lastCustomerMsg = conversation.last_customer_message_at;
-  const lastAgentReply = conversation.last_agent_reply_at;
-  const lastAiReply = conversation.last_ai_reply_at;
-
-  if (!lastCustomerMsg) return { isWaiting: false, minutes: 0, level: 'ok' };
-
+  if (!lastCustomerMsg) return { waiting: false, minutes: 0 };
   const customerTime = new Date(lastCustomerMsg).getTime();
-  const agentTime = lastAgentReply ? new Date(lastAgentReply).getTime() : 0;
-  const aiTime = lastAiReply ? new Date(lastAiReply).getTime() : 0;
-  const lastReplyTime = Math.max(agentTime, aiTime);
-
-  // Customer hasn't sent a message, or agent/AI already replied after customer's last message
-  if (lastReplyTime >= customerTime) return { isWaiting: false, minutes: 0, level: 'ok' };
-
-  // Customer IS waiting for a reply
-  const waitingMs = Date.now() - customerTime;
-  const waitingMin = Math.floor(waitingMs / 60000);
-
-  if (waitingMs > 24 * 60 * 60 * 1000) return { isWaiting: true, minutes: waitingMin, level: 'expired' };
-  if (waitingMin > 120) return { isWaiting: true, minutes: waitingMin, level: 'urgent' };
-  if (waitingMin > 15) return { isWaiting: true, minutes: waitingMin, level: 'warning' };
-  return { isWaiting: true, minutes: waitingMin, level: 'ok' };
+  const agentTime = conversation.last_agent_reply_at ? new Date(conversation.last_agent_reply_at).getTime() : 0;
+  const aiTime = conversation.last_ai_reply_at ? new Date(conversation.last_ai_reply_at).getTime() : 0;
+  if (Math.max(agentTime, aiTime) >= customerTime) return { waiting: false, minutes: 0 };
+  return { waiting: true, minutes: Math.floor((Date.now() - customerTime) / 60000) };
 }
 
-// If customer is waiting and within 24h window, show countdown
-function getWindowCountdown(conversation: Conversation): { text: string; color: string } | null {
-  const lastCustomerMsg = conversation.last_customer_message_at;
-  const lastAgentReply = conversation.last_agent_reply_at;
-  const lastAiReply = conversation.last_ai_reply_at;
-
-  if (!lastCustomerMsg) return null;
-
-  const customerTime = new Date(lastCustomerMsg).getTime();
-  const agentTime = lastAgentReply ? new Date(lastAgentReply).getTime() : 0;
-  const aiTime = lastAiReply ? new Date(lastAiReply).getTime() : 0;
-  const lastReplyTime = Math.max(agentTime, aiTime);
-
-  // Only show countdown if customer is waiting (no reply after their message)
-  if (lastReplyTime >= customerTime) return null;
-
-  const windowEnd = customerTime + 24 * 60 * 60 * 1000;
-  const remaining = windowEnd - Date.now();
-
-  if (remaining <= 0) return { text: 'Expired', color: 'text-gray-500 bg-gray-100' };
-
+// The SINGLE status chip a card may show. Priority: window closed / expiring
+// (urgent, red) > waiting (amber). Returns null when nothing is actionable.
+function getPriorityChip(conversation: Conversation): { text: string; tone: 'waiting' | 'urgent' } | null {
+  const { waiting, minutes } = isCustomerWaiting(conversation);
+  if (!waiting) return null;
+  const customerTime = new Date(conversation.last_customer_message_at as string).getTime();
+  const remaining = customerTime + 24 * 60 * 60 * 1000 - Date.now();
+  if (remaining <= 0) return { text: 'Window closed', tone: 'urgent' };
   const hoursLeft = Math.floor(remaining / (60 * 60 * 1000));
-  const minutesLeft = Math.floor((remaining % (60 * 60 * 1000)) / 60000);
-
-  let text: string;
-  let color: string;
-
-  if (hoursLeft > 12) {
-    text = `${hoursLeft}h left`;
-    color = 'text-green-700 bg-green-50';
-  } else if (hoursLeft > 2) {
-    text = `${hoursLeft}h left`;
-    color = 'text-yellow-700 bg-yellow-50';
-  } else if (hoursLeft > 0) {
-    text = `${hoursLeft}h ${minutesLeft}m`;
-    color = 'text-orange-700 bg-orange-50';
-  } else {
-    text = `${minutesLeft}m left`;
-    color = 'text-red-700 bg-red-50';
+  if (hoursLeft < 2) {
+    const minsLeft = Math.floor((remaining % (60 * 60 * 1000)) / 60000);
+    return { text: `Expiring ${hoursLeft >= 1 ? `${hoursLeft}h` : `${minsLeft}m`}`, tone: 'urgent' };
   }
-
-  return { text, color };
+  const waitText = minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return { text: `Waiting ${waitText}`, tone: 'waiting' };
 }
 
-// Conversation item height for virtualization
-const ITEM_HEIGHT = 92;
+// Conversation item height for virtualization (matches the rendered row).
+const ITEM_HEIGHT = 76;
 
 function ConversationList() {
   const {
@@ -124,6 +72,10 @@ function ConversationList() {
     isLoading,
     agents,
     agent,
+    // View scope (drives which contextual signals the card shows)
+    selectedBrand,
+    lockedBrand,
+    assignmentFilter,
     // Infinite scroll
     hasNextPage,
     isFetchingNextPage,
@@ -136,6 +88,11 @@ function ConversationList() {
 
   const { connectionState } = useWebSocketContext();
 
+  // Brand stripe only matters in the all-brands cockpit; assignee avatar only in
+  // shared views (it is redundant in "Mine").
+  const showBrandStripe = !lockedBrand && !selectedBrand;
+  const showAssignee = assignmentFilter !== 'my';
+
   // Parent ref for virtualization
   const parentRef = useRef<HTMLDivElement>(null);
 
@@ -144,7 +101,7 @@ function ConversationList() {
     count: filteredConversations.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => ITEM_HEIGHT,
-    overscan: 5,
+    overscan: 6,
   });
 
   const handleSelect = useCallback(
@@ -157,17 +114,17 @@ function ConversationList() {
 
   return (
     <div className={clsx(
-      "bg-white flex flex-col",
+      "bg-surface flex flex-col",
       // Full width on mobile, fixed 320px on desktop
-      isMobile ? "w-full h-full" : "w-80 border-r border-gray-200"
+      isMobile ? "w-full h-full" : "w-80 border-r border-hairline"
     )}>
       {/* Disconnection banner — only when connection is down */}
       {connectionState !== ConnectionState.CONNECTED && connectionState !== ConnectionState.CONNECTING && (
         <div className={clsx(
           'px-3 py-1.5 text-xs text-center',
           connectionState === ConnectionState.RECONNECTING
-            ? 'bg-amber-50 text-amber-700'
-            : 'bg-red-50 text-red-700'
+            ? 'bg-status-waiting-tint text-status-waiting'
+            : 'bg-status-urgent-tint text-status-urgent'
         )}>
           {connectionState === ConnectionState.RECONNECTING
             ? 'Reconnecting to server...'
@@ -176,16 +133,16 @@ function ConversationList() {
       )}
 
       {/* Search Header */}
-      <div className="p-3 border-b border-gray-200">
+      <div className="p-3 border-b border-hairline">
         <div className="relative flex items-center gap-2">
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-faint" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search by name, phone, or message..."
-              className="w-full pl-9 pr-4 py-2 text-base sm:text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50"
+              className="w-full pl-9 pr-4 py-2 text-base sm:text-sm border border-hairline rounded-lg focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent bg-surface-inset text-ink placeholder:text-ink-faint"
             />
           </div>
           {/* Connection status dot */}
@@ -193,12 +150,12 @@ function ConversationList() {
             <div className={clsx(
               'w-2 h-2 rounded-full',
               connectionState === ConnectionState.CONNECTED
-                ? 'bg-green-500'
+                ? 'bg-status-healthy'
                 : connectionState === ConnectionState.RECONNECTING || connectionState === ConnectionState.CONNECTING
-                  ? 'bg-amber-500 animate-pulse'
-                  : 'bg-red-500'
+                  ? 'bg-status-waiting animate-pulse'
+                  : 'bg-status-urgent'
             )} />
-            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 text-xs text-white bg-gray-800 rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10">
+            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 text-xs text-white bg-ink rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10">
               {connectionState === ConnectionState.CONNECTED ? 'Connected' :
                connectionState === ConnectionState.RECONNECTING ? 'Reconnecting...' :
                connectionState === ConnectionState.CONNECTING ? 'Connecting...' :
@@ -213,10 +170,10 @@ function ConversationList() {
       <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix">
         {isLoading ? (
           <div className="flex items-center justify-center h-48">
-            <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
+            <Loader2 className="w-6 h-6 text-ink-faint animate-spin" />
           </div>
         ) : filteredConversations.length === 0 ? (
-          <div className="p-8 text-center text-gray-500">No conversations found</div>
+          <div className="p-8 text-center text-ink-muted text-sm">No conversations found</div>
         ) : (
           <>
             <div
@@ -247,6 +204,8 @@ function ConversationList() {
                       currentAgentId={agent?.id}
                       agents={agents}
                       isMobile={isMobile}
+                      showBrandStripe={showBrandStripe}
+                      showAssignee={showAssignee}
                     />
                   </div>
                 );
@@ -254,11 +213,11 @@ function ConversationList() {
             </div>
             {/* Load More Button */}
             {hasNextPage && (
-              <div className="p-3 border-t border-gray-100">
+              <div className="p-3 border-t border-hairline">
                 <button
                   onClick={fetchNextPage}
                   disabled={isFetchingNextPage}
-                  className="w-full py-2 px-4 text-sm font-medium text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  className="w-full py-2 px-4 text-sm font-medium text-accent bg-accent-soft hover:bg-accent/10 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                   {isFetchingNextPage ? (
                     <>
@@ -273,7 +232,7 @@ function ConversationList() {
             )}
             {/* Show total count when all loaded */}
             {!hasNextPage && filteredConversations.length > 0 && (
-              <div className="p-3 text-center text-xs text-gray-400">
+              <div className="p-3 text-center text-xs text-ink-faint">
                 Showing all {filteredConversations.length} conversations
               </div>
             )}
@@ -292,7 +251,13 @@ interface ConversationItemProps {
   currentAgentId?: string;
   agents: { id: string; name: string }[];
   isMobile?: boolean;
+  /** Show the brand colour stripe (all-brands cockpit only). */
+  showBrandStripe?: boolean;
+  /** Show the assignee avatar (shared views only — redundant in "Mine"). */
+  showAssignee?: boolean;
 }
+
+const ACCENT = '#2563EB'; // accent.DEFAULT — used for the selected-row left stripe
 
 const ConversationItem = memo(function ConversationItem({
   conversation,
@@ -301,40 +266,54 @@ const ConversationItem = memo(function ConversationItem({
   currentAgentId,
   agents,
   isMobile = false,
+  showBrandStripe = false,
+  showAssignee = false,
 }: ConversationItemProps) {
   const handleClick = useCallback(() => {
     onSelect(conversation.id);
   }, [onSelect, conversation.id]);
 
-  // Format last message preview
+  const unread = !!(conversation.needs_attention || (conversation.unread || 0) > 0);
+
+  // Format last message preview (label media instead of raw markers)
   const lastMessagePreview = (() => {
     const msg = conversation.last_message;
     if (!msg) return 'No messages yet';
-    if (msg.startsWith('[IMAGE]')) return '📷 Image';
+    if (msg.startsWith('[IMAGE]')) return '📷 Photo';
     if (msg.startsWith('[Video')) return '🎥 Video';
     if (msg.startsWith('[Audio')) return '🎵 Audio';
+    if (msg.startsWith('[Document') || msg.startsWith('[File')) return '📄 Document';
     return msg;
   })();
 
-  // Get assigned agent name
-  const getAssignedAgentName = () => {
-    if (!conversation.assigned_to_id) return null;
-    if (conversation.assigned_to_id === currentAgentId) return 'You';
-    const assignedAgent = agents.find((a) => a.id === conversation.assigned_to_id);
-    return assignedAgent?.name?.split(' ')[0] || 'Agent';
-  };
+  // Resolve the assignee (real initials, even when it's the current agent)
+  const assignedAgent = conversation.assigned_to_id
+    ? agents.find((a) => a.id === conversation.assigned_to_id)
+    : undefined;
+  const assigneeName = conversation.assigned_to_id ? (assignedAgent?.name || 'Agent') : null;
+  const assignedToMe = !!conversation.assigned_to_id && conversation.assigned_to_id === currentAgentId;
+
+  const chip = getPriorityChip(conversation);
+  const timestamp = formatTimeAgo(
+    conversation.last_message_at || conversation.last_customer_message_at || conversation.created_at
+  );
+
+  // Left edge: brand colour (cockpit) takes priority, else selection accent, else none.
+  const stripeColor = showBrandStripe && conversation.brand
+    ? conversation.brand.color
+    : isSelected ? ACCENT : 'transparent';
 
   return (
     <div
       onClick={handleClick}
+      style={{ borderLeftWidth: 3, borderLeftStyle: 'solid', borderLeftColor: stripeColor }}
       className={clsx(
-        'border-b border-gray-100 cursor-pointer transition-colors',
-        // Touch-friendly padding on mobile
-        isMobile ? 'p-4 active:bg-gray-100' : 'p-3 hover:bg-gray-50',
-        isSelected && !isMobile && 'bg-primary-50 border-l-2 border-l-primary-500'
+        'group h-full flex items-center cursor-pointer border-b border-hairline transition-colors',
+        isMobile ? 'px-4 active:bg-surface-subtle' : 'px-3 hover:bg-surface-subtle',
+        isSelected && 'bg-accent-soft'
       )}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 w-full">
         {/* Avatar */}
         <div className="relative flex-shrink-0">
           <Avatar
@@ -342,8 +321,8 @@ const ConversationItem = memo(function ConversationItem({
             src={conversation.customer?.profile_picture_url}
             sizeClassName="w-11 h-11 text-base"
           />
-          {/* Platform Icon */}
-          <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center shadow-sm border border-gray-100">
+          {/* Platform glyph */}
+          <div className="absolute -bottom-0.5 -right-0.5 w-[18px] h-[18px] bg-surface rounded-full flex items-center justify-center border border-hairline">
             {conversation.channel === 'instagram' ? (
               <Instagram className="w-3 h-3 text-pink-500" />
             ) : (
@@ -354,90 +333,45 @@ const ConversationItem = memo(function ConversationItem({
 
         {/* Content */}
         <div className="flex-1 min-w-0">
-          {/* Customer name + timestamp */}
-          <div className="flex items-center justify-between mb-1">
-            <h4 className="text-sm font-semibold text-gray-900 truncate">
+          {/* Line 1: name + assignee + timestamp + unread dot */}
+          <div className="flex items-center gap-2">
+            <h4 className={clsx(
+              'flex-1 min-w-0 truncate text-sm',
+              unread ? 'font-semibold text-ink' : 'font-medium text-ink'
+            )}>
               {conversation.customer?.name || 'Unknown'}
             </h4>
-            {(() => {
-              const wt = formatWaitingTime(conversation.last_customer_message_at || conversation.created_at);
-              return wt.text ? (
-                <span className={`text-xs flex-shrink-0 ml-2 ${wt.color}`}>
-                  {wt.text}
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              {showAssignee && assigneeName && (
+                <span title={assignedToMe ? 'Assigned to you' : `Assigned to ${assigneeName}`}>
+                  <Avatar name={assigneeName} sizeClassName="w-4 h-4 text-[8px]" />
                 </span>
-              ) : null;
-            })()}
+              )}
+              {timestamp && <span className="text-xs text-ink-faint">{timestamp}</span>}
+              {unread && <span className="w-2 h-2 rounded-full bg-accent flex-shrink-0" />}
+            </div>
           </div>
-          {/* Last message preview */}
-          <p className="text-xs text-gray-500 truncate leading-relaxed">
-            {lastMessagePreview}
-          </p>
-          {/* Status badges row */}
-          <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-            {/* Brand chip — which business this conversation belongs to */}
-            {conversation.brand && (
-              <span
-                className="text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1 font-medium"
-                style={{
-                  backgroundColor: `${conversation.brand.color}1a`, // ~10% alpha
-                  color: conversation.brand.color,
-                }}
-              >
-                <span
-                  className="w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: conversation.brand.color }}
-                />
-                {conversation.brand.name}
+
+          {/* Line 2: preview + single priority chip */}
+          <div className="flex items-center gap-2 mt-0.5">
+            <p className={clsx(
+              'flex-1 min-w-0 truncate text-xs leading-relaxed',
+              unread ? 'text-ink' : 'text-ink-muted'
+            )}>
+              {lastMessagePreview}
+            </p>
+            {chip && (
+              <span className={clsx(
+                'inline-flex items-center gap-1 flex-shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium',
+                chip.tone === 'urgent'
+                  ? 'bg-status-urgent-tint text-status-urgent'
+                  : 'bg-status-waiting-tint text-status-waiting'
+              )}>
+                {chip.tone === 'urgent'
+                  ? <AlertTriangle className="w-3 h-3" />
+                  : <Clock className="w-3 h-3" />}
+                {chip.text}
               </span>
-            )}
-            {/* Assignment badge */}
-            {conversation.assigned_to_id && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 flex items-center gap-0.5 font-medium">
-                <User className="w-2.5 h-2.5" />
-                {getAssignedAgentName()}
-              </span>
-            )}
-            {/* Waiting time indicator */}
-            {(() => {
-              const waiting = getWaitingStatus(conversation);
-              if (!waiting.isWaiting) return null;
-              const colors = {
-                ok: 'bg-green-50 text-green-700',
-                warning: 'bg-amber-50 text-amber-700',
-                urgent: 'bg-red-50 text-red-700',
-                expired: 'bg-purple-50 text-purple-700',
-              };
-              const labels = {
-                ok: `${waiting.minutes}m`,
-                warning: `${Math.floor(waiting.minutes / 60)}h ${waiting.minutes % 60}m`,
-                urgent: `${Math.floor(waiting.minutes / 60)}h`,
-                expired: '24h+',
-              };
-              return (
-                <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-medium ${colors[waiting.level]}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${
-                    waiting.level === 'ok' ? 'bg-green-500' :
-                    waiting.level === 'warning' ? 'bg-amber-500' :
-                    waiting.level === 'urgent' ? 'bg-red-500 animate-pulse' :
-                    'bg-purple-500'
-                  }`} />
-                  {labels[waiting.level]}
-                </span>
-              );
-            })()}
-            {/* Window countdown */}
-            {(() => {
-              const countdown = getWindowCountdown(conversation);
-              if (!countdown) return null;
-              return (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${countdown.color}`}>
-                  {countdown.text}
-                </span>
-              );
-            })()}
-            {/* Unread indicator */}
-            {(conversation.needs_attention || (conversation.unread || 0) > 0) && (
-              <span className="ml-auto w-2.5 h-2.5 bg-blue-500 rounded-full flex-shrink-0" />
             )}
           </div>
         </div>
