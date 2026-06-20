@@ -175,10 +175,13 @@ async def process_incoming_instagram_messages(events: list) -> None:
                     )
                     continue
 
-                # Dedup by Instagram message id.
+                # Dedup by Instagram message id (existence probe — tolerate any
+                # pre-existing duplicate rows; uniqueness isn't DB-enforced).
                 existing = (
-                    await db.execute(select(Message).where(Message.instagram_message_id == mid))
-                ).scalar_one_or_none()
+                    await db.execute(
+                        select(Message.id).where(Message.instagram_message_id == mid).limit(1)
+                    )
+                ).first()
                 if existing is not None:
                     logger.info("Duplicate IG message, skipping", mid=mid)
                     continue

@@ -138,9 +138,13 @@ async def import_channel(channel: Channel) -> None:
                         mid = m.get("id")
                         if not mid:
                             continue
+                        # Existence probe only — tolerate any pre-existing duplicate
+                        # rows for this mid (don't assume uniqueness; it isn't enforced).
                         exists = (
-                            await db.execute(select(Message).where(Message.instagram_message_id == mid))
-                        ).scalar_one_or_none()
+                            await db.execute(
+                                select(Message.id).where(Message.instagram_message_id == mid).limit(1)
+                            )
+                        ).first()
                         if exists:
                             continue
                         text = m.get("message")
