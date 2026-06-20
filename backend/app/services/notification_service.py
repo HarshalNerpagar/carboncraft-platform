@@ -77,6 +77,7 @@ class NotificationService:
         track_url: Optional[str] = None,
         client: Optional[WhatsAppClient] = None,
         brand_id=None,
+        brand_slug: str = "carboncraft",
     ) -> bool:
         """
         Send order confirmation message to customer via WhatsApp.
@@ -142,48 +143,54 @@ We will let you know when your order ships.
 [Template: order_confirm]"""
 
         try:
-            # The approved WhatsApp template ("order_confirm") is registered on the
-            # CarbonCraft WABA only, so it's used only on the default (CarbonCraft)
-            # path. Brand-scoped sends (client passed) go straight to branded text.
-            if client is None:
-                try:
-                    result = await self._send_order_confirmation_template(
+            # Try the brand's approved template FIRST. Website customers have no
+            # open 24-hour session, so a template is the ONLY thing that reaches
+            # them — free text is just a best-effort fallback. Each brand sends its
+            # own template from its own number (`wa`); see the template builder.
+            try:
+                result = await self._send_order_confirmation_template(
+                    phone=phone,
+                    customer_name=customer_name,
+                    order_number=order_number,
+                    amount=amount,
+                    product_name=product_name,
+                    brand_slug=brand_slug,
+                    client=wa,
+                )
+                # Save template message to inbox if db session provided
+                if db:
+                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
+                    await self._save_outbound_message(
+                        db=db,
                         phone=phone,
-                        customer_name=customer_name,
-                        order_number=order_number,
-                        amount=amount,
+                        content=template_content,
+                        whatsapp_message_id=whatsapp_msg_id,
+                        brand_id=brand_id,
                     )
-                    # Save template message to inbox if db session provided
-                    if db:
-                        whatsapp_msg_id = result.get("messages", [{}])[0].get("id") if result else None
-                        await self._save_outbound_message(
-                            db=db,
-                            phone=phone,
-                            content=template_content,
-                            whatsapp_message_id=whatsapp_msg_id,
-                            brand_id=brand_id,
-                        )
-                    logger.info(
-                        "Order confirmation template sent",
+                logger.info(
+                    "Order confirmation template sent",
+                    order_number=order_number,
+                    brand=brand_slug,
+                    phone=phone[-4:],
+                )
+                return True
+            except WhatsAppAPIError as e:
+                # Template missing/not approved for this brand - fall back to text.
+                if e.error_code == 132001:  # Template not found/approved
+                    logger.warning(
+                        "Order confirmation template not approved, sending text",
                         order_number=order_number,
-                        phone=phone[-4:],
+                        brand=brand_slug,
                     )
-                    return True
-                except WhatsAppAPIError as e:
-                    # Template not approved or error - fall back to text message
-                    if e.error_code == 132001:  # Template not found/approved
-                        logger.warning(
-                            "Order confirmation template not approved, sending text",
-                            order_number=order_number,
-                        )
-                    else:
-                        logger.warning(
-                            "Template failed, falling back to text",
-                            error_code=e.error_code,
-                            error=str(e),
-                        )
+                else:
+                    logger.warning(
+                        "Template failed, falling back to text",
+                        error_code=e.error_code,
+                        error=str(e),
+                        brand=brand_slug,
+                    )
 
-            # Send as regular text message (works if customer messaged within 24 hours)
+            # Fallback: free text (only delivers within a 24-hour session window).
             result = await wa.send_text_message(
                 to=phone,
                 message=message,
@@ -231,42 +238,67 @@ We will let you know when your order ships.
         customer_name: str,
         order_number: str,
         amount: Decimal,
+        product_name: str = "",
+        brand_slug: str = "carboncraft",
+        client: Optional[WhatsAppClient] = None,
     ) -> dict:
         """
-        Send order confirmation using WhatsApp template.
+        Send order confirmation via the brand's approved "order_confirm" template.
 
-        Template name: order_confirm
-        Variables:
-        - {{1}}: Customer name (e.g., "Harshal")
-        - {{2}}: Order number (e.g., "12345")
-        - {{3}}: Additional info or amount
+        Each brand has its OWN approved template on its OWN WABA, and they differ,
+        so the component payload + language MUST match the approved template exactly
+        (a mismatch is rejected by Meta):
 
-        Button: View order details (dynamic URL)
+        - carboncraft : lang en_US — body {{1}} name, {{2}} order#, {{3}} amount
+                        + dynamic URL button (order#)
+        - metalexpress: lang en    — body {{1}} name, {{2}} order#, {{3}} card,
+                        {{4}} amount  (no buttons)
+
+        Sent from the brand's own number via `client` (falls back to the default
+        CarbonCraft client when none is given).
         """
-        components = [
-            {
-                "type": "body",
-                "parameters": [
-                    {"type": "text", "text": customer_name},
-                    {"type": "text", "text": order_number},
-                    {"type": "text", "text": f"₹{amount:,.0f}"},
-                ]
-            },
-            {
-                "type": "button",
-                "sub_type": "url",
-                "index": "0",
-                "parameters": [
-                    {"type": "text", "text": order_number}
-                ]
-            }
-        ]
+        amount_str = f"₹{amount:,.0f}"
+        wa = client or self.whatsapp
 
-        return await self.whatsapp.send_template_message(
+        if brand_slug == "metalexpress":
+            return await wa.send_template_message(
+                to=phone,
+                template_name="order_confirm",
+                language_code="en",
+                components=[
+                    {
+                        "type": "body",
+                        "parameters": [
+                            {"type": "text", "text": customer_name or "there"},
+                            {"type": "text", "text": order_number},
+                            {"type": "text", "text": product_name or "Metal Card"},
+                            {"type": "text", "text": amount_str},
+                        ],
+                    },
+                ],
+            )
+
+        # carboncraft (default) — structure unchanged
+        return await wa.send_template_message(
             to=phone,
             template_name="order_confirm",
             language_code="en_US",
-            components=components,
+            components=[
+                {
+                    "type": "body",
+                    "parameters": [
+                        {"type": "text", "text": customer_name},
+                        {"type": "text", "text": order_number},
+                        {"type": "text", "text": amount_str},
+                    ],
+                },
+                {
+                    "type": "button",
+                    "sub_type": "url",
+                    "index": "0",
+                    "parameters": [{"type": "text", "text": order_number}],
+                },
+            ],
         )
 
     async def send_payment_confirmation(
