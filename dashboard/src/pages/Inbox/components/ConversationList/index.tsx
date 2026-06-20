@@ -14,6 +14,7 @@ import { Search, Loader2, MessageSquare, Instagram, User } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext, ConnectionState } from '../../../../contexts/WebSocketContext';
+import Avatar from '../../../../components/Avatar';
 import type { Conversation } from '../../types';
 
 function formatWaitingTime(timestamp: string | undefined | null): { text: string; color: string } {
@@ -336,9 +337,11 @@ const ConversationItem = memo(function ConversationItem({
       <div className="flex items-start gap-3">
         {/* Avatar */}
         <div className="relative flex-shrink-0">
-          <div className="w-11 h-11 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white font-semibold text-base">
-            {conversation.customer?.name?.charAt(0)?.toUpperCase() || '?'}
-          </div>
+          <Avatar
+            name={conversation.customer?.name}
+            src={conversation.customer?.profile_picture_url}
+            sizeClassName="w-11 h-11 text-base"
+          />
           {/* Platform Icon */}
           <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-white rounded-full flex items-center justify-center shadow-sm border border-gray-100">
             {conversation.channel === 'instagram' ? (

@@ -25,6 +25,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models import Channel, Conversation, ConversationChannel, ConversationStatus, Message, MessageType, SenderType
+from app.services.profile_picture_service import fetch_instagram_profile_picture
 from app.services.whatsapp_service import WhatsAppService
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -117,6 +118,16 @@ async def import_channel(channel: Channel) -> None:
                     conversation = await service.get_or_create_conversation(
                         db=db, customer_id=customer.id, channel_account=channel
                     )
+
+                    # Backfill the profile picture once (best-effort) so the dashboard
+                    # shows real photos for historical Instagram customers too.
+                    pic_set = False
+                    if not customer.profile_picture_url:
+                        pic_url = await fetch_instagram_profile_picture(channel, igsid)
+                        if pic_url:
+                            customer.profile_picture_url = pic_url
+                            pic_set = True
+
                     conv_imported = 0
                     latest_customer_at = None
                     latest_overall_from_customer = None
@@ -166,6 +177,9 @@ async def import_channel(channel: Channel) -> None:
                         imported_msgs += conv_imported
                         imported_convos += 1
                         log.info("  imported %s msgs for @%s", conv_imported, username or igsid)
+                    elif pic_set:
+                        # No new messages, but we filled in the profile picture.
+                        await db.commit()
 
             url = (data.get("paging") or {}).get("next")
             params = {}

@@ -82,6 +82,14 @@ class Customer(Base):
         nullable=True,
         comment="Instagram @username (display only)",
     )
+    # Cached profile picture URL (served from our own /uploads). Populated for
+    # Instagram customers (WhatsApp Cloud API exposes no profile photo); when
+    # null the dashboard falls back to a generated initials avatar.
+    profile_picture_url: Mapped[Optional[str]] = mapped_column(
+        String(500),
+        nullable=True,
+        comment="Cached customer profile picture URL (Instagram); null = use initials avatar",
+    )
     name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 

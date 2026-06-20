@@ -76,6 +76,8 @@ export interface Customer {
   name?: string;
   phone?: string;
   email?: string;
+  instagram_username?: string | null;
+  profile_picture_url?: string | null;
   lead_status?: string;
   lead_score?: number;
   source?: string;

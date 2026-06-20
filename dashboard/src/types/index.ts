@@ -6,6 +6,7 @@ export interface Customer {
   phone: string;
   name: string | null;
   email: string | null;
+  profile_picture_url?: string | null;
   city: string | null;
   state: string | null;
   source: string | null;

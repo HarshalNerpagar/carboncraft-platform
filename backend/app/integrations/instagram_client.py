@@ -79,10 +79,11 @@ class InstagramClient:
 
     async def get_user_profile(self, igsid: str) -> Optional[Dict[str, Any]]:
         """
-        Fetch a messaging user's public profile (username, name) by their IGSID.
+        Fetch a messaging user's public profile (name, username, profile_pic) by IGSID.
 
         Best-effort: returns None on any failure so message processing never breaks.
         Uses the access_token as a query param (most reliable for graph.instagram.com GETs).
+        profile_pic is a short-lived CDN URL — callers should download + cache it.
         """
         if not igsid or not self.access_token:
             return None
@@ -90,7 +91,7 @@ class InstagramClient:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 response = await client.get(
                     f"{self.api_base}/{igsid}",
-                    params={"fields": "name,username", "access_token": self.access_token},
+                    params={"fields": "name,username,profile_pic", "access_token": self.access_token},
                 )
             if response.status_code >= 400:
                 logger.warning(

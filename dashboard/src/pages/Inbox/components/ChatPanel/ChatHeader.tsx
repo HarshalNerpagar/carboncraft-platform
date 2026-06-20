@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useIsMobile } from '../../../../hooks/useMediaQuery';
+import Avatar from '../../../../components/Avatar';
 import ConversationMenu from './ConversationMenu';
 import type { Conversation, Agent } from '../../types';
 
@@ -88,9 +89,12 @@ function ChatHeader({
             )}
             disabled={!onShowCustomerPanel}
           >
-            <div className="w-10 h-10 bg-gradient-to-br from-primary-400 to-primary-600 rounded-full flex items-center justify-center text-white font-medium flex-shrink-0">
-              {conversation.customer?.name?.charAt(0) || '?'}
-            </div>
+            <Avatar
+              name={conversation.customer?.name}
+              src={conversation.customer?.profile_picture_url}
+              sizeClassName="w-10 h-10 text-base"
+              className="flex-shrink-0"
+            />
             <div className="min-w-0 text-left">
               <p className="font-medium text-gray-900 truncate">
                 {conversation.customer?.name || 'Unknown'}

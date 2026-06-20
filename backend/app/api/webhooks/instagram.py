@@ -26,6 +26,7 @@ from app.models import SenderType, MessageType
 from app.models.conversation import Conversation, ConversationStatus
 from app.models.message import Message
 from app.integrations.instagram_client import instagram_client_for
+from app.services.profile_picture_service import fetch_instagram_profile_picture
 from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.greeting_service import should_greet as greeting_should_greet, send_greeting
@@ -198,6 +199,13 @@ async def process_incoming_instagram_messages(events: list) -> None:
 
                 # Customer (by IGSID) + brand-tagged conversation.
                 customer, _ = await service.get_or_create_customer_by_instagram(db, igsid, username)
+
+                # Cache the profile picture once (reusing the profile we just fetched),
+                # so the dashboard shows their real photo. Best-effort, missing-only.
+                if profile and not customer.profile_picture_url:
+                    pic_url = await fetch_instagram_profile_picture(channel, igsid, profile=profile)
+                    if pic_url:
+                        customer.profile_picture_url = pic_url
                 conversation = await service.get_or_create_conversation(
                     db=db, customer_id=customer.id, channel_account=channel
                 )
