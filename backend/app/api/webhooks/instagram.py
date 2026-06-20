@@ -10,7 +10,8 @@ lead scoring); only customer identity (IGSID) and the message-id field differ.
 import json
 import traceback
 from datetime import datetime, timezone
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
@@ -32,6 +33,39 @@ from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, ConversationListUpdateEvent
 
 logger = structlog.get_logger(__name__)
+
+# Where downloaded inbound media is stored (served at /uploads, same as WhatsApp).
+UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
+UPLOADS_DIR.mkdir(exist_ok=True)
+
+# Instagram attachment type -> our MessageType + stored file extension.
+_IG_MEDIA = {
+    "image": (MessageType.IMAGE, ".jpg"),
+    "video": (MessageType.VIDEO, ".mp4"),
+    "audio": (MessageType.AUDIO, ".mp4"),
+}
+
+
+async def _store_inbound_attachment(channel, attachment: dict) -> tuple:
+    """
+    Download an inbound IG attachment to local uploads. Returns (media_url,
+    message_type, content_label). Falls back to the raw CDN URL if download fails.
+    """
+    att_type = attachment.get("type") or "file"
+    url = attachment.get("url")
+    msg_type, ext = _IG_MEDIA.get(att_type, (MessageType.DOCUMENT, ".bin"))
+    label = f"[{att_type}]"
+    try:
+        data = await instagram_client_for(channel).download_media(url)
+        if data:
+            fname = f"{uuid4().hex}{ext}"
+            with open(UPLOADS_DIR / fname, "wb") as f:
+                f.write(data)
+            return f"local:{fname}", msg_type, label
+    except Exception as e:
+        logger.warning("Failed to store IG attachment, using raw URL", error=str(e))
+    # Fallback: keep the (possibly time-limited) CDN URL so it's at least viewable.
+    return url, msg_type, label
 
 router = APIRouter(prefix="/instagram", tags=["Instagram Webhook"])
 
@@ -89,14 +123,20 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -
             recipient = (m.get("recipient") or {}).get("id")
             text = msg.get("text")
             mid = msg.get("mid")
+            # Inbound attachments: [{type: image|video|audio|..., payload: {url}}]
+            attachments = [
+                {"type": a.get("type"), "url": (a.get("payload") or {}).get("url")}
+                for a in (msg.get("attachments") or [])
+                if (a.get("payload") or {}).get("url")
+            ]
             if sender and recipient and mid:
                 events.append(
                     {
                         "igsid": sender,
                         "ig_account_id": recipient,
                         "mid": mid,
-                        "text": text or "[media]",
-                        "has_media": bool(msg.get("attachments")),
+                        "text": text,
+                        "attachments": attachments,
                     }
                 )
 
@@ -117,7 +157,10 @@ async def process_incoming_instagram_messages(events: list) -> None:
             igsid = ev["igsid"]
             ig_account_id = ev["ig_account_id"]
             mid = ev["mid"]
-            content = ev["text"]
+            content = ev.get("text")
+            attachments = ev.get("attachments") or []
+            media_url = None
+            msg_type = MessageType.TEXT
 
             async with async_session_maker() as db:
                 # Resolve the connected Instagram account (fail-closed on unknown).
@@ -138,6 +181,15 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 if existing is not None:
                     logger.info("Duplicate IG message, skipping", mid=mid)
                     continue
+
+                # Inbound media: download the first attachment to local uploads so
+                # the photo/video/audio the customer sent is viewable in the dashboard.
+                if attachments:
+                    media_url, msg_type, label = await _store_inbound_attachment(channel, attachments[0])
+                    if not content:
+                        content = label
+                if not content:
+                    content = "[message]"
 
                 # Look up the sender's Instagram username (best-effort) so the inbox
                 # shows @handle instead of "Instagram user".
@@ -175,8 +227,9 @@ async def process_incoming_instagram_messages(events: list) -> None:
                     conversation_id=conversation.id,
                     content=content,
                     sender_type=SenderType.CUSTOMER,
-                    message_type=MessageType.TEXT,
+                    message_type=msg_type,
                     instagram_message_id=mid,
+                    media_url=media_url,
                 )
                 await db.commit()
                 logger.info("IG message saved", message_id=str(incoming_msg.id), conversation_id=str(conversation.id))
@@ -189,10 +242,10 @@ async def process_incoming_instagram_messages(events: list) -> None:
                         conversation_id=str(conversation.id),
                         customer_id=str(customer.id),
                         content=content,
-                        message_type=MessageType.TEXT.value,
+                        message_type=msg_type.value,
                         direction="inbound",
                         sender_name=sender_name,
-                        media_url=None,
+                        media_url=media_url,
                         created_at=incoming_msg.created_at.isoformat() if incoming_msg.created_at else None,
                         is_ai_generated=False,
                     )

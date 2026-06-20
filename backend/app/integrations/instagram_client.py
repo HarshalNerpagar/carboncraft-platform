@@ -105,6 +105,74 @@ class InstagramClient:
             logger.warning("Instagram profile lookup error", igsid=igsid[-6:], error=str(e))
             return None
 
+    async def download_media(self, url: str) -> Optional[bytes]:
+        """
+        Download inbound media bytes from an Instagram CDN URL (best-effort).
+        IG attachment URLs are usually pre-signed; we try without auth, then with
+        the token as a fallback. Returns None on failure.
+        """
+        if not url:
+            return None
+        for headers in ({}, self._get_headers()):
+            try:
+                async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                    r = await client.get(url, headers=headers)
+                if r.status_code < 400 and r.content:
+                    return r.content
+            except Exception as e:
+                logger.warning("Instagram media download error", error=str(e))
+        return None
+
+    async def send_media(
+        self,
+        to_igsid: str,
+        media_type: str,
+        media_url: str,
+        caption: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send a media attachment (image/video/audio) to an Instagram user.
+
+        Instagram fetches the attachment from a PUBLICLY accessible URL. Types other
+        than image/video/audio (e.g. documents) aren't supported as IG attachments,
+        so we fall back to sending the URL as a text link. An optional caption is
+        sent as a separate follow-up text (IG can't combine text + attachment).
+        """
+        ig_type = media_type if media_type in ("image", "video", "audio") else None
+
+        # Try a native attachment for supported types.
+        if ig_type is not None:
+            payload = {
+                "recipient": {"id": to_igsid},
+                "message": {"attachment": {"type": ig_type, "payload": {"url": media_url}}},
+            }
+            try:
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    response = await client.post(
+                        f"{self.api_base}/me/messages",
+                        headers=self._get_headers(),
+                        json=payload,
+                    )
+                result = await self._handle_response(response)
+                if caption:
+                    try:
+                        await self.send_text_message(to_igsid, caption)
+                    except Exception as e:
+                        logger.warning("Instagram caption send failed", error=str(e))
+                logger.info("Instagram media sent", to=to_igsid[-6:] if to_igsid else None, type=ig_type)
+                return result
+            except InstagramAPIError as e:
+                # Native attachments require App Review approval of instagram_manage_messages;
+                # until then Meta returns "failed to import attachment". Degrade gracefully
+                # to a link so the customer still receives the media.
+                logger.warning(
+                    "Instagram native attachment rejected; falling back to a link",
+                    error=str(e), type=ig_type,
+                )
+
+        label = caption or "Here's a file for you:"
+        return await self.send_text_message(to_igsid, f"{label}\n{media_url}")
+
     async def send_text_message(
         self,
         to_igsid: str,

@@ -123,6 +123,8 @@ services:
       INSTAGRAM_VERIFY_TOKEN: ${INSTAGRAM_VERIFY_TOKEN:-}
       INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
       INSTAGRAM_API_BASE: ${INSTAGRAM_API_BASE:-https://graph.instagram.com/v21.0}
+      # Public URL of this backend (serves /uploads) — Instagram fetches outbound media from here
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://api-dashboard.carboncraft.in}
 
       # Website API
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}

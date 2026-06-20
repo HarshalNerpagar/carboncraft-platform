@@ -166,6 +166,11 @@ class Settings(BaseSettings):
         default="https://graph.facebook.com/v21.0",
         description="Base URL for the Instagram messaging Graph API",
     )
+    public_base_url: str = Field(
+        default="https://api-dashboard.carboncraft.in",
+        description="Public base URL of this backend (serves /uploads); used to give "
+        "Instagram a publicly-fetchable URL for outbound media",
+    )
 
     # ===========================================
     # Application Settings (REQUIRED)

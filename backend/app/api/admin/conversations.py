@@ -25,7 +25,8 @@ UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
 UPLOADS_DIR.mkdir(exist_ok=True)
 from app.models import Agent, Brand, Channel, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, ConversationChannel, Tag
 from app.integrations.whatsapp_client import whatsapp_client, whatsapp_client_for, WhatsAppAPIError
-from app.integrations.instagram_client import instagram_client_for
+from app.integrations.instagram_client import instagram_client_for, InstagramAPIError
+from app.core.config import settings
 from app.services.whatsapp_service import WhatsAppService
 from app.services.memory_service import memory_service
 from app.services.media_security_service import (
@@ -1305,70 +1306,6 @@ async def upload_and_send_file(
             detail="File content is empty",
         )
 
-    # Upload to WhatsApp
-    try:
-        logger.info("Starting WhatsApp media upload...", size=len(file_content))
-        media_id = await wa_client.upload_media(
-            file_content=file_content,
-            mime_type=content_type,
-            filename=filename,
-        )
-        logger.info("WhatsApp upload completed", media_id=media_id)
-
-        if not media_id:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to upload file to WhatsApp",
-            )
-
-        logger.info("File uploaded to WhatsApp", media_id=media_id)
-
-        # Send via WhatsApp
-        phone = conv.customer.phone
-        if not phone.startswith("91"):
-            phone = f"91{phone}"
-
-        wa_response = await wa_client.send_media_by_id(
-            to=phone,
-            media_id=media_id,
-            media_type=media_type,
-            caption=caption,
-            filename=filename if media_type == "document" else None,
-        )
-        whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
-
-        logger.info(
-            "File sent via WhatsApp",
-            whatsapp_message_id=whatsapp_message_id,
-            media_type=media_type,
-        )
-
-    except HTTPException:
-        raise
-    except WhatsAppAPIError as e:
-        logger.error(
-            "WhatsApp API error during file upload",
-            error=str(e),
-            error_code=e.error_code,
-            details=e.details,
-            conversation_id=conversation_id,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"WhatsApp API error: {str(e)}",
-        )
-    except Exception as e:
-        logger.error(
-            "Failed to upload/send file via WhatsApp",
-            error=str(e),
-            conversation_id=conversation_id,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to send file: {str(e)}",
-        )
-
-    # Determine message type for database
     db_message_type = {
         "image": MessageType.IMAGE,
         "document": MessageType.DOCUMENT,
@@ -1376,25 +1313,69 @@ async def upload_and_send_file(
         "video": MessageType.VIDEO,
     }.get(media_type, MessageType.DOCUMENT)
 
-    # Save file locally for display in chat
-    # Generate unique filename to avoid collisions
+    # Save the file locally FIRST so it has a stable URL — used for dashboard display
+    # and (for Instagram) as the publicly-fetchable URL Meta pulls the media from.
     file_ext = os.path.splitext(filename)[1] or ".bin"
     unique_filename = f"{uuid4().hex}{file_ext}"
-    local_file_path = UPLOADS_DIR / unique_filename
-
-    with open(local_file_path, "wb") as f:
+    with open(UPLOADS_DIR / unique_filename, "wb") as f:
         f.write(file_content)
-
-    # Use "local:" prefix to indicate locally stored file
     local_media_url = f"local:{unique_filename}"
+    public_url = f"{settings.public_base_url.rstrip('/')}/uploads/{unique_filename}"
 
-    logger.info(
-        "File saved locally",
-        local_path=str(local_file_path),
-        media_url=local_media_url,
-    )
+    whatsapp_message_id = None
+    instagram_message_id = None
+    channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
 
-    # Save message to database with media_url
+    # Send the media on the conversation's own channel.
+    try:
+        if channel_type == "instagram":
+            igsid = conv.customer.instagram_id
+            if not igsid:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Customer has no Instagram id to send media to",
+                )
+            ig_client = instagram_client_for(conv.channel_account)
+            ig_resp = await ig_client.send_media(
+                to_igsid=igsid, media_type=media_type, media_url=public_url, caption=caption
+            )
+            instagram_message_id = ig_resp.get("message_id") or ig_resp.get("mid")
+            logger.info("Media sent via Instagram", media_type=media_type)
+        else:
+            media_id = await wa_client.upload_media(
+                file_content=file_content, mime_type=content_type, filename=filename
+            )
+            if not media_id:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to upload file to WhatsApp",
+                )
+            phone = conv.customer.phone
+            if phone and not phone.startswith("91"):
+                phone = f"91{phone}"
+            wa_response = await wa_client.send_media_by_id(
+                to=phone,
+                media_id=media_id,
+                media_type=media_type,
+                caption=caption,
+                filename=filename if media_type == "document" else None,
+            )
+            whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
+            logger.info("Media sent via WhatsApp", media_type=media_type)
+    except HTTPException:
+        raise
+    except (WhatsAppAPIError, InstagramAPIError) as e:
+        logger.error("Media send failed", error=str(e), channel=channel_type, conversation_id=conversation_id)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Media send failed: {str(e)}"
+        )
+    except Exception as e:
+        logger.error("Failed to upload/send media", error=str(e), channel=channel_type, conversation_id=conversation_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to send file: {str(e)}"
+        )
+
+    # Save message to the thread with the local media url.
     content = caption or f"[{media_type.upper()}] {filename}"
     message = await whatsapp_service.save_message(
         db=db,
@@ -1403,6 +1384,7 @@ async def upload_and_send_file(
         sender_type=SenderType.AGENT,
         message_type=db_message_type,
         whatsapp_message_id=whatsapp_message_id,
+        instagram_message_id=instagram_message_id,
         media_url=local_media_url,
     )
 
