@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import WhatsappIcon from '../../../../components/WhatsappIcon';
+import BrandLogo from '../../../../components/BrandLogo';
 import { useInbox } from '../../contexts/InboxContext';
 import { useTagOptions, useBrands } from '../../../../hooks/useApi';
 import type { InboxFolder, QuickChip } from '../../types';
@@ -84,7 +85,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
         <div className="px-4 h-14 flex items-center border-b border-hairline">
           {lockedBrand ? (
             <h2 className="font-semibold text-ink flex items-center gap-2 truncate">
-              <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: lockedBrand.color }} />
+              <BrandLogo slug={lockedBrand.slug} name={lockedBrand.name} color={lockedBrand.color} className="w-5 h-5" />
               <span className="truncate">{lockedBrand.name}</span>
             </h2>
           ) : (
@@ -179,7 +180,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
                             : 'bg-surface-inset text-ink-muted border-transparent hover:text-ink'
                         )}
                       >
-                        <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: brand.color }} />
+                        <BrandLogo slug={brand.slug} name={brand.name} color={brand.color} className="w-4 h-4" />
                         {brand.name}
                       </button>
                     );

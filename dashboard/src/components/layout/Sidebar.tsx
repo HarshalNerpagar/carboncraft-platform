@@ -25,6 +25,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import clsx from 'clsx';
+import BrandLogo from '../BrandLogo';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBrands } from '../../hooks/useApi';
 
@@ -168,13 +169,12 @@ export default function Sidebar({ variant = 'compact', onNavigate }: SidebarProp
                   )
                 }
               >
-                {/* Brand dot (compact) / colored bullet (expanded) */}
-                <span
-                  className={clsx(
-                    'rounded-full flex-shrink-0',
-                    isExpanded ? 'w-2.5 h-2.5' : 'w-3 h-3'
-                  )}
-                  style={{ backgroundColor: brand.color }}
+                {/* Brand logo (falls back to the colour dot) */}
+                <BrandLogo
+                  slug={brand.slug}
+                  name={brand.name}
+                  color={brand.color}
+                  className={isExpanded ? 'w-5 h-5' : 'w-6 h-6'}
                 />
                 {isExpanded ? (
                   <span className="text-sm">{brand.name}</span>

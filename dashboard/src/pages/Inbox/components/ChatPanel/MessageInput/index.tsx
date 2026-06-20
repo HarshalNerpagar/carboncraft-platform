@@ -14,6 +14,7 @@ import { QUICK_EMOJIS } from '../../../types';
 import type { Message, Conversation } from '../../../types';
 import { useQuickRepliesByCategory } from '../../../../../hooks/useQuickReplies';
 import { useIsMobile } from '../../../../../hooks/useMediaQuery';
+import BrandLogo from '../../../../../components/BrandLogo';
 
 interface MessageInputProps {
   value: string;
@@ -143,7 +144,7 @@ function MessageInput({
         <div className="flex items-center gap-1.5 mb-2 px-1 text-xs text-ink-muted">
           <span>Replying as</span>
           <span className="inline-flex items-center gap-1 font-medium" style={{ color: conversation.brand.color }}>
-            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: conversation.brand.color }} />
+            <BrandLogo slug={conversation.brand.slug} name={conversation.brand.name} color={conversation.brand.color} className="w-4 h-4" />
             {conversation.brand.name}
           </span>
           {conversation.channel_display_number && (
