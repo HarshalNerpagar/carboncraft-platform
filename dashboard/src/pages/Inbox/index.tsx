@@ -20,7 +20,7 @@
 
 import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
-import { Loader2, AlertCircle, Filter, SlidersHorizontal, Menu } from 'lucide-react';
+import { Loader2, AlertCircle, Filter, SlidersHorizontal, Menu, PanelRightOpen } from 'lucide-react';
 import clsx from 'clsx';
 import { InboxProvider, useInbox } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
@@ -36,7 +36,6 @@ const FilterSidebar = lazy(() => import('./components/FilterSidebar'));
 const ConversationList = lazy(() => import('./components/ConversationList'));
 const ChatPanel = lazy(() => import('./components/ChatPanel'));
 const CustomerPanel = lazy(() => import('./components/CustomerPanel'));
-import CollapsedStrip from './components/CustomerPanel/CollapsedStrip';
 
 // Loading fallback component
 function LoadingFallback() {
@@ -79,8 +78,8 @@ function InboxContent() {
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
-  // Desktop-only panel visibility (mobile uses sheets). Default: collapsed for max chat space.
-  const [showCustomerPanel, setShowCustomerPanel] = useState(false);
+  // Desktop-only panel visibility (mobile uses sheets). Default: open for context.
+  const [showCustomerPanel, setShowCustomerPanel] = useState(true);
   const [showFilterSidebar, setShowFilterSidebar] = useState(true);
   const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
 
@@ -280,18 +279,18 @@ function InboxContent() {
         <>
           {/* Filter Sidebar - Desktop */}
           {showFilterSidebar && (
-            <Suspense fallback={<div className="w-56 border-r border-gray-200 bg-white"><LoadingFallback /></div>}>
+            <Suspense fallback={<div className="w-56 border-r border-hairline bg-surface"><LoadingFallback /></div>}>
               <FilterSidebar />
             </Suspense>
           )}
 
           {/* Conversation List - Desktop */}
-          <Suspense fallback={<div className="w-80 border-r border-gray-200 bg-white"><LoadingFallback /></div>}>
+          <Suspense fallback={<div className="w-80 border-r border-hairline bg-surface"><LoadingFallback /></div>}>
             <ConversationList />
           </Suspense>
 
           {/* Chat Panel - Desktop */}
-          <Suspense fallback={<div className="flex-1 bg-gray-50"><LoadingFallback /></div>}>
+          <Suspense fallback={<div className="flex-1 bg-surface-subtle"><LoadingFallback /></div>}>
             <ChatPanel
               onShowTransferModal={() => setShowTransferModal(true)}
               onShowCustomerPanel={() => setShowCustomerPanel(prev => !prev)}
@@ -303,7 +302,7 @@ function InboxContent() {
 
           {/* Customer Panel - Desktop (collapsible) */}
           {selectedConversation && showCustomerPanel && (
-            <Suspense fallback={<div className="w-72 border-l border-gray-200 bg-white"><LoadingFallback /></div>}>
+            <Suspense fallback={<div className="w-72 border-l border-hairline bg-surface"><LoadingFallback /></div>}>
               <CustomerPanel
                 onCreateOrder={() => setShowCreateOrderModal(true)}
                 onSelectQuickReply={setPendingQuickReply}
@@ -311,12 +310,16 @@ function InboxContent() {
               />
             </Suspense>
           )}
-          {/* Collapsed Strip - Desktop (shown when panel is hidden) */}
+          {/* Slim toggle tab — shown when the panel is collapsed */}
           {selectedConversation && !showCustomerPanel && (
-            <CollapsedStrip
-              conversation={selectedConversation}
-              onExpand={() => setShowCustomerPanel(true)}
-            />
+            <button
+              onClick={() => setShowCustomerPanel(true)}
+              title="Show customer details (Ctrl+I)"
+              aria-label="Show customer details"
+              className="w-9 flex-shrink-0 border-l border-hairline bg-surface flex items-start justify-center pt-4 text-ink-faint hover:text-ink hover:bg-surface-subtle transition-colors"
+            >
+              <PanelRightOpen className="w-4 h-4" />
+            </button>
           )}
         </>
       )}
@@ -368,7 +371,7 @@ function InboxContent() {
           {/* Chat View - Mobile */}
           {mobileView === 'chat' && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden max-w-full">
-              <Suspense fallback={<div className="flex-1 bg-gray-50"><LoadingFallback /></div>}>
+              <Suspense fallback={<div className="flex-1 bg-surface-subtle"><LoadingFallback /></div>}>
                 <ChatPanel
                   onShowTransferModal={() => setShowTransferModal(true)}
                   onShowCustomerPanel={() => setShowCustomerSheet(true)}

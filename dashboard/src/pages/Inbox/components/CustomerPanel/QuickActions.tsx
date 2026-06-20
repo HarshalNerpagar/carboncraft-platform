@@ -1,7 +1,8 @@
 /**
- * CarbonCraft Inbox - Quick Actions Component
+ * CarbonCraft Inbox - Quick Actions
  *
- * Provides quick action buttons for common operations.
+ * Common per-customer actions: create an order, insert a quick reply,
+ * flag as a hot lead.
  */
 
 import { memo, useCallback, useState } from 'react';
@@ -23,7 +24,6 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
 
   const handleMarkAsHotLead = useCallback(async () => {
     if (!conversation.customer?.id) return;
-
     try {
       await updateCustomerMutation.mutateAsync({
         id: conversation.customer.id,
@@ -43,13 +43,13 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
 
   return (
     <div>
-      <label className="text-xs text-gray-500 uppercase tracking-wide mb-2 block">
+      <label className="text-[11px] text-ink-faint uppercase tracking-wider mb-2 block">
         Quick Actions
       </label>
       <div className="space-y-2">
         <button
           onClick={onCreateOrder}
-          className="w-full px-3 py-3 text-sm text-left bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-lg transition-colors flex items-center gap-2"
+          className="w-full px-3 py-2.5 text-sm font-medium text-left bg-accent-soft text-accent hover:bg-accent/10 rounded-lg transition-colors flex items-center gap-2"
         >
           <Package className="w-4 h-4" />
           Create Order
@@ -57,7 +57,7 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
 
         <button
           onClick={() => setShowQuickReplies(true)}
-          className="w-full px-3 py-3 text-sm text-left bg-cyan-50 text-cyan-700 hover:bg-cyan-100 rounded-lg transition-colors flex items-center gap-2"
+          className="w-full px-3 py-2.5 text-sm font-medium text-left bg-surface-inset text-ink-muted hover:bg-surface-subtle hover:text-ink rounded-lg transition-colors flex items-center gap-2"
         >
           <MessageSquare className="w-4 h-4" />
           Quick Replies
@@ -67,8 +67,10 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
           onClick={handleMarkAsHotLead}
           disabled={updateCustomerMutation.isPending || isHotLead}
           className={clsx(
-            'w-full px-3 py-3 text-sm text-left rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50',
-            isHotLead ? 'bg-orange-100 text-orange-700' : 'bg-gray-50 hover:bg-gray-100'
+            'w-full px-3 py-2.5 text-sm font-medium text-left rounded-lg transition-colors flex items-center gap-2 disabled:opacity-60',
+            isHotLead
+              ? 'bg-status-urgent-tint text-status-urgent'
+              : 'bg-surface-inset text-ink-muted hover:bg-surface-subtle hover:text-ink'
           )}
         >
           {updateCustomerMutation.isPending ? (

@@ -1,19 +1,16 @@
 /**
  * CarbonCraft Inbox - Customer Panel
  *
- * Right sidebar / bottom sheet showing customer details:
- * - Customer info (name, phone, lead status)
- * - Tags management
- * - Quick actions (Create Order, Quick Replies, Mark Hot Lead)
- *
- * Collapsible on desktop (default: collapsed, toggle via Ctrl+I or click customer name).
- * Mobile: full-width in bottom sheet (unchanged).
+ * Right context panel: customer snapshot, tags, recent orders (with balance due),
+ * and quick actions. Open by default on desktop; collapsible via a slim toggle
+ * tab or Ctrl+I. Full-width in a bottom sheet on mobile.
  */
 
 import { memo } from 'react';
 import { X } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
+import Avatar from '../../../../components/Avatar';
 import type { Conversation } from '../../types';
 import CustomerInfo from './CustomerInfo';
 import TagsManager from './TagsManager';
@@ -58,20 +55,29 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
   onClose,
 }: CustomerPanelContentProps) {
   const { isMobile } = useInbox();
+  const customer = conversation.customer;
 
   return (
     <div className={clsx(
-      "bg-white p-4 overflow-y-auto",
-      isMobile ? "w-full" : "w-72 border-l border-gray-200"
+      "bg-surface flex flex-col",
+      isMobile ? "w-full" : "w-72 border-l border-hairline"
     )}>
-      {/* Title with close button — desktop only (mobile has BottomSheet title) */}
+      {/* Header — desktop only (mobile has the BottomSheet title) */}
       {!isMobile && (
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="font-semibold text-gray-900">Customer Details</h3>
+        <div className="px-4 h-14 flex items-center gap-2.5 border-b border-hairline flex-shrink-0">
+          <Avatar
+            name={customer?.name}
+            src={customer?.profile_picture_url}
+            sizeClassName="w-8 h-8 text-sm"
+            className="flex-shrink-0"
+          />
+          <p className="flex-1 min-w-0 font-semibold text-ink truncate">
+            {customer?.name || 'Unknown'}
+          </p>
           {onClose && (
             <button
               onClick={onClose}
-              className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 active:bg-gray-200 rounded-lg transition-colors"
+              className="p-1.5 text-ink-faint hover:text-ink hover:bg-surface-subtle rounded-lg transition-colors flex-shrink-0"
               title="Close panel (Ctrl+I)"
             >
               <X className="w-4 h-4" />
@@ -80,26 +86,26 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
         </div>
       )}
 
-      <div className="space-y-4">
-        {/* Customer Info */}
-        <CustomerInfo customer={conversation.customer} />
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* Customer snapshot */}
+        <CustomerInfo customer={customer} />
 
-        <hr className="border-gray-200" />
+        <hr className="border-hairline" />
 
-        {/* Tags Section */}
+        {/* Tags */}
         <TagsManager
           conversationId={conversation.id}
           tags={conversation.tags || []}
         />
 
-        <hr className="border-gray-200" />
+        <hr className="border-hairline" />
 
-        {/* Order History */}
-        {conversation.customer?.id && <OrderHistory customerId={conversation.customer.id} />}
+        {/* Recent orders + balance due */}
+        {customer?.id && <OrderHistory customerId={customer.id} />}
 
-        <hr className="border-gray-200" />
+        <hr className="border-hairline" />
 
-        {/* Quick Actions */}
+        {/* Quick actions */}
         <QuickActions conversation={conversation} onCreateOrder={onCreateOrder} onSelectQuickReply={onSelectQuickReply} />
       </div>
     </div>
