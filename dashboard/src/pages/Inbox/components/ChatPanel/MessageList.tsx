@@ -1,12 +1,13 @@
 /**
  * CarbonCraft Inbox - Message List
  *
- * Displays the list of messages with virtualization.
+ * Chronological message thread with day separators, calm bubbles, media,
+ * reactions and reply threading.
  */
 
-import { memo, useRef, useEffect } from 'react';
+import { memo, useRef, useEffect, Fragment } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Loader2, Bot, Reply } from 'lucide-react';
+import { Loader2, Reply } from 'lucide-react';
 import clsx from 'clsx';
 import type { Message } from '../../types';
 import { getMediaUrl } from '../../../../services/api';
@@ -24,6 +25,27 @@ interface MessageListProps {
 // Base message height estimate
 const ESTIMATE_SIZE = 80;
 
+// --- Day separator helpers ---
+function sameDay(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  return new Date(a).toDateString() === new Date(b).toDateString();
+}
+function formatDayLabel(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const now = new Date();
+  const today = now.toDateString();
+  const yesterday = new Date(now.getTime() - 86400000).toDateString();
+  if (d.toDateString() === today) return 'Today';
+  if (d.toDateString() === yesterday) return 'Yesterday';
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
 function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, hasOlderMessages, isLoadingOlder, onLoadOlderMessages }: MessageListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -38,6 +60,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
     estimateSize: () => ESTIMATE_SIZE,
     overscan: 10,
   });
+  void virtualizer;
 
   // Smart scroll: preserve position when older messages are prepended,
   // scroll to bottom on initial load or new messages at the end
@@ -67,17 +90,17 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
   }, [messages.length]);
 
   return (
-    <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix p-4 space-y-4 relative">
+    <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix p-4 space-y-3 relative">
       {/* Upload Progress Overlay */}
       {isUploadPending && (
-        <div className="absolute inset-0 bg-white/80 backdrop-blur-sm z-10 flex items-center justify-center">
-          <div className="flex flex-col items-center gap-3 p-6 bg-white rounded-xl shadow-lg border border-gray-100">
-            <div className="w-12 h-12 rounded-full bg-primary-100 flex items-center justify-center">
-              <Loader2 className="w-6 h-6 text-primary-600 animate-spin" />
+        <div className="absolute inset-0 bg-surface/80 backdrop-blur-sm z-10 flex items-center justify-center">
+          <div className="flex flex-col items-center gap-3 p-6 bg-surface rounded-xl shadow-card border border-hairline">
+            <div className="w-12 h-12 rounded-full bg-accent-soft flex items-center justify-center">
+              <Loader2 className="w-6 h-6 text-accent animate-spin" />
             </div>
             <div className="text-center">
-              <p className="font-medium text-gray-900">Uploading file...</p>
-              <p className="text-sm text-gray-500 mt-1">Please wait while we send your file</p>
+              <p className="font-medium text-ink">Uploading file...</p>
+              <p className="text-sm text-ink-muted mt-1">Please wait while we send your file</p>
             </div>
           </div>
         </div>
@@ -85,16 +108,16 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
 
       {isLoading ? (
         <div className="flex items-center justify-center h-full">
-          <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
+          <Loader2 className="w-6 h-6 text-ink-faint animate-spin" />
         </div>
       ) : messages.length === 0 ? (
-        <div className="flex items-center justify-center h-full text-gray-500">
+        <div className="flex items-center justify-center h-full text-ink-muted text-sm">
           No messages yet
         </div>
       ) : (
         <>
           {hasOlderMessages && (
-            <div className="flex justify-center py-3">
+            <div className="flex justify-center py-2">
               <button
                 onClick={() => {
                   if (parentRef.current) {
@@ -104,11 +127,11 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
                   onLoadOlderMessages?.();
                 }}
                 disabled={isLoadingOlder}
-                className="px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
+                className="px-4 py-2 text-sm font-medium text-accent bg-accent-soft hover:bg-accent/10 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
               >
                 {isLoadingOlder ? (
                   <>
-                    <div className="w-4 h-4 border-2 border-blue-300 border-t-blue-600 rounded-full animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin" />
                     Loading...
                   </>
                 ) : (
@@ -117,14 +140,21 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
               </button>
             </div>
           )}
-          {messages.map((msg) => (
-            <MessageBubble
-              key={msg.id}
-              message={msg}
-              onReply={onReplyToMessage}
-              allMessages={messages}
-            />
-          ))}
+          {messages.map((msg, i) => {
+            const showSep = i === 0 || !sameDay(messages[i - 1].created_at, msg.created_at);
+            return (
+              <Fragment key={msg.id}>
+                {showSep && msg.created_at && (
+                  <div className="flex justify-center py-1.5">
+                    <span className="px-2.5 py-0.5 rounded-full bg-surface-inset text-[11px] font-medium text-ink-muted">
+                      {formatDayLabel(msg.created_at)}
+                    </span>
+                  </div>
+                )}
+                <MessageBubble message={msg} onReply={onReplyToMessage} allMessages={messages} />
+              </Fragment>
+            );
+          })}
           {/* Scroll anchor for auto-scroll to bottom */}
           <div ref={messagesEndRef} />
         </>
@@ -155,7 +185,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       {isInbound && onReply && (
         <button
           onClick={() => onReply(message)}
-          className="self-center mr-2 p-2 text-gray-400 hover:text-primary-600 hover:bg-gray-100 active:bg-gray-200 rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+          className="self-center mr-2 p-2 text-ink-faint hover:text-accent hover:bg-surface-subtle active:bg-surface-inset rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
           title="Reply to this message"
         >
           <Reply className="w-4 h-4" />
@@ -167,8 +197,8 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
           className={clsx(
             'max-w-[80%] sm:max-w-md rounded-2xl overflow-hidden break-words',
             isOutbound
-              ? 'bg-primary-600 text-white rounded-br-md'
-              : 'bg-white text-gray-900 rounded-bl-md shadow-sm border border-gray-100',
+              ? 'bg-primary-100 text-ink rounded-br-md'
+              : 'bg-surface text-ink rounded-bl-md shadow-card border border-hairline',
             !isMedia && 'px-4 py-2.5'
           )}
         >
@@ -178,8 +208,8 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
             className={clsx(
               'text-xs px-3 py-2 mb-2 rounded-lg border-l-2',
               isOutbound
-                ? 'bg-primary-700/50 border-primary-300 text-primary-100'
-                : 'bg-gray-50 border-gray-300 text-gray-600'
+                ? 'bg-white/60 border-primary-300 text-ink-muted'
+                : 'bg-surface-subtle border-hairline text-ink-muted'
             )}
           >
             <p className="font-medium text-[10px] uppercase tracking-wide mb-0.5">
@@ -197,7 +227,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
             <img
               src={getMediaUrl(message.id)}
               alt="Image"
-              className="w-56 h-auto max-h-72 object-cover rounded-xl cursor-pointer hover:opacity-90 transition-opacity shadow-sm"
+              className="w-56 h-auto max-h-72 object-cover rounded-xl cursor-pointer hover:opacity-90 transition-opacity"
               onClick={() => window.open(getMediaUrl(message.id), '_blank')}
               loading="lazy"
             />
@@ -238,7 +268,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
           <p className="text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content || ''}</p>
         )}
 
-        {/* Timestamp and AI indicator */}
+        {/* Timestamp */}
         <div
           className={clsx(
             'flex items-center gap-1.5 mt-1.5',
@@ -246,13 +276,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
             isMedia && 'px-4 pb-2'
           )}
         >
-          {message.is_ai_generated && isOutbound && <Bot className="w-3 h-3 opacity-70" />}
-          <span
-            className={clsx(
-              'text-xs',
-              isOutbound ? 'text-primary-200' : 'text-gray-400'
-            )}
-          >
+          <span className="text-xs text-ink-faint">
             {message.created_at
               ? new Date(message.created_at).toLocaleTimeString([], {
                   hour: '2-digit',
@@ -266,7 +290,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
         {/* Customer reaction emoji - shown on outbound messages */}
         {isOutbound && message.customer_reaction_emoji && (
           <div
-            className="absolute -bottom-2.5 right-2 bg-white rounded-full px-1.5 py-0.5 shadow-sm border border-gray-100 text-sm"
+            className="absolute -bottom-2.5 right-2 bg-surface rounded-full px-1.5 py-0.5 shadow-card border border-hairline text-sm"
             title={message.customer_reaction_at ? `Reacted ${new Date(message.customer_reaction_at).toLocaleString()}` : 'Customer reaction'}
           >
             {message.customer_reaction_emoji}
@@ -278,7 +302,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       {isOutbound && onReply && (
         <button
           onClick={() => onReply(message)}
-          className="self-center ml-2 p-2 text-gray-400 hover:text-primary-600 hover:bg-gray-100 active:bg-gray-200 rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+          className="self-center ml-2 p-2 text-ink-faint hover:text-accent hover:bg-surface-subtle active:bg-surface-inset rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
           title="Reply to this message"
         >
           <Reply className="w-4 h-4" />
