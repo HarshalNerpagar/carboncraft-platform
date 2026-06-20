@@ -8,7 +8,6 @@
 
 import { memo } from 'react';
 import { X } from 'lucide-react';
-import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import Avatar from '../../../../components/Avatar';
 import type { Conversation } from '../../types';
@@ -57,56 +56,62 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
   const { isMobile } = useInbox();
   const customer = conversation.customer;
 
+  const sections = (
+    <>
+      {/* Customer snapshot */}
+      <CustomerInfo customer={customer} />
+
+      <hr className="border-hairline" />
+
+      {/* Tags */}
+      <TagsManager
+        conversationId={conversation.id}
+        tags={conversation.tags || []}
+      />
+
+      <hr className="border-hairline" />
+
+      {/* Recent orders + balance due */}
+      {customer?.id && <OrderHistory customerId={customer.id} />}
+
+      <hr className="border-hairline" />
+
+      {/* Quick actions */}
+      <QuickActions conversation={conversation} onCreateOrder={onCreateOrder} onSelectQuickReply={onSelectQuickReply} />
+    </>
+  );
+
+  // Mobile: plain scroll container (the BottomSheet provides the viewport + title)
+  if (isMobile) {
+    return <div className="bg-surface w-full p-4 space-y-4">{sections}</div>;
+  }
+
+  // Desktop: fixed column with a sticky header and its own scroll region
   return (
-    <div className={clsx(
-      "bg-surface flex flex-col",
-      isMobile ? "w-full" : "w-72 border-l border-hairline"
-    )}>
-      {/* Header — desktop only (mobile has the BottomSheet title) */}
-      {!isMobile && (
-        <div className="px-4 h-14 flex items-center gap-2.5 border-b border-hairline flex-shrink-0">
-          <Avatar
-            name={customer?.name}
-            src={customer?.profile_picture_url}
-            sizeClassName="w-8 h-8 text-sm"
-            className="flex-shrink-0"
-          />
-          <p className="flex-1 min-w-0 font-semibold text-ink truncate">
-            {customer?.name || 'Unknown'}
-          </p>
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="p-1.5 text-ink-faint hover:text-ink hover:bg-surface-subtle rounded-lg transition-colors flex-shrink-0"
-              title="Close panel (Ctrl+I)"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      )}
+    <div className="bg-surface flex flex-col w-72 border-l border-hairline">
+      <div className="px-4 h-14 flex items-center gap-2.5 border-b border-hairline flex-shrink-0">
+        <Avatar
+          name={customer?.name}
+          src={customer?.profile_picture_url}
+          sizeClassName="w-8 h-8 text-sm"
+          className="flex-shrink-0"
+        />
+        <p className="flex-1 min-w-0 font-semibold text-ink truncate">
+          {customer?.name || 'Unknown'}
+        </p>
+        {onClose && (
+          <button
+            onClick={onClose}
+            className="p-1.5 text-ink-faint hover:text-ink hover:bg-surface-subtle rounded-lg transition-colors flex-shrink-0"
+            title="Close panel (Ctrl+I)"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* Customer snapshot */}
-        <CustomerInfo customer={customer} />
-
-        <hr className="border-hairline" />
-
-        {/* Tags */}
-        <TagsManager
-          conversationId={conversation.id}
-          tags={conversation.tags || []}
-        />
-
-        <hr className="border-hairline" />
-
-        {/* Recent orders + balance due */}
-        {customer?.id && <OrderHistory customerId={customer.id} />}
-
-        <hr className="border-hairline" />
-
-        {/* Quick actions */}
-        <QuickActions conversation={conversation} onCreateOrder={onCreateOrder} onSelectQuickReply={onSelectQuickReply} />
+        {sections}
       </div>
     </div>
   );
