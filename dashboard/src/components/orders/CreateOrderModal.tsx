@@ -188,10 +188,10 @@ export default function CreateOrderModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-3 sm:p-4">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[90dvh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold text-gray-900">Create New Order</h2>
           <button
             onClick={onClose}
@@ -202,13 +202,13 @@ export default function CreateOrderModal({
         </div>
 
         {/* Progress Steps */}
-        <div className="px-6 py-4 border-b border-gray-200">
+        <div className="px-4 sm:px-6 py-4 border-b border-gray-200">
           <div className="flex items-center justify-between">
             {steps.map((step, index) => (
               <div key={step.key} className="flex items-center">
                 <div
                   className={clsx(
-                    'flex items-center gap-2 px-3 py-2 rounded-lg transition-colors',
+                    'flex items-center gap-2 px-2 sm:px-3 py-2 rounded-lg transition-colors',
                     currentStep === step.key
                       ? 'bg-primary-50 text-primary-700'
                       : index < currentStepIndex
@@ -216,11 +216,11 @@ export default function CreateOrderModal({
                       : 'text-gray-400'
                   )}
                 >
-                  <step.icon className="w-4 h-4" />
-                  <span className="text-sm font-medium">{step.label}</span>
+                  <step.icon className="w-4 h-4 flex-shrink-0" />
+                  <span className="hidden sm:inline text-sm font-medium">{step.label}</span>
                 </div>
                 {index < steps.length - 1 && (
-                  <ChevronRight className="w-4 h-4 text-gray-300 mx-2" />
+                  <ChevronRight className="w-4 h-4 text-gray-300 mx-0.5 sm:mx-2" />
                 )}
               </div>
             ))}
@@ -228,7 +228,7 @@ export default function CreateOrderModal({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {/* Step 1: Customer Selection */}
           {currentStep === 'customer' && (
             <div className="space-y-4">

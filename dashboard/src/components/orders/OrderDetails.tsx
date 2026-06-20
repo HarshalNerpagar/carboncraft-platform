@@ -170,7 +170,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
 
   if (orderLoading) {
     return (
-      <div className="fixed inset-y-0 right-0 w-[480px] bg-white shadow-2xl border-l border-gray-100 z-50 flex items-center justify-center">
+      <div className="fixed inset-y-0 right-0 w-full sm:w-[480px] max-w-full bg-white shadow-2xl border-l border-gray-100 z-50 flex items-center justify-center">
         <Loader2 className="w-8 h-8 text-primary-500 animate-spin" />
       </div>
     );
@@ -178,7 +178,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
 
   if (!order) {
     return (
-      <div className="fixed inset-y-0 right-0 w-[480px] bg-white shadow-2xl border-l border-gray-100 z-50 flex items-center justify-center">
+      <div className="fixed inset-y-0 right-0 w-full sm:w-[480px] max-w-full bg-white shadow-2xl border-l border-gray-100 z-50 flex items-center justify-center">
         <div className="text-center">
           <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
             <AlertCircle className="w-8 h-8 text-red-500" />
@@ -201,7 +201,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
       />
 
       {/* Sidebar */}
-      <div className="fixed inset-y-0 right-0 w-[480px] bg-gray-50 shadow-2xl z-50 flex flex-col animate-slide-in">
+      <div className="fixed inset-y-0 right-0 w-full sm:w-[480px] max-w-full bg-gray-50 shadow-2xl z-50 flex flex-col animate-slide-in">
         {/* Header */}
         <div className="bg-white border-b border-gray-100 px-6 py-5">
           <div className="flex items-start justify-between">
