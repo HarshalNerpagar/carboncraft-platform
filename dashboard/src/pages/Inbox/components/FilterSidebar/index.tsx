@@ -24,7 +24,6 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import clsx from 'clsx';
-import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/react';
 import WhatsappIcon from '../../../../components/WhatsappIcon';
 import { useInbox } from '../../contexts/InboxContext';
 import { useTagOptions, useBrands } from '../../../../hooks/useApi';
@@ -136,8 +135,8 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
         <div className="space-y-3">
           <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Filter</p>
 
-          {/* Channel dropdown */}
-          <ChannelDropdown value={selectedChannel} onChange={selectChannel} />
+          {/* Channel selector — all options visible, selected = white */}
+          <ChannelSelect value={selectedChannel} onChange={selectChannel} />
 
           {/* Quick chips */}
           <div className="flex flex-wrap gap-1.5">
@@ -295,36 +294,26 @@ const CHANNELS: { value: string | null; label: string; icon: React.ReactNode }[]
   { value: 'instagram', label: 'Instagram', icon: <Instagram className="w-3.5 h-3.5 text-pink-500" /> },
 ];
 
-function ChannelDropdown({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
-  const current = CHANNELS.find((c) => c.value === value) ?? CHANNELS[0];
+function ChannelSelect({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
   return (
-    <Listbox value={value} onChange={onChange}>
-      <ListboxButton className="w-full flex items-center gap-2 p-1 pr-2 rounded-lg bg-surface-inset text-sm focus:outline-none">
-        <span className="flex-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-surface shadow-card text-ink font-medium">
-          {current.icon}
-          {current.label}
-        </span>
-        <ChevronDown className="w-4 h-4 text-ink-faint flex-shrink-0" />
-      </ListboxButton>
-      <ListboxOptions
-        anchor="bottom start"
-        className="z-50 w-[var(--button-width)] mt-1 p-1 rounded-lg bg-surface-inset border border-hairline shadow-card focus:outline-none"
-      >
-        {CHANNELS.map((c) => (
-          <ListboxOption key={c.label} value={c.value} className="focus:outline-none">
-            {({ selected }) => (
-              <div className={clsx(
-                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm cursor-pointer',
-                selected ? 'bg-surface shadow-card text-ink font-medium' : 'text-ink-muted hover:bg-surface/60'
-              )}>
-                {c.icon}
-                {c.label}
-              </div>
+    <div className="p-1 rounded-lg bg-surface-inset space-y-0.5">
+      {CHANNELS.map((c) => {
+        const active = c.value === value;
+        return (
+          <button
+            key={c.label}
+            onClick={() => onChange(c.value)}
+            className={clsx(
+              'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-sm transition-colors',
+              active ? 'bg-surface shadow-card text-ink font-medium' : 'text-ink-muted hover:text-ink'
             )}
-          </ListboxOption>
-        ))}
-      </ListboxOptions>
-    </Listbox>
+          >
+            {c.icon ?? <span className="w-3.5 flex-shrink-0" />}
+            {c.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
