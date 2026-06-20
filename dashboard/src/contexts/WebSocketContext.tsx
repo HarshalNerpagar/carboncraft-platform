@@ -67,51 +67,6 @@ interface WebSocketContextType {
 // Notification helpers (module-level, outside the component)
 // ---------------------------------------------------------------------------
 
-/** Lazily-created AudioContext — browsers require a user gesture first. */
-let audioContext: AudioContext | null = null;
-
-const getAudioContext = (): AudioContext | null => {
-  try {
-    if (!audioContext) {
-      audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
-    return audioContext;
-  } catch {
-    return null;
-  }
-};
-
-/**
- * Play a short notification beep for incoming messages.
- * Uses the Web Audio API so no external sound file is needed.
- */
-const playNotificationSound = () => {
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    // AudioContext may be suspended until a user gesture — resume it.
-    if (ctx.state === 'suspended') {
-      ctx.resume();
-    }
-
-    const oscillator = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-
-    oscillator.connect(gainNode);
-    gainNode.connect(ctx.destination);
-
-    oscillator.frequency.value = 800; // Hz
-    oscillator.type = 'sine';
-    gainNode.gain.value = 0.3;
-
-    oscillator.start();
-    oscillator.stop(ctx.currentTime + 0.15); // 150 ms beep
-  } catch {
-    // Audio not supported or blocked by browser policy — ignore.
-  }
-};
-
 /** Timestamp of the last browser notification, used for throttling. */
 let lastNotificationTime = 0;
 const NOTIFICATION_THROTTLE_MS = 5000; // max 1 notification per 5 seconds
@@ -222,8 +177,9 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
           console.log('[WebSocket] New message received:', data.data.conversation_id);
 
           // --- Notifications for inbound customer messages ---
+          // (No sound — agents found the per-message beep annoying. A silent
+          // browser notification still shows when the tab is unfocused.)
           if (data.data.direction === 'inbound') {
-            playNotificationSound();
             showBrowserNotification(
               data.data.sender_name || 'New message',
               data.data.content || 'Sent a media message',
