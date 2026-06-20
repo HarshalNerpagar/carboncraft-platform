@@ -36,10 +36,12 @@ PRODUCT_PRICE_CATALOG = {
     "nfc_card": {"base": Decimal("6999"), "min": Decimal("6499")},
 }
 
-# MetalExpress catalog (AmEx metal conversions). "min" reflects the DIY −₹500 option.
+# MetalExpress catalog (AmEx metal conversions). "min" reflects the DIY self-transfer
+# −₹500 option. Forest design is ₹3,999 (₹3,499 self), hence the amex_3999 tier.
 METALEXPRESS_PRICE_CATALOG = {
     "amex_2999": {"base": Decimal("2999"), "min": Decimal("2499")},
     "amex_3499": {"base": Decimal("3499"), "min": Decimal("2999")},
+    "amex_3999": {"base": Decimal("3999"), "min": Decimal("3499")},
 }
 
 # Brand slug -> price catalog. Defaults to CarbonCraft.
