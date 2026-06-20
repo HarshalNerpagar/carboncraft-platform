@@ -138,7 +138,7 @@ export function ConversationOrderWidget({
         <div className="flex items-center justify-between">
           <span className="text-sm text-gray-500">Product</span>
           <span className="text-sm capitalize">
-            {order.card_type?.replace(/_/g, ' ') || 'Metal Card'}
+            {order.card_design?.replace(/_/g, ' ') || order.card_type?.replace(/_/g, ' ') || 'Metal Card'}
           </span>
         </div>
 

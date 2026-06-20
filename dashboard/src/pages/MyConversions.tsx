@@ -61,6 +61,7 @@ interface OrderItem {
   customer?: { name: string | null; phone: string };
   conversation_id: string | null;
   card_type: string;
+  card_design?: string;
   amount: string | number;
   status: string;
   payment_status?: string;
@@ -305,7 +306,11 @@ export default function MyConversions() {
             {orders.map((order) => {
               const config = statusConfig[order.status] || statusConfig.pending;
               const StatusIcon = config.icon;
-              const cardInfo = cardTypeDisplay[order.card_type] || { label: order.card_type, icon: '💳' };
+              const cardMeta = cardTypeDisplay[order.card_type] || { label: order.card_type, icon: '💳' };
+              const cardInfo = {
+                icon: cardMeta.icon,
+                label: order.card_design ? order.card_design.replace(/_/g, ' ') : cardMeta.label,
+              };
               const amount = parseAmount(order.amount);
 
               return (

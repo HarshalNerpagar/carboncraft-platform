@@ -66,6 +66,15 @@ const serviceTypeDisplay: Record<string, string> = {
   full_service: 'Full Service',
 };
 
+/** Humanise a stored design slug ("joker_card" → "Joker Card"); leave proper
+ *  names ("Black Centurion Forest", "AMEX Platinum") untouched. */
+const formatCardName = (s?: string | null): string => {
+  if (!s) return '';
+  return s.includes('_')
+    ? s.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+    : s;
+};
+
 const parseAmount = (amount: string | number | undefined): number => {
   if (amount === undefined || amount === null) return 0;
   if (typeof amount === 'number') return amount;
@@ -358,8 +367,17 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
             onToggle={() => toggleSection('details')}
           >
             <div className="space-y-3">
-              <DetailRow label="Product" value={cardTypeDisplay[order.card_type] || order.card_type} />
+              <DetailRow
+                label="Product"
+                value={formatCardName(order.card_design) || cardTypeDisplay[order.card_type] || order.card_type}
+              />
               <DetailRow label="Service Type" value={serviceTypeDisplay[order.service_type] || order.service_type} />
+              {order.name_on_card && (
+                <DetailRow
+                  label="Name on Card"
+                  value={`${order.name_on_card}${order.name_position ? ` · ${order.name_position}` : ''}`}
+                />
+              )}
               <DetailRow label="Quantity" value={String(order.quantity || 1)} />
               <div className="border-t border-gray-100 pt-3 mt-3">
                 <DetailRow label="Total Amount" value={order.amount} highlight="primary" />
@@ -370,10 +388,12 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                   highlight={order.balance_due && order.balance_due !== '₹0' ? 'orange' : undefined}
                 />
               </div>
-              {order.design_description && (
+              {(order.customization_notes || order.design_description) && (
                 <div className="bg-gray-50 rounded-xl p-3 mt-3">
-                  <p className="text-xs font-medium text-gray-500 mb-1">Design Notes</p>
-                  <p className="text-sm text-gray-700">{order.design_description}</p>
+                  <p className="text-xs font-medium text-gray-500 mb-1">Notes</p>
+                  <p className="text-sm text-gray-700 whitespace-pre-line">
+                    {order.customization_notes || order.design_description}
+                  </p>
                 </div>
               )}
             </div>
