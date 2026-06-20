@@ -21,6 +21,9 @@ from app.models.order import CardType, Order, OrderSource, OrderStatus, PaymentS
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
 from app.models.message import Message, MessageType, SenderType
+from app.models.brand import Brand
+from app.models.channel import Channel
+from app.integrations.whatsapp_client import whatsapp_client_for
 from app.utils.phone import normalize_phone_for_db
 from app.services.order_service import OrderService
 
@@ -179,6 +182,7 @@ class WhatsAppPaymentService:
         customer_phone: str,
         content: str,
         whatsapp_message_id: Optional[str] = None,
+        brand_id=None,
     ) -> Optional[Message]:
         """
         Save an outbound payment message to the database for inbox visibility.
@@ -202,6 +206,7 @@ class WhatsAppPaymentService:
                 content=content,
                 phone=customer_phone,
                 whatsapp_message_id=whatsapp_message_id,
+                brand_id=brand_id,
                 commit=False,
             )
         except Exception as e:
@@ -1357,54 +1362,118 @@ Payment link sent via WhatsApp.
 
         customer = order.customer
 
-        # Generate reference ID
-        reference_id = generate_reference_id()
+        # Resolve the order's brand + its active WhatsApp channel so the request
+        # goes out from the BRAND's own number (never a hardcoded one).
+        brand = None
+        channel = None
+        if order.brand_id:
+            brand = (
+                await self.db.execute(select(Brand).where(Brand.id == order.brand_id))
+            ).scalar_one_or_none()
+            channel = (
+                await self.db.execute(
+                    select(Channel)
+                    .where(
+                        Channel.brand_id == order.brand_id,
+                        Channel.channel_type == ConversationChannel.WHATSAPP,
+                        Channel.is_active == True,  # noqa: E712
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        brand_name = brand.name if brand else "CarbonCraft"
 
-        # Create balance payment record
+        reference_id = generate_reference_id()
+        display_product_name = order.card_design or "Metal Card"
+
+        # CarbonCraft keeps the in-chat Razorpay WhatsApp-Pay gateway (its number is
+        # onboarded for it). Every other brand (MetalExpress, …) gets a Razorpay
+        # payment LINK sent as text from its OWN number — works on the shared
+        # Razorpay account with no WhatsApp-Pay onboarding, and is auto-reconciled
+        # by the Razorpay webhook.
+        use_whatsapp_pay = (
+            bool(self.payment_config_name)
+            and channel is not None
+            and channel.phone_number_id == self.phone_number_id
+        )
+
+        # Create balance payment record (PENDING until paid)
         payment = Payment(
             order_id=order.id,
+            brand_id=order.brand_id,
             amount=balance_due,
             payment_type=PaymentType.BALANCE,
             status=TransactionStatus.PENDING,
             method=PaymentMethod.UPI,
             bank_reference=reference_id,
-            notes=f"WhatsApp balance payment for order {order.order_number}",
+            notes=f"{brand_name} balance payment for order {order.order_number}",
         )
         self.db.add(payment)
 
-        # Get display name for product
-        display_product_name = order.card_design or "Metal Card"
-
-        # Determine product type from card type
-        product_type_map = {
-            CardType.MATTE_BLACK: "matte_black_metal",
-            CardType.GLOSSY: "glossy_metal",
-            CardType.GOLD: "gold_metal",
-            CardType.ROSE_GOLD: "rose_gold_metal",
-            CardType.CUSTOM: "custom_design",
-        }
-        product_type = product_type_map.get(order.card_type, "matte_black_metal")
-
-        # Build WhatsApp payment message for balance payment
-        payload = self._build_order_details_payload(
-            customer_phone=customer.phone,
-            customer_name=customer.name or "Customer",
-            amount=balance_due,
-            product_key=product_type,
-            reference_id=reference_id,
-            expiry_minutes=expiry_minutes,
-            order_number=order.order_number,
-            total_amount=order.amount,
-            advance_received=advance_paid,
-            product_name=display_product_name,
-        )
-
-        # Send via WhatsApp
         try:
-            result = await self._send_whatsapp_message(payload)
-            whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+            if use_whatsapp_pay:
+                # --- CarbonCraft: in-chat WhatsApp Pay gateway (unchanged) ---
+                product_type_map = {
+                    CardType.MATTE_BLACK: "matte_black_metal",
+                    CardType.GLOSSY: "glossy_metal",
+                    CardType.GOLD: "gold_metal",
+                    CardType.ROSE_GOLD: "rose_gold_metal",
+                    CardType.CUSTOM: "custom_design",
+                }
+                product_type = product_type_map.get(order.card_type, "matte_black_metal")
+                payload = self._build_order_details_payload(
+                    customer_phone=customer.phone,
+                    customer_name=customer.name or "Customer",
+                    amount=balance_due,
+                    product_key=product_type,
+                    reference_id=reference_id,
+                    expiry_minutes=expiry_minutes,
+                    order_number=order.order_number,
+                    total_amount=order.amount,
+                    advance_received=advance_paid,
+                    product_name=display_product_name,
+                )
+                result = await self._send_whatsapp_message(payload)
+                whatsapp_message_id = result.get("messages", [{}])[0].get("id")
+            else:
+                # --- MetalExpress / other brands: Razorpay payment link from the
+                #     brand's own WhatsApp number ---
+                if channel is None:
+                    raise WhatsAppPaymentError(
+                        f"No active WhatsApp channel for the brand of order {order.order_number}"
+                    )
+                from app.services.payment_service import PaymentService
 
-            # Save message to inbox
+                link_info = await PaymentService(self.db).generate_payment_link(
+                    order_id=order.id,
+                    amount=balance_due,
+                    description=f"{brand_name} - Order {order.order_number} balance",
+                    expire_minutes=min(expiry_minutes, 1440),
+                )
+                short_url = link_info["payment_link"]
+                payment.payment_link = short_url
+                payment.payment_link_id = link_info.get("payment_link_id")
+
+                message = (
+                    f"Hi {customer.name or 'there'}! 🎉\n\n"
+                    f"Your *{brand_name}* order *{order.order_number}* is ready to ship.\n\n"
+                    f"Order Total: ₹{float(order.amount):,.0f}\n"
+                    f"Advance Paid: ₹{float(advance_paid):,.0f}\n"
+                    f"*Balance Due: ₹{float(balance_due):,.0f}*\n\n"
+                    f"Pay securely to dispatch your order:\n{short_url}\n\n"
+                    f"✅ UPI · Cards · Net Banking"
+                )
+                client = whatsapp_client_for(channel)
+                result = await client.send_text_message(
+                    format_phone_number(customer.phone), message
+                )
+                whatsapp_message_id = (
+                    result.get("messages", [{}])[0].get("id")
+                    if isinstance(result, dict)
+                    else None
+                )
+
+            # Save a copy to the inbox (brand-tagged) for dashboard visibility.
             inbox_content = f"""💳 *Balance Payment Request*
 
 Order: #{order.order_number}
@@ -1414,21 +1483,24 @@ Order Total: ₹{float(order.amount):,.0f}
 Advance Paid: ₹{float(advance_paid):,.0f}
 Balance Due: ₹{float(balance_due):,.0f}
 
-Payment link sent via WhatsApp.
+Payment request sent via WhatsApp.
 
 [Template: balance_payment_request]"""
             await self._save_outbound_message(
                 customer_phone=customer.phone,
                 content=inbox_content,
                 whatsapp_message_id=whatsapp_message_id,
+                brand_id=order.brand_id,
             )
 
             await self.db.commit()
 
             logger.info(
-                "WhatsApp balance payment request sent",
+                "Balance payment request sent",
                 order_id=str(order.id),
                 order_number=order.order_number,
+                brand=brand_name,
+                mechanism="whatsapp_pay" if use_whatsapp_pay else "payment_link",
                 reference_id=reference_id,
                 balance_amount=float(balance_due),
                 advance_paid=float(advance_paid),
@@ -1452,12 +1524,12 @@ Payment link sent via WhatsApp.
             await self.db.commit()
 
             logger.error(
-                "Failed to send WhatsApp balance payment request",
+                "Failed to send balance payment request",
                 order_id=str(order.id),
                 error=str(e),
             )
             raise WhatsAppPaymentError(
-                message=f"Failed to send WhatsApp balance payment: {str(e)}",
+                message=f"Failed to send balance payment: {str(e)}",
                 error_code=500,
             )
 

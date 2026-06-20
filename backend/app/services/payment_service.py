@@ -624,6 +624,117 @@ Pay securely here:
 
 Thank you for choosing CarbonCraft! 🙏"""
 
+    async def record_payment_link_paid(
+        self,
+        *,
+        payment_link_id: Optional[str],
+        razorpay_payment_id: str,
+        order_number: Optional[str] = None,
+    ) -> Optional[Payment]:
+        """
+        Reconcile a Razorpay payment-link payment (balance) into our records.
+
+        Called by the Razorpay webhook on payment_link.paid / payment.captured.
+        Idempotent: a repeated webhook for the same razorpay_payment_id is a no-op
+        (returns the already-recorded Payment). Returns None if it can't be matched
+        to one of our orders (e.g. an unrelated payment).
+
+        SECURITY: the recorded amount comes from Razorpay (via _verify_razorpay_amount),
+        never from the webhook body.
+        """
+        # Idempotency — already recorded this exact Razorpay payment?
+        existing = await self._check_duplicate_payment(razorpay_payment_id)
+        if existing:
+            logger.info(
+                "payment_link payment already recorded (idempotent no-op)",
+                razorpay_payment_id=razorpay_payment_id,
+            )
+            return existing
+
+        # Match the pending BALANCE row by link id, else fall back to order number.
+        payment: Optional[Payment] = None
+        if payment_link_id:
+            payment = (
+                await self.db.execute(
+                    select(Payment)
+                    .where(Payment.payment_link_id == payment_link_id)
+                    .order_by(Payment.created_at.desc())
+                )
+            ).scalars().first()
+
+        order = None
+        if payment:
+            order = await self._get_order(payment.order_id)
+        elif order_number:
+            order = (
+                await self.db.execute(
+                    select(Order).where(Order.order_number == order_number)
+                )
+            ).scalar_one_or_none()
+
+        if not order:
+            logger.warning(
+                "payment_link.paid: could not match an order",
+                payment_link_id=payment_link_id,
+                order_number=order_number,
+                razorpay_payment_id=razorpay_payment_id,
+            )
+            return None
+
+        # Verify the real captured amount with Razorpay (server-side truth).
+        verified_amount, payment_method, rz_response = self._verify_razorpay_amount(
+            razorpay_payment_id, order
+        )
+
+        if payment is None:
+            # Link created outside the normal flow — create the row now.
+            payment = Payment(
+                order_id=order.id,
+                brand_id=order.brand_id,
+                payment_type=PaymentType.BALANCE,
+                payment_link_id=payment_link_id,
+                amount=verified_amount,
+            )
+            self.db.add(payment)
+
+        payment.amount = verified_amount
+        payment.verified_amount = verified_amount
+        payment.razorpay_payment_id = razorpay_payment_id
+        payment.status = TransactionStatus.SUCCESS
+        payment.method = payment_method
+        payment.verified_at = datetime.utcnow()
+        payment.gateway_response = rz_response
+
+        # Update order balance + status (unlocks dispatch when fully paid).
+        order.balance_paid = (order.balance_paid or Decimal("0")) + verified_amount
+        total_paid = (order.advance_paid or Decimal("0")) + (order.balance_paid or Decimal("0"))
+        if total_paid >= order.amount:
+            order.payment_status = PaymentStatus.FULLY_PAID
+        order.razorpay_payment_id = razorpay_payment_id
+
+        await self.db.commit()
+        await self.db.refresh(payment)
+
+        logger.info(
+            "Balance payment reconciled via payment link",
+            order_number=order.order_number,
+            amount=float(verified_amount),
+            payment_status=order.payment_status.value,
+            razorpay_payment_id=razorpay_payment_id,
+        )
+
+        try:
+            await score_order_event(
+                db=self.db,
+                customer_id=order.customer_id,
+                event_type="payment_received",
+                order_value=verified_amount,
+            )
+        except Exception as e:
+            logger.warning("Lead scoring failed for link payment", error=str(e))
+
+        return payment
+
     async def list_all_payments(
         self,
         search: Optional[str] = None,

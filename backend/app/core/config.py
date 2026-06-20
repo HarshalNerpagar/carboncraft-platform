@@ -215,6 +215,10 @@ class Settings(BaseSettings):
         default="",
         description="Razorpay API Key Secret",
     )
+    razorpay_webhook_secret: str = Field(
+        default="",
+        description="Razorpay webhook signing secret (set in Razorpay Dashboard → Webhooks)",
+    )
 
     # ===========================================
     # WhatsApp Razorpay Payment Configuration

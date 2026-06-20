@@ -7,6 +7,8 @@ Sends WhatsApp order confirmation notifications.
 """
 
 import asyncio
+import hashlib
+import hmac
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional, Union
@@ -22,9 +24,10 @@ from app.core.database import get_db, async_session_maker
 from app.api.website.deps import get_website_brand, get_brand_whatsapp_channel
 from app.integrations.whatsapp_client import whatsapp_client_for
 from app.models import Brand
-from app.models.order import CardType, ServiceType
+from app.models.order import CardType, OrderStatus, ServiceType
 from app.models.payment import PaymentType
 from app.schemas.order import OrderCreate
+from app.utils.phone import normalize_phone_for_db
 from app.services.order_service import OrderService
 from app.services.payment_service import PaymentService
 from app.services.notification_service import notification_service
@@ -62,11 +65,14 @@ class PaymentDetails(BaseModel):
 class WebsiteOrderCreate(BaseModel):
     """Matches React frontend StreamlinedOrderForm payload."""
 
-    customerName: str = Field(..., max_length=100)
-    whatsappNumber: str = Field(..., max_length=20)
+    # Optional so the storefront can defer contact details until AFTER payment
+    # (pay-first checkout). When omitted, phone/email are read from the Razorpay
+    # payment and the rest is collected later via /orders/complete-details.
+    customerName: Optional[str] = Field(None, max_length=100)
+    whatsappNumber: Optional[str] = Field(None, max_length=20)
     email: Optional[str] = Field(None, max_length=255)
 
-    service: str = Field(..., description="'diy' or 'full-service'")
+    service: str = Field(default="diy", description="'diy' or 'full-service'")
     selectedColor: Optional[str] = None
     namePosition: Optional[str] = Field(default="front")
     nameOnCard: Optional[str] = Field(None, max_length=100)
@@ -98,6 +104,28 @@ class WebsiteOrderResponse(BaseModel):
     order_number: str  # CC-YYMM-NNNN format
     message: str
     delivery_date: str
+    # Pay-first flow: a stateless token authorising the post-payment details
+    # update, plus any contact captured from Razorpay (to prefill that form).
+    order_token: str = ""
+    customer_email: Optional[str] = None
+    customer_phone: Optional[str] = None
+
+
+class OrderCompleteDetails(BaseModel):
+    """Post-payment details collected after the money is captured (pay-first)."""
+
+    orderNumber: str
+    orderToken: str
+    customerName: Optional[str] = Field(None, max_length=100)
+    email: Optional[str] = Field(None, max_length=255)
+    shippingAddress: Optional[str] = Field(None, max_length=500)
+    shippingAddress2: Optional[str] = Field(None, max_length=255)
+    shippingCity: Optional[str] = Field(None, max_length=100)
+    shippingState: Optional[str] = Field(None, max_length=100)
+    shippingPincode: Optional[str] = Field(None, max_length=10)
+    nameOnCard: Optional[str] = Field(None, max_length=100)
+    namePosition: Optional[str] = Field(None, max_length=20)
+    requirements: Optional[str] = Field(None, max_length=2000)
 
 
 class OrderTrackRequest(BaseModel):
@@ -146,6 +174,43 @@ def _map_card_type(product_name: str, selected_color: Optional[str]) -> CardType
         return CardType.MATTE_BLACK  # Default
 
 
+def _make_order_token(order_id) -> str:
+    """
+    Stateless token authorising a post-payment details update for an order.
+
+    HMAC-SHA256(order_id, SECRET_KEY). The order id is a UUID (unguessable) and
+    the token cannot be forged without the server secret, so it safely gates the
+    public /orders/complete-details endpoint without a DB column.
+    """
+    return hmac.new(
+        settings.secret_key.encode(), str(order_id).encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def _fetch_razorpay_contact(payment_id: Optional[str]) -> dict:
+    """
+    Best-effort read of the payer's phone/email from the Razorpay payment.
+
+    Used by the pay-first checkout, where the storefront collects nothing before
+    payment — Razorpay's popup captures contact + email, which we read back here.
+    Returns {} on any failure so order creation never breaks.
+    """
+    if not payment_id or not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        return {}
+    try:
+        client = razorpay.Client(
+            auth=(settings.razorpay_key_id, settings.razorpay_key_secret)
+        )
+        p = client.payment.fetch(payment_id)
+        email = p.get("email") or None
+        if email and email.lower() == "void@razorpay.com":  # Razorpay placeholder
+            email = None
+        return {"contact": p.get("contact") or None, "email": email}
+    except Exception as e:
+        logger.warning("Razorpay contact fetch failed", error=str(e))
+        return {}
+
+
 async def _send_order_confirmation_notification(
     phone: str,
     customer_name: str,
@@ -159,6 +224,8 @@ async def _send_order_confirmation_notification(
     brand_color: str,
     brand_slug: str,
     email: Optional[str],
+    send_whatsapp: bool = True,
+    send_email: bool = True,
 ) -> None:
     """
     Background task: send branded WhatsApp + HTML email order confirmations.
@@ -171,55 +238,57 @@ async def _send_order_confirmation_notification(
     track_url = f"{track_url_base}{order_number}" if track_url_base else None
 
     # --- WhatsApp (from the brand's number) ---
-    try:
-        async with async_session_maker() as db:
-            channel = await get_brand_whatsapp_channel(db, brand_id)
-            client = whatsapp_client_for(channel) if channel else None
-            success = await notification_service.send_order_confirmation(
-                phone=phone,
-                customer_name=customer_name,
+    if send_whatsapp:
+        try:
+            async with async_session_maker() as db:
+                channel = await get_brand_whatsapp_channel(db, brand_id)
+                client = whatsapp_client_for(channel) if channel else None
+                success = await notification_service.send_order_confirmation(
+                    phone=phone,
+                    customer_name=customer_name,
+                    order_number=order_number,
+                    product_name=product_name,
+                    amount=amount,
+                    payment_type=payment_type,
+                    estimated_delivery=estimated_delivery,
+                    db=db,
+                    brand_name=brand_name,
+                    track_url=track_url,
+                    client=client,
+                    brand_id=brand_id,
+                )
+                logger.info(
+                    "WhatsApp order confirmation processed",
+                    order_number=order_number,
+                    brand=brand_slug,
+                    sent=success,
+                )
+        except Exception as e:
+            logger.error(
+                "Failed to send WhatsApp order confirmation",
+                order_number=order_number,
+                error=str(e),
+            )
+
+    # --- Email (branded HTML, fail-open) ---
+    if send_email and email:
+        try:
+            await email_service.send_order_confirmation_email(
+                to_email=email,
+                brand_name=brand_name,
+                brand_color=brand_color,
                 order_number=order_number,
                 product_name=product_name,
                 amount=amount,
-                payment_type=payment_type,
                 estimated_delivery=estimated_delivery,
-                db=db,
-                brand_name=brand_name,
                 track_url=track_url,
-                client=client,
-                brand_id=brand_id,
             )
-            logger.info(
-                "WhatsApp order confirmation processed",
+        except Exception as e:
+            logger.error(
+                "Failed to send order confirmation email",
                 order_number=order_number,
-                brand=brand_slug,
-                sent=success,
+                error=str(e),
             )
-    except Exception as e:
-        logger.error(
-            "Failed to send WhatsApp order confirmation",
-            order_number=order_number,
-            error=str(e),
-        )
-
-    # --- Email (branded HTML, fail-open) ---
-    try:
-        await email_service.send_order_confirmation_email(
-            to_email=email,
-            brand_name=brand_name,
-            brand_color=brand_color,
-            order_number=order_number,
-            product_name=product_name,
-            amount=amount,
-            estimated_delivery=estimated_delivery,
-            track_url=track_url,
-        )
-    except Exception as e:
-        logger.error(
-            "Failed to send order confirmation email",
-            order_number=order_number,
-            error=str(e),
-        )
 
 
 @router.post("/create", response_model=WebsiteOrderResponse)
@@ -254,6 +323,19 @@ async def create_website_order(
     # Map card type
     card_type = _map_card_type(data.product.name, data.selectedColor)
 
+    # Pay-first checkout defers contact details until AFTER payment — read the
+    # payer's phone/email back from the Razorpay payment so we can reach them
+    # immediately and dedupe the customer correctly. Falls back to whatever the
+    # form supplied (CarbonCraft's full-form flow still sends everything).
+    # Only the pay-first flow omits the phone; CarbonCraft sends a full form and
+    # is left completely unchanged (no extra Razorpay round-trip).
+    rz_contact: dict = {}
+    if not data.whatsappNumber and data.razorpayPaymentId:
+        rz_contact = _fetch_razorpay_contact(data.razorpayPaymentId)
+    resolved_name = data.customerName or "Customer"
+    resolved_phone = data.whatsappNumber or rz_contact.get("contact")
+    resolved_email = data.email or rz_contact.get("email")
+
     # Create order
     order_service = OrderService(db)
 
@@ -266,17 +348,17 @@ async def create_website_order(
         subtotal += PICKUP_FEE
 
     order_data = OrderCreate(
-        customer_name=data.customerName,
-        customer_phone=data.whatsappNumber,
-        customer_email=data.email,
+        customer_name=resolved_name,
+        customer_phone=resolved_phone,
+        customer_email=resolved_email,
         service_type=service_type,
         card_type=card_type,
         card_design=data.product.name,
         customization_notes=data.requirements,
         name_on_card=data.nameOnCard,
         name_position=data.namePosition or "front",
-        shipping_name=data.customerName,
-        shipping_phone=data.whatsappNumber,
+        shipping_name=resolved_name,
+        shipping_phone=resolved_phone,
         shipping_address=data.shippingAddress or "To be collected",
         shipping_city=data.shippingCity or "To be collected",
         shipping_state=data.shippingState or "To be collected",
@@ -355,10 +437,14 @@ async def create_website_order(
 
         # Send WhatsApp order confirmation notification (in background)
         # Using asyncio.create_task to run async notification without blocking response
+        # Immediate WhatsApp confirmation (we have the phone from Razorpay). The
+        # branded EMAIL is sent later from /complete-details once we reliably have
+        # email + address — unless the form already supplied an email here
+        # (CarbonCraft's full-form flow), in which case send it now too.
         asyncio.create_task(
             _send_order_confirmation_notification(
-                phone=data.whatsappNumber,
-                customer_name=data.customerName,
+                phone=resolved_phone or "",
+                customer_name=resolved_name,
                 order_number=order.order_number,
                 product_name=data.product.name,
                 amount=Decimal(str(data.paymentDetails.payNow)),
@@ -368,7 +454,9 @@ async def create_website_order(
                 brand_name=brand.name,
                 brand_color=brand.color,
                 brand_slug=brand.slug,
-                email=data.email,
+                email=resolved_email,
+                send_whatsapp=bool(resolved_phone),
+                send_email=bool(data.email),
             )
         )
 
@@ -378,6 +466,9 @@ async def create_website_order(
             order_number=order.order_number,
             message="Order created successfully",
             delivery_date=delivery_date.strftime("%Y-%m-%d"),
+            order_token=_make_order_token(order.id),
+            customer_email=resolved_email,
+            customer_phone=normalize_phone_for_db(resolved_phone) if resolved_phone else None,
         )
 
     except Exception as e:
@@ -386,6 +477,110 @@ async def create_website_order(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"success": False, "message": str(e)},
         )
+
+
+@router.post("/complete-details")
+async def complete_order_details(
+    data: OrderCompleteDetails,
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    POST /api/v1/orders/complete-details
+
+    Pay-first flow: save the shipping + engraving details the customer provides
+    AFTER payment. Authorised by the stateless HMAC order token returned at order
+    creation — so only the buyer (who holds the token) can fill in their order.
+    Updates ONLY deferred fields; never touches amount/status/payment.
+    """
+    order_service = OrderService(db)
+    order = await order_service.get_order_by_number(data.orderNumber.strip().upper())
+
+    if not order or order.brand_id != brand.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"success": False, "message": "Order not found"},
+        )
+
+    # Verify the order token (constant-time compare).
+    if not hmac.compare_digest(_make_order_token(order.id), data.orderToken or ""):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"success": False, "message": "Invalid or expired order link"},
+        )
+
+    # Once an order is in fulfilment, details are locked (agent handles changes).
+    if order.status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "success": False,
+                "message": "Your order is already being prepared — contact support to change details.",
+            },
+        )
+
+    if data.customerName:
+        order.shipping_name = data.customerName
+        if order.customer and (not order.customer.name or order.customer.name == "Customer"):
+            order.customer.name = data.customerName
+    address = " ".join(p for p in [data.shippingAddress, data.shippingAddress2] if p).strip()
+    if address:
+        order.shipping_address = address
+    if data.shippingCity:
+        order.shipping_city = data.shippingCity
+    if data.shippingState:
+        order.shipping_state = data.shippingState
+    if data.shippingPincode:
+        order.shipping_pincode = data.shippingPincode
+    if data.nameOnCard:
+        order.name_on_card = data.nameOnCard
+    if data.namePosition:
+        order.name_position = data.namePosition
+    if data.requirements:
+        order.customization_notes = data.requirements
+    if data.email and order.customer:
+        order.customer.email = data.email
+
+    order.updated_at = datetime.utcnow()
+    await db.commit()
+
+    logger.info(
+        "Website order details completed",
+        order_number=order.order_number,
+        brand=brand.slug,
+    )
+
+    # Now that we reliably have email + address, send the branded email confirmation.
+    email_to = data.email or (order.customer.email if order.customer else None)
+    if email_to:
+        estimated = (
+            order.estimated_delivery.strftime("%d %B %Y") if order.estimated_delivery else "soon"
+        )
+        asyncio.create_task(
+            _send_order_confirmation_notification(
+                phone="",
+                customer_name=data.customerName
+                or (order.customer.name if order.customer else "Customer"),
+                order_number=order.order_number,
+                product_name=order.card_design or "Metal Card",
+                amount=order.amount,
+                payment_type=(order.payment_status.value if order.payment_status else "advance"),
+                estimated_delivery=estimated,
+                brand_id=brand.id,
+                brand_name=brand.name,
+                brand_color=brand.color,
+                brand_slug=brand.slug,
+                email=email_to,
+                send_whatsapp=False,
+                send_email=True,
+            )
+        )
+
+    return {
+        "success": True,
+        "order_number": order.order_number,
+        "message": "Details saved",
+    }
 
 
 @router.post("/track", response_model=OrderTrackResponse)

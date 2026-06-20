@@ -12,6 +12,7 @@ from fastapi import APIRouter
 
 from app.api.webhooks import whatsapp
 from app.api.webhooks import instagram
+from app.api.webhooks import razorpay as razorpay_webhook
 from app.api.admin import admin_router
 from app.api import auth
 
@@ -24,9 +25,11 @@ api_router.include_router(auth.router, prefix="/admin")
 # Include webhook routers (both paths for compatibility)
 api_router.include_router(whatsapp.router, prefix="/webhooks")
 api_router.include_router(instagram.router, prefix="/webhooks")
+api_router.include_router(razorpay_webhook.router, prefix="/webhooks")
 # Also mount at /api/v1/webhooks for Meta's configured path
 api_router.include_router(whatsapp.router, prefix="/api/v1/webhooks")
 api_router.include_router(instagram.router, prefix="/api/v1/webhooks")
+api_router.include_router(razorpay_webhook.router, prefix="/api/v1/webhooks")
 
 # Include admin routers under /admin prefix (dashboard, CRM, etc.)
 api_router.include_router(admin_router, prefix="/admin")
