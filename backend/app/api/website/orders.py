@@ -187,6 +187,7 @@ async def _send_order_confirmation_notification(
                 brand_name=brand_name,
                 track_url=track_url,
                 client=client,
+                brand_id=brand_id,
             )
             logger.info(
                 "WhatsApp order confirmation processed",

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     Channel,
     Conversation,
+    ConversationChannel,
     ConversationStatus,
     Customer,
     CustomerSource,
@@ -446,6 +447,115 @@ class WhatsAppService:
             sender_type=sender_type.value,
         )
 
+        return message
+
+    async def log_outbound_message(
+        self,
+        db: AsyncSession,
+        *,
+        content: str,
+        customer_id: Optional[UUID] = None,
+        phone: Optional[str] = None,
+        whatsapp_message_id: Optional[str] = None,
+        instagram_message_id: Optional[str] = None,
+        brand_id=None,
+        channel_type: ConversationChannel = ConversationChannel.WHATSAPP,
+        commit: bool = True,
+    ) -> Optional[Message]:
+        """
+        Persist ANY outbound message we send a customer (notifications, payment
+        links, system/auto messages) into their conversation thread so it is
+        visible in the dashboard.
+
+        Set commit=False to flush within the caller's transaction (e.g. payment
+        flows that commit later).
+
+        Robust by design: finds the customer's existing conversation on the target
+        channel, or creates a valid brand-tagged one (channel_id + brand_id, so it
+        never violates the NOT NULL constraints). Recorded as an AGENT message but
+        does NOT set last_agent_reply_at — system/auto sends are not human replies.
+        Returns the saved Message, or None if it truly can't be attributed.
+        """
+        # Resolve customer (by id or phone).
+        customer = None
+        if customer_id:
+            customer = (
+                await db.execute(select(Customer).where(Customer.id == customer_id))
+            ).scalar_one_or_none()
+        elif phone:
+            norm = self._normalize_indian_phone(phone)
+            customer = (
+                await db.execute(
+                    select(Customer)
+                    .where((Customer.phone == norm) | (Customer.phone == f"91{norm}"))
+                    .order_by(Customer.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        if not customer:
+            logger.warning("log_outbound_message: customer not found; message not logged")
+            return None
+
+        # Existing conversation for this customer on the target channel.
+        conversation = (
+            await db.execute(
+                select(Conversation)
+                .where(
+                    Conversation.customer_id == customer.id,
+                    Conversation.channel == channel_type,
+                )
+                .order_by(Conversation.started_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+        # Otherwise create a valid brand-tagged conversation via a connected channel.
+        if conversation is None:
+            chan_query = select(Channel).where(
+                Channel.channel_type == channel_type, Channel.is_active.is_(True)
+            )
+            channel = None
+            if brand_id is not None:
+                channel = (
+                    await db.execute(chan_query.where(Channel.brand_id == brand_id).limit(1))
+                ).scalar_one_or_none()
+            if channel is None:
+                channel = (
+                    await db.execute(chan_query.order_by(Channel.created_at).limit(1))
+                ).scalar_one_or_none()
+            if channel is None:
+                logger.error("log_outbound_message: no active channel to attach conversation")
+                return None
+            conversation = Conversation(
+                customer_id=customer.id,
+                channel=channel.channel_type,
+                channel_id=channel.id,
+                brand_id=channel.brand_id,
+                status=ConversationStatus.ACTIVE,
+                ai_handled=False,
+            )
+            db.add(conversation)
+            await db.flush()
+
+        message = Message(
+            conversation_id=conversation.id,
+            content=content,
+            sender_type=SenderType.AGENT,
+            message_type=MessageType.TEXT,
+            whatsapp_message_id=whatsapp_message_id,
+            instagram_message_id=instagram_message_id,
+        )
+        db.add(message)
+        if commit:
+            await db.commit()
+            await db.refresh(message)
+        else:
+            await db.flush()
+        logger.info(
+            "Logged outbound message to inbox",
+            message_id=str(message.id),
+            conversation_id=str(conversation.id),
+        )
         return message
 
     async def get_conversation_history(

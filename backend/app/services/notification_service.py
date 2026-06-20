@@ -42,97 +42,25 @@ class NotificationService:
         phone: str,
         content: str,
         whatsapp_message_id: Optional[str] = None,
+        brand_id=None,
     ) -> Optional[Message]:
         """
-        Save an outbound notification message to the database.
-
-        This ensures notification messages appear in the conversation inbox.
-
-        Args:
-            db: Database session
-            phone: Customer phone number
-            content: Message content
-            whatsapp_message_id: WhatsApp message ID from send response
-
-        Returns:
-            Message if saved, None if customer/conversation not found
+        Save an outbound notification message to the conversation so it's visible in
+        the dashboard. Delegates to the robust shared logger (finds or creates a
+        valid brand-tagged conversation; never drops the message).
         """
         try:
-            # Normalize phone number (remove + and spaces)
-            clean_phone = phone.replace("+", "").replace(" ", "").replace("-", "")
-            # Also try without country code
-            phone_without_code = clean_phone[-10:] if len(clean_phone) > 10 else clean_phone
+            from app.services.whatsapp_service import WhatsAppService
 
-            # Find customer by phone (get most recent if multiple exist)
-            result = await db.execute(
-                select(Customer).where(
-                    (Customer.phone == clean_phone) |
-                    (Customer.phone == phone_without_code) |
-                    (Customer.phone == f"91{phone_without_code}")
-                ).order_by(Customer.created_at.desc()).limit(1)
-            )
-            customer = result.scalar_one_or_none()
-
-            if not customer:
-                logger.warning(
-                    "Customer not found for notification message",
-                    phone=phone[-4:],
-                )
-                return None
-
-            # Find or create conversation
-            conv_result = await db.execute(
-                select(Conversation).where(
-                    Conversation.customer_id == customer.id,
-                    Conversation.channel == ConversationChannel.WHATSAPP,
-                ).order_by(Conversation.started_at.desc()).limit(1)
-            )
-            conversation = conv_result.scalar_one_or_none()
-
-            if not conversation:
-                # Create new conversation
-                conversation = Conversation(
-                    customer_id=customer.id,
-                    channel=ConversationChannel.WHATSAPP,
-                    status=ConversationStatus.ACTIVE,
-                    ai_handled=True,
-                    started_at=datetime.now(timezone.utc),
-                )
-                db.add(conversation)
-                await db.flush()
-                logger.info(
-                    "Created new conversation for notification",
-                    customer_id=str(customer.id),
-                )
-
-            # Save the message
-            message = Message(
-                conversation_id=conversation.id,
+            return await WhatsAppService().log_outbound_message(
+                db,
                 content=content,
-                sender_type=SenderType.AGENT,  # System notifications as agent
-                message_type=MessageType.TEXT,
+                phone=phone,
                 whatsapp_message_id=whatsapp_message_id,
+                brand_id=brand_id,
             )
-            db.add(message)
-
-            # Update conversation timestamps
-            conversation.last_agent_reply_at = datetime.now(timezone.utc)
-
-            await db.commit()
-
-            logger.info(
-                "Saved notification message to inbox",
-                message_id=str(message.id),
-                conversation_id=str(conversation.id),
-            )
-            return message
-
         except Exception as e:
-            logger.error(
-                "Failed to save notification message",
-                phone=phone[-4:],
-                error=str(e),
-            )
+            logger.error("Failed to save notification message", phone=phone[-4:], error=str(e))
             return None
 
     async def send_order_confirmation(
@@ -148,6 +76,7 @@ class NotificationService:
         brand_name: str = "CarbonCraft",
         track_url: Optional[str] = None,
         client: Optional[WhatsAppClient] = None,
+        brand_id=None,
     ) -> bool:
         """
         Send order confirmation message to customer via WhatsApp.
@@ -232,6 +161,7 @@ We will let you know when your order ships.
                             phone=phone,
                             content=template_content,
                             whatsapp_message_id=whatsapp_msg_id,
+                            brand_id=brand_id,
                         )
                     logger.info(
                         "Order confirmation template sent",
@@ -268,6 +198,7 @@ We will let you know when your order ships.
                     phone=phone,
                     content=message,
                     whatsapp_message_id=whatsapp_msg_id,
+                    brand_id=brand_id,
                 )
 
             logger.info(

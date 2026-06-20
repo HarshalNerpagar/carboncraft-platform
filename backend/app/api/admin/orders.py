@@ -51,53 +51,25 @@ async def _save_outbound_message(
     customer_id: UUID,
     content: str,
     whatsapp_message_id: Optional[str] = None,
+    brand_id=None,
 ) -> Optional[Message]:
     """
-    Save an outbound notification message to the database.
-
-    This ensures notification messages appear in the conversation inbox.
+    Save an outbound order notification to the conversation thread so it's visible
+    in the dashboard. Delegates to the robust shared logger (finds or creates a
+    valid brand-tagged conversation; never drops the message).
     """
     try:
-        # Find or create conversation
-        result = await db.execute(
-            select(Conversation).where(
-                Conversation.customer_id == customer_id,
-                Conversation.channel == ConversationChannel.WHATSAPP,
-            ).order_by(Conversation.started_at.desc()).limit(1)
-        )
-        conversation = result.scalar_one_or_none()
+        from app.services.whatsapp_service import WhatsAppService
 
-        if not conversation:
-            logger.warning(
-                "No conversation found for customer",
-                customer_id=str(customer_id),
-            )
-            return None
-
-        # Save the message
-        message = Message(
-            conversation_id=conversation.id,
+        return await WhatsAppService().log_outbound_message(
+            db,
             content=content,
-            sender_type=SenderType.AGENT,
-            message_type=MessageType.TEXT,
+            customer_id=customer_id,
             whatsapp_message_id=whatsapp_message_id,
+            brand_id=brand_id,
         )
-        db.add(message)
-        await db.commit()
-
-        logger.info(
-            "Saved outbound message to inbox",
-            message_id=str(message.id),
-            conversation_id=str(conversation.id),
-        )
-        return message
-
     except Exception as e:
-        logger.error(
-            "Failed to save outbound message",
-            customer_id=str(customer_id),
-            error=str(e),
-        )
+        logger.error("Failed to save outbound message", customer_id=str(customer_id), error=str(e))
         return None
 
 
@@ -759,6 +731,7 @@ async def update_order_status(
                         customer_id=order.customer.id,
                         content=f"{tracking_message}\n\n[Template: tracking]",
                         whatsapp_message_id=whatsapp_msg_id,
+                        brand_id=order.brand_id,
                     )
 
                     logger.info(
@@ -785,6 +758,7 @@ async def update_order_status(
                             customer_id=order.customer.id,
                             content=tracking_message,
                             whatsapp_message_id=whatsapp_msg_id,
+                            brand_id=order.brand_id,
                         )
 
                         logger.info(
@@ -904,6 +878,7 @@ async def add_order_tracking(
                     customer_id=order.customer.id,
                     content=f"{tracking_message}\n\n[Template: tracking]",
                     whatsapp_message_id=whatsapp_msg_id,
+                    brand_id=order.brand_id,
                 )
 
                 logger.info(
@@ -930,6 +905,7 @@ async def add_order_tracking(
                         customer_id=order.customer.id,
                         content=tracking_message,
                         whatsapp_message_id=whatsapp_msg_id,
+                        brand_id=order.brand_id,
                     )
 
                     logger.info(

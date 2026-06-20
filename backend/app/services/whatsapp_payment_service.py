@@ -192,77 +192,18 @@ class WhatsAppPaymentService:
             Message if saved, None if customer/conversation not found
         """
         try:
-            # Normalize phone number
-            clean_phone = customer_phone.replace("+", "").replace(" ", "").replace("-", "")
-            phone_without_code = clean_phone[-10:] if len(clean_phone) > 10 else clean_phone
+            # Delegate to the robust shared logger (find-or-create a valid brand-tagged
+            # conversation). commit=False: this runs inside the payment flow's
+            # transaction, which commits later.
+            from app.services.whatsapp_service import WhatsAppService
 
-            # Find customer by phone
-            result = await self.db.execute(
-                select(Customer).where(
-                    (Customer.phone == clean_phone) |
-                    (Customer.phone == phone_without_code) |
-                    (Customer.phone == f"91{phone_without_code}")
-                ).order_by(Customer.created_at.desc()).limit(1)
-            )
-            customer = result.scalar_one_or_none()
-
-            if not customer:
-                logger.warning(
-                    "Customer not found for payment message",
-                    phone=customer_phone[-4:],
-                )
-                return None
-
-            # Find or create conversation
-            conv_result = await self.db.execute(
-                select(Conversation).where(
-                    Conversation.customer_id == customer.id,
-                    Conversation.channel == ConversationChannel.WHATSAPP,
-                ).order_by(Conversation.started_at.desc()).limit(1)
-            )
-            conversation = conv_result.scalar_one_or_none()
-
-            if not conversation:
-                # Create new conversation
-                from datetime import timezone
-                conversation = Conversation(
-                    customer_id=customer.id,
-                    channel=ConversationChannel.WHATSAPP,
-                    status=ConversationStatus.ACTIVE,
-                    ai_handled=True,
-                    started_at=datetime.now(timezone.utc),
-                )
-                self.db.add(conversation)
-                await self.db.flush()
-                logger.info(
-                    "Created new conversation for payment message",
-                    customer_id=str(customer.id),
-                )
-
-            # Save the message
-            message = Message(
-                conversation_id=conversation.id,
+            return await WhatsAppService().log_outbound_message(
+                self.db,
                 content=content,
-                sender_type=SenderType.AGENT,
-                message_type=MessageType.TEXT,
+                phone=customer_phone,
                 whatsapp_message_id=whatsapp_message_id,
+                commit=False,
             )
-            self.db.add(message)
-
-            # Update conversation timestamp
-            from datetime import timezone
-            conversation.last_agent_reply_at = datetime.now(timezone.utc)
-
-            # Don't commit here - let the calling method handle commit
-            await self.db.flush()
-
-            logger.info(
-                "Saved payment message to inbox",
-                message_id=str(message.id),
-                conversation_id=str(conversation.id),
-            )
-            return message
-
         except Exception as e:
             logger.error(
                 "Failed to save payment message to inbox",
