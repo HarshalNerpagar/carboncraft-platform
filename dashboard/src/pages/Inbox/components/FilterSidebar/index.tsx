@@ -174,7 +174,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
                         key={brand.id}
                         onClick={() => handleBrand(brand.id)}
                         className={clsx(
-                          'inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-medium border transition-colors',
+                          'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border transition-colors',
                           active
                             ? 'bg-accent-soft text-accent border-accent/30'
                             : 'bg-surface-inset text-ink-muted border-transparent hover:text-ink'
@@ -331,7 +331,7 @@ function ChipButton({ active, onClick, icon, label, count }: ChipButtonProps) {
     <button
       onClick={onClick}
       className={clsx(
-        'inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium border transition-colors',
+        'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border transition-colors',
         active
           ? 'bg-accent-soft text-accent border-accent/30'
           : 'bg-surface-inset text-ink-muted border-transparent hover:text-ink'

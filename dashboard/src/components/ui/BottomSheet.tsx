@@ -116,7 +116,9 @@ function BottomSheet({
               className
             )}
             style={{
-              maxHeight: `${maxHeight}vh`,
+              // dvh tracks the *dynamic* viewport so the sheet doesn't jump when the
+              // mobile browser's address bar shows/hides.
+              maxHeight: `${maxHeight}dvh`,
               y,
             }}
             initial={{ y: '100%' }}
@@ -159,7 +161,7 @@ function BottomSheet({
             )}
 
             {/* Content */}
-            <div className="flex-1 overflow-y-auto overscroll-contain mobile-scroll-fix pb-safe">
+            <div className="flex-1 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum pb-safe">
               {children}
             </div>
           </motion.div>

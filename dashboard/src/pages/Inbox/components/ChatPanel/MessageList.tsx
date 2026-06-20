@@ -185,7 +185,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       {isInbound && onReply && (
         <button
           onClick={() => onReply(message)}
-          className="self-center mr-2 p-2 text-ink-faint hover:text-accent hover:bg-surface-subtle active:bg-surface-inset rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+          className="self-center mr-2 p-2.5 text-ink-faint hover:text-accent hover:bg-surface-subtle active:bg-surface-inset rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
           title="Reply to this message"
         >
           <Reply className="w-4 h-4" />
@@ -227,7 +227,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
             <img
               src={getMediaUrl(message.id)}
               alt="Image"
-              className="w-56 h-auto max-h-72 object-cover rounded-xl cursor-pointer hover:opacity-90 transition-opacity"
+              className="w-56 max-w-full h-auto max-h-72 object-cover rounded-xl cursor-pointer hover:opacity-90 transition-opacity"
               onClick={() => window.open(getMediaUrl(message.id), '_blank')}
               loading="lazy"
             />
@@ -244,7 +244,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
             <video
               src={getMediaUrl(message.id)}
               controls
-              className="w-64 max-h-72 rounded-lg"
+              className="w-64 max-w-full max-h-72 rounded-lg"
               preload="metadata"
             >
               Your browser does not support video playback.
@@ -258,7 +258,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
             <audio
               src={getMediaUrl(message.id)}
               controls
-              className="w-48"
+              className="w-48 max-w-full"
               preload="metadata"
             >
               Your browser does not support audio playback.
@@ -302,7 +302,7 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
       {isOutbound && onReply && (
         <button
           onClick={() => onReply(message)}
-          className="self-center ml-2 p-2 text-ink-faint hover:text-accent hover:bg-surface-subtle active:bg-surface-inset rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+          className="self-center ml-2 p-2.5 text-ink-faint hover:text-accent hover:bg-surface-subtle active:bg-surface-inset rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
           title="Reply to this message"
         >
           <Reply className="w-4 h-4" />
