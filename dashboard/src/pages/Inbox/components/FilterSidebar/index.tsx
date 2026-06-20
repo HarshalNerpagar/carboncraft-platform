@@ -15,7 +15,6 @@ import {
   User,
   Layers,
   CheckCircle2,
-  MessageSquare,
   Instagram,
   Tag,
   ChevronDown,
@@ -25,6 +24,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import clsx from 'clsx';
+import WhatsappIcon from '../../../../components/WhatsappIcon';
 import { useInbox } from '../../contexts/InboxContext';
 import { useTagOptions, useBrands } from '../../../../hooks/useApi';
 import type { InboxFolder, QuickChip } from '../../types';
@@ -139,7 +139,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
           <div className="flex items-center gap-0.5 p-0.5 bg-surface-inset rounded-lg">
             <SegButton active={!selectedChannel} onClick={() => selectChannel(null)}>All</SegButton>
             <SegButton active={selectedChannel === 'whatsapp'} onClick={() => selectChannel('whatsapp')}>
-              <MessageSquare className="w-3.5 h-3.5 text-green-500" /> WhatsApp
+              <WhatsappIcon className="w-3.5 h-3.5 text-green-500" /> WhatsApp
             </SegButton>
             <SegButton active={selectedChannel === 'instagram'} onClick={() => selectChannel('instagram')}>
               <Instagram className="w-3.5 h-3.5 text-pink-500" />

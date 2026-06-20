@@ -10,11 +10,12 @@
 
 import { memo, useCallback, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Search, Loader2, MessageSquare, Instagram, Clock, AlertTriangle } from 'lucide-react';
+import { Search, Loader2, Instagram, Clock, AlertTriangle } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext, ConnectionState } from '../../../../contexts/WebSocketContext';
 import Avatar from '../../../../components/Avatar';
+import WhatsappIcon from '../../../../components/WhatsappIcon';
 import type { Conversation } from '../../types';
 
 // Relative "time ago" label for the row timestamp. Neutral colour only —
@@ -326,7 +327,7 @@ const ConversationItem = memo(function ConversationItem({
             {conversation.channel === 'instagram' ? (
               <Instagram className="w-3 h-3 text-pink-500" />
             ) : (
-              <MessageSquare className="w-3 h-3 text-green-500" />
+              <WhatsappIcon className="w-3 h-3 text-green-500" />
             )}
           </div>
         </div>

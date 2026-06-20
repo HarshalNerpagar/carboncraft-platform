@@ -14,9 +14,10 @@ import {
   ComboboxOptions,
   ComboboxOption,
 } from '@headlessui/react';
-import { Search, MessageSquare, Instagram, ChevronRight } from 'lucide-react';
+import { Search, Instagram, ChevronRight } from 'lucide-react';
 import clsx from 'clsx';
 import Avatar from '../../../components/Avatar';
+import WhatsappIcon from '../../../components/WhatsappIcon';
 import type { Conversation } from '../types';
 
 export interface Command {
@@ -108,7 +109,7 @@ function CommandPalette({ open, onClose, conversations, commands, onJumpToConver
                         <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-surface rounded-full flex items-center justify-center">
                           {c.channel === 'instagram'
                             ? <Instagram className="w-2.5 h-2.5 text-pink-500" />
-                            : <MessageSquare className="w-2.5 h-2.5 text-green-500" />}
+                            : <WhatsappIcon className="w-2.5 h-2.5 text-green-500" />}
                         </span>
                       </div>
                       <div className="min-w-0 flex-1">

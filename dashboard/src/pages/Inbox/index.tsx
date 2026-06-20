@@ -81,8 +81,8 @@ function InboxContent() {
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
-  // Desktop-only panel visibility (mobile uses sheets). Default: open for context.
-  const [showCustomerPanel, setShowCustomerPanel] = useState(true);
+  // Desktop-only panel visibility (mobile uses sheets). Default: closed; open on demand.
+  const [showCustomerPanel, setShowCustomerPanel] = useState(false);
   const [showFilterSidebar, setShowFilterSidebar] = useState(true);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
