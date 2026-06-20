@@ -175,6 +175,15 @@ class Conversation(Base):
         nullable=True,
         comment="When an auto-greeting was last sent (dedup + re-greet cooldown)",
     )
+    # Instagram history backfill: True once the importer has paginated this
+    # thread to the end of available history. Lets re-runs skip finished threads
+    # so the rate-limit budget goes to threads still being backfilled.
+    ig_history_complete: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Instagram historical messages fully imported for this conversation",
+    )
     ai_confidence_low: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
