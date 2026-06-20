@@ -18,7 +18,7 @@
  * Components are lazy-loaded for better performance.
  */
 
-import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
 import { Loader2, AlertCircle, Filter, SlidersHorizontal, Menu, PanelRightOpen } from 'lucide-react';
 import clsx from 'clsx';
@@ -30,6 +30,7 @@ import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
 import { useLayout } from '../../components/layout/Layout';
 import { updateConversationStatus } from '../../services/api';
+import CommandPalette, { type Command } from './components/CommandPalette';
 
 // Lazy-load components for code splitting
 const FilterSidebar = lazy(() => import('./components/FilterSidebar'));
@@ -53,6 +54,7 @@ function InboxContent() {
     selectedConversationId,
     setSelectedConversationId,
     filteredConversations,
+    allConversations,
     agents,
     error,
     searchQuery,
@@ -68,6 +70,7 @@ function InboxContent() {
     showFilterSheet,
     setShowCustomerSheet,
     setShowFilterSheet,
+    navigateToChat,
     navigateBackToList,
   } = useInbox();
 
@@ -81,6 +84,7 @@ function InboxContent() {
   // Desktop-only panel visibility (mobile uses sheets). Default: open for context.
   const [showCustomerPanel, setShowCustomerPanel] = useState(true);
   const [showFilterSidebar, setShowFilterSidebar] = useState(true);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
 
   // Count active filters for FAB badge
@@ -92,6 +96,18 @@ function InboxContent() {
 
   // Ref for composer focus management
   const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  // Command palette (Ctrl/Cmd+K) — navigation + view commands
+  const commands = useMemo<Command[]>(() => [
+    { id: 'folder-unassigned', label: 'Go to Unassigned', run: () => setFolder('unassigned') },
+    { id: 'folder-mine', label: 'Go to Mine', run: () => setFolder('mine') },
+    { id: 'folder-all', label: 'Go to All', run: () => setFolder('all') },
+    { id: 'folder-resolved', label: 'Go to Resolved', run: () => setFolder('resolved') },
+    { id: 'toggle-customer', label: 'Toggle customer panel', hint: 'Ctrl+I', run: () => setShowCustomerPanel((p) => !p) },
+    { id: 'toggle-filters', label: 'Toggle filter sidebar', hint: 'Ctrl+B', run: () => setShowFilterSidebar((p) => !p) },
+    { id: 'focus-composer', label: 'Reply (focus composer)', run: () => composerRef.current?.focus() },
+    { id: 'shortcuts', label: 'Keyboard shortcuts', hint: '?', run: () => setShowShortcutsHelp(true) },
+  ], [setFolder]);
 
   // Handle keyboard shortcut actions
   const handleShortcutAction = useCallback(
@@ -182,7 +198,7 @@ function InboxContent() {
           setShowFilterSidebar((prev) => !prev);
           break;
         case ShortcutAction.OPEN_COMMAND_PALETTE:
-          // TODO: Implement command palette
+          setShowCommandPalette(true);
           break;
         case ShortcutAction.SHOW_SHORTCUTS_HELP:
           setShowShortcutsHelp(true);
@@ -193,7 +209,9 @@ function InboxContent() {
           // Focus search is handled by the ConversationList component
           break;
         case ShortcutAction.CLEAR_SEARCH:
-          if (showShortcutsHelp) {
+          if (showCommandPalette) {
+            setShowCommandPalette(false);
+          } else if (showShortcutsHelp) {
             setShowShortcutsHelp(false);
           } else if (showTransferModal) {
             setShowTransferModal(false);
@@ -218,6 +236,7 @@ function InboxContent() {
       showShortcutsHelp,
       showTransferModal,
       showCreateOrderModal,
+      showCommandPalette,
     ]
   );
 
@@ -446,6 +465,15 @@ function InboxContent() {
       <ShortcutsHelp
         isOpen={showShortcutsHelp}
         onClose={() => setShowShortcutsHelp(false)}
+      />
+
+      {/* Command Palette (Ctrl/Cmd+K) */}
+      <CommandPalette
+        open={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
+        conversations={allConversations}
+        commands={commands}
+        onJumpToConversation={(id) => navigateToChat(id)}
       />
     </div>
   );
