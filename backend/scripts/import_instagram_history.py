@@ -186,6 +186,10 @@ async def import_channel(channel: Channel) -> None:
                 msgs_block = convo.get("messages") or {}
                 page_msgs = msgs_block.get("data", [])
                 next_url = (msgs_block.get("paging") or {}).get("next")
+                # A full inline page means there *may* be more; a short page is
+                # definitively the end (Instagram returns a `next` cursor even for
+                # short threads, so we can't rely on its absence alone).
+                has_more = len(page_msgs) >= MSG_INLINE_LIMIT and bool(next_url)
 
                 async with async_session_maker() as db:
                     customer, _ = await service.get_or_create_customer_by_instagram(db, igsid, username)
@@ -206,11 +210,11 @@ async def import_channel(channel: Channel) -> None:
                             conversation.needs_attention = True
 
                     # Mark complete when all messages fit inline; otherwise queue deep paging.
-                    if not already_complete and not next_url:
+                    if not already_complete and not has_more:
                         conversation.ig_history_complete = True
                     await db.commit()
 
-                    if next_url and not already_complete:
+                    if has_more and not already_complete:
                         deep_threads.append({
                             "conv_id": conversation.id,
                             "next": next_url,
