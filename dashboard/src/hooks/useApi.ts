@@ -176,6 +176,21 @@ export function useSendMessage() {
   });
 }
 
+export function useSendCatalogue() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ conversationId }: { conversationId: string }) =>
+      api.sendCatalogue(conversationId),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['conversation', variables.conversationId, 'messages'] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+    },
+  });
+}
+
 export function useUploadFile() {
   const queryClient = useQueryClient();
 

@@ -29,6 +29,11 @@ from app.integrations.instagram_client import instagram_client_for, InstagramAPI
 from app.core.config import settings
 from app.services.whatsapp_service import WhatsAppService
 from app.services.memory_service import memory_service
+from app.services.catalogue import (
+    build_metalexpress_elements,
+    catalogue_summary_text,
+    CATALOGUE_IMAGE_ASPECT_RATIO,
+)
 from app.services.media_security_service import (
     get_media_security_service,
     MediaAccessError,
@@ -1064,6 +1069,8 @@ async def send_message(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Customer has no Instagram id to reply to",
                 )
+            # Instagram's API (Instagram Login) has no native quoted reply, so an
+            # IG reply is sent as a normal message (no quote — by product choice).
             ig_client = instagram_client_for(conv.channel_account)
             ig_response = await ig_client.send_text_message(to_igsid=igsid, message=request.content)
             instagram_message_id = ig_response.get("message_id") or ig_response.get("mid")
@@ -1173,6 +1180,193 @@ async def send_message(
         # Don't fail the request if WebSocket broadcast fails
         logger.warning(
             "Failed to broadcast WebSocket message",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
+
+    return {
+        "id": str(message.id),
+        "conversation_id": str(message.conversation_id),
+        "direction": "outbound",
+        "message_type": message.message_type.value,
+        "content": message.content,
+        "is_ai_generated": False,
+        "created_at": message.created_at.isoformat(),
+    }
+
+
+@router.post("/{conversation_id}/send-catalogue")
+async def send_catalogue(
+    conversation_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """
+    Send the MetalExpress product catalogue as an Instagram carousel (generic
+    template) to the conversation's customer, from the brand's connected account.
+
+    Manual / agent-triggered. Instagram + MetalExpress only. The carousel cards
+    deep-link to the storefront with the design pre-selected. A short summary line
+    is logged to the thread so agents see what was sent.
+    """
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID format",
+        )
+
+    # Load conversation with customer + connected account + that account's brand.
+    query = select(Conversation).options(
+        selectinload(Conversation.customer),
+        selectinload(Conversation.channel_account).selectinload(Channel.brand),
+    ).where(Conversation.id == conv_uuid)
+    result = await db.execute(query)
+    conv = result.scalar_one_or_none()
+
+    if not conv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    # Guard: the catalogue is Instagram + MetalExpress only.
+    channel = conv.channel_account
+    channel_type = channel.channel_type.value if channel else None
+    brand = channel.brand if channel else None
+    if channel_type != "instagram":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The catalogue can only be sent to Instagram conversations",
+        )
+    if not brand or brand.slug != "metalexpress":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The catalogue is only available for MetalExpress",
+        )
+
+    igsid = conv.customer.instagram_id
+    if not igsid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Customer has no Instagram id to send to",
+        )
+
+    # Respect another agent's lock, exactly like a normal reply.
+    try:
+        from app.services.conversation_lock_service import conversation_lock_service
+        from app.models.conversation_lock import LockType
+
+        can_send, block_reason = await conversation_lock_service.can_agent_send_message(
+            db, conv_uuid, current_agent.id
+        )
+        if not can_send:
+            raise HTTPException(
+                status_code=409,
+                detail={"message": block_reason, "error": "conversation_locked"},
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(
+            "Lock check failed, proceeding with catalogue send",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
+
+    logger.info(
+        "Sending catalogue from admin",
+        conversation_id=conversation_id,
+        brand=brand.slug,
+    )
+
+    # Build + send the carousel. No link fallback — a failure surfaces to the agent.
+    elements = build_metalexpress_elements()
+    try:
+        ig_client = instagram_client_for(channel)
+        ig_response = await ig_client.send_generic_template(
+            to_igsid=igsid, elements=elements, image_aspect_ratio=CATALOGUE_IMAGE_ASPECT_RATIO
+        )
+        instagram_message_id = ig_response.get("message_id") or ig_response.get("mid")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            "Failed to send catalogue",
+            error=str(e),
+            conversation_id=conversation_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to send catalogue: {str(e)}",
+        )
+
+    summary = catalogue_summary_text()
+
+    # Re-load with FOR UPDATE to avoid races with concurrent webhook updates.
+    lock_result = await db.execute(
+        select(Conversation).where(Conversation.id == conv_uuid).with_for_update()
+    )
+    conv_locked = lock_result.scalar_one_or_none()
+    if not conv_locked:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation was deleted during processing",
+        )
+    conv_locked.last_agent_reply_at = datetime.now(timezone.utc)
+    conv_locked.status = ConversationStatus.ACTIVE
+    conv_locked.needs_attention = False
+
+    # Log a TEXT summary so the thread reflects what was sent (only after success).
+    message = await whatsapp_service.save_message(
+        db=db,
+        conversation_id=conv_uuid,
+        content=summary,
+        sender_type=SenderType.AGENT,
+        message_type=MessageType.TEXT,
+        instagram_message_id=instagram_message_id,
+    )
+
+    await db.commit()
+
+    try:
+        await conversation_lock_service.acquire_lock(
+            db, conv_uuid, current_agent.id, LockType.RESPONDING, force=True
+        )
+    except Exception:
+        pass  # Lock acquisition failure should never block a successful send
+
+    # Broadcast to the dashboard: full to subscribers, lightweight to all.
+    try:
+        ws_event = NewMessageEvent.create(
+            message_id=str(message.id),
+            conversation_id=str(conv_uuid),
+            customer_id=str(conv.customer_id),
+            content=message.content,
+            message_type=message.message_type.value,
+            direction="outbound",
+            sender_name=current_agent.name,
+            created_at=message.created_at.isoformat() if message.created_at else None,
+            is_ai_generated=False,
+        )
+        ws_list_event = ConversationListUpdateEvent.create(
+            conversation_id=str(conv.id),
+            last_message_preview=summary[:80],
+            last_message_at=message.created_at.isoformat() if message.created_at else datetime.now(timezone.utc).isoformat(),
+            direction="outbound",
+            sender_name=current_agent.name,
+            is_ai_generated=False,
+        )
+        await connection_manager.broadcast_new_message(
+            conversation_id=conv.id,
+            full_event=ws_event,
+            list_event=ws_list_event,
+            assigned_agent_id=conv.assigned_to_id,
+        )
+    except Exception as e:
+        logger.warning(
+            "Failed to broadcast WebSocket catalogue message",
             error=str(e),
             conversation_id=conversation_id,
         )

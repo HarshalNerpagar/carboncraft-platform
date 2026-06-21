@@ -14,6 +14,7 @@ import { useWebSocketContext } from '../../../../contexts/WebSocketContext';
 import {
   useInfiniteConversationMessages,
   useSendMessage,
+  useSendCatalogue,
   useUploadFile,
   useAssignConversation,
   useUnassignConversation,
@@ -114,6 +115,7 @@ function ChatPanel({
 
   // Mutations
   const sendMessageMutation = useSendMessage();
+  const sendCatalogueMutation = useSendCatalogue();
   const uploadFileMutation = useUploadFile();
   const assignMutation = useAssignConversation();
   const unassignMutation = useUnassignConversation();
@@ -136,6 +138,20 @@ function ChatPanel({
       console.error('Failed to send message:', error);
     }
   }, [messageInput, selectedConversationId, sendMessageMutation, replyToMessage]);
+
+  // Send the MetalExpress catalogue carousel (Instagram only) to the customer.
+  const handleSendCatalogue = useCallback(async () => {
+    if (!selectedConversationId) return;
+    if (!window.confirm('Send the MetalExpress catalogue (5 designs) to this customer?')) return;
+    try {
+      await sendCatalogueMutation.mutateAsync({ conversationId: selectedConversationId });
+    } catch (error: any) {
+      console.error('Failed to send catalogue:', error);
+      const detail = error?.response?.data?.detail;
+      const msg = typeof detail === 'string' ? detail : (detail?.message ?? 'Please try again.');
+      alert('Could not send catalogue: ' + msg);
+    }
+  }, [selectedConversationId, sendCatalogueMutation]);
 
   // Handle reply to message
   const handleReplyToMessage = useCallback((message: Message) => {
@@ -287,6 +303,8 @@ function ChatPanel({
         replyToMessage={replyToMessage}
         onCancelReply={handleCancelReply}
         conversation={selectedConversation}
+        onSendCatalogue={handleSendCatalogue}
+        isSendingCatalogue={sendCatalogueMutation.isPending}
       />
     </div>
   );

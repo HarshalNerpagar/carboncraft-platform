@@ -8,7 +8,7 @@
  */
 
 import { memo, useRef, useState, useCallback, useMemo } from 'react';
-import { Paperclip, Smile, Send, Loader2, X, Reply, FileText, AlertTriangle } from 'lucide-react';
+import { Paperclip, Smile, Send, Loader2, X, Reply, FileText, AlertTriangle, LayoutGrid } from 'lucide-react';
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react';
 import { QUICK_EMOJIS } from '../../../types';
 import type { Message, Conversation } from '../../../types';
@@ -26,6 +26,8 @@ interface MessageInputProps {
   replyToMessage?: Message | null;
   onCancelReply?: () => void;
   conversation: Conversation;
+  onSendCatalogue?: () => void;
+  isSendingCatalogue?: boolean;
 }
 
 function MessageInput({
@@ -38,6 +40,8 @@ function MessageInput({
   replyToMessage,
   onCancelReply,
   conversation,
+  onSendCatalogue,
+  isSendingCatalogue,
 }: MessageInputProps) {
   const isMobile = useIsMobile();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -53,6 +57,10 @@ function MessageInput({
     if (!t) return false; // no customer message yet — don't warn
     return Date.now() - new Date(t).getTime() > 24 * 60 * 60 * 1000;
   }, [conversation.last_customer_message_at]);
+
+  // The product catalogue carousel is a MetalExpress-on-Instagram capability.
+  const showCatalogue =
+    conversation.channel === 'instagram' && conversation.brand?.slug === 'metalexpress';
 
   const replyCategories = quickRepliesData?.categories ?? {};
   const hasReplies = Object.keys(replyCategories).length > 0;
@@ -251,6 +259,22 @@ function MessageInput({
             )}
           </PopoverPanel>
         </Popover>
+
+        {/* Send Catalogue (MetalExpress · Instagram only) */}
+        {showCatalogue && onSendCatalogue && (
+          <button
+            onClick={onSendCatalogue}
+            disabled={isSendingCatalogue || windowClosed}
+            className="p-2.5 sm:p-2 text-ink-faint hover:text-ink hover:bg-surface-subtle active:bg-surface-inset rounded-lg transition-colors disabled:opacity-50 flex-shrink-0"
+            title={windowClosed ? 'Outside the 24-hour window — wait for the customer to message again' : 'Send the MetalExpress catalogue'}
+          >
+            {isSendingCatalogue ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <LayoutGrid className="w-5 h-5" />
+            )}
+          </button>
+        )}
 
         {/* Text Input with Emoji */}
         <div className="flex-1 relative min-w-0">

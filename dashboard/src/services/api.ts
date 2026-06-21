@@ -313,6 +313,13 @@ export const sendMessage = async (
   return data;
 };
 
+export const sendCatalogue = async (
+  conversationId: string
+): Promise<Message> => {
+  const { data } = await api.post(`/conversations/${conversationId}/send-catalogue`, {});
+  return data;
+};
+
 export const uploadFile = async (
   conversationId: string,
   file: File,

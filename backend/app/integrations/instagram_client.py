@@ -10,7 +10,7 @@ the Instagram account is connected in Meta; the base URL is configurable
 (settings.instagram_api_base) and confirmed against the real account at wiring time.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 import structlog
@@ -185,6 +185,11 @@ class InstagramClient:
         Uses messaging_type RESPONSE (valid within the standard messaging window).
         For human-agent replies outside the window, Instagram supports the
         HUMAN_AGENT tag (7-day window) — added later if needed.
+
+        NOTE: The Instagram API with Instagram Login (graph.instagram.com) does NOT
+        support native quoted/threaded replies (no `reply_to` on /me/messages — it
+        returns "Invalid keys reply_to"). To show reply context, callers prepend a
+        short text quote to `message` instead.
         """
         payload = {
             "recipient": {"id": to_igsid},
@@ -202,6 +207,56 @@ class InstagramClient:
         result = await self._handle_response(response)
         message_id = result.get("message_id") or result.get("mid")
         logger.info("Instagram message sent", to=to_igsid[-6:] if to_igsid else None, message_id=message_id)
+        return result
+
+    async def send_generic_template(
+        self,
+        to_igsid: str,
+        elements: List[Dict[str, Any]],
+        image_aspect_ratio: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send a generic-template carousel (swipeable cards) to an Instagram user.
+
+        Each element is a card dict: {title, subtitle?, image_url?, default_action?,
+        buttons?}. Instagram renders up to 10 cards, each with up to 3 buttons.
+        image_url must be a PUBLIC https URL Meta can fetch (JPG/PNG — webp is
+        unreliable). Uses messaging_type RESPONSE (valid within the 24h window).
+
+        image_aspect_ratio: "square" or "horizontal" (Meta default 1.91:1). The IG
+        app crops the card image toward square, so "square" + square images shows
+        the full image without cropping.
+
+        Unlike send_media there is NO link fallback: a failure raises so the agent
+        sees it (a carousel can't be meaningfully degraded to plain text).
+        """
+        template_payload: Dict[str, Any] = {"template_type": "generic", "elements": elements}
+        if image_aspect_ratio:
+            template_payload["image_aspect_ratio"] = image_aspect_ratio
+        payload = {
+            "recipient": {"id": to_igsid},
+            "message": {
+                "attachment": {
+                    "type": "template",
+                    "payload": template_payload,
+                }
+            },
+            "messaging_type": "RESPONSE",
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.api_base}/me/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+        result = await self._handle_response(response)
+        message_id = result.get("message_id") or result.get("mid")
+        logger.info(
+            "Instagram catalogue sent",
+            to=to_igsid[-6:] if to_igsid else None,
+            message_id=message_id,
+            cards=len(elements),
+        )
         return result
 
 

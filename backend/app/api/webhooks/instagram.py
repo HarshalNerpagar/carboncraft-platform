@@ -22,14 +22,14 @@ from app.core.config import settings
 from app.core.pii_redactor import redact_pii
 from app.core.security import verify_meta_webhook_signature
 from app.core.database import async_session_maker
-from app.models import SenderType, MessageType
+from app.models import SenderType, MessageType, Brand
 from app.models.conversation import Conversation, ConversationStatus
 from app.models.message import Message
 from app.integrations.instagram_client import instagram_client_for
 from app.services.profile_picture_service import fetch_instagram_profile_picture
 from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
-from app.services.greeting_service import should_greet as greeting_should_greet, send_greeting
+from app.services.welcome_service import should_send_first_touch, send_first_touch
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, ConversationListUpdateEvent
 
@@ -175,6 +175,11 @@ async def process_incoming_instagram_messages(events: list) -> None:
                     )
                     continue
 
+                # Brand owning this channel (for first-touch routing).
+                brand = (
+                    await db.execute(select(Brand).where(Brand.id == channel.brand_id))
+                ).scalar_one_or_none()
+
                 # Dedup by Instagram message id (existence probe — tolerate any
                 # pre-existing duplicate rows; uniqueness isn't DB-enforced).
                 existing = (
@@ -227,9 +232,9 @@ async def process_incoming_instagram_messages(events: list) -> None:
                     conv_locked.status = ConversationStatus.WAITING
                 conv_locked.needs_attention = True
 
-                # Decide auto-greeting within the lock; deliver after commit.
+                # Decide first-touch within the lock; deliver after commit.
                 greet_ctx = None
-                if greeting_should_greet(channel, conv_locked, now):
+                if should_send_first_touch(channel, brand, conv_locked, now):
                     conv_locked.last_greeted_at = now
                     greet_ctx = (conversation.id, channel.id, customer.id)
 
@@ -289,9 +294,10 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 except Exception as e:
                     logger.error("Lead scoring failed (IG)", error=str(e))
 
-                # Auto-greeting (best-effort) — first-touch reply, not a human reply.
+                # First-touch auto-response (best-effort) — catalogue welcome for
+                # MetalExpress IG, else the per-channel text greeting. Never a human reply.
                 if greet_ctx is not None:
-                    await send_greeting(*greet_ctx)
+                    await send_first_touch(*greet_ctx)
 
         except Exception as e:
             logger.error(

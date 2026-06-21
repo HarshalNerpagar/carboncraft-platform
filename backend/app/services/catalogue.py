@@ -1,0 +1,92 @@
+"""
+MetalExpress product catalogue for the Instagram carousel (generic template).
+
+The customer-facing source of truth for designs + prices is the storefront file
+`/opt/metalexpress/website/src/lib/products.ts` (`DESIGNS[]`). This module mirrors
+those 5 designs so the backend can render an Instagram generic-template carousel
+without importing the TS storefront.  KEEP IN SYNC with products.ts when designs,
+prices, or images change.
+
+Notes:
+- `image_file` is the JPG rendition served at https://metalexpress.in/images/designs/.
+  Meta's generic-template `image_url` needs JPG/PNG (webp renders unreliably), so we
+  reference `.jpg` copies of the storefront's `.webp` art (same basenames).
+- The design `id` (used in the `?design=` deep link) is NOT the image basename.
+- Tapping "Order now" opens the storefront home with that design pre-selected.
+"""
+
+from typing import Any, Dict, List
+
+ME_SITE = "https://metalexpress.in"
+
+# Mirrors products.ts DESIGNS[]: (id, display name, price ₹, JPG image basename).
+# price_inr is the ADVERTISED price the customer sees on the storefront — i.e. the
+# self-transfer (recommended/default) price = design base price − ₹500 surcharge.
+METALEXPRESS_CATALOGUE: List[Dict[str, Any]] = [
+    {"id": "amex-platinum", "name": "AMEX Platinum", "price_inr": 2999, "image_file": "amex-platinum.jpg"},
+    {"id": "amex-gold", "name": "AMEX Gold", "price_inr": 2999, "image_file": "amex-gold.jpg"},
+    {"id": "black-centurion", "name": "Black Centurion", "price_inr": 3499, "image_file": "amex-black.jpg"},
+    {"id": "amex-satellite", "name": "AMEX Satellite", "price_inr": 3499, "image_file": "amex-space.jpg"},
+    {"id": "black-centurion-forest", "name": "Black Centurion Forest", "price_inr": 3499, "image_file": "amex-flora.jpg"},
+]
+
+# One-line value prop under each card (≤80 chars for Meta).
+CATALOGUE_SUBTITLE = "Confirm for just ₹1,000 — pay the balance later."
+
+# IG crops carousel images toward square; "square" + square images (1:1) shows the
+# full card without cropping. The design JPGs are generated 1080x1080 to match.
+CATALOGUE_IMAGE_ASPECT_RATIO = "square"
+
+# Bump when the card art changes — busts Meta's + the CDN's image cache (both key
+# on the full URL, so a new ?v= forces a refetch of the updated image).
+CATALOGUE_IMAGE_VERSION = "glass1"
+
+
+def build_metalexpress_elements() -> List[Dict[str, Any]]:
+    """Build Instagram generic-template elements (cards) for the ME catalogue."""
+    elements: List[Dict[str, Any]] = []
+    for d in METALEXPRESS_CATALOGUE:
+        order_url = f"{ME_SITE}/?design={d['id']}"
+        elements.append(
+            {
+                "title": f"{d['name']} · ₹{d['price_inr']:,}",
+                "subtitle": CATALOGUE_SUBTITLE,
+                "image_url": f"{ME_SITE}/images/designs/{d['image_file']}?v={CATALOGUE_IMAGE_VERSION}",
+                "default_action": {"type": "web_url", "url": order_url},
+                "buttons": [{"type": "web_url", "url": order_url, "title": "Order now"}],
+            }
+        )
+    return elements
+
+
+def catalogue_summary_text() -> str:
+    """Short inbox summary line logged when the catalogue is sent to a customer."""
+    return f"Sent the MetalExpress catalogue ({len(METALEXPRESS_CATALOGUE)} designs)"
+
+
+# --- "How it works" explainer card -----------------------------------------
+# A single generic-template card: a branded "How It Works" graphic + a crisp
+# header + a button linking to the storefront's process section (#process).
+HOWITWORKS_IMAGE_VERSION = "hiw2"  # bump when howitworks.jpg changes (busts caches)
+HOWITWORKS_TITLE = "Simpler than you think"
+HOWITWORKS_SUBTITLE = "Your card never leaves you · 4 simple steps"
+HOWITWORKS_URL = f"{ME_SITE}/#process"
+
+
+def build_howitworks_card() -> List[Dict[str, Any]]:
+    """Single-card 'How it works' explainer with a link button to the process section."""
+    image_url = f"{ME_SITE}/images/howitworks.jpg?v={HOWITWORKS_IMAGE_VERSION}"
+    return [
+        {
+            "title": HOWITWORKS_TITLE,
+            "subtitle": HOWITWORKS_SUBTITLE,
+            "image_url": image_url,
+            "default_action": {"type": "web_url", "url": HOWITWORKS_URL},
+            "buttons": [{"type": "web_url", "url": HOWITWORKS_URL, "title": "See how it works"}],
+        }
+    ]
+
+
+def howitworks_summary_text() -> str:
+    """Short inbox summary line logged when the How-it-works card is sent."""
+    return "Sent the How-it-works card"
