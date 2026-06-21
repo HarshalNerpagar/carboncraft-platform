@@ -106,8 +106,8 @@ async def get_customers(
     for cust in customers:
         items.append({
             "id": str(cust.id),
-            "phone": f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone,
-            "name": cust.name or f"+{cust.phone}",
+            "phone": (f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone) if cust.phone else None,
+            "name": cust.name or (f"+{cust.phone}" if cust.phone else None) or cust.instagram_username or "Customer",
             "email": cust.email,
             "city": cust.city,
             "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
@@ -156,8 +156,8 @@ async def get_customer(
 
     return {
         "id": str(cust.id),
-        "phone": f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone,
-        "name": cust.name or f"+{cust.phone}",
+        "phone": (f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone) if cust.phone else None,
+        "name": cust.name or (f"+{cust.phone}" if cust.phone else None) or cust.instagram_username or "Customer",
         "email": cust.email,
         "city": cust.city,
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
@@ -239,8 +239,8 @@ async def update_customer(
 
     return {
         "id": str(cust.id),
-        "phone": f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone,
-        "name": cust.name or f"+{cust.phone}",
+        "phone": (f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone) if cust.phone else None,
+        "name": cust.name or (f"+{cust.phone}" if cust.phone else None) or cust.instagram_username or "Customer",
         "email": cust.email,
         "city": cust.city,
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
