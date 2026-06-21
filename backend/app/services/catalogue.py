@@ -31,7 +31,7 @@ METALEXPRESS_CATALOGUE: List[Dict[str, Any]] = [
 ]
 
 # One-line value prop under each card (≤80 chars for Meta).
-CATALOGUE_SUBTITLE = "Confirm for just ₹1,000 — pay the balance later."
+CATALOGUE_SUBTITLE = "Confirm for just ₹1,000. Pay the balance before delivery."
 
 # IG crops carousel images toward square; "square" + square images (1:1) shows the
 # full card without cropping. The design JPGs are generated 1080x1080 to match.
@@ -90,3 +90,38 @@ def build_howitworks_card() -> List[Dict[str, Any]]:
 def howitworks_summary_text() -> str:
     """Short inbox summary line logged when the How-it-works card is sent."""
     return "Sent the How-it-works card"
+
+
+# --- WhatsApp welcome (FREE in-window: image + CTA-URL button, no templates) ----------
+# WhatsApp has no free-form carousel, so the welcome is two interactive CTA-URL messages:
+# How It Works (graphic + button → process) then the catalogue (designs montage + "Shop
+# all designs" → storefront). A Meta-native catalogue (MPM) is a planned later upgrade.
+WA_CATALOGUE_IMAGE = "catalogue.jpg"        # montage grid of the 5 design cards
+WA_CATALOGUE_IMAGE_VERSION = "wa1"
+
+WA_HOWITWORKS_BODY = (
+    "*Simpler than you think.*\n\n"
+    "Your original card never leaves your hands, and you keep the same number and bank. "
+    "You just move your chip into a premium metal body in a few easy steps.\n\n"
+    "_See the full step-by-step below._"
+)
+WA_HOWITWORKS_BUTTON = "See how it works"
+WA_CATALOGUE_BODY = (
+    "*Our metal AmEx designs*\n\n"
+    "Premium metal conversions starting at *₹2,999*. Confirm your order for just *₹1,000* now, "
+    "and pay the balance before delivery.\n\n"
+    '_Tap "Shop all designs" to browse and order online._'
+)
+WA_CATALOGUE_BUTTON = "Shop all designs"
+
+
+def howitworks_image_url() -> str:
+    return f"{ME_SITE}/images/howitworks.jpg?v={HOWITWORKS_IMAGE_VERSION}"
+
+
+def wa_catalogue_image_url() -> str:
+    return f"{ME_SITE}/images/{WA_CATALOGUE_IMAGE}?v={WA_CATALOGUE_IMAGE_VERSION}"
+
+
+def wa_shop_url() -> str:
+    return ME_SITE

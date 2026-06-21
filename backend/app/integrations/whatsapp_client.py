@@ -1001,6 +1001,56 @@ class WhatsAppClient:
 
         return result
 
+    @retry(
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def send_cta_url(
+        self,
+        to: str,
+        body_text: str,
+        button_text: str,
+        url: str,
+        header_image_url: Optional[str] = None,
+        footer_text: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send an interactive CTA-URL message: body text + a button that opens a URL, with
+        an optional image header. FREE as a service message within the 24h window (no
+        template, no per-message charge). button_text <= 20 chars.
+        """
+        to = to.lstrip("+")
+        interactive: Dict[str, Any] = {
+            "type": "cta_url",
+            "body": {"text": body_text},
+            "action": {"name": "cta_url", "parameters": {"display_text": button_text, "url": url}},
+        }
+        if header_image_url:
+            interactive["header"] = {"type": "image", "image": {"link": header_image_url}}
+        if footer_text:
+            interactive["footer"] = {"text": footer_text}
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "interactive",
+            "interactive": interactive,
+        }
+
+        logger.info("Sending WhatsApp CTA-URL", to=to, url=url[:60])
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers=self._get_headers(),
+                json=payload,
+            )
+        result = await self._handle_response(response)
+        message_id = result.get("messages", [{}])[0].get("id")
+        logger.info("WhatsApp CTA-URL sent", to=to, message_id=message_id)
+        return result
+
 
 # Singleton instance for easy import (bound to the shared/primary number).
 # Use whatsapp_client_for(channel) for brand-correct outbound sending.

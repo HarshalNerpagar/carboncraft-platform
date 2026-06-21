@@ -23,13 +23,13 @@ from app.core.pii_redactor import redact_pii, redact_phone
 from app.core.security import verify_meta_webhook_signature
 from app.core.database import async_session_maker
 from app.integrations.whatsapp_client import WhatsAppClient
-from app.models import SenderType, MessageType
+from app.models import SenderType, MessageType, Brand
 from app.models.conversation import ConversationStatus
 from app.models.message import Message
 from app.schemas.message import WhatsAppWebhookPayload
 from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
-from app.services.greeting_service import should_greet as greeting_should_greet, send_greeting
+from app.services.welcome_service import should_send_first_touch, send_first_touch
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
 from app.services.deduplication_service import deduplication_service
 from app.websocket.manager import connection_manager
@@ -408,10 +408,13 @@ async def process_incoming_messages(
                 conv_locked.needs_attention = True
                 logger.info("Conversation status: WAITING", status=conv_locked.status.value)
 
-                # Decide auto-greeting WITHIN the lock (so concurrent messages can't
-                # double-greet); the actual send happens after commit. Does not clear
+                # Decide first-touch WITHIN the lock (so concurrent messages can't
+                # double-send); the actual send happens after commit. Does not clear
                 # needs_attention — a human still handles the conversation.
-                if greeting_should_greet(channel, conv_locked, now):
+                brand = (
+                    await db.execute(select(Brand).where(Brand.id == channel.brand_id))
+                ).scalar_one_or_none()
+                if should_send_first_touch(channel, brand, conv_locked, now):
                     conv_locked.last_greeted_at = now
                     greet_ctx = (conversation.id, channel.id, customer.id)
 
@@ -537,7 +540,7 @@ async def process_incoming_messages(
             # delivered after the inbound is committed. It is NOT a human reply —
             # the conversation stays flagged for an agent.
             if greet_ctx is not None:
-                await send_greeting(*greet_ctx)
+                await send_first_touch(*greet_ctx)
 
         except Exception as e:
             logger.error(
