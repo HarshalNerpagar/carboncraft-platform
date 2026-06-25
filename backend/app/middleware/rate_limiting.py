@@ -147,27 +147,56 @@ async def check_redis_limit(
 
 def get_rate_limit_key(request: Request) -> str:
     """
-    Generate rate limit key from agent ID and IP.
+    Generate a rate-limit key, preferring a stable PER-AGENT identity.
+
+    Authenticated requests are keyed on the agent's JWT subject (from the
+    HTTP-only auth cookie, or an Authorization: Bearer header for API clients).
+    This is essential because every agent reaches us through one shared office
+    NAT / Cloudflare edge IP — keying on IP collapses them all into one bucket
+    and makes the dashboard rate-limit itself under load.
+
+    Unauthenticated requests (e.g. login) fall back to the real client IP. Behind
+    Cloudflare the true client is in Cf-Connecting-Ip; Caddy rewrites
+    X-Forwarded-For to the CF edge IP, so prefer Cf-Connecting-Ip.
 
     Args:
         request: Starlette request
 
     Returns:
-        Rate limit key string
+        Rate limit key string ("agent:<uuid>" or "ip:<addr>")
     """
-    # Try to get agent ID from request state (set by auth middleware)
+    # An upstream auth layer may set this; honour it if present.
     agent_id = getattr(request.state, 'agent_id', None)
+
+    # Otherwise derive identity from the JWT (cookie first, then Bearer header).
     if not agent_id:
-        agent_id = 'anonymous'
+        token = request.cookies.get('carboncraft_token')
+        if not token:
+            auth_header = request.headers.get('authorization', '')
+            if auth_header.lower().startswith('bearer '):
+                token = auth_header[7:].strip()
+        if token:
+            # Fail-open to IP keying if the token can't be decoded — a bad/expired
+            # token must never break request handling (matches the limiter's
+            # graceful-degradation design below).
+            try:
+                from app.services.auth_service import auth_service
+                payload = auth_service.verify_token(token)
+                if payload and payload.get('sub'):
+                    agent_id = payload['sub']
+            except Exception as e:  # noqa: BLE001 - deliberate fail-open
+                logger.debug(f"Rate-limit key: token decode failed, using IP: {e}")
 
-    # Get client IP
-    forwarded = request.headers.get('x-forwarded-for')
-    if forwarded:
-        ip = forwarded.split(',')[0].strip()
-    else:
-        ip = request.client.host if request.client else 'unknown'
+    if agent_id:
+        return f"agent:{agent_id}"
 
-    return f"{agent_id}:{ip}"
+    # Unauthenticated: key by the real client IP.
+    ip = (
+        request.headers.get('cf-connecting-ip')
+        or request.headers.get('x-forwarded-for', '').split(',')[0].strip()
+        or (request.client.host if request.client else 'unknown')
+    )
+    return f"ip:{ip}"
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

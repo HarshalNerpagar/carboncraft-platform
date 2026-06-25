@@ -19,23 +19,25 @@ class RateLimitConfig:
 
 # Rate limit tiers
 RATE_LIMITS: Dict[str, RateLimitConfig] = {
-    # High frequency - messaging, queries (120/min)
+    # High frequency - messaging, queries.
+    # Keyed PER-AGENT (see get_rate_limit_key), so this is a single agent's budget,
+    # NOT a budget shared across everyone behind one office/Cloudflare IP.
     "high": RateLimitConfig(
+        requests=300,
+        window_seconds=60,
+        burst=60
+    ),
+    # Medium frequency - updates, toggles
+    "medium": RateLimitConfig(
         requests=120,
         window_seconds=60,
         burst=20
     ),
-    # Medium frequency - updates, toggles (60/min)
-    "medium": RateLimitConfig(
+    # Low frequency - assignments, transfers
+    "low": RateLimitConfig(
         requests=60,
         window_seconds=60,
         burst=10
-    ),
-    # Low frequency - assignments, transfers (30/min)
-    "low": RateLimitConfig(
-        requests=30,
-        window_seconds=60,
-        burst=5
     ),
     # Admin only - training, agent management (10/min)
     "admin": RateLimitConfig(
@@ -60,6 +62,7 @@ ENDPOINT_TIERS: Dict[str, str] = {
 
     # High frequency endpoints
     "GET /admin/conversations": "high",
+    "GET /admin/conversations/counts": "high",  # dashboard badge poll (frequent)
     "GET /admin/conversations/{id}": "high",
     "GET /admin/conversations/{id}/messages": "high",
     "POST /admin/conversations/filter": "high",
