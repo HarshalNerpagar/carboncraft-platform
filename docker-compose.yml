@@ -74,6 +74,14 @@ services:
       dockerfile: Dockerfile
     container_name: carboncraft_backend
     restart: unless-stopped
+    # Larger log retention so a traffic spike's logs survive for forensics.
+    # (Default ~10m x3 retained only a few hours; the last incident's peak had
+    # already rotated away before it could be analysed.)
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "10"
     depends_on:
       postgres:
         condition: service_healthy
