@@ -23,7 +23,10 @@ import Tools from './pages/Tools';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      refetchOnWindowFocus: true,
+      // Live data arrives via WebSocket + interval polls, so refetching every list
+      // on tab/window focus just amplifies request volume (agents flip windows
+      // constantly). Disable it to cut redundant load.
+      refetchOnWindowFocus: false,
       retry: 1,
     },
   },

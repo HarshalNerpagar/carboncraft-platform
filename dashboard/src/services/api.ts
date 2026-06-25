@@ -46,6 +46,10 @@ api.interceptors.request.use((config) => {
 // ===========================================
 // Response Interceptor - Error Handling
 // ===========================================
+// Single in-flight token refresh shared across concurrent 401s, so a burst of
+// 401s triggers exactly one /auth/refresh instead of a stampede.
+let refreshPromise: Promise<unknown> | null = null;
+
 api.interceptors.response.use(
   (response) => {
     // Track rate limit headers if present
@@ -58,18 +62,45 @@ api.interceptors.response.use(
     return response;
   },
   async (error: AxiosError) => {
+    const original = error.config as
+      | (NonNullable<AxiosError['config']> & { _retried?: boolean })
+      | undefined;
+
     // Handle specific error cases
     if (error.response) {
       const { status, data } = error.response;
+      const url = original?.url || '';
+      const isAuthEndpoint =
+        url.includes('/auth/login') ||
+        url.includes('/auth/refresh') ||
+        url.includes('/auth/logout');
+
+      // 401 on a normal endpoint: try ONE silent token refresh + retry before
+      // giving up. Only clear the session (→ login) if the refresh itself fails.
+      // This stops a single transient / expired-by-a-moment request from logging
+      // an agent out mid-shift. Concurrent 401s share one in-flight refresh.
+      if (status === 401 && !isAuthEndpoint && original && !original._retried) {
+        original._retried = true;
+        try {
+          if (!refreshPromise) {
+            refreshPromise = api.post('/auth/refresh').finally(() => {
+              refreshPromise = null;
+            });
+          }
+          await refreshPromise;
+          return api(original); // retry the original request with the refreshed cookie
+        } catch {
+          localStorage.removeItem('carboncraft_agent');
+          window.dispatchEvent(new Event('auth:expired'));
+          return Promise.reject(error);
+        }
+      }
 
       switch (status) {
         case 401: {
-          // Unauthorized - session expired or invalid token
-          // Don't clear auth on login/refresh endpoints to prevent infinite loop:
-          //   page loads → refresh 401 → redirect to login → page loads → ...
-          // The initAuth catch block in AuthContext handles refresh failures.
-          const url = error.config?.url || '';
-          if (!url.includes('/auth/login') && !url.includes('/auth/refresh')) {
+          // Reached here = an auth endpoint itself 401'd, or the refresh+retry
+          // above was already attempted and failed.
+          if (!isAuthEndpoint) {
             // Clear stored auth data — AuthContext will detect and redirect to login
             localStorage.removeItem('carboncraft_agent');
             // Dispatch event so AuthContext clears its React state

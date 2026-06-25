@@ -9,6 +9,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback, us
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './AuthContext';
 import { config } from '../config';
+import api from '../services/api';
 
 // Event types (matching backend)
 export const EventType = {
@@ -130,8 +131,26 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
   // recreating the WebSocket connection every time subscriptions change
   const subscribedConversationsRef = useRef<Set<string>>(new Set());
 
-  const maxReconnectAttempts = 10;
-  const reconnectInterval = 3000;
+  // Coalesce conversation-list / count refetches. Without this, a flood of inbound
+  // messages fires one invalidate (= server refetch) PER message PER agent,
+  // amplifying load exactly during a spike. Leading-window debounce caps it to
+  // ~1 refetch / 1.2s; the per-message caches are still patched instantly below.
+  const listInvalidateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleListInvalidation = useCallback(() => {
+    if (listInvalidateTimer.current) return;
+    listInvalidateTimer.current = setTimeout(() => {
+      listInvalidateTimer.current = null;
+      queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+    }, 1200);
+  }, [queryClient]);
+
+  const maxReconnectAttempts = 60;
+  const baseReconnectDelay = 1000;
+  const maxReconnectDelay = 30000;
   const heartbeatInterval = 25000;
 
   // Get WebSocket URL - using cookie auth, no token in URL
@@ -244,19 +263,15 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
               }
             );
 
-            // 3. Also invalidate list queries to ensure full refresh from server
-            queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
-            queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+            // 3. Debounced full refresh from server (new convos, reorder, counts),
+            //    coalesced so a burst of messages doesn't fire one refetch each.
+            scheduleListInvalidation();
           }
           break;
 
         case EventType.CONVERSATION_LIST_UPDATE:
-          // Lightweight list update — refresh sidebar without full message data
-          queryClient.invalidateQueries({ queryKey: ['conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+          // Lightweight list update — refresh sidebar (debounced/coalesced).
+          scheduleListInvalidation();
           break;
 
         case EventType.MESSAGE_REACTION:
@@ -293,12 +308,9 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
         case EventType.CONVERSATION_UNASSIGNED:
         case EventType.CONVERSATION_CLOSED:
           console.log('[WebSocket] Conversation update:', data.type, data.data.conversation_id);
-          queryClient.invalidateQueries({ queryKey: ['conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
-          queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+          scheduleListInvalidation();
           if (data.data.conversation_id) {
+            // Keep the open-conversation refresh immediate for snappy UX.
             queryClient.invalidateQueries({
               queryKey: ['conversation', data.data.conversation_id],
             });
@@ -343,7 +355,7 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
     } catch (e) {
       console.error('[WebSocket] Failed to parse message:', e);
     }
-  }, [queryClient]);
+  }, [queryClient, scheduleListInvalidation]);
 
   // Connect to WebSocket
   const connect = useCallback(() => {
@@ -388,24 +400,42 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
         stopHeartbeat();
         setConnectionState(ConnectionState.DISCONNECTED);
 
-        // Code 4001 = auth expired on the server side
-        // Don't retry — trigger logout so the agent sees the login screen
-        if (event.code === 4001) {
-          console.warn('[WebSocket] Auth expired (4001), stopping reconnection');
-          localStorage.removeItem('carboncraft_agent');
-          window.dispatchEvent(new Event('auth:expired'));
-          return;
-        }
-
-        // Attempt to reconnect if enabled and within limits
-        if (isAuthenticated && reconnectAttempts.current < maxReconnectAttempts) {
+        // Reconnect with FULL-JITTER exponential backoff so that many clients
+        // dropped at once (e.g. a backend restart) don't reconnect in a
+        // synchronized burst that re-overloads the server.
+        const scheduleReconnect = () => {
+          if (!isAuthenticated || reconnectAttempts.current >= maxReconnectAttempts) return;
           setConnectionState(ConnectionState.RECONNECTING);
+          const cap = Math.min(maxReconnectDelay, baseReconnectDelay * 2 ** reconnectAttempts.current);
+          const delay = Math.floor(Math.random() * cap) + 250; // jitter + small floor
           reconnectTimeoutRef.current = setTimeout(() => {
             reconnectAttempts.current++;
             console.log(`[WebSocket] Reconnecting... attempt ${reconnectAttempts.current}`);
             connect();
-          }, reconnectInterval);
+          }, delay);
+        };
+
+        // Code 4001 = server rejected the socket's auth. Under heavy load this can
+        // be a TRANSIENT failure in the server's WS auth path (e.g. a DB hiccup),
+        // NOT a real session expiry. Verify with a token refresh: only log out if
+        // the refresh actually fails; otherwise reconnect. Prevents spurious
+        // mid-shift logouts (the reported symptom).
+        if (event.code === 4001) {
+          console.warn('[WebSocket] Auth rejected (4001) — verifying session via refresh');
+          api.post('/auth/refresh')
+            .then(() => {
+              console.warn('[WebSocket] Session still valid after 4001 — reconnecting');
+              scheduleReconnect();
+            })
+            .catch(() => {
+              console.warn('[WebSocket] Refresh failed after 4001 — logging out');
+              localStorage.removeItem('carboncraft_agent');
+              window.dispatchEvent(new Event('auth:expired'));
+            });
+          return;
         }
+
+        scheduleReconnect();
       };
 
       ws.onerror = (error) => {
