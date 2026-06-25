@@ -18,18 +18,6 @@
 
 # API Backend
 :80 {
-    # Access logs (JSON) to the persistent caddy_data volume, self-rotating.
-    # Enables per-request forensics during spikes: status, duration (upstream
-    # latency), host, path, and the real client IP (Cf-Connecting-Ip header).
-    # Read with: docker exec carboncraft_caddy cat /data/access.log
-    log {
-        output file /data/access.log {
-            roll_size 50MiB
-            roll_keep 10
-        }
-        format json
-    }
-
     @api host api-dashboard.carboncraft.in
     handle @api {
         # Allow 25MB request body for file uploads (16MB WhatsApp limit + overhead)
@@ -451,5 +439,19 @@
     # Fallback - return 404 for unknown hosts
     handle {
         respond "Not Found" 404
+    }
+
+    # Access logs (JSON) to the persistent caddy_data volume, self-rotating.
+    # NOTE: must come AFTER the catch-all `handle {}` above — a `log` directive
+    # placed before it is silently dropped by the Caddyfile adapter (ordering quirk).
+    # Enables per-request forensics during spikes: status, duration (upstream
+    # latency), host, path, and the real client IP (Cf-Connecting-Ip header).
+    # Read with: docker exec carboncraft_caddy cat /data/access.log
+    log {
+        output file /data/access.log {
+            roll_size 50MiB
+            roll_keep 10
+        }
+        format json
     }
 }

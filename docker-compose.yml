@@ -41,6 +41,14 @@ services:
       -c max_connections=200
       -c wal_level=minimal
       -c max_wal_senders=0
+    # Memory ceiling (defense-in-depth on the shared host; far above the DB's working
+    # set + 2GB shared_buffers, so it can't OOM). Applies on next container recreate.
+    deploy:
+      resources:
+        limits:
+          memory: 6G
+        reservations:
+          memory: 2G
 
   # ===========================================
   # Redis Cache
@@ -62,6 +70,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    # Hard backstop above Redis's own --maxmemory 1gb. Applies on next recreate.
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+        reservations:
+          memory: 256M
     networks:
       - carboncraft_network
 
@@ -259,7 +274,9 @@ services:
       - "443:443"
       - "443:443/udp"  # HTTP/3
     volumes:
-      - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Mount the CONFIG DIRECTORY (not the single file) so host edits survive the
+      # editor's atomic-write inode swap — `caddy reload` then works durably.
+      - ./config:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
       # Hermes Cockpit SPA (Vite dist/) - read-only, populated by GH Actions deploy
