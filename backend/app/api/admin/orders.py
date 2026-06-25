@@ -391,6 +391,13 @@ async def create_order(
     client_ip = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
 
+    # Capture the agent id into a plain local up front. In the IntegrityError retry
+    # path below we call db.rollback(), which expires the ORM-bound current_agent;
+    # touching any of its attributes afterwards lazy-loads in an async context and
+    # raises MissingGreenlet (the cause of the 500s on order create). Use this local
+    # after any rollback instead of current_agent.id.
+    agent_id = current_agent.id
+
     logger.info(
         "Creating order",
         agent_id=str(current_agent.id),
@@ -569,7 +576,7 @@ async def create_order(
         if "ix_orders_order_number" in str(e) or "order_number" in str(e).lower():
             logger.warning(
                 "Order number collision detected, retrying with new number",
-                agent_id=str(current_agent.id),
+                agent_id=str(agent_id),
                 error=str(e),
             )
             # Retry once with a fresh order number
@@ -582,11 +589,11 @@ async def create_order(
                     order.created_by_type = OrderCreatedByType.WEBSITE
                 elif data.source == "dashboard":
                     order.created_by_type = OrderCreatedByType.AGENT
-                    order.created_by_agent_id = current_agent.id
+                    order.created_by_agent_id = agent_id
                 else:
                     order.created_by_type = OrderCreatedByType.SYSTEM
 
-                order.agent_id = current_agent.id
+                order.agent_id = agent_id
                 order.creation_ip_address = client_ip
 
                 if validation_warnings:
