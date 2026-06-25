@@ -106,6 +106,10 @@ services:
       LOG_LEVEL: INFO
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
 
+      # WebSocket multi-worker fan-out backplane. Gate G1 passed (exactly-once proof).
+      # Soaking at 1 worker; required before WEB_CONCURRENCY>1. Rollback: set "false".
+      WS_BACKPLANE_ENABLED: "true"
+
       # Rate Limiting
       RATE_LIMIT_PER_MINUTE: 100
 
