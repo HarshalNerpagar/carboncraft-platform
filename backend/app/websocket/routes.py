@@ -4,6 +4,7 @@ CarbonCraft WebSocket Routes
 WebSocket endpoint for real-time communication.
 """
 
+import asyncio
 import json
 import structlog
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -23,6 +25,15 @@ from app.websocket.events import EventType, WebSocketEvent
 logger = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["WebSocket"])
+
+
+class WebSocketAuthTransient(Exception):
+    """
+    Raised when WS authentication cannot complete due to a TRANSIENT failure
+    (e.g. a database hiccup while loading the agent) — distinct from a genuine
+    auth failure. The caller closes with 1013 (Try Again Later) instead of 4001
+    (Unauthorized), so a VALID agent is not spuriously logged out on a blip.
+    """
 
 
 async def authenticate_websocket(
@@ -65,26 +76,35 @@ async def authenticate_websocket(
         logger.warning("WebSocket auth: no token found")
         return None
 
-    try:
-        # Verify JWT token
-        payload = auth_service.verify_token(auth_token)
-        if not payload:
-            return None
-
-        agent_id = payload.get("sub")
-        if not agent_id:
-            return None
-
-        # Get agent from database
-        agent = await db.get(Agent, UUID(agent_id))
-        if not agent or not agent.is_active:
-            return None
-
-        return agent
-
-    except Exception as e:
-        logger.error("WebSocket authentication failed", error=str(e))
+    # Verify JWT (verify_token returns None on any JWTError — a genuine auth failure).
+    payload = auth_service.verify_token(auth_token)
+    if not payload:
         return None
+
+    agent_id = payload.get("sub")
+    if not agent_id:
+        return None
+
+    try:
+        agent_uuid = UUID(agent_id)
+    except (ValueError, TypeError):
+        logger.warning("WebSocket auth: malformed agent id in token")
+        return None
+
+    # Load the agent. A TRANSIENT DB failure here must NOT masquerade as an auth
+    # failure (that would spuriously log the agent out). Signal the caller to close
+    # 1013 (Try Again Later) so the client reconnects instead of logging out.
+    try:
+        agent = await db.get(Agent, agent_uuid)
+    except (SQLAlchemyError, OSError, asyncio.TimeoutError) as e:
+        logger.error("WebSocket auth: transient DB error loading agent", error=str(e))
+        raise WebSocketAuthTransient() from e
+
+    # Genuine auth failures (invalid/inactive/missing agent) → caller closes 4001.
+    if not agent or not agent.is_active:
+        return None
+
+    return agent
 
 
 async def check_subscribe_permission(
@@ -170,8 +190,13 @@ async def websocket_endpoint(
     Server Events:
         See app.websocket.events for all event types.
     """
-    # Authenticate
-    agent = await authenticate_websocket(websocket, token, db)
+    # Authenticate. Genuine auth failure → 4001 (client clears session); a transient
+    # infra failure → 1013 (client reconnects, stays logged in).
+    try:
+        agent = await authenticate_websocket(websocket, token, db)
+    except WebSocketAuthTransient:
+        await websocket.close(code=1013, reason="Service temporarily unavailable")
+        return
     if not agent:
         await websocket.close(code=4001, reason="Unauthorized")
         return

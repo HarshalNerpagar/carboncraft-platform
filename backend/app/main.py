@@ -172,8 +172,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception as e:
             logger.warning(f"Failed to stop scheduler: {e}")
 
-    # TODO: Close database connections
-    # TODO: Close Redis connections
+    # Close database connection pool
+    try:
+        from app.core.database import close_db
+        await close_db()
+        logger.info("Database connections closed")
+    except Exception as e:
+        logger.warning(f"Failed to close database connections: {e}")
 
 
 # ===========================================
@@ -262,6 +267,53 @@ async def health_check() -> dict:
         "version": "2.0.0",
         "service": "carboncraft-api",
     }
+
+
+@app.get("/ready", tags=["Health"])
+async def readiness_check():
+    """
+    Readiness probe: returns 200 only if the app can reach its hard dependencies
+    (Postgres + Redis), else 503. Used by deploy orchestration / load balancers so
+    traffic is never routed to an instance that can't serve. `/health` stays a pure
+    liveness check (process up).
+    """
+    from sqlalchemy import text
+    from app.core.database import async_session_maker
+    import redis.asyncio as aioredis
+
+    checks: dict = {}
+    ready = True
+
+    # Postgres
+    try:
+        async with async_session_maker() as session:
+            await session.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception as e:
+        checks["database"] = "error"
+        ready = False
+        logger.warning("Readiness: database check failed", error=str(e))
+
+    # Redis
+    redis_client = None
+    try:
+        redis_client = aioredis.from_url(settings.redis_url)
+        await redis_client.ping()
+        checks["redis"] = "ok"
+    except Exception as e:
+        checks["redis"] = "error"
+        ready = False
+        logger.warning("Readiness: redis check failed", error=str(e))
+    finally:
+        if redis_client is not None:
+            try:
+                await redis_client.aclose()
+            except Exception:
+                pass
+
+    if not ready:
+        return JSONResponse(status_code=503, content={"status": "not_ready", "checks": checks})
+    return {"status": "ready", "checks": checks}
 
 
 # ===========================================

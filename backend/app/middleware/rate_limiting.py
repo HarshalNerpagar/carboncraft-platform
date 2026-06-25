@@ -212,6 +212,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.exclude_paths = exclude_paths or [
             "/api/v1/webhooks",  # Meta webhooks need fast response
             "/health",
+            "/ready",  # Readiness probe (orchestrator/LB polls — must not be throttled)
             "/docs",
             "/openapi.json",
             "/redoc",
