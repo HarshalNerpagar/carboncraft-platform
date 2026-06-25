@@ -10,7 +10,7 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -25,6 +25,7 @@ from app.models.message import Message, MessageType, SenderType
 from app.api.deps import get_current_agent
 from app.schemas.order import (
     AgentBasic,
+    BrandBasic,
     CustomerBasic,
     OrderCreate,
     OrderListResponse,
@@ -71,6 +72,24 @@ async def _save_outbound_message(
     except Exception as e:
         logger.error("Failed to save outbound message", customer_id=str(customer_id), error=str(e))
         return None
+
+
+def _loaded_brand(order) -> Optional[BrandBasic]:
+    """
+    Return the order's brand as a schema, but ONLY if the relationship is already
+    eager-loaded. Accessing an unloaded relationship in this sync helper would
+    trigger a lazy load in an async context (MissingGreenlet). Endpoints that want
+    the brand must selectinload(Order.brand); the rest safely get None.
+    """
+    try:
+        if "brand" in sa_inspect(order).unloaded:
+            return None
+        brand = order.brand
+    except Exception:
+        return None
+    if not brand:
+        return None
+    return BrandBasic(id=brand.id, slug=brand.slug, name=brand.name, color=brand.color)
 
 
 def _order_to_response(order) -> OrderResponse:
@@ -135,6 +154,7 @@ def _order_to_response(order) -> OrderResponse:
         flag_reason=order.flag_reason,
         created_by_type=order.created_by_type,
         created_by_agent=created_by_agent,
+        brand=_loaded_brand(order),
     )
 
 

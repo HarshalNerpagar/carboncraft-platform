@@ -61,8 +61,8 @@ const cardTypeDisplay: Record<string, string> = {
 };
 
 const serviceTypeDisplay: Record<string, string> = {
-  diy: 'DIY Kit',
-  diy_kit: 'DIY Kit',
+  diy: 'Self-Transfer',
+  diy_kit: 'Self-Transfer',
   full_service: 'Full Service',
 };
 

@@ -239,7 +239,7 @@ export default function ProductsPage() {
                   <span className="text-sm sm:text-lg font-semibold text-gray-900">
                     ₹{product.diy_price.toLocaleString()}
                   </span>
-                  <span className="text-xs sm:text-sm text-gray-400">DIY</span>
+                  <span className="text-xs sm:text-sm text-gray-400">Self-Transfer</span>
                   <span className="text-xs sm:text-sm text-gray-500 hidden sm:inline">
                     / ₹{product.full_service_price.toLocaleString()} Full
                   </span>

@@ -233,6 +233,7 @@ class OrderService:
                 selectinload(Order.customer),
                 selectinload(Order.payments),
                 selectinload(Order.attachments),
+                selectinload(Order.brand),
             )
             .where(Order.id == order_id)
         )
@@ -264,6 +265,7 @@ class OrderService:
         query = select(Order).options(
             selectinload(Order.customer),
             selectinload(Order.created_by_agent),
+            selectinload(Order.brand),
         )
 
         # Apply filters

@@ -45,6 +45,16 @@ class AgentBasic(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class BrandBasic(BaseModel):
+    """Basic brand info for order responses (multi-brand differentiation)."""
+    id: UUID
+    slug: str
+    name: str
+    color: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
 # ============ Order Base Schemas ============
 
 class OrderBase(BaseModel):
@@ -250,6 +260,9 @@ class OrderResponse(BaseModel):
     # Created By tracking
     created_by_type: Optional[OrderCreatedByType] = None
     created_by_agent: Optional[AgentBasic] = None
+
+    # Brand (which business this order belongs to — for dashboard differentiation)
+    brand: Optional[BrandBasic] = None
 
     model_config = {"from_attributes": True}
 

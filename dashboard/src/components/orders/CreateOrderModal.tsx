@@ -36,7 +36,7 @@ const cardTypeDisplay: Record<string, string> = {
 const serviceTypeOptions: { value: ServiceType; label: string; description: string }[] = [
   {
     value: 'diy',
-    label: 'DIY Kit',
+    label: 'Self-Transfer',
     description: 'Customer transfers chip themselves. Fast delivery, Insert/Pay enabled.',
   },
   {

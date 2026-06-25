@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import Button from '../components/ui/Button';
+import BrandLogo from '../components/BrandLogo';
 import { OrderDetails, CreateOrderModal } from '../components/orders';
 import { useOrders, useOrderStats } from '../hooks/useApi';
 import { formatDistanceToNow } from 'date-fns';
@@ -33,6 +34,35 @@ const cardTypeDisplay: Record<string, string> = {
   rose_gold: 'Rose Gold Metal Card',
   custom: 'Custom Design Card',
 };
+
+// Service type display mapping (DIY is shown to staff as "Self-Transfer")
+const serviceTypeDisplay: Record<string, string> = {
+  diy: 'Self-Transfer',
+  diy_kit: 'Self-Transfer',
+  full_service: 'Full Service',
+};
+
+// Map the per-brand order-number prefix to a brand for orders that predate the
+// brand_id column (legacy rows return brand: null). The prefix is authoritative —
+// each brand has its own numbering (CC-…, ME-…).
+const ORDER_PREFIX_BRAND: Record<string, { slug: string; name: string }> = {
+  CC: { slug: 'carboncraft', name: 'CarbonCraft' },
+  ME: { slug: 'metalexpress', name: 'Metal Express' },
+};
+
+interface OrderBrand {
+  slug?: string | null;
+  name?: string | null;
+  color?: string | null;
+}
+
+// Prefer the brand the backend tagged the order with; fall back to the
+// order-number prefix so every row still shows a logo.
+function getOrderBrand(order: { brand?: OrderBrand | null; order_number?: string }): OrderBrand {
+  if (order.brand?.slug) return order.brand;
+  const prefix = (order.order_number || '').split('-')[0]?.toUpperCase();
+  return (prefix && ORDER_PREFIX_BRAND[prefix]) || {};
+}
 
 const statusConfig = {
   pending: { label: 'Pending', color: 'bg-yellow-100 text-yellow-700', icon: Clock, dot: 'bg-yellow-500' },
@@ -76,6 +106,7 @@ interface OrderItem {
   updated_at: string;
   created_by_type?: 'website' | 'agent' | 'system';
   created_by_agent?: { id: string; name: string } | null;
+  brand?: { id: string; slug: string; name: string; color?: string | null } | null;
 }
 
 // Helper to parse amount string to number
@@ -389,16 +420,29 @@ export default function Orders() {
                     onClick={() => setSelectedOrderId(order.id)}
                   >
                     <div className="flex items-start justify-between gap-3 mb-3">
-                      <div>
-                        <span className="text-sm font-semibold text-primary-600">
-                          #{order.order_number || order.id.slice(0, 8)}
-                        </span>
-                        <p className="text-sm font-medium text-gray-900 mt-1">
-                          {order.customer?.name || 'Unknown'}
-                        </p>
-                        <p className="text-xs text-gray-500">
-                          {order.customer?.phone || '—'}
-                        </p>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {(() => {
+                          const brand = getOrderBrand(order);
+                          return (
+                            <BrandLogo
+                              slug={brand.slug}
+                              name={brand.name}
+                              color={brand.color}
+                              className="w-7 h-7 mt-0.5"
+                            />
+                          );
+                        })()}
+                        <div className="min-w-0">
+                          <span className="text-sm font-semibold text-primary-600">
+                            #{order.order_number || order.id.slice(0, 8)}
+                          </span>
+                          <p className="text-sm font-medium text-gray-900 mt-1">
+                            {order.customer?.name || 'Unknown'}
+                          </p>
+                          <p className="text-xs text-gray-500">
+                            {order.customer?.phone || '—'}
+                          </p>
+                        </div>
                       </div>
                       <StatusBadge status={order.status} />
                     </div>
@@ -477,15 +521,28 @@ export default function Orders() {
                         onClick={() => setSelectedOrderId(order.id)}
                       >
                         <td className="px-6 py-4">
-                          <div>
-                            <span className="text-sm font-semibold text-primary-600">
-                              #{order.order_number || order.id.slice(0, 8)}
-                            </span>
-                            {order.service_type && (
-                              <p className="text-xs text-gray-400 capitalize mt-0.5">
-                                {order.service_type.replace('_', ' ')}
-                              </p>
-                            )}
+                          <div className="flex items-center gap-3">
+                            {(() => {
+                              const brand = getOrderBrand(order);
+                              return (
+                                <BrandLogo
+                                  slug={brand.slug}
+                                  name={brand.name}
+                                  color={brand.color}
+                                  className="w-8 h-8"
+                                />
+                              );
+                            })()}
+                            <div>
+                              <span className="text-sm font-semibold text-primary-600">
+                                #{order.order_number || order.id.slice(0, 8)}
+                              </span>
+                              {order.service_type && (
+                                <p className="text-xs text-gray-400 mt-0.5">
+                                  {serviceTypeDisplay[order.service_type] || order.service_type}
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </td>
                         <td className="px-6 py-4">
