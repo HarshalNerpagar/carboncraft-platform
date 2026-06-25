@@ -115,8 +115,8 @@ services:
       WEB_CONCURRENCY: "2"
 
       # Route inbound webhooks through the arq queue + queue-worker (off = in-process
-      # BackgroundTasks fallback). Enable after the queue-worker is up and validated.
-      WEBHOOK_QUEUE_ENABLED: "false"
+      # BackgroundTasks fallback). Validated via ping_task; enabled. Rollback: "false".
+      WEBHOOK_QUEUE_ENABLED: "true"
 
       # Rate Limiting
       RATE_LIMIT_PER_MINUTE: 100
