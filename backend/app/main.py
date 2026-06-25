@@ -192,6 +192,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as e:
         logger.warning(f"Failed to stop settings invalidation listener: {e}")
 
+    # Close the arq queue pool
+    try:
+        from app.queue.client import close_arq_pool
+        await close_arq_pool()
+    except Exception as e:
+        logger.warning(f"Failed to close arq pool: {e}")
+
     # Stop the scheduler (only if it was started)
     if os.getenv("DISABLE_SCHEDULER", "false").lower() != "true":
         try:

@@ -142,8 +142,20 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -
                 )
 
     if events:
-        logger.info("=== PROCESSING IG MESSAGES IN BACKGROUND ===", count=len(events))
-        background_tasks.add_task(process_incoming_instagram_messages, events=events)
+        # Prefer the arq queue (off the request loop) when enabled; fall back to
+        # in-process BackgroundTasks if off OR enqueue fails (never drop a webhook).
+        queued = False
+        if settings.webhook_queue_enabled:
+            try:
+                from app.queue.client import enqueue
+                await enqueue("process_instagram_webhook_task", events)
+                queued = True
+                logger.info("=== IG WEBHOOK ENQUEUED ===", count=len(events))
+            except Exception as e:
+                logger.error("IG webhook enqueue failed; processing in-process", error=str(e))
+        if not queued:
+            logger.info("=== PROCESSING IG MESSAGES IN BACKGROUND ===", count=len(events))
+            background_tasks.add_task(process_incoming_instagram_messages, events=events)
 
     return {"status": "ok"}
 

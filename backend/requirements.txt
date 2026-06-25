@@ -11,6 +11,7 @@ alembic==1.13.1
 
 # Redis
 redis==5.0.1
+arq>=0.25,<1  # async Redis task queue (webhook ingestion decoupling)
 
 # Validation & Settings
 pydantic[email]==2.5.3

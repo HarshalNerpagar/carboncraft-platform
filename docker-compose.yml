@@ -114,6 +114,10 @@ services:
       # uses DB_POOL_SIZE+DB_MAX_OVERFLOW (15+10) connections; keep workers*25 < ~180.
       WEB_CONCURRENCY: "2"
 
+      # Route inbound webhooks through the arq queue + queue-worker (off = in-process
+      # BackgroundTasks fallback). Enable after the queue-worker is up and validated.
+      WEBHOOK_QUEUE_ENABLED: "false"
+
       # Rate Limiting
       RATE_LIMIT_PER_MINUTE: 100
 
@@ -388,6 +392,85 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    networks:
+      - carboncraft_network
+
+  # ===========================================
+  # Queue Worker (arq — inbound webhook processing off the request loop)
+  # ===========================================
+  queue-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: carboncraft_queue_worker
+    restart: unless-stopped
+    command: ["arq", "app.queue.worker.WorkerSettings"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
+      REDIS_URL: redis://redis:6379
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
+      WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET}
+      SECRET_KEY: ${SECRET_KEY}
+      DEBUG: "false"
+      ENVIRONMENT: production
+      LOG_LEVEL: INFO
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+      # Publish WS events so this worker's broadcasts fan out to the web workers.
+      WS_BACKPLANE_ENABLED: "true"
+      # Scheduler runs in its own container.
+      DISABLE_SCHEDULER: "true"
+      RATE_LIMIT_PER_MINUTE: 100
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      WHATSAPP_PAYMENT_CONFIG_NAME: ${WHATSAPP_PAYMENT_CONFIG_NAME:-Razorpay_payment}
+      WHATSAPP_RAZORPAY_ACCOUNT_ID: ${WHATSAPP_RAZORPAY_ACCOUNT_ID:-}
+      WHATSAPP_PAYMENT_MCC: "5947"
+      SHIPROCKET_EMAIL: ${SHIPROCKET_EMAIL:-}
+      SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
+      SHIPROCKET_PICKUP_LOCATION: ${SHIPROCKET_PICKUP_LOCATION:-work}
+      INSTAGRAM_VERIFY_TOKEN: ${INSTAGRAM_VERIFY_TOKEN:-}
+      INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
+      INSTAGRAM_API_BASE: ${INSTAGRAM_API_BASE:-https://graph.instagram.com/v21.0}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://api-dashboard.carboncraft.in}
+      WEBSITE_API_KEY: ${WEBSITE_API_KEY}
+      METALEXPRESS_WEBSITE_API_KEY: ${METALEXPRESS_WEBSITE_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+    volumes:
+      # Share the uploads volume so downloaded media is visible to the backend's /uploads.
+      - uploads_data:/app/uploads
+      - ./logs/backend:/app/logs
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "10"
+    healthcheck:
+      test: ["CMD", "arq", "--check", "app.queue.worker.WorkerSettings"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1500M
+        reservations:
+          memory: 256M
     networks:
       - carboncraft_network
 

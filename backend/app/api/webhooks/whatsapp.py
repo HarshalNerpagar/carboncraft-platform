@@ -136,27 +136,36 @@ async def receive_webhook(
         status_count=len(statuses) if statuses else 0,
     )
 
-    if message_pairs:
-        logger.info("=== PROCESSING MESSAGES IN BACKGROUND ===")
-        # Process in background so Meta gets an immediate 200 OK (prevents retries/timeouts)
-        background_tasks.add_task(
-            process_incoming_messages, payload=payload, message_pairs=message_pairs
-        )
+    has_payment = bool(statuses) and any(s.payment for s in statuses)
+    has_work = bool(message_pairs) or has_payment
 
-    if statuses:
-        logger.info("=== PROCESSING STATUS UPDATES ===")
-        for s in statuses:
-            logger.info("Status update", message_id=s.id, status=s.status)
+    # Prefer the arq queue (off the request/event loop) when enabled; fall back to
+    # in-process BackgroundTasks if the queue is off OR an enqueue fails — so an
+    # inbound webhook is never dropped. The task re-parses `body` and runs the same
+    # processing (which de-dupes), so at-least-once delivery is safe.
+    queued = False
+    if has_work and settings.webhook_queue_enabled:
+        try:
+            from app.queue.client import enqueue
+            await enqueue("process_whatsapp_webhook_task", body)
+            queued = True
+            logger.info("=== WHATSAPP WEBHOOK ENQUEUED ===")
+        except Exception as e:
+            logger.error("Webhook enqueue failed; processing in-process", error=str(e))
 
-            # Check for payment status updates
-            if s.payment:
-                logger.info("=== PAYMENT STATUS UPDATE DETECTED ===")
-                # Convert pydantic model to dict for processing
-                payment_dict = s.payment.model_dump()
-                background_tasks.add_task(
-                    process_payment_status_update,
-                    payment_dict,
-                )
+    if has_work and not queued:
+        if message_pairs:
+            logger.info("=== PROCESSING MESSAGES IN BACKGROUND ===")
+            background_tasks.add_task(
+                process_incoming_messages, payload=payload, message_pairs=message_pairs
+            )
+        if has_payment:
+            for s in statuses:
+                if s.payment:
+                    logger.info("=== PAYMENT STATUS UPDATE DETECTED ===", message_id=s.id)
+                    background_tasks.add_task(
+                        process_payment_status_update, s.payment.model_dump()
+                    )
 
     return {"status": "ok"}
 

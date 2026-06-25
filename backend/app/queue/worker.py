@@ -1,0 +1,68 @@
+"""
+arq worker definition. Run by the dedicated `queue-worker` container:
+    arq app.queue.worker.WorkerSettings
+
+The worker must be able to PUBLISH WebSocket events (new_message broadcasts) so they
+reach the web workers' sockets via the Redis backplane — so it starts the backplane
+on startup (publish side). It holds no sockets itself, so received envelopes are no-ops.
+"""
+
+import structlog
+from arq.connections import RedisSettings
+
+from app.core.config import settings
+from app.queue.tasks import (
+    ping_task,
+    process_whatsapp_webhook_task,
+    process_instagram_webhook_task,
+)
+
+logger = structlog.get_logger(__name__)
+
+
+async def on_startup(ctx) -> None:
+    logger.info("queue-worker starting", environment=settings.environment)
+    # Enable WS publish so this worker's broadcasts fan out to the web workers.
+    try:
+        from app.websocket.manager import connection_manager
+        await connection_manager.start_backplane()
+    except Exception as e:
+        logger.warning("queue-worker: WS backplane start failed", error=str(e))
+    # Keep settings cache fresh across workers.
+    try:
+        from app.services.settings_service import settings_service
+        await settings_service.start_invalidation_listener()
+    except Exception as e:
+        logger.warning("queue-worker: settings listener start failed", error=str(e))
+
+
+async def on_shutdown(ctx) -> None:
+    try:
+        from app.websocket.manager import connection_manager
+        await connection_manager.stop_backplane()
+    except Exception:
+        pass
+    try:
+        from app.services.settings_service import settings_service
+        await settings_service.stop_invalidation_listener()
+    except Exception:
+        pass
+    try:
+        from app.core.database import close_db
+        await close_db()
+    except Exception:
+        pass
+
+
+class WorkerSettings:
+    functions = [
+        ping_task,
+        process_whatsapp_webhook_task,
+        process_instagram_webhook_task,
+    ]
+    redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    on_startup = on_startup
+    on_shutdown = on_shutdown
+    max_jobs = 20        # concurrent jobs per worker
+    job_timeout = 180    # seconds (first-touch greeting + media can take ~10s)
+    keep_result = 0      # fire-and-forget; don't retain job results

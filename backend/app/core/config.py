@@ -188,6 +188,11 @@ class Settings(BaseSettings):
         description="Route WebSocket fan-out through the Redis pub/sub backplane "
                     "(REQUIRED before running >1 uvicorn worker; safe at 1 worker).",
     )
+    webhook_queue_enabled: bool = Field(
+        default=False,
+        description="Process inbound webhooks via the arq queue + queue-worker "
+                    "instead of in-process BackgroundTasks (off = in-process fallback).",
+    )
     allowed_origins: str = Field(
         default="",
         description="CORS allowed origins (comma-separated)",
