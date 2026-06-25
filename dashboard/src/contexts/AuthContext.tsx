@@ -77,6 +77,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     initAuth();
   }, []);
 
+  // Proactively roll the token forward well before its 24h expiry, so a long agent
+  // shift never hits a hard expiry mid-work. (On-demand refresh in the API
+  // interceptor / WebSocket still covers edge cases; this just reduces how often
+  // those fire.)
+  useEffect(() => {
+    if (!agent) return;
+    const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12h
+    const id = setInterval(() => {
+      api.post('/auth/refresh').catch(() => {
+        // A genuine failure is handled by the interceptor / next request; ignore.
+      });
+    }, REFRESH_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, [agent]);
+
   const login = async (email: string, password: string) => {
     try {
       const { data } = await api.post('/auth/login', { email, password });
