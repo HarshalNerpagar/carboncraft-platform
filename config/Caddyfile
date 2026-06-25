@@ -214,56 +214,6 @@
     }
 
     # ===========================================
-    # METALEXPRESS.IN (parallel NextJS site, shares carboncraft backend)
-    # ===========================================
-
-    @metalexpress host metalexpress.in www.metalexpress.in
-    handle @metalexpress {
-        encode zstd gzip {
-            minimum_length 512
-        }
-
-        @mx_nextjs_static path /_next/static/*
-        header @mx_nextjs_static Cache-Control "public, max-age=31536000, immutable"
-
-        @mx_images path /images/* /_next/image/*
-        header @mx_images Cache-Control "public, max-age=31536000, immutable"
-
-        @mx_fonts path /fonts/*
-        header @mx_fonts Cache-Control "public, max-age=31536000, immutable"
-
-        @mx_html {
-            not path /_next/*
-            not path /api/*
-            not path /images/*
-            not path /fonts/*
-        }
-        header @mx_html Cache-Control "public, s-maxage=3600, max-age=0, must-revalidate"
-
-        @mx_api_routes path /api/*
-        header @mx_api_routes Cache-Control "no-store, no-cache, must-revalidate"
-
-        reverse_proxy metalexpress_website:3000 {
-            lb_try_duration 30s
-            lb_try_interval 1s
-            fail_duration 30s
-
-            flush_interval -1
-
-            transport http {
-                keepalive 2m
-                keepalive_idle_conns 10
-                dial_timeout 10s
-                response_header_timeout 30s
-            }
-
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-
-    # ===========================================
     # SNACQO E-COMMERCE
     # ===========================================
 
