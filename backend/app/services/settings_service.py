@@ -5,6 +5,7 @@ Manages system settings with caching for performance.
 Settings are cached in memory and Redis for fast access.
 """
 
+import asyncio
 from datetime import datetime, time, timezone
 from typing import Optional
 from uuid import UUID
@@ -33,12 +34,16 @@ class SettingsService:
 
     REDIS_CACHE_KEY = "settings:system"
     CACHE_TTL_SECONDS = 300  # 5 minutes
+    INVALIDATE_CHANNEL = "cc:settings:invalidate"
 
     def __init__(self):
         self._cache: Optional[dict] = None
         self._cache_time: Optional[datetime] = None
         self._redis_client: Optional[aioredis.Redis] = None
         self._redis_available: Optional[bool] = None
+        # Cross-worker cache invalidation listener
+        self._invalidate_task: Optional[asyncio.Task] = None
+        self._invalidate_running = False
 
     async def _get_redis(self) -> Optional[aioredis.Redis]:
         """Get Redis client for caching."""
@@ -166,8 +171,61 @@ class SettingsService:
         if redis_client:
             try:
                 await redis_client.delete(self.REDIS_CACHE_KEY)
+                # Tell OTHER workers to drop their in-memory cache immediately
+                # (instead of waiting up to CACHE_TTL_SECONDS) — required for
+                # consistent settings (e.g. AI on/off) across multiple workers.
+                await redis_client.publish(self.INVALIDATE_CHANNEL, "1")
             except Exception as e:
-                logger.warning("Failed to clear Redis settings cache", error=str(e))
+                logger.warning("Failed to clear/publish Redis settings cache", error=str(e))
+
+    async def start_invalidation_listener(self) -> None:
+        """Subscribe to cross-worker settings invalidations (safe at 1 worker too)."""
+        self._invalidate_running = True
+        self._invalidate_task = asyncio.create_task(self._invalidation_loop())
+
+    async def stop_invalidation_listener(self) -> None:
+        self._invalidate_running = False
+        if self._invalidate_task:
+            self._invalidate_task.cancel()
+            try:
+                await self._invalidate_task
+            except asyncio.CancelledError:
+                pass
+            self._invalidate_task = None
+
+    async def _invalidation_loop(self) -> None:
+        """Drop the local cache whenever any worker publishes a settings change."""
+        backoff = 1
+        while self._invalidate_running:
+            sub_conn = None
+            try:
+                sub_conn = aioredis.from_url(
+                    app_config.redis_url, encoding="utf-8", decode_responses=True
+                )
+                pubsub = sub_conn.pubsub()
+                await pubsub.subscribe(self.INVALIDATE_CHANNEL)
+                backoff = 1
+                logger.info("Settings invalidation listener subscribed")
+                async for message in pubsub.listen():
+                    if not self._invalidate_running:
+                        break
+                    if not message or message.get("type") != "message":
+                        continue
+                    self._cache = None
+                    self._cache_time = None
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.warning("Settings invalidation listener error; reconnecting", error=str(e))
+                try:
+                    if sub_conn is not None:
+                        await sub_conn.aclose()
+                except Exception:
+                    pass
+                if not self._invalidate_running:
+                    break
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 30)
 
     # ===========================================
     # Convenience Getters

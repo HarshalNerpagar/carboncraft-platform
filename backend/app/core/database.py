@@ -5,6 +5,7 @@ Async SQLAlchemy setup with PostgreSQL (asyncpg driver).
 Includes session management and FastAPI dependency injection.
 """
 
+import os
 from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -17,13 +18,19 @@ from app.core.config import settings
 # ===========================================
 # Async Engine Configuration
 # ===========================================
+# Pool is PER WORKER. Keep workers * (pool_size + max_overflow) safely under
+# Postgres max_connections (200), leaving room for the scheduler/watchdog/queue.
+# Defaults (15 + 10 = 25/worker) → 2 workers ≈ 50, 3 ≈ 75 — comfortable headroom.
+_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "15"))
+_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "10"))
+
 engine = create_async_engine(
     settings.database_url,
     echo=settings.debug,  # Log SQL queries in debug mode
     poolclass=NullPool if settings.environment == "testing" else None,
     pool_pre_ping=True,  # Verify connections before using
-    pool_size=20,  # Increased from 5 to support 50+ concurrent users
-    max_overflow=30,  # Increased from 10 to handle traffic spikes
+    pool_size=_POOL_SIZE,
+    max_overflow=_MAX_OVERFLOW,
 )
 
 

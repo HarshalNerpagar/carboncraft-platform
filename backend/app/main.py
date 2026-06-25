@@ -159,6 +159,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as e:
         logger.warning(f"Failed to start WebSocket backplane: {e}")
 
+    # Start cross-worker settings-cache invalidation listener (multi-worker safety).
+    try:
+        from app.services.settings_service import settings_service
+        await settings_service.start_invalidation_listener()
+    except Exception as e:
+        logger.warning(f"Failed to start settings invalidation listener: {e}")
+
     yield
 
     # Shutdown
@@ -177,6 +184,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await connection_manager.stop_backplane()
     except Exception as e:
         logger.warning(f"Failed to stop WebSocket backplane: {e}")
+
+    # Stop settings invalidation listener
+    try:
+        from app.services.settings_service import settings_service
+        await settings_service.stop_invalidation_listener()
+    except Exception as e:
+        logger.warning(f"Failed to stop settings invalidation listener: {e}")
 
     # Stop the scheduler (only if it was started)
     if os.getenv("DISABLE_SCHEDULER", "false").lower() != "true":

@@ -75,26 +75,16 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
-# Start with Gunicorn + single Uvicorn async worker
+# Start with Gunicorn + Uvicorn async workers.
 #
-# WHY 1 WORKER: FastAPI + Uvicorn uses async I/O (asyncpg, httpx, WebSocket).
-# A single async worker handles thousands of concurrent connections efficiently.
-# Multiple workers break WebSocket because each worker has its own in-memory
-# connection manager — a webhook hitting Worker 5 can't reach a WebSocket on
-# Worker 1. CPU-heavy work (AI) is offloaded to the claude-agent container.
+# Worker count is env-driven via WEB_CONCURRENCY (default 1). Multiple workers are
+# now SAFE because real-time WebSocket delivery goes through the Redis pub/sub
+# backplane (WS_BACKPLANE_ENABLED) — a webhook on any worker reaches a socket on
+# any other worker. (Was hardcoded to 1 before the backplane existed.)
 #
-# WHY NO TIMEOUT: WebSocket connections are long-lived by design. The default
-# --timeout kills workers holding WebSocket connections after 120s.
+# WHY NO TIMEOUT: WebSocket connections are long-lived; --timeout would kill
+# workers holding them. WHY NO MAX-REQUESTS: recycling drops WebSocket connections.
 #
-# WHY NO MAX-REQUESTS: Worker recycling drops all WebSocket connections.
-# Docker restart: unless-stopped handles crash recovery.
-CMD ["gunicorn", "app.main:app", \
-     "--bind", "0.0.0.0:8000", \
-     "--workers", "1", \
-     "--worker-class", "uvicorn.workers.UvicornWorker", \
-     "--timeout", "0", \
-     "--keep-alive", "75", \
-     "--graceful-timeout", "30", \
-     "--access-logfile", "-", \
-     "--error-logfile", "-", \
-     "--capture-output"]
+# /bin/sh -c so ${WEB_CONCURRENCY} expands; `exec` so gunicorn becomes PID 1 and
+# receives SIGTERM for graceful shutdown (graceful-timeout 30).
+CMD ["/bin/sh", "-c", "exec gunicorn app.main:app --bind 0.0.0.0:8000 --workers ${WEB_CONCURRENCY:-1} --worker-class uvicorn.workers.UvicornWorker --timeout 0 --keep-alive 75 --graceful-timeout 30 --access-logfile - --error-logfile - --capture-output"]

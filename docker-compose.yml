@@ -110,6 +110,10 @@ services:
       # Soaking at 1 worker; required before WEB_CONCURRENCY>1. Rollback: set "false".
       WS_BACKPLANE_ENABLED: "true"
 
+      # Uvicorn worker count. Safe to raise (>1) now the backplane is on. Each worker
+      # uses DB_POOL_SIZE+DB_MAX_OVERFLOW (15+10) connections; keep workers*25 < ~180.
+      WEB_CONCURRENCY: "1"
+
       # Rate Limiting
       RATE_LIMIT_PER_MINUTE: 100
 
