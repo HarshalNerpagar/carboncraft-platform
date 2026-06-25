@@ -151,6 +151,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as e:
         logger.warning(f"Failed to start WebSocket cleanup task: {e}")
 
+    # Start the WebSocket Redis fan-out backplane (no-op unless WS_BACKPLANE_ENABLED;
+    # required before running more than one uvicorn worker).
+    try:
+        from app.websocket.manager import connection_manager
+        await connection_manager.start_backplane()
+    except Exception as e:
+        logger.warning(f"Failed to start WebSocket backplane: {e}")
+
     yield
 
     # Shutdown
@@ -162,6 +170,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await connection_manager.stop_cleanup_task()
     except Exception as e:
         logger.warning(f"Failed to stop WebSocket cleanup task: {e}")
+
+    # Stop the WebSocket Redis fan-out backplane
+    try:
+        from app.websocket.manager import connection_manager
+        await connection_manager.stop_backplane()
+    except Exception as e:
+        logger.warning(f"Failed to stop WebSocket backplane: {e}")
 
     # Stop the scheduler (only if it was started)
     if os.getenv("DISABLE_SCHEDULER", "false").lower() != "true":

@@ -183,6 +183,11 @@ class Settings(BaseSettings):
         default=False,
         description="Enable debug mode",
     )
+    ws_backplane_enabled: bool = Field(
+        default=False,
+        description="Route WebSocket fan-out through the Redis pub/sub backplane "
+                    "(REQUIRED before running >1 uvicorn worker; safe at 1 worker).",
+    )
     allowed_origins: str = Field(
         default="",
         description="CORS allowed origins (comma-separated)",
