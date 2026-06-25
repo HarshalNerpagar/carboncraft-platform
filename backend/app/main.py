@@ -199,6 +199,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as e:
         logger.warning(f"Failed to close arq pool: {e}")
 
+    # Close the shared outbound HTTP client pool
+    try:
+        from app.integrations.http_pool import close_http_pool
+        await close_http_pool()
+    except Exception as e:
+        logger.warning(f"Failed to close HTTP pool: {e}")
+
     # Stop the scheduler (only if it was started)
     if os.getenv("DISABLE_SCHEDULER", "false").lower() != "true":
         try:

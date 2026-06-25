@@ -7,6 +7,7 @@ Handles sending messages via Meta's WhatsApp Cloud API.
 from typing import Any, Dict, List, Optional
 
 import httpx
+from app.integrations.http_pool import pooled_client
 import structlog
 from tenacity import (
     retry,
@@ -167,7 +168,7 @@ class WhatsAppClient:
             reply_to=reply_to_whatsapp_id,
         )
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -234,7 +235,7 @@ class WhatsAppClient:
             template=template_name,
         )
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -447,7 +448,7 @@ class WhatsAppClient:
             image_url=image_url[:50] + "..." if len(image_url) > 50 else image_url,
         )
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -508,7 +509,7 @@ class WhatsAppClient:
 
         logger.info("Sending WhatsApp document", to=to, filename=filename)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -559,7 +560,7 @@ class WhatsAppClient:
 
         logger.debug("Sending reaction", to=to, message_id=message_id, emoji=emoji)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -600,7 +601,7 @@ class WhatsAppClient:
 
         logger.debug("Removing reaction", to=to, message_id=message_id)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -634,7 +635,7 @@ class WhatsAppClient:
 
         logger.debug("Marking message as read", message_id=message_id)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -684,7 +685,7 @@ class WhatsAppClient:
         )
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with pooled_client(timeout=10.0) as client:
                 response = await client.post(
                     f"{self.base_url}/messages",
                     headers=self._get_headers(),
@@ -734,7 +735,7 @@ class WhatsAppClient:
         """
         logger.info("Fetching media URL", media_id=media_id)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.get(
                 f"{WHATSAPP_API_BASE}/{media_id}",
                 headers=self._get_headers(),
@@ -766,7 +767,7 @@ class WhatsAppClient:
         """
         logger.info("Downloading media", url=media_url[:50] if media_url else None)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.get(
                 media_url,
                 headers={"Authorization": f"Bearer {self.access_token}"},
@@ -820,7 +821,7 @@ class WhatsAppClient:
             'type': mime_type,
         }
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with pooled_client(timeout=60.0) as client:
             response = await client.post(
                 f"{self.base_url}/media",
                 headers={"Authorization": f"Bearer {self.access_token}"},
@@ -924,7 +925,7 @@ class WhatsAppClient:
 
         logger.info(f"Sending WhatsApp {media_type}", to=to, media_id=media_id)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -987,7 +988,7 @@ class WhatsAppClient:
 
         logger.info("Sending WhatsApp interactive buttons", to=to)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),
@@ -1040,7 +1041,7 @@ class WhatsAppClient:
         }
 
         logger.info("Sending WhatsApp CTA-URL", to=to, url=url[:60])
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.base_url}/messages",
                 headers=self._get_headers(),

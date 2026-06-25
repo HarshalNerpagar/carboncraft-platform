@@ -13,6 +13,7 @@ the Instagram account is connected in Meta; the base URL is configurable
 from typing import Any, Dict, List, Optional
 
 import httpx
+from app.integrations.http_pool import pooled_client
 import structlog
 
 from app.core.config import settings
@@ -88,7 +89,7 @@ class InstagramClient:
         if not igsid or not self.access_token:
             return None
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with pooled_client(timeout=15.0) as client:
                 response = await client.get(
                     f"{self.api_base}/{igsid}",
                     params={"fields": "name,username,profile_pic", "access_token": self.access_token},
@@ -116,7 +117,7 @@ class InstagramClient:
             return None
         for headers in ({}, self._get_headers()):
             try:
-                async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                async with pooled_client(timeout=30.0, follow_redirects=True) as client:
                     r = await client.get(url, headers=headers)
                 if r.status_code < 400 and r.content:
                     return r.content
@@ -148,7 +149,7 @@ class InstagramClient:
                 "message": {"attachment": {"type": ig_type, "payload": {"url": media_url}}},
             }
             try:
-                async with httpx.AsyncClient(timeout=60.0) as client:
+                async with pooled_client(timeout=60.0) as client:
                     response = await client.post(
                         f"{self.api_base}/me/messages",
                         headers=self._get_headers(),
@@ -198,7 +199,7 @@ class InstagramClient:
         }
         # Instagram Login flow: send via /me/messages — the token identifies the
         # account, avoiding any account-id ambiguity.
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.api_base}/me/messages",
                 headers=self._get_headers(),
@@ -243,7 +244,7 @@ class InstagramClient:
             },
             "messaging_type": "RESPONSE",
         }
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{self.api_base}/me/messages",
                 headers=self._get_headers(),

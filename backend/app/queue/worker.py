@@ -52,6 +52,11 @@ async def on_shutdown(ctx) -> None:
         await close_db()
     except Exception:
         pass
+    try:
+        from app.integrations.http_pool import close_http_pool
+        await close_http_pool()
+    except Exception:
+        pass
 
 
 class WorkerSettings:

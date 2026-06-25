@@ -9,6 +9,7 @@ import time
 from typing import Any, Dict, Optional
 
 import httpx
+from app.integrations.http_pool import pooled_client
 import structlog
 from tenacity import (
     retry,
@@ -72,7 +73,7 @@ class ShiprocketClient:
         Raises:
             ShiprocketAPIError: If authentication fails
         """
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{SHIPROCKET_API_BASE}/auth/login",
                 json={
@@ -172,7 +173,7 @@ class ShiprocketClient:
             ShiprocketAPIError: If order creation fails or response is invalid
         """
         headers = await self._get_headers()
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{SHIPROCKET_API_BASE}/orders/create/adhoc",
                 headers=headers,
@@ -232,7 +233,7 @@ class ShiprocketClient:
             ShiprocketAPIError: If registration fails
         """
         headers = await self._get_headers()
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{SHIPROCKET_API_BASE}/settings/company/addpickup",
                 headers=headers,
@@ -272,7 +273,7 @@ class ShiprocketClient:
             ShiprocketAPIError: If order creation fails or response is invalid
         """
         headers = await self._get_headers()
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.post(
                 f"{SHIPROCKET_API_BASE}/orders/create/return",
                 headers=headers,
@@ -331,7 +332,7 @@ class ShiprocketClient:
             ShiprocketAPIError: If serviceability check fails
         """
         headers = await self._get_headers()
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with pooled_client(timeout=30.0) as client:
             response = await client.get(
                 f"{SHIPROCKET_API_BASE}/courier/serviceability",
                 headers=headers,
@@ -359,7 +360,7 @@ class ShiprocketClient:
             Dict with city and state, or None if not found
         """
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with pooled_client(timeout=10.0) as client:
                 response = await client.get(f"{PINCODE_API_BASE}/{pincode}")
 
             data = response.json()
