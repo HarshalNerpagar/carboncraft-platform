@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.crypto import decrypt_field
 from app.core.database import get_db
 from app.models.order import Order, OrderCreatedByType, OrderStatus, PaymentStatus
 from app.models.order_audit_log import OrderAuditAction
@@ -124,6 +125,8 @@ def _order_to_response(order) -> OrderResponse:
         customization_notes=order.customization_notes,
         name_on_card=order.name_on_card,
         name_position=order.name_position,
+        has_card_details=order.card_details_submitted_at is not None,
+        card_engraving_note=order.card_engraving_note,
         subtotal=order.subtotal,
         discount=order.discount,
         amount=order.amount,
@@ -384,6 +387,53 @@ async def get_order_by_number(
         )
 
     return _order_to_response(order)
+
+
+@router.get("/{order_id}/card-details")
+async def get_order_card_details(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Reveal the decrypted card-engraving details for an order (agent action)."""
+    order = await OrderService(db).get_order(order_id)
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+    return {
+        "name_on_card": order.name_on_card,
+        "card_number": decrypt_field(order.card_number_enc),
+        "expiry": decrypt_field(order.card_expiry_enc),
+        "cvv": decrypt_field(order.card_cvv_enc),
+        "front_code": decrypt_field(order.card_front_code_enc),
+        "note": order.card_engraving_note,
+        "submitted_at": order.card_details_submitted_at,
+    }
+
+
+@router.delete("/{order_id}/card-details")
+async def delete_order_card_details(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Permanently delete the stored card-engraving details for an order (manual purge)."""
+    order = await OrderService(db).get_order(order_id)
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+    order.card_number_enc = None
+    order.card_expiry_enc = None
+    order.card_cvv_enc = None
+    order.card_front_code_enc = None
+    order.card_engraving_note = None
+    order.card_details_submitted_at = None
+    order.updated_at = datetime.utcnow()
+    await db.commit()
+    logger.info(
+        "Card engraving details deleted",
+        order_id=str(order_id),
+        agent=str(current_agent.id),
+    )
+    return {"success": True, "message": "Card details deleted"}
 
 
 @router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)

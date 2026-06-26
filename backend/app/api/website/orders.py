@@ -7,11 +7,13 @@ Sends WhatsApp order confirmation notifications.
 """
 
 import asyncio
+import base64
 import hashlib
 import hmac
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Union
+from uuid import UUID
 
 import razorpay
 import structlog
@@ -20,6 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.crypto import encrypt_field
 from app.core.database import get_db, async_session_maker
 from app.api.website.deps import get_website_brand, get_brand_whatsapp_channel
 from app.integrations.whatsapp_client import whatsapp_client_for
@@ -110,6 +113,8 @@ class WebsiteOrderResponse(BaseModel):
     # Pay-first flow: a stateless token authorising the post-payment details
     # update, plus any contact captured from Razorpay (to prefill that form).
     order_token: str = ""
+    # Self-contained token for the card-details page (also usable as a WhatsApp link).
+    card_link_token: str = ""
     customer_email: Optional[str] = None
     customer_phone: Optional[str] = None
 
@@ -129,6 +134,18 @@ class OrderCompleteDetails(BaseModel):
     nameOnCard: Optional[str] = Field(None, max_length=100)
     namePosition: Optional[str] = Field(None, max_length=20)
     requirements: Optional[str] = Field(None, max_length=2000)
+
+
+class CardDetailsSubmit(BaseModel):
+    """Engraving details from the self-serve card-details page (token-authorised)."""
+
+    token: str
+    nameOnCard: Optional[str] = Field(None, max_length=100)
+    cardNumber: Optional[str] = Field(None, max_length=40)
+    expiry: Optional[str] = Field(None, max_length=10)
+    cvv: Optional[str] = Field(None, max_length=8)
+    frontCode: Optional[str] = Field(None, max_length=10)
+    note: Optional[str] = Field(None, max_length=1000)
 
 
 class OrderTrackRequest(BaseModel):
@@ -188,6 +205,53 @@ def _make_order_token(order_id) -> str:
     return hmac.new(
         settings.secret_key.encode(), str(order_id).encode(), hashlib.sha256
     ).hexdigest()
+
+
+def _make_card_link_token(order_id) -> str:
+    """
+    Self-contained token for the public card-details page: it both authorises the
+    request AND identifies the order, so it fits a single URL variable (e.g. a
+    WhatsApp button). Form: "<urlsafe_b64(order_id)>.<HMAC-SHA256(order_id)>".
+    """
+    oid = str(order_id)
+    sig = hmac.new(settings.secret_key.encode(), oid.encode(), hashlib.sha256).hexdigest()
+    b64 = base64.urlsafe_b64encode(oid.encode()).decode().rstrip("=")
+    return f"{b64}.{sig}"
+
+
+def _resolve_card_link_token(token: Optional[str]) -> Optional[str]:
+    """Return the order id encoded in a card-link token, or None if invalid/forged."""
+    try:
+        b64, sig = (token or "").split(".", 1)
+    except ValueError:
+        return None
+    try:
+        padded = b64 + "=" * (-len(b64) % 4)
+        oid = base64.urlsafe_b64decode(padded.encode()).decode()
+    except Exception:
+        return None
+    expected = hmac.new(settings.secret_key.encode(), oid.encode(), hashlib.sha256).hexdigest()
+    return oid if hmac.compare_digest(expected, sig) else None
+
+
+async def _order_from_card_token(db: AsyncSession, token: Optional[str], brand: Brand):
+    """Resolve a card-link token to the brand's order, or raise 403/404."""
+    oid = _resolve_card_link_token(token)
+    if not oid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"success": False, "message": "Invalid or expired link"},
+        )
+    try:
+        order = await OrderService(db).get_order(UUID(oid))
+    except Exception:
+        order = None
+    if not order or order.brand_id != brand.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"success": False, "message": "Order not found"},
+        )
+    return order
 
 
 def _fetch_razorpay_contact(payment_id: Optional[str]) -> dict:
@@ -479,6 +543,7 @@ async def create_website_order(
             message="Order created successfully",
             delivery_date=delivery_date.strftime("%Y-%m-%d"),
             order_token=_make_order_token(order.id),
+            card_link_token=_make_card_link_token(order.id),
             customer_email=resolved_email,
             customer_phone=normalize_phone_for_db(resolved_phone) if resolved_phone else None,
         )
@@ -593,6 +658,69 @@ async def complete_order_details(
         "order_number": order.order_number,
         "message": "Details saved",
     }
+
+
+@router.get("/card-link/{token}")
+async def card_link_info(
+    token: str,
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    Bootstrap for the self-serve card-details page. Returns ONLY safe order context
+    (never stored card data), gated by the self-contained card-link token.
+    """
+    order = await _order_from_card_token(db, token, brand)
+    locked = order.status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED)
+    return {
+        "success": True,
+        "order_number": order.order_number,
+        "service_type": order.service_type.value if order.service_type else None,
+        "card": order.card_design or "Metal Card",
+        "name_on_card": order.name_on_card or "",
+        "already_submitted": order.card_details_submitted_at is not None,
+        "locked": locked,
+    }
+
+
+@router.post("/card-details")
+async def submit_card_details(
+    data: CardDetailsSubmit,
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    Store the customer's card-engraving details. Sensitive fields are encrypted at
+    rest (app/core/crypto.py) and never logged. Gated by the card-link token;
+    locked once the order is in fulfilment. The engraved name reuses name_on_card.
+    """
+    order = await _order_from_card_token(db, data.token, brand)
+    if order.status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "success": False,
+                "message": "Your order is already being prepared — contact support to change details.",
+            },
+        )
+
+    if data.nameOnCard and data.nameOnCard.strip():
+        order.name_on_card = data.nameOnCard.strip()
+    order.card_number_enc = encrypt_field((data.cardNumber or "").strip() or None)
+    order.card_expiry_enc = encrypt_field((data.expiry or "").strip() or None)
+    order.card_cvv_enc = encrypt_field((data.cvv or "").strip() or None)
+    order.card_front_code_enc = encrypt_field((data.frontCode or "").strip() or None)
+    order.card_engraving_note = (data.note or "").strip() or None
+    order.card_details_submitted_at = datetime.utcnow()
+    order.updated_at = datetime.utcnow()
+    await db.commit()
+
+    logger.info(
+        "Card engraving details saved",
+        order_number=order.order_number,
+        brand=brand.slug,
+    )
+    return {"success": True, "order_number": order.order_number, "message": "Card details saved"}
 
 
 @router.post("/track", response_model=OrderTrackResponse)

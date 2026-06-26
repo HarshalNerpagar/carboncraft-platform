@@ -228,6 +228,30 @@ class Order(Base):
         comment="Position of name: front, back",
     )
 
+    # --- Card details to engrave (self-serve card-details page) ---
+    # Sensitive fields are stored ENCRYPTED at rest (app/core/crypto.py). The
+    # engraved name reuses name_on_card above; note + timestamp are plaintext.
+    card_number_enc: Mapped[Optional[str]] = mapped_column(
+        String(512), nullable=True, comment="Encrypted card number to engrave"
+    )
+    card_expiry_enc: Mapped[Optional[str]] = mapped_column(
+        String(256), nullable=True, comment="Encrypted expiry to engrave"
+    )
+    card_cvv_enc: Mapped[Optional[str]] = mapped_column(
+        String(256), nullable=True, comment="Encrypted CVV to engrave"
+    )
+    card_front_code_enc: Mapped[Optional[str]] = mapped_column(
+        String(256), nullable=True, comment="Encrypted front 4-digit code to engrave"
+    )
+    card_engraving_note: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True, comment="Customer note before printing"
+    )
+    card_details_submitted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When the customer submitted card-engraving details",
+    )
+
     # Status
     status: Mapped[OrderStatus] = mapped_column(
         Enum(OrderStatus, values_callable=lambda x: [e.value for e in x]),

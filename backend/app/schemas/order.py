@@ -197,6 +197,10 @@ class OrderResponse(BaseModel):
     customization_notes: Optional[str] = None
     name_on_card: Optional[str] = None
     name_position: Optional[str] = None
+    # Card-engraving details: only a presence flag + the plaintext note here; the
+    # sensitive values come solely from the auth-gated reveal endpoint.
+    has_card_details: bool = False
+    card_engraving_note: Optional[str] = None
 
     # Pricing
     subtotal: Decimal
