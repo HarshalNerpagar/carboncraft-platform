@@ -29,7 +29,11 @@ from app.integrations.instagram_client import instagram_client_for
 from app.services.profile_picture_service import fetch_instagram_profile_picture
 from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
-from app.services.welcome_service import should_send_first_touch, send_first_touch
+from app.services.welcome_service import (
+    should_send_first_touch,
+    send_first_touch,
+    maybe_schedule_wa_redirect,
+)
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, ConversationListUpdateEvent
 
@@ -249,6 +253,10 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 if should_send_first_touch(channel, brand, conv_locked, now):
                     conv_locked.last_greeted_at = now
                     greet_ctx = (conversation.id, channel.id, customer.id)
+                # Capture brand/channel primitives now (channel/brand objects must NOT be
+                # touched post-commit) for the independent WhatsApp-redirect scheduling.
+                sched_channel_type = channel.channel_type.value
+                sched_brand_slug = brand.slug if brand is not None else None
 
                 incoming_msg = await service.save_message(
                     db=db,
@@ -310,6 +318,10 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 # MetalExpress IG, else the per-channel text greeting. Never a human reply.
                 if greet_ctx is not None:
                     await send_first_touch(*greet_ctx)
+
+                # Schedule the delayed Instagram->WhatsApp redirect (both brands; runs
+                # ~5 min later via the arq queue, independent of the greeting).
+                await maybe_schedule_wa_redirect(conversation.id, sched_channel_type, sched_brand_slug)
 
         except Exception as e:
             logger.error(

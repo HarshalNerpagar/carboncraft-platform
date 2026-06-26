@@ -193,6 +193,23 @@ class Settings(BaseSettings):
         description="Process inbound webhooks via the arq queue + queue-worker "
                     "instead of in-process BackgroundTasks (off = in-process fallback).",
     )
+    ig_whatsapp_redirect_enabled: bool = Field(
+        default=True,
+        description="After a new Instagram DM, auto-send the 'Contact us on WhatsApp' "
+                    "redirect card to the customer (deferred via the arq queue). Applies "
+                    "to brands with a configured WhatsApp number (CarbonCraft, MetalExpress). "
+                    "The greeting/catalogue first-touch is unaffected.",
+    )
+    ig_whatsapp_redirect_delay_seconds: int = Field(
+        default=300,
+        description="Delay before the Instagram->WhatsApp redirect card is sent, so the "
+                    "customer can browse the greeting/catalogue first (default 5 min).",
+    )
+    ig_whatsapp_redirect_cooldown_seconds: int = Field(
+        default=86400,
+        description="Minimum seconds between redirect sends to the same conversation "
+                    "(once per session; mirrors the 24h greeting cooldown).",
+    )
     allowed_origins: str = Field(
         default="",
         description="CORS allowed origins (comma-separated)",

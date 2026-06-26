@@ -245,3 +245,61 @@ async def send_first_touch(conversation_id: UUID, channel_id: UUID, customer_id:
                         conversation_id=str(conversation_id), channel=channel.channel_type.value)
     except Exception as e:
         logger.error("Failed to send first-touch", conversation_id=str(conversation_id), error=str(e))
+
+
+async def maybe_schedule_wa_redirect(conversation_id, channel_type: str, brand_slug) -> None:
+    """
+    Schedule the deferred "Contact us on WhatsApp" redirect for a new Instagram DM.
+
+    The greeting/first-touch is unaffected; this is an INDEPENDENT, delayed nudge so the
+    customer browses the catalogue first, then is funnelled to WhatsApp. Enabled for both
+    brands that have a WhatsApp number (CarbonCraft + MetalExpress) — it does NOT depend on
+    greeting_enabled, so CarbonCraft (greeting off) still gets it.
+
+    Best-effort — never breaks inbound processing:
+      - a Redis NX key throttles to at most once per cooldown per conversation,
+      - the deferred job's `_job_id` dedups concurrent messages within the delay window,
+      - the task itself re-checks idempotency (redirect marker + messaging window) at fire
+        time, so arq's at-least-once delivery can't double-send.
+
+    Takes primitives (not ORM objects) because the caller invokes it AFTER commit.
+    """
+    from app.core.config import settings
+    from app.services.catalogue import whatsapp_redirect_url
+
+    if not settings.ig_whatsapp_redirect_enabled:
+        return
+    if channel_type != ConversationChannel.INSTAGRAM.value:
+        return
+    if not brand_slug or whatsapp_redirect_url(brand_slug) is None:
+        return
+
+    try:
+        from app.queue.client import enqueue, get_arq_pool
+
+        pool = await get_arq_pool()
+        key = f"cc:waredir:sched:{conversation_id}"
+        # Throttle: schedule at most once per cooldown per conversation.
+        scheduled = await pool.set(key, "1", nx=True, ex=settings.ig_whatsapp_redirect_cooldown_seconds)
+        if not scheduled:
+            return
+        try:
+            await enqueue(
+                "send_ig_whatsapp_redirect_task",
+                str(conversation_id),
+                _defer_by=settings.ig_whatsapp_redirect_delay_seconds,
+                _job_id=f"waredir:{conversation_id}",
+            )
+        except Exception:
+            await pool.delete(key)  # release the throttle so a later message can reschedule
+            raise
+        logger.info(
+            "Scheduled IG->WhatsApp redirect",
+            conversation_id=str(conversation_id), brand=brand_slug,
+            delay_s=settings.ig_whatsapp_redirect_delay_seconds,
+        )
+    except Exception as e:
+        logger.warning(
+            "Failed to schedule IG->WhatsApp redirect",
+            conversation_id=str(conversation_id), error=str(e),
+        )

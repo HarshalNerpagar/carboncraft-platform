@@ -15,6 +15,7 @@ from app.queue.tasks import (
     ping_task,
     process_whatsapp_webhook_task,
     process_instagram_webhook_task,
+    send_ig_whatsapp_redirect_task,
 )
 
 logger = structlog.get_logger(__name__)
@@ -64,6 +65,7 @@ class WorkerSettings:
         ping_task,
         process_whatsapp_webhook_task,
         process_instagram_webhook_task,
+        send_ig_whatsapp_redirect_task,
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     on_startup = on_startup
