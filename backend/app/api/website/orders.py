@@ -145,6 +145,7 @@ class CardDetailsSubmit(BaseModel):
     expiry: Optional[str] = Field(None, max_length=10)
     cvv: Optional[str] = Field(None, max_length=8)
     frontCode: Optional[str] = Field(None, max_length=10)
+    memberSince: Optional[str] = Field(None, max_length=8)
     note: Optional[str] = Field(None, max_length=1000)
 
 
@@ -536,6 +537,26 @@ async def create_website_order(
             )
         )
 
+        # Self-transfer: the studio never sees the physical card, so nudge the
+        # customer (after a delay) to submit the engraving details — but only if
+        # they haven't already done it on-site. Deferred + conditional via arq.
+        if service_type == ServiceType.DIY:
+            try:
+                from app.queue.client import enqueue
+
+                await enqueue(
+                    "send_card_details_request_task",
+                    str(order.id),
+                    _defer_by=settings.card_details_request_delay_seconds,
+                    _job_id=f"cardreq:{order.id}",
+                )
+            except Exception as e:
+                logger.warning(
+                    "Failed to schedule card_details_request",
+                    order_number=order.order_number,
+                    error=str(e),
+                )
+
         return WebsiteOrderResponse(
             success=True,
             order_id=order_id_numeric,
@@ -678,6 +699,7 @@ async def card_link_info(
         "service_type": order.service_type.value if order.service_type else None,
         "card": order.card_design or "Metal Card",
         "name_on_card": order.name_on_card or "",
+        "member_since": order.card_member_since or "",
         "already_submitted": order.card_details_submitted_at is not None,
         "locked": locked,
     }
@@ -710,6 +732,7 @@ async def submit_card_details(
     order.card_expiry_enc = encrypt_field((data.expiry or "").strip() or None)
     order.card_cvv_enc = encrypt_field((data.cvv or "").strip() or None)
     order.card_front_code_enc = encrypt_field((data.frontCode or "").strip() or None)
+    order.card_member_since = (data.memberSince or "").strip() or None
     order.card_engraving_note = (data.note or "").strip() or None
     order.card_details_submitted_at = datetime.utcnow()
     order.updated_at = datetime.utcnow()

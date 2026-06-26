@@ -52,6 +52,107 @@ async def process_instagram_webhook_task(ctx, events: list) -> None:
     await process_incoming_instagram_messages(events=events)
 
 
+async def send_card_details_request_task(ctx, order_id: str) -> None:
+    """
+    Deferred: a while after a SELF-TRANSFER order, send the approved
+    'card_details_request' WhatsApp template (a tap-button to the card-details
+    page) — but ONLY if the customer hasn't already submitted their engraving
+    details. So on-site fillers are never pestered; only those who skipped it get
+    the nudge. Self-transfer only (the studio reads done-for-you cards directly).
+
+    Scheduled at order creation via `_defer_by`. At-most-once via a Redis guard so
+    a retried job never double-sends.
+    """
+    from uuid import UUID
+
+    import redis.asyncio as aioredis
+    from sqlalchemy import select
+
+    from app.core.config import settings
+    from app.core.database import async_session_maker
+    from app.models import Customer
+    from app.models.order import Order, OrderStatus, ServiceType
+    from app.api.website.deps import get_brand_whatsapp_channel
+    from app.api.website.orders import _make_card_link_token
+    from app.integrations.whatsapp_client import whatsapp_client_for
+    from app.services.whatsapp_service import WhatsAppService
+
+    async with async_session_maker() as db:
+        order = (
+            await db.execute(select(Order).where(Order.id == UUID(order_id)))
+        ).scalar_one_or_none()
+        if order is None:
+            return
+        # Only self-transfer, still pending, not in fulfilment.
+        if order.service_type != ServiceType.DIY:
+            return
+        if order.card_details_submitted_at is not None:
+            logger.info("card_details_request skipped — already submitted", order=order.order_number)
+            return
+        if order.status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED):
+            return
+
+        channel = await get_brand_whatsapp_channel(db, order.brand_id)
+        if channel is None:
+            return
+        customer = (
+            await db.execute(select(Customer).where(Customer.id == order.customer_id))
+        ).scalar_one_or_none()
+        phone = (customer.phone if customer else None) or order.shipping_phone
+        if not phone:
+            return
+        digits = "".join(c for c in str(phone) if c.isdigit())
+        if len(digits) == 10:  # stored 10-digit Indian number -> add country code
+            digits = "91" + digits
+        name = (customer.name if customer and customer.name else None) or order.shipping_name or "there"
+
+        # At-most-once: claim the send before doing it so a retry can't double-send.
+        r = aioredis.from_url(settings.redis_url)
+        try:
+            fresh = await r.set(f"cc:cardreq:sent:{order_id}", "1", nx=True, ex=86400)
+        finally:
+            await r.aclose()
+        if not fresh:
+            return
+
+        token = _make_card_link_token(order.id)
+        try:
+            res = await whatsapp_client_for(channel).send_template_message(
+                to=digits,
+                template_name="card_details_request",
+                language_code="en",
+                components=[
+                    {
+                        "type": "body",
+                        "parameters": [
+                            {"type": "text", "text": name},
+                            {"type": "text", "text": order.order_number},
+                        ],
+                    },
+                    {
+                        "type": "button",
+                        "sub_type": "url",
+                        "index": "0",
+                        "parameters": [{"type": "text", "text": token}],
+                    },
+                ],
+            )
+            wamid = res.get("messages", [{}])[0].get("id") if res else None
+            try:
+                await WhatsAppService().log_outbound_message(
+                    db,
+                    content="📝 Card details request sent\n\n[Template: card_details_request]",
+                    phone=digits,
+                    whatsapp_message_id=wamid,
+                    brand_id=order.brand_id,
+                )
+            except Exception:
+                pass
+            logger.info("card_details_request sent", order=order.order_number)
+        except Exception as e:
+            logger.warning("card_details_request send failed", order=order.order_number, error=str(e))
+
+
 async def send_ig_whatsapp_redirect_task(ctx, conversation_id: str) -> None:
     """
     Deferred: send the 'Contact us on WhatsApp' card to an Instagram conversation a few

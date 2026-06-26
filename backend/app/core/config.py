@@ -210,6 +210,12 @@ class Settings(BaseSettings):
         description="Minimum seconds between redirect sends to the same conversation "
                     "(once per session; mirrors the 24h greeting cooldown).",
     )
+    card_details_request_delay_seconds: int = Field(
+        default=600,
+        description="Delay before the 'card_details_request' WhatsApp template is sent "
+                    "after a self-transfer order — long enough for on-site fillers to "
+                    "finish first; only sent if details are still missing (default 10 min).",
+    )
     allowed_origins: str = Field(
         default="",
         description="CORS allowed origins (comma-separated)",
