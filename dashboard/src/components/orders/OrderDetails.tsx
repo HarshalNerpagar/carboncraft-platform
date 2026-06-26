@@ -799,6 +799,7 @@ function CardEngravingSection({
     { key: 'expiry', label: 'Expiry', sensitive: true, value: data?.expiry },
     { key: 'cvv', label: 'CVV', sensitive: true, value: data?.cvv },
     { key: 'front', label: 'Front 4-digit code', sensitive: true, value: data?.front_code },
+    { key: 'member', label: 'Member since', sensitive: false, value: order.card_member_since },
   ];
 
   return (

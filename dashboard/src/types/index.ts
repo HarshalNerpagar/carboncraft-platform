@@ -109,6 +109,7 @@ export interface Order {
   // Card-engraving details (sensitive values fetched separately via reveal endpoint)
   has_card_details?: boolean;
   card_engraving_note?: string;
+  card_member_since?: string;
   card_details_submitted_at?: string | null;
   estimated_delivery: string | null;
   shipped_at: string | null;
