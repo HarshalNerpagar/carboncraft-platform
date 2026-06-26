@@ -800,6 +800,8 @@ async def card_link_info(
         "card_type": order.card_type.value if order.card_type else None,
         "name_on_card": order.name_on_card or "",
         "member_since": order.card_member_since or "",
+        # QR/UPI orders ask the customer to attach their payment screenshot.
+        "collect_payment_proof": bool(order.awaiting_payment_verification),
         # Read-only price summary for the page.
         "amount": float(order.amount) if order.amount is not None else None,
         "advance_amount": float(order.advance_amount) if order.advance_amount is not None else None,
