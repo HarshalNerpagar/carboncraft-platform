@@ -17,6 +17,7 @@ Notes:
 
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 ME_SITE = "https://metalexpress.in"
 CC_SITE = "https://carboncraft.in"
@@ -69,20 +70,26 @@ def catalogue_summary_text() -> str:
 # --- "How it works" explainer card -----------------------------------------
 # A single generic-template card: a branded "How It Works" graphic + a crisp
 # header + a button linking to the storefront's process section (#process).
-HOWITWORKS_IMAGE_VERSION = "hiw2"  # bump when howitworks.jpg changes (busts caches)
+HOWITWORKS_IMAGE_VERSION = "hiw2"  # bump when ME's storefront howitworks.jpg changes
 HOWITWORKS_TITLE = "Simpler than you think"
 HOWITWORKS_SUBTITLE = "Your card never leaves you · 4 simple steps"
 HOWITWORKS_URL = f"{ME_SITE}/#process"
 
+# Landscape (1.91:1) aspect for IG generic-template cards whose graphic is WIDE
+# (Meta's "square" would crop a wide image). NOTE: the How It Works cards use SQUARE
+# brand images — Instagram crops cards to square by default, so a wide image gets cut —
+# and are sent with CATALOGUE_IMAGE_ASPECT_RATIO. This constant is kept for genuinely
+# landscape IG cards (e.g. the WhatsApp-redirect card below).
+HOWITWORKS_IG_ASPECT_RATIO = "horizontal"
+
 
 def build_howitworks_card() -> List[Dict[str, Any]]:
-    """Single-card 'How it works' explainer with a link button to the process section."""
-    image_url = f"{ME_SITE}/images/howitworks.jpg?v={HOWITWORKS_IMAGE_VERSION}"
+    """Single-card 'How it works' explainer (ME's square storefront image)."""
     return [
         {
             "title": HOWITWORKS_TITLE,
             "subtitle": HOWITWORKS_SUBTITLE,
-            "image_url": image_url,
+            "image_url": f"{ME_SITE}/images/howitworks.jpg?v={HOWITWORKS_IMAGE_VERSION}",
             "default_action": {"type": "web_url", "url": HOWITWORKS_URL},
             "buttons": [{"type": "web_url", "url": HOWITWORKS_URL, "title": "See how it works"}],
         }
@@ -207,3 +214,138 @@ WA_WELCOME: Dict[str, WaWelcome] = {
 def wa_welcome_for(brand_slug: str) -> Optional[WaWelcome]:
     """The WhatsApp welcome config for a brand slug, or None if it has none."""
     return WA_WELCOME.get(brand_slug)
+
+
+# --- CarbonCraft Instagram welcome -------------------------------------------
+# Same IG flow as MetalExpress (How It Works card → catalogue carousel), but with
+# CarbonCraft's own best-seller cards. Card art = square 1080x1080 glassmorphism
+# renders hosted at carboncraft.in/images/cc-catalogue/. "Order now" → the product
+# page. All best-sellers are ₹2,999. (How It Works text matches ME; button → CC faq.)
+CC_IG_IMAGE_VERSION = "ccig1"  # bump when cc-catalogue/*.jpg cards change (busts caches)
+
+# Owner-curated best-sellers. slug = the carboncraft.in/product/<slug> page;
+# image_file = the generated square card under /images/cc-catalogue/.
+CARBONCRAFT_CATALOGUE: List[Dict[str, Any]] = [
+    {"slug": "premier_onyx_card", "name": "Premier Onyx", "price_inr": 2999, "image_file": "premier_onyx.jpg"},
+    {"slug": "monopoly_man_card", "name": "Monopoly Man", "price_inr": 2999, "image_file": "monopoly_man.jpg"},
+    {"slug": "signature_card_card", "name": "Signature Card", "price_inr": 2999, "image_file": "signature_card.jpg"},
+    {"slug": "monopoly_boss_card", "name": "Monopoly Boss", "price_inr": 2999, "image_file": "monopoly_boss.jpg"},
+    {"slug": "stratton_oakmont", "name": "Stratton Oakmont", "price_inr": 2999, "image_file": "stratton_oakmont.jpg"},
+    {"slug": "sword", "name": "Sword", "price_inr": 2999, "image_file": "sword.jpg"},
+]
+
+
+def build_carboncraft_elements() -> List[Dict[str, Any]]:
+    """Instagram generic-template cards for the CarbonCraft best-seller catalogue."""
+    elements: List[Dict[str, Any]] = []
+    for d in CARBONCRAFT_CATALOGUE:
+        order_url = f"{CC_SITE}/product/{d['slug']}"
+        elements.append(
+            {
+                "title": f"{d['name']} · ₹{d['price_inr']:,}",
+                "subtitle": CATALOGUE_SUBTITLE,
+                "image_url": f"{CC_SITE}/images/cc-catalogue/{d['image_file']}?v={CC_IG_IMAGE_VERSION}",
+                "default_action": {"type": "web_url", "url": order_url},
+                "buttons": [{"type": "web_url", "url": order_url, "title": "Order now"}],
+            }
+        )
+    # Final card: drive to the full catalogue so they can browse all 180+ designs.
+    all_url = f"{CC_SITE}/products"
+    elements.append(
+        {
+            "title": "View All Designs",
+            "subtitle": "Explore all 180+ designs on our site",
+            "image_url": f"{CC_SITE}/images/cc-catalogue/view_all.jpg?v={CC_IG_IMAGE_VERSION}",
+            "default_action": {"type": "web_url", "url": all_url},
+            "buttons": [{"type": "web_url", "url": all_url, "title": "View all designs"}],
+        }
+    )
+    return elements
+
+
+def carboncraft_catalogue_summary_text() -> str:
+    """Inbox summary line logged when the CarbonCraft catalogue is sent."""
+    return f"Sent the CarbonCraft catalogue ({len(CARBONCRAFT_CATALOGUE)} designs)"
+
+
+# CarbonCraft IG How It Works card — same text/style as ME, SQUARE image (IG crops
+# cards to square), button → carboncraft.in/faq.
+CC_IG_HOWITWORKS_IMAGE_URL = f"{CC_SITE}/images/howitworks_sq.jpg?v={CC_IG_IMAGE_VERSION}"
+
+
+def build_carboncraft_howitworks_card() -> List[Dict[str, Any]]:
+    """Single 'How it works' card for CarbonCraft Instagram (square image,
+    button → carboncraft.in/faq)."""
+    url = CC_HOWITWORKS_URL
+    return [
+        {
+            "title": HOWITWORKS_TITLE,
+            "subtitle": HOWITWORKS_SUBTITLE,
+            "image_url": CC_IG_HOWITWORKS_IMAGE_URL,
+            "default_action": {"type": "web_url", "url": url},
+            "buttons": [{"type": "web_url", "url": url, "title": "See how it works"}],
+        }
+    ]
+
+
+# --- "Contact us on WhatsApp" redirect card (Instagram) -----------------------
+# Instagram converts poorly vs WhatsApp, so high-volume IG DMs are deflected to the
+# brand's WhatsApp with a single generic-template card: the branded WhatsApp graphic
+# + one "Chat on WhatsApp" button that opens wa.me at that brand's number with a
+# prefilled greeting. Same card mechanism as the catalogue, so it works on the
+# existing permission (no App Review). Image is hosted on the CC storefront and
+# fetched by Meta server-side, so it serves BOTH brands' cards (see
+# SHARED_HOWITWORKS_IMAGE_URL for the same trick).
+#
+# Numbers MUST match each brand's WhatsApp Cloud number (channels.display_phone_number):
+#   CarbonCraft  +91 89990 10753 -> 918999010753
+#   MetalExpress +91 89997 37017 -> 918999737017
+WHATSAPP_REDIRECT_NUMBERS: Dict[str, str] = {
+    "carboncraft": "918999010753",
+    "metalexpress": "918999737017",
+}
+
+# Bump the ?v= when contact-whatsapp.jpg changes (busts Meta's + the CDN's cache).
+CONTACT_WHATSAPP_IMAGE_VERSION = "waredir1"
+CONTACT_WHATSAPP_IMAGE_URL = f"{CC_SITE}/images/contact-whatsapp.jpg?v={CONTACT_WHATSAPP_IMAGE_VERSION}"
+# The graphic is a 1.91:1 landscape (1956x1024) — send horizontal so Meta shows the
+# full card without cropping (same as the How It Works card, NOT the square catalogue).
+CONTACT_WHATSAPP_ASPECT_RATIO = HOWITWORKS_IG_ASPECT_RATIO
+
+WHATSAPP_REDIRECT_TITLE = "For instant support 💬"
+WHATSAPP_REDIRECT_SUBTITLE = "Tap below to chat with us on WhatsApp — we reply fastest there."
+WHATSAPP_REDIRECT_BUTTON = "Chat on WhatsApp"  # 16 chars (Meta button title limit is 20)
+WHATSAPP_REDIRECT_PREFILL = "Hi! I saw you on Instagram and want to know about your metal cards."
+
+
+def whatsapp_redirect_url(brand_slug: str) -> Optional[str]:
+    """The wa.me deep link (with prefilled greeting) for a brand, or None if unknown."""
+    number = WHATSAPP_REDIRECT_NUMBERS.get(brand_slug)
+    if not number:
+        return None
+    return f"https://wa.me/{number}?text={quote(WHATSAPP_REDIRECT_PREFILL)}"
+
+
+def build_whatsapp_redirect_card(brand_slug: str) -> List[Dict[str, Any]]:
+    """
+    Single generic-template card deflecting an Instagram DM to the brand's WhatsApp.
+
+    Returns [] if the brand has no WhatsApp number configured (caller skips it).
+    """
+    url = whatsapp_redirect_url(brand_slug)
+    if url is None:
+        return []
+    return [
+        {
+            "title": WHATSAPP_REDIRECT_TITLE,
+            "subtitle": WHATSAPP_REDIRECT_SUBTITLE,
+            "image_url": CONTACT_WHATSAPP_IMAGE_URL,
+            "default_action": {"type": "web_url", "url": url},
+            "buttons": [{"type": "web_url", "url": url, "title": WHATSAPP_REDIRECT_BUTTON}],
+        }
+    ]
+
+
+def whatsapp_redirect_summary_text() -> str:
+    """Inbox summary line logged when the WhatsApp redirect is sent (also the dedup marker)."""
+    return "Sent the WhatsApp-support redirect"

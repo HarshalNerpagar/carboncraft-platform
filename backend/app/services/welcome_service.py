@@ -29,8 +29,11 @@ from app.integrations.whatsapp_client import whatsapp_client_for
 from app.models import Brand, Channel, Conversation, Customer, MessageType, SenderType
 from app.models.conversation import ConversationChannel
 from app.services.catalogue import (
+    build_carboncraft_elements,
+    build_carboncraft_howitworks_card,
     build_howitworks_card,
     build_metalexpress_elements,
+    carboncraft_catalogue_summary_text,
     catalogue_summary_text,
     howitworks_summary_text,
     wa_welcome_for,
@@ -47,9 +50,9 @@ from app.websocket.manager import connection_manager
 
 logger = structlog.get_logger(__name__)
 
-# Brands whose Instagram first-touch is the catalogue carousel (How It Works + 5
+# Brands whose Instagram first-touch is the catalogue carousel (How It Works +
 # designs). WhatsApp brands are driven by the catalogue.WA_WELCOME registry instead.
-IG_WELCOME_BRAND_SLUGS = {"metalexpress"}
+IG_WELCOME_BRAND_SLUGS = {"metalexpress", "carboncraft"}
 
 # How the auto first-touch shows up as the sender in the inbox/list.
 FIRST_TOUCH_SENDER = "Auto first-touch"
@@ -140,13 +143,21 @@ async def _log_and_broadcast(
         logger.warning("Failed to broadcast first-touch summary", error=str(e))
 
 
-async def _send_ig_welcome(db, service, channel, customer, conversation) -> None:
-    """Instagram: How It Works card, then the 5-design catalogue carousel."""
+async def _send_ig_welcome(db, service, channel, customer, conversation, brand) -> None:
+    """Instagram: How It Works card, then the catalogue carousel (per brand)."""
     client = instagram_client_for(channel)
     igsid = customer.instagram_id
+    if brand.slug == "carboncraft":
+        hiw_elements = build_carboncraft_howitworks_card()
+        cat_elements = build_carboncraft_elements()
+        cat_summary = carboncraft_catalogue_summary_text()
+    else:  # metalexpress
+        hiw_elements = build_howitworks_card()
+        cat_elements = build_metalexpress_elements()
+        cat_summary = catalogue_summary_text()
     try:
         resp = await client.send_generic_template(
-            to_igsid=igsid, elements=build_howitworks_card(), image_aspect_ratio=CATALOGUE_IMAGE_ASPECT_RATIO,
+            to_igsid=igsid, elements=hiw_elements, image_aspect_ratio=CATALOGUE_IMAGE_ASPECT_RATIO,
         )
         await _log_and_broadcast(db, service, conversation, customer, howitworks_summary_text(),
                                  ig_message_id=resp.get("message_id") or resp.get("mid"))
@@ -154,9 +165,9 @@ async def _send_ig_welcome(db, service, channel, customer, conversation) -> None
         logger.error("First-touch how-it-works failed (IG)", conversation_id=str(conversation.id), error=str(e))
     try:
         resp = await client.send_generic_template(
-            to_igsid=igsid, elements=build_metalexpress_elements(), image_aspect_ratio=CATALOGUE_IMAGE_ASPECT_RATIO,
+            to_igsid=igsid, elements=cat_elements, image_aspect_ratio=CATALOGUE_IMAGE_ASPECT_RATIO,
         )
-        await _log_and_broadcast(db, service, conversation, customer, catalogue_summary_text(),
+        await _log_and_broadcast(db, service, conversation, customer, cat_summary,
                                  ig_message_id=resp.get("message_id") or resp.get("mid"))
     except Exception as e:
         logger.error("First-touch catalogue failed (IG)", conversation_id=str(conversation.id), error=str(e))
@@ -224,7 +235,7 @@ async def send_first_touch(conversation_id: UUID, channel_id: UUID, customer_id:
             if is_ig_catalogue_welcome(channel, brand):
                 if not customer.instagram_id:
                     return
-                await _send_ig_welcome(db, service, channel, customer, conversation)
+                await _send_ig_welcome(db, service, channel, customer, conversation, brand)
             else:  # WhatsApp catalogue welcome
                 if not customer.phone:
                     return
