@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -113,6 +113,16 @@ class OrderAttachment(Base):
         Text,
         nullable=True,
         comment="Description or notes about the attachment",
+    )
+
+    # Payment proof: True when this attachment is a customer's payment screenshot
+    # (UPI/QR advance) awaiting/used for supervisor verification — distinguishes it
+    # from card photos so the dashboard can surface it on the order for verification.
+    is_payment_proof: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="True if this is a payment screenshot (for manual advance verification)",
     )
 
     # WhatsApp Integration

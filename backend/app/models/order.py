@@ -190,6 +190,12 @@ class Order(Base):
         nullable=True,
         comment="Reason for flagging",
     )
+    awaiting_payment_verification: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Agent QR/UPI order whose advance screenshot a supervisor must verify",
+    )
 
     # Order Details
     card_type: Mapped[CardType] = mapped_column(

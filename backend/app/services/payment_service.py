@@ -912,6 +912,7 @@ Thank you for choosing CarbonCraft! 🙏"""
 
         payment = Payment(
             order_id=order_id,
+            brand_id=order.brand_id,
             amount=amount,
             payment_type=payment_type,
             status=TransactionStatus.SUCCESS,
@@ -948,6 +949,125 @@ Thank you for choosing CarbonCraft! 🙏"""
             bank_reference=bank_reference,
         )
 
+        return payment
+
+    async def record_pending_advance(
+        self,
+        order_id: uuid.UUID,
+        amount: Decimal,
+        method: PaymentMethod = PaymentMethod.UPI,
+        upi_id: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Payment:
+        """
+        Record a manual UPI/QR advance the customer paid OUTSIDE Razorpay, held
+        UNVERIFIED until a supervisor reviews the payment proof.
+
+        Creates a PENDING advance Payment ledger row WITHOUT marking the order as
+        paid (advance_paid/payment_status untouched) — so unverified money never
+        counts as revenue and the order stays in the verification queue until an
+        admin calls verify_payment(). The amount is the agent-entered advance
+        (default ₹1,000); a wildly-too-large amount is flagged, not rejected,
+        since the negotiated total is the agent's to set.
+        """
+        order = await self._get_order(order_id)
+        if not order:
+            raise ValueError(f"Order {order_id} not found")
+
+        if amount <= 0:
+            raise ValueError(f"Advance amount must be positive, got ₹{amount}")
+        if amount > order.amount + self.PICKUP_FEE:
+            order.flagged_for_review = True
+            order.flag_reason = (
+                f"Advance ₹{amount} exceeds order total ₹{order.amount}"
+            )
+
+        payment = Payment(
+            order_id=order_id,
+            brand_id=order.brand_id,
+            amount=amount,
+            payment_type=PaymentType.ADVANCE,
+            status=TransactionStatus.PENDING,  # awaiting supervisor verification
+            method=method,
+            upi_id=upi_id,
+            notes=notes or "QR/UPI advance — awaiting verification",
+        )
+        self.db.add(payment)
+        await self.db.commit()
+        await self.db.refresh(payment)
+
+        logger.info(
+            "Pending advance recorded (unverified)",
+            payment_id=str(payment.id),
+            order_id=str(order_id),
+            amount=float(amount),
+        )
+        return payment
+
+    async def verify_payment(
+        self,
+        payment_id: uuid.UUID,
+        admin_id: uuid.UUID,
+    ) -> Payment:
+        """
+        Supervisor verifies a PENDING manual payment after checking the proof
+        screenshot. Flips the Payment to SUCCESS, marks the order paid, records
+        who verified, and moves the order out of the PENDING verification queue
+        into the live pipeline. Idempotent (re-verifying is a no-op).
+        """
+        payment = await self.get_payment(payment_id)
+        if not payment:
+            raise ValueError(f"Payment {payment_id} not found")
+        order = await self._get_order(payment.order_id)
+        if not order:
+            raise ValueError(f"Order {payment.order_id} not found")
+
+        # Already verified — no-op (idempotent under double-clicks/retries).
+        if payment.status == TransactionStatus.SUCCESS and payment.verified_at is not None:
+            return payment
+
+        payment.status = TransactionStatus.SUCCESS
+        payment.verified_at = datetime.utcnow()
+        payment.verified_amount = payment.amount
+
+        if payment.payment_type == PaymentType.FULL:
+            order.payment_status = PaymentStatus.FULLY_PAID
+            order.advance_paid = payment.amount
+        elif payment.payment_type == PaymentType.BALANCE:
+            order.balance_paid = (order.balance_paid or Decimal("0")) + payment.amount
+            total_paid = (order.advance_paid or Decimal("0")) + (
+                order.balance_paid or Decimal("0")
+            )
+            if total_paid >= order.amount:
+                order.payment_status = PaymentStatus.FULLY_PAID
+        else:  # ADVANCE
+            order.advance_paid = payment.amount
+            if order.payment_status != PaymentStatus.COD:
+                order.payment_status = PaymentStatus.ADVANCE_PAID
+
+        order.verified_by_agent_id = admin_id
+        order.awaiting_payment_verification = False
+
+        # Promote the shell out of the verification queue. CONFIRMED if the
+        # customer already submitted their details, else ADVANCE_RECEIVED.
+        if order.status == OrderStatus.PENDING:
+            if order.card_details_submitted_at is not None:
+                order.status = OrderStatus.CONFIRMED
+                if not order.confirmed_at:
+                    order.confirmed_at = datetime.utcnow()
+            else:
+                order.status = OrderStatus.ADVANCE_RECEIVED
+
+        await self.db.commit()
+        await self.db.refresh(payment)
+
+        logger.info(
+            "Manual payment verified by supervisor",
+            payment_id=str(payment.id),
+            order_id=str(order.id),
+            verified_by=str(admin_id),
+            payment_status=order.payment_status.value,
+        )
         return payment
 
     async def process_refund(

@@ -5,11 +5,13 @@ Full order management API for the admin dashboard.
 """
 
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,8 +19,20 @@ from sqlalchemy.orm import selectinload
 
 from app.core.crypto import decrypt_field
 from app.core.database import get_db
-from app.models.order import Order, OrderCreatedByType, OrderStatus, PaymentStatus
+from app.models.order import (
+    CardType,
+    Order,
+    OrderCreatedByType,
+    OrderStatus,
+    PaymentStatus,
+    ServiceType,
+)
 from app.models.order_audit_log import OrderAuditAction
+
+# Brands whose website hosts the self-serve "complete your order" intake page, so a
+# QR order on that brand can auto-send the customer the WhatsApp link. (MetalExpress
+# only for now; CarbonCraft gets the page in a later phase.)
+INTAKE_LINK_BRANDS = {"metalexpress"}
 from app.models.agent import Agent, AgentRole
 from app.models.customer import Customer
 from app.models.conversation import Conversation, ConversationChannel
@@ -46,6 +60,21 @@ from app.services.order_audit_service import order_audit_service
 logger = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["Orders"])
+
+
+class QrOrderCreate(BaseModel):
+    """Agent records an order paid by UPI/QR in chat (the advance is held for
+    supervisor verification; the customer fills the rest via the intake link)."""
+
+    conversation_id: UUID
+    card_type: CardType
+    card_design: Optional[str] = Field(None, max_length=200)
+    service_type: ServiceType = ServiceType.DIY
+    total_amount: Decimal = Field(..., gt=Decimal("0"), description="Negotiated total price")
+    advance_amount: Decimal = Field(
+        default=Decimal("1000"), ge=Decimal("0"), description="Advance paid via QR (default ₹1000)"
+    )
+    upi_ref: Optional[str] = Field(None, max_length=100, description="UPI ref / UTR (optional)")
 
 
 async def _save_outbound_message(
@@ -93,6 +122,27 @@ def _loaded_brand(order) -> Optional[BrandBasic]:
     return BrandBasic(id=brand.id, slug=brand.slug, name=brand.name, color=brand.color)
 
 
+def _payment_proof_url(order) -> Optional[str]:
+    """
+    URL of the order's payment screenshot, but ONLY if attachments are eager-loaded
+    (avoids a lazy load in this sync helper / async context). Endpoints that want it
+    must selectinload(Order.attachments) — get_order() does; the list view does not.
+    """
+    try:
+        if "attachments" in sa_inspect(order).unloaded:
+            return None
+        attachments = order.attachments or []
+    except Exception:
+        return None
+    for att in attachments:
+        if getattr(att, "is_payment_proof", False):
+            path = att.public_url or att.file_path or ""
+            if path.startswith("uploads/"):
+                return "/" + path
+            return path if path.startswith(("/", "http")) else f"/{path}"
+    return None
+
+
 def _order_to_response(order) -> OrderResponse:
     """Convert Order model to OrderResponse schema."""
     # Derive card_design from card_type if not explicitly set
@@ -105,6 +155,12 @@ def _order_to_response(order) -> OrderResponse:
             id=order.created_by_agent.id,
             name=order.created_by_agent.name,
         )
+
+    # Agent QR/UPI order whose advance still needs supervisor verification.
+    needs_payment_verification = bool(order.awaiting_payment_verification) and order.status not in (
+        OrderStatus.CANCELLED,
+        OrderStatus.REFUNDED,
+    )
 
     return OrderResponse(
         id=order.id,
@@ -128,6 +184,9 @@ def _order_to_response(order) -> OrderResponse:
         has_card_details=order.card_details_submitted_at is not None,
         card_engraving_note=order.card_engraving_note,
         card_member_since=order.card_member_since,
+        card_details_submitted_at=order.card_details_submitted_at,
+        payment_proof_url=_payment_proof_url(order),
+        needs_payment_verification=needs_payment_verification,
         subtotal=order.subtotal,
         discount=order.discount,
         amount=order.amount,
@@ -172,6 +231,7 @@ async def list_orders(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     source: Optional[str] = Query(default=None),
+    needs_verification: Optional[bool] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
@@ -186,6 +246,7 @@ async def list_orders(
     - **date_from**: Filter orders from this date
     - **date_to**: Filter orders until this date
     - **source**: Filter by source (website, whatsapp, instagram, dashboard)
+    - **needs_verification**: Only agent QR orders awaiting supervisor payment verification
     """
     service = OrderService(db)
     orders, total = await service.list_orders(
@@ -197,6 +258,7 @@ async def list_orders(
         date_from=date_from,
         date_to=date_to,
         source=source,
+        needs_verification=needs_verification,
     )
 
     total_pages = (total + per_page - 1) // per_page if total > 0 else 1
@@ -702,6 +764,121 @@ async def create_order(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         )
+
+
+@router.post("/record-qr-order", status_code=status.HTTP_201_CREATED)
+async def record_qr_order(
+    data: QrOrderCreate,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """
+    One-tap intake for an order paid by UPI/QR in a WhatsApp chat (the ~70-80% that
+    never reached the dashboard). The agent enters only what they know — product,
+    negotiated total, advance (default ₹1,000), service type — and this:
+
+    1. Creates the Order (status=PENDING, source=DASHBOARD, created_by=AGENT, brand
+       derived from the conversation), linked to the customer + conversation.
+    2. Records the advance as a PENDING Payment ledger row — UNVERIFIED, so it sits
+       in the "Needs verification" queue until a supervisor confirms the screenshot.
+    3. Auto-sends the customer the self-serve "complete your order" WhatsApp link
+       (brands with an intake page only — MetalExpress for now).
+
+    The customer then fills shipping + engraving + uploads the payment screenshot;
+    a supervisor verifies it to make the order live.
+    """
+    from app.models.brand import Brand
+    from app.models.payment import PaymentMethod
+    from app.services.payment_service import PaymentService
+    from app.api.website.orders import send_card_details_link, _make_card_link_token
+
+    conv = (
+        await db.execute(select(Conversation).where(Conversation.id == data.conversation_id))
+    ).scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    if conv.brand_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Conversation has no brand — cannot record a tracked order",
+        )
+
+    order_data = OrderCreate(
+        customer_id=conv.customer_id,
+        conversation_id=conv.id,
+        brand_id=conv.brand_id,
+        card_type=data.card_type,
+        service_type=data.service_type,
+        card_design=data.card_design,
+        subtotal=data.total_amount,
+        payment_option="advance",
+        advance_payment=data.advance_amount,
+        source="dashboard",
+    )
+
+    service = OrderService(db)
+    try:
+        try:
+            order = await service.create_order(order_data, agent_id=current_agent.id)
+        except IntegrityError:
+            # Order-number collision (MAX+1 race) — retry once with a fresh number.
+            await db.rollback()
+            order = await service.create_order(order_data, agent_id=current_agent.id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    # Agent-creation tracking (create_order doesn't set these).
+    order.created_by_type = OrderCreatedByType.AGENT
+    order.created_by_agent_id = current_agent.id
+    order.agent_id = current_agent.id
+    await db.commit()
+    order_id = order.id  # plain value — survives the expire_all() before the reload
+
+    # Advance held UNVERIFIED until a supervisor confirms the payment screenshot.
+    if data.advance_amount and data.advance_amount > 0:
+        try:
+            await PaymentService(db).record_pending_advance(
+                order.id,
+                data.advance_amount,
+                method=PaymentMethod.UPI,
+                upi_id=data.upi_ref,
+                notes="QR/UPI advance in chat — awaiting verification",
+            )
+            order.awaiting_payment_verification = True
+            await db.commit()
+        except ValueError as e:
+            logger.warning("QR advance record failed", order=order.order_number, error=str(e))
+
+    # Auto-send the intake link (brands with an intake page only).
+    token = _make_card_link_token(order.id)
+    link_sent = False
+    brand = (
+        await db.execute(select(Brand).where(Brand.id == order.brand_id))
+    ).scalar_one_or_none()
+    if brand and brand.slug in INTAKE_LINK_BRANDS:
+        try:
+            link_sent = await send_card_details_link(db, order)
+        except Exception as e:
+            logger.warning("QR order intake-link send failed", order=order.order_number, error=str(e))
+
+    logger.info(
+        "QR order recorded",
+        order_number=order.order_number,
+        agent_id=str(current_agent.id),
+        brand=brand.slug if brand else None,
+        link_sent=link_sent,
+    )
+
+    # Expire the identity map so the reload reflects the just-added pending payment
+    # (the cached order's payments collection is otherwise stale under expire_on_commit=False).
+    db.expire_all()
+    order = await service.get_order(order_id)
+    return {
+        "success": True,
+        "order": _order_to_response(order),
+        "card_link_token": token,
+        "link_sent": link_sent,
+    }
 
 
 @router.patch("/{order_id}", response_model=OrderResponse)
@@ -1270,3 +1447,72 @@ async def clear_order_flag(
         "order_id": str(order_id),
         "verified_by": current_agent.name,
     }
+
+
+@router.post("/{order_id}/verify-payment", response_model=OrderResponse)
+async def verify_order_payment(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """
+    Supervisor verifies a QR/UPI advance after reviewing the customer's payment
+    screenshot. Flips the pending advance to verified, marks the order paid, and
+    moves it out of the "Needs verification" queue into the live pipeline.
+
+    Admin-only — this is the fraud gate against faked screenshots.
+    """
+    from app.models.payment import PaymentType, TransactionStatus
+    from app.services.payment_service import PaymentService
+
+    if current_agent.role != AgentRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only supervisors (admins) can verify payments",
+        )
+
+    service = OrderService(db)
+    order = await service.get_order(order_id)
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+
+    pending = next(
+        (
+            p
+            for p in (order.payments or [])
+            if p.status == TransactionStatus.PENDING and p.payment_type != PaymentType.REFUND
+        ),
+        None,
+    )
+    if pending is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending payment to verify for this order",
+        )
+
+    await PaymentService(db).verify_payment(pending.id, current_agent.id)
+
+    # Best-effort audit trail (skip cleanly if the enum value isn't defined).
+    try:
+        action = getattr(OrderAuditAction, "PAYMENT_VERIFIED", None)
+        if action is not None:
+            await order_audit_service.log_action(
+                db=db,
+                order_id=order_id,
+                action=action,
+                agent_id=current_agent.id,
+                description=f"QR/UPI advance ₹{pending.amount:,.0f} verified by supervisor",
+            )
+            await db.commit()
+    except Exception:
+        pass
+
+    logger.info(
+        "QR order payment verified",
+        order_id=str(order_id),
+        order_number=order.order_number,
+        agent_id=str(current_agent.id),
+    )
+
+    order = await service.get_order(order_id)
+    return _order_to_response(order)

@@ -93,6 +93,7 @@ class FileService:
         card_side: Optional[str] = None,
         whatsapp_media_id: Optional[str] = None,
         description: Optional[str] = None,
+        is_payment_proof: bool = False,
     ) -> OrderAttachment:
         """
         Upload a file and create an attachment record.
@@ -145,6 +146,7 @@ class FileService:
             card_side=card_side_enum,
             whatsapp_media_id=whatsapp_media_id,
             description=description,
+            is_payment_proof=is_payment_proof,
             storage_provider="local",
         )
 

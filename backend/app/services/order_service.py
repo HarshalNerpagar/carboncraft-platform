@@ -16,7 +16,14 @@ from sqlalchemy.orm import selectinload
 
 from app.models.brand import Brand
 from app.models.customer import Customer
-from app.models.order import Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
+from app.models.order import (
+    Order,
+    OrderCreatedByType,
+    OrderSource,
+    OrderStatus,
+    PaymentStatus,
+    ServiceType,
+)
 from app.schemas.order import OrderCreate, OrderStats, OrderUpdate
 from app.services.lead_scoring_service import score_order_event
 from app.utils.phone import normalize_phone_for_db
@@ -259,6 +266,7 @@ class OrderService:
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
         source: Optional[str] = None,
+        needs_verification: Optional[bool] = None,
     ) -> Tuple[List[Order], int]:
         """List orders with filters and pagination."""
 
@@ -273,6 +281,12 @@ class OrderService:
 
         if status:
             filters.append(Order.status == status)
+
+        if needs_verification:
+            # The "Needs verification" queue: agent QR/UPI orders awaiting a
+            # supervisor's payment-screenshot verification.
+            filters.append(Order.awaiting_payment_verification.is_(True))
+            filters.append(Order.status.notin_([OrderStatus.CANCELLED, OrderStatus.REFUNDED]))
 
         if payment_status:
             filters.append(Order.payment_status == payment_status)
@@ -407,13 +421,24 @@ class OrderService:
         total_result = await self.db.execute(select(func.count(Order.id)))
         total_orders = total_result.scalar() or 0
 
-        # Pending orders
+        # Pending orders — exclude QR orders still awaiting payment verification
+        # (they live in their own "Needs verification" queue).
         pending_result = await self.db.execute(
             select(func.count(Order.id)).where(
-                Order.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED])
+                Order.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED]),
+                Order.awaiting_payment_verification.is_(False),
             )
         )
         pending_orders = pending_result.scalar() or 0
+
+        # Needs-verification queue count (agent QR orders awaiting supervisor verify).
+        needs_verification_result = await self.db.execute(
+            select(func.count(Order.id)).where(
+                Order.awaiting_payment_verification.is_(True),
+                Order.status.notin_([OrderStatus.CANCELLED, OrderStatus.REFUNDED]),
+            )
+        )
+        needs_verification_count = needs_verification_result.scalar() or 0
 
         # In production
         production_result = await self.db.execute(
@@ -484,6 +509,7 @@ class OrderService:
             total_revenue=total_revenue,
             today_revenue=today_revenue,
             pending_payments=pending_payments,
+            needs_verification_count=needs_verification_count,
             conversion_rate=0.0,  # Calculate from leads later
         )
 

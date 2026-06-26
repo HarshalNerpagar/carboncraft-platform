@@ -202,6 +202,12 @@ class OrderResponse(BaseModel):
     has_card_details: bool = False
     card_engraving_note: Optional[str] = None
     card_member_since: Optional[str] = None
+    card_details_submitted_at: Optional[datetime] = None
+
+    # QR-order verification: the customer's payment-screenshot URL + whether this
+    # agent-created order is still awaiting supervisor payment verification.
+    payment_proof_url: Optional[str] = None
+    needs_payment_verification: bool = False
 
     # Pricing
     subtotal: Decimal
@@ -292,6 +298,9 @@ class OrderStats(BaseModel):
     total_revenue: Decimal
     today_revenue: Decimal
     pending_payments: Decimal
+
+    # Agent QR orders awaiting supervisor payment verification.
+    needs_verification_count: int = 0
 
     conversion_rate: float = 0.0  # orders from WhatsApp / total leads
 

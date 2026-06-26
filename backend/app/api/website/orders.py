@@ -17,7 +17,7 @@ from uuid import UUID
 
 import razorpay
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,7 +27,7 @@ from app.core.database import get_db, async_session_maker
 from app.api.website.deps import get_website_brand, get_brand_whatsapp_channel
 from app.integrations.whatsapp_client import whatsapp_client_for
 from app.models import Brand
-from app.models.order import CardType, OrderStatus, ServiceType
+from app.models.order import CardType, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import PaymentType
 from app.schemas.order import OrderCreate
 from app.utils.phone import normalize_phone_for_db
@@ -137,7 +137,8 @@ class OrderCompleteDetails(BaseModel):
 
 
 class CardDetailsSubmit(BaseModel):
-    """Engraving details from the self-serve card-details page (token-authorised)."""
+    """Engraving + shipping details from the self-serve "complete your order" page
+    (token-authorised)."""
 
     token: str
     nameOnCard: Optional[str] = Field(None, max_length=100)
@@ -147,6 +148,13 @@ class CardDetailsSubmit(BaseModel):
     frontCode: Optional[str] = Field(None, max_length=10)
     memberSince: Optional[str] = Field(None, max_length=8)
     note: Optional[str] = Field(None, max_length=1000)
+    # Shipping (collected on the same page so the order is fully tracked).
+    shippingName: Optional[str] = Field(None, max_length=100)
+    shippingAddress: Optional[str] = Field(None, max_length=500)
+    shippingCity: Optional[str] = Field(None, max_length=100)
+    shippingState: Optional[str] = Field(None, max_length=100)
+    shippingPincode: Optional[str] = Field(None, max_length=10)
+    shippingPhone: Optional[str] = Field(None, max_length=20)
 
 
 class OrderTrackRequest(BaseModel):
@@ -253,6 +261,90 @@ async def _order_from_card_token(db: AsyncSession, token: Optional[str], brand: 
             detail={"success": False, "message": "Order not found"},
         )
     return order
+
+
+async def send_card_details_link(db: AsyncSession, order, *, force: bool = False) -> bool:
+    """
+    Send the approved `card_details_request` WhatsApp template — a tap-button to the
+    self-serve "complete your order" page — to an order's customer, from that order's
+    BRAND number. At-most-once per order via a Redis NX guard (so an arq retry or a
+    later nudge never double-sends); pass force=True to bypass the guard (manual resend).
+
+    This is a PURE send: callers own the gating. The deferred website nudge only fires
+    for un-submitted self-transfer orders; the agent QR-order endpoint sends for any
+    agent-created order (the customer just chatted, so the 24h window is open).
+    Returns True if a message was sent.
+    """
+    import redis.asyncio as aioredis
+    from sqlalchemy import select as _select
+
+    from app.models import Customer
+    from app.services.whatsapp_service import WhatsAppService
+
+    channel = await get_brand_whatsapp_channel(db, order.brand_id)
+    if channel is None:
+        logger.warning("card_details_link: brand has no WhatsApp channel", order=order.order_number)
+        return False
+
+    customer = (
+        await db.execute(_select(Customer).where(Customer.id == order.customer_id))
+    ).scalar_one_or_none()
+    phone = (customer.phone if customer else None) or order.shipping_phone
+    if not phone:
+        logger.warning("card_details_link: no phone for order", order=order.order_number)
+        return False
+    digits = "".join(c for c in str(phone) if c.isdigit())
+    if len(digits) == 10:  # stored 10-digit Indian number -> add country code
+        digits = "91" + digits
+    name = (customer.name if customer and customer.name else None) or order.shipping_name or "there"
+
+    # At-most-once: claim the send before doing it so a retry can't double-send.
+    r = aioredis.from_url(settings.redis_url)
+    try:
+        fresh = await r.set(f"cc:cardreq:sent:{order.id}", "1", nx=True, ex=86400)
+    finally:
+        await r.aclose()
+    if not fresh and not force:
+        return False
+
+    token = _make_card_link_token(order.id)
+    try:
+        res = await whatsapp_client_for(channel).send_template_message(
+            to=digits,
+            template_name="card_details_request",
+            language_code="en",
+            components=[
+                {
+                    "type": "body",
+                    "parameters": [
+                        {"type": "text", "text": name},
+                        {"type": "text", "text": order.order_number},
+                    ],
+                },
+                {
+                    "type": "button",
+                    "sub_type": "url",
+                    "index": "0",
+                    "parameters": [{"type": "text", "text": token}],
+                },
+            ],
+        )
+        wamid = res.get("messages", [{}])[0].get("id") if res else None
+        try:
+            await WhatsAppService().log_outbound_message(
+                db,
+                content="📝 Card details request sent\n\n[Template: card_details_request]",
+                phone=digits,
+                whatsapp_message_id=wamid,
+                brand_id=order.brand_id,
+            )
+        except Exception:
+            pass
+        logger.info("card_details_request sent", order=order.order_number)
+        return True
+    except Exception as e:
+        logger.warning("card_details_request send failed", order=order.order_number, error=str(e))
+        return False
 
 
 def _fetch_razorpay_contact(payment_id: Optional[str]) -> dict:
@@ -693,13 +785,33 @@ async def card_link_info(
     """
     order = await _order_from_card_token(db, token, brand)
     locked = order.status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED)
+
+    # Hide placeholder shipping values (set when an order is created before the
+    # customer fills in their address) so the form starts blank, not pre-filled junk.
+    def _clean(v: Optional[str]) -> str:
+        s = (v or "").strip()
+        return "" if s in ("", "To be collected", "000000") else s
+
     return {
         "success": True,
         "order_number": order.order_number,
         "service_type": order.service_type.value if order.service_type else None,
         "card": order.card_design or "Metal Card",
+        "card_type": order.card_type.value if order.card_type else None,
         "name_on_card": order.name_on_card or "",
         "member_since": order.card_member_since or "",
+        # Read-only price summary for the page.
+        "amount": float(order.amount) if order.amount is not None else None,
+        "advance_amount": float(order.advance_amount) if order.advance_amount is not None else None,
+        "advance_paid": float(order.advance_paid) if order.advance_paid is not None else None,
+        "balance_due": float(order.balance_due) if order.balance_due is not None else None,
+        # Shipping prefill (blank for fresh QR orders).
+        "shipping_name": _clean(order.shipping_name),
+        "shipping_address": _clean(order.shipping_address),
+        "shipping_city": _clean(order.shipping_city),
+        "shipping_state": _clean(order.shipping_state),
+        "shipping_pincode": _clean(order.shipping_pincode),
+        "shipping_phone": _clean(order.shipping_phone),
         "already_submitted": order.card_details_submitted_at is not None,
         "locked": locked,
     }
@@ -734,16 +846,85 @@ async def submit_card_details(
     order.card_front_code_enc = encrypt_field((data.frontCode or "").strip() or None)
     order.card_member_since = (data.memberSince or "").strip() or None
     order.card_engraving_note = (data.note or "").strip() or None
+
+    # Shipping (collected on the same page). Only overwrite with non-empty values.
+    if data.shippingName and data.shippingName.strip():
+        order.shipping_name = data.shippingName.strip()
+        if order.customer and (not order.customer.name or order.customer.name == "Customer"):
+            order.customer.name = data.shippingName.strip()
+    if data.shippingAddress and data.shippingAddress.strip():
+        order.shipping_address = data.shippingAddress.strip()
+    if data.shippingCity and data.shippingCity.strip():
+        order.shipping_city = data.shippingCity.strip()
+    if data.shippingState and data.shippingState.strip():
+        order.shipping_state = data.shippingState.strip()
+    if data.shippingPincode and data.shippingPincode.strip():
+        order.shipping_pincode = data.shippingPincode.strip()
+    if data.shippingPhone and data.shippingPhone.strip():
+        order.shipping_phone = data.shippingPhone.strip()
+
     order.card_details_submitted_at = datetime.utcnow()
+    # Confirm the order ONLY if the advance is already verified/paid. Agent QR orders
+    # stay PENDING here (awaiting supervisor verification of the payment screenshot).
+    if order.status == OrderStatus.PENDING and order.payment_status in (
+        PaymentStatus.ADVANCE_PAID,
+        PaymentStatus.FULLY_PAID,
+    ):
+        order.status = OrderStatus.CONFIRMED
+        if not order.confirmed_at:
+            order.confirmed_at = datetime.utcnow()
     order.updated_at = datetime.utcnow()
     await db.commit()
 
     logger.info(
-        "Card engraving details saved",
+        "Card details + shipping saved",
         order_number=order.order_number,
         brand=brand.slug,
     )
-    return {"success": True, "order_number": order.order_number, "message": "Card details saved"}
+    return {"success": True, "order_number": order.order_number, "message": "Order details saved"}
+
+
+@router.post("/payment-screenshot")
+async def upload_payment_screenshot(
+    token: str = Form(...),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    Store the customer's payment screenshot for an order (UPI/QR advance proof),
+    gated by the card-link token. Saved as an OrderAttachment flagged is_payment_proof
+    so a supervisor can review it on the dashboard before verifying the payment.
+    """
+    order = await _order_from_card_token(db, token, brand)
+    if order.status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": "This order is already being prepared."},
+        )
+
+    from app.services.file_service import FileService
+
+    service = FileService(db)
+    try:
+        attachment = await service.upload_file(
+            file=file,
+            order_id=order.id,
+            description="Payment screenshot (customer-submitted)",
+            is_payment_proof=True,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": str(e)},
+        )
+
+    logger.info("Payment screenshot uploaded", order_number=order.order_number, brand=brand.slug)
+    return {
+        "success": True,
+        "attachment_id": str(attachment.id),
+        "url": service.get_file_url(attachment),
+    }
 
 
 @router.post("/track", response_model=OrderTrackResponse)
