@@ -1,12 +1,13 @@
 """
 CarbonCraft AI System - First-touch Welcome Service
 
-Decides and delivers the first-touch auto-response when a customer messages, for
-**MetalExpress** on both **Instagram** and **WhatsApp** — a deterministic CATALOGUE
-WELCOME ("How it works" FIRST, then the catalogue), NOT AI:
+Decides and delivers the first-touch auto-response when a customer messages — a
+deterministic CATALOGUE WELCOME ("How it works" FIRST, then the catalogue), NOT AI:
   - Instagram: a generic-template carousel (How It Works card + 5-design carousel).
+    Enabled per brand via IG_WELCOME_BRAND_SLUGS (currently MetalExpress).
   - WhatsApp: two free in-window CTA-URL messages (How It Works image+button, then
-    the catalogue montage + "Shop all designs" button). No paid templates.
+    the catalogue image + shop button). No paid templates. Enabled per brand via the
+    catalogue.WA_WELCOME registry (currently MetalExpress + CarbonCraft).
 Every other channel falls back to the existing per-channel text greeting.
 
 Each sent template is recorded in the inbox thread (so agents see exactly what the
@@ -32,15 +33,8 @@ from app.services.catalogue import (
     build_metalexpress_elements,
     catalogue_summary_text,
     howitworks_summary_text,
-    howitworks_image_url,
-    wa_catalogue_image_url,
-    wa_shop_url,
+    wa_welcome_for,
     CATALOGUE_IMAGE_ASPECT_RATIO,
-    HOWITWORKS_URL,
-    WA_HOWITWORKS_BODY,
-    WA_HOWITWORKS_BUTTON,
-    WA_CATALOGUE_BODY,
-    WA_CATALOGUE_BUTTON,
 )
 from app.services.greeting_service import (
     GREETING_COOLDOWN,
@@ -53,8 +47,9 @@ from app.websocket.manager import connection_manager
 
 logger = structlog.get_logger(__name__)
 
-# Brand that gets the catalogue welcome (on IG + WhatsApp) instead of a text greeting.
-CATALOGUE_WELCOME_BRAND_SLUG = "metalexpress"
+# Brands whose Instagram first-touch is the catalogue carousel (How It Works + 5
+# designs). WhatsApp brands are driven by the catalogue.WA_WELCOME registry instead.
+IG_WELCOME_BRAND_SLUGS = {"metalexpress"}
 
 # How the auto first-touch shows up as the sender in the inbox/list.
 FIRST_TOUCH_SENDER = "Auto first-touch"
@@ -63,16 +58,16 @@ FIRST_TOUCH_SENDER = "Auto first-touch"
 def is_ig_catalogue_welcome(channel: Channel, brand) -> bool:
     return (
         brand is not None
-        and brand.slug == CATALOGUE_WELCOME_BRAND_SLUG
         and channel.channel_type == ConversationChannel.INSTAGRAM
+        and brand.slug in IG_WELCOME_BRAND_SLUGS
     )
 
 
 def is_wa_catalogue_welcome(channel: Channel, brand) -> bool:
     return (
         brand is not None
-        and brand.slug == CATALOGUE_WELCOME_BRAND_SLUG
         and channel.channel_type == ConversationChannel.WHATSAPP
+        and wa_welcome_for(brand.slug) is not None
     )
 
 
@@ -167,9 +162,13 @@ async def _send_ig_welcome(db, service, channel, customer, conversation) -> None
         logger.error("First-touch catalogue failed (IG)", conversation_id=str(conversation.id), error=str(e))
 
 
-async def _send_wa_welcome(db, service, channel, customer, conversation) -> None:
-    """WhatsApp: How It Works (image + button), then the catalogue (montage + Shop button).
-    Both are free CTA-URL messages within the 24h window — no paid templates."""
+async def _send_wa_welcome(db, service, channel, customer, conversation, brand) -> None:
+    """WhatsApp: How It Works (image + button), then the catalogue (image + Shop button),
+    using the brand's WA_WELCOME config. Both are free CTA-URL messages within the 24h
+    window — no paid templates."""
+    cfg = wa_welcome_for(brand.slug)
+    if cfg is None:
+        return
     client = whatsapp_client_for(channel)
     phone = customer.phone or ""
     if phone and not phone.startswith("91"):
@@ -178,19 +177,19 @@ async def _send_wa_welcome(db, service, channel, customer, conversation) -> None
         return
     try:
         resp = await client.send_cta_url(
-            to=phone, body_text=WA_HOWITWORKS_BODY, button_text=WA_HOWITWORKS_BUTTON,
-            url=HOWITWORKS_URL, header_image_url=howitworks_image_url(),
+            to=phone, body_text=cfg.hiw_body, button_text=cfg.hiw_button,
+            url=cfg.hiw_url, header_image_url=cfg.hiw_image_url,
         )
-        await _log_and_broadcast(db, service, conversation, customer, howitworks_summary_text(),
+        await _log_and_broadcast(db, service, conversation, customer, cfg.hiw_summary,
                                  wa_message_id=(resp.get("messages") or [{}])[0].get("id"))
     except Exception as e:
         logger.error("First-touch how-it-works failed (WA)", conversation_id=str(conversation.id), error=str(e))
     try:
         resp = await client.send_cta_url(
-            to=phone, body_text=WA_CATALOGUE_BODY, button_text=WA_CATALOGUE_BUTTON,
-            url=wa_shop_url(), header_image_url=wa_catalogue_image_url(),
+            to=phone, body_text=cfg.cat_body, button_text=cfg.cat_button,
+            url=cfg.cat_url, header_image_url=cfg.cat_image_url,
         )
-        await _log_and_broadcast(db, service, conversation, customer, catalogue_summary_text(),
+        await _log_and_broadcast(db, service, conversation, customer, cfg.cat_summary,
                                  wa_message_id=(resp.get("messages") or [{}])[0].get("id"))
     except Exception as e:
         logger.error("First-touch catalogue failed (WA)", conversation_id=str(conversation.id), error=str(e))
@@ -229,7 +228,7 @@ async def send_first_touch(conversation_id: UUID, channel_id: UUID, customer_id:
             else:  # WhatsApp catalogue welcome
                 if not customer.phone:
                     return
-                await _send_wa_welcome(db, service, channel, customer, conversation)
+                await _send_wa_welcome(db, service, channel, customer, conversation, brand)
 
             logger.info("First-touch welcome sent",
                         conversation_id=str(conversation_id), channel=channel.channel_type.value)
