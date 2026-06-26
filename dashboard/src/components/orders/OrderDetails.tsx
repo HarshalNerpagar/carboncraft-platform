@@ -24,6 +24,9 @@ import {
   Check,
   Send,
   AlertTriangle,
+  Eye,
+  EyeOff,
+  Trash2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
@@ -37,6 +40,11 @@ import {
   useOrderAttachments,
   useUpdateOrderStatus,
 } from '../../hooks/useApi';
+import {
+  getOrderCardDetails,
+  deleteOrderCardDetails,
+  type CardEngravingDetails,
+} from '../../services/api';
 
 interface OrderDetailsProps {
   orderId: string;
@@ -399,6 +407,20 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
             </div>
           </CollapsibleSection>
 
+          {/* Card Details to Engrave */}
+          {order.has_card_details && (
+            <CollapsibleSection
+              title="Card Details to Engrave"
+              icon={CreditCard}
+              iconBg="bg-amber-100"
+              iconColor="text-amber-600"
+              isExpanded={expandedSections.has('cardDetails')}
+              onToggle={() => toggleSection('cardDetails')}
+            >
+              <CardEngravingSection orderId={orderId} order={order} onChanged={refetchOrder} />
+            </CollapsibleSection>
+          )}
+
           {/* Customer Section */}
           <CollapsibleSection
             title="Customer"
@@ -708,6 +730,147 @@ function CollapsibleSection({
 }
 
 // Detail Row Component
+/**
+ * Card-engraving details panel. Sensitive fields are hidden until the agent
+ * clicks "Reveal" (which fetches the decrypted values from the auth-gated
+ * endpoint); a "Delete card details" button purges them permanently.
+ */
+function CardEngravingSection({
+  orderId,
+  order,
+  onChanged,
+}: {
+  orderId: string;
+  order: Order;
+  onChanged: () => void;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  const [data, setData] = useState<CardEngravingDetails | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const reveal = async () => {
+    if (data) {
+      setRevealed(true);
+      return;
+    }
+    setLoading(true);
+    try {
+      setData(await getOrderCardDetails(orderId));
+      setRevealed(true);
+    } catch {
+      // keep hidden on failure
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onDelete = async () => {
+    if (
+      !window.confirm(
+        'Permanently delete the saved card details for this order? This cannot be undone.'
+      )
+    )
+      return;
+    setDeleting(true);
+    try {
+      await deleteOrderCardDetails(orderId);
+      setData(null);
+      setRevealed(false);
+      onChanged();
+    } catch {
+      // noop
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const copy = (key: string, value?: string | null) => {
+    if (!value) return;
+    navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((k) => (k === key ? null : k)), 1500);
+  };
+
+  const rows: { key: string; label: string; sensitive: boolean; value?: string | null }[] = [
+    { key: 'name', label: 'Name on card', sensitive: false, value: revealed ? data?.name_on_card : order.name_on_card },
+    { key: 'number', label: 'Card number', sensitive: true, value: data?.card_number },
+    { key: 'expiry', label: 'Expiry', sensitive: true, value: data?.expiry },
+    { key: 'cvv', label: 'CVV', sensitive: true, value: data?.cvv },
+    { key: 'front', label: 'Front 4-digit code', sensitive: true, value: data?.front_code },
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-gray-500">
+          {order.card_details_submitted_at
+            ? `Submitted ${format(new Date(order.card_details_submitted_at), 'dd MMM yyyy, h:mm a')}`
+            : 'Submitted by customer'}
+        </span>
+        <button
+          onClick={revealed ? () => setRevealed(false) : reveal}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 disabled:opacity-50"
+        >
+          {loading ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : revealed ? (
+            <EyeOff className="w-3.5 h-3.5" />
+          ) : (
+            <Eye className="w-3.5 h-3.5" />
+          )}
+          {revealed ? 'Hide' : 'Reveal'}
+        </button>
+      </div>
+
+      <div className="bg-gray-50 rounded-xl p-3 divide-y divide-gray-100">
+        {rows.map((r) => {
+          const shown = r.sensitive ? (revealed ? r.value || '—' : '•••• ••••') : r.value || '—';
+          return (
+            <div key={r.key} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+              <span className="text-sm text-gray-500">{r.label}</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-sm font-mono text-gray-900 truncate">{shown}</span>
+                {revealed && r.value && (
+                  <button
+                    onClick={() => copy(r.key, r.value)}
+                    className="text-gray-400 hover:text-gray-600 shrink-0"
+                    title="Copy"
+                  >
+                    {copiedKey === r.key ? (
+                      <Check className="w-3.5 h-3.5 text-green-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {order.card_engraving_note && (
+        <div className="bg-gray-50 rounded-xl p-3">
+          <p className="text-xs font-medium text-gray-500 mb-1">Customer note</p>
+          <p className="text-sm text-gray-700 whitespace-pre-line">{order.card_engraving_note}</p>
+        </div>
+      )}
+
+      <button
+        onClick={onDelete}
+        disabled={deleting}
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
+      >
+        {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+        Delete card details
+      </button>
+    </div>
+  );
+}
+
 interface DetailRowProps {
   label: string;
   value: string;

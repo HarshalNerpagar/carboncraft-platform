@@ -506,6 +506,27 @@ export const getOrder = async (id: string): Promise<Order> => {
   return data;
 };
 
+export interface CardEngravingDetails {
+  name_on_card?: string | null;
+  card_number?: string | null;
+  expiry?: string | null;
+  cvv?: string | null;
+  front_code?: string | null;
+  note?: string | null;
+  submitted_at?: string | null;
+}
+
+// Reveal the decrypted card-engraving details (agent action; auth-gated server-side).
+export const getOrderCardDetails = async (id: string): Promise<CardEngravingDetails> => {
+  const { data } = await api.get(`/orders/${id}/card-details`);
+  return data;
+};
+
+// Permanently delete the stored card-engraving details (manual purge).
+export const deleteOrderCardDetails = async (id: string): Promise<void> => {
+  await api.delete(`/orders/${id}/card-details`);
+};
+
 export const updateOrder = async (
   id: string,
   updates: Partial<Order>
