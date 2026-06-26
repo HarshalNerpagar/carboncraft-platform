@@ -246,6 +246,9 @@ class Order(Base):
     card_engraving_note: Mapped[Optional[str]] = mapped_column(
         Text, nullable=True, comment="Customer note before printing"
     )
+    card_member_since: Mapped[Optional[str]] = mapped_column(
+        String(8), nullable=True, comment="Member-since 2-digit year to engrave (e.g. 26)"
+    )
     card_details_submitted_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

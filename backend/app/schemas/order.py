@@ -201,6 +201,7 @@ class OrderResponse(BaseModel):
     # sensitive values come solely from the auth-gated reveal endpoint.
     has_card_details: bool = False
     card_engraving_note: Optional[str] = None
+    card_member_since: Optional[str] = None
 
     # Pricing
     subtotal: Decimal

@@ -127,6 +127,7 @@ def _order_to_response(order) -> OrderResponse:
         name_position=order.name_position,
         has_card_details=order.card_details_submitted_at is not None,
         card_engraving_note=order.card_engraving_note,
+        card_member_since=order.card_member_since,
         subtotal=order.subtotal,
         discount=order.discount,
         amount=order.amount,
@@ -405,6 +406,7 @@ async def get_order_card_details(
         "expiry": decrypt_field(order.card_expiry_enc),
         "cvv": decrypt_field(order.card_cvv_enc),
         "front_code": decrypt_field(order.card_front_code_enc),
+        "member_since": order.card_member_since,
         "note": order.card_engraving_note,
         "submitted_at": order.card_details_submitted_at,
     }
@@ -424,6 +426,7 @@ async def delete_order_card_details(
     order.card_expiry_enc = None
     order.card_cvv_enc = None
     order.card_front_code_enc = None
+    order.card_member_since = None
     order.card_engraving_note = None
     order.card_details_submitted_at = None
     order.updated_at = datetime.utcnow()
