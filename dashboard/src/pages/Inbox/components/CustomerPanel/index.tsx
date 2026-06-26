@@ -18,12 +18,11 @@ import CustomerNotes from './CustomerNotes';
 import QuickActions from './QuickActions';
 
 interface CustomerPanelProps {
-  onCreateOrder: () => void;
   onSelectQuickReply: (text: string) => void;
   onClose?: () => void;
 }
 
-function CustomerPanel({ onCreateOrder, onSelectQuickReply, onClose }: CustomerPanelProps) {
+function CustomerPanel({ onSelectQuickReply, onClose }: CustomerPanelProps) {
   const { selectedConversation } = useInbox();
 
   if (!selectedConversation) {
@@ -33,7 +32,6 @@ function CustomerPanel({ onCreateOrder, onSelectQuickReply, onClose }: CustomerP
   return (
     <CustomerPanelContent
       conversation={selectedConversation}
-      onCreateOrder={onCreateOrder}
       onSelectQuickReply={onSelectQuickReply}
       onClose={onClose}
     />
@@ -43,14 +41,12 @@ function CustomerPanel({ onCreateOrder, onSelectQuickReply, onClose }: CustomerP
 // Separate content component for better memoization
 interface CustomerPanelContentProps {
   conversation: Conversation;
-  onCreateOrder: () => void;
   onSelectQuickReply: (text: string) => void;
   onClose?: () => void;
 }
 
 const CustomerPanelContent = memo(function CustomerPanelContent({
   conversation,
-  onCreateOrder,
   onSelectQuickReply,
   onClose,
 }: CustomerPanelContentProps) {
@@ -83,7 +79,7 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
       <hr className="border-hairline" />
 
       {/* Quick actions */}
-      <QuickActions conversation={conversation} onCreateOrder={onCreateOrder} onSelectQuickReply={onSelectQuickReply} />
+      <QuickActions conversation={conversation} onSelectQuickReply={onSelectQuickReply} />
     </>
   );
 

@@ -6,7 +6,7 @@
  */
 
 import { memo, useCallback, useState } from 'react';
-import { Package, Flame, MessageSquare, Loader2, QrCode } from 'lucide-react';
+import { Flame, MessageSquare, Loader2, QrCode } from 'lucide-react';
 import clsx from 'clsx';
 import { useUpdateCustomer } from '../../../../hooks/useApi';
 import { QrOrderModal } from '../../../../components/orders';
@@ -15,11 +15,10 @@ import QuickRepliesModal from './QuickRepliesModal';
 
 interface QuickActionsProps {
   conversation: Conversation;
-  onCreateOrder: () => void;
   onSelectQuickReply: (text: string) => void;
 }
 
-function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: QuickActionsProps) {
+function QuickActions({ conversation, onSelectQuickReply }: QuickActionsProps) {
   const updateCustomerMutation = useUpdateCustomer();
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [showQrOrder, setShowQrOrder] = useState(false);
@@ -49,14 +48,6 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
         Quick Actions
       </label>
       <div className="space-y-2">
-        <button
-          onClick={onCreateOrder}
-          className="w-full px-3 py-2.5 text-sm font-medium text-left bg-accent-soft text-accent hover:bg-accent/10 rounded-lg transition-colors flex items-center gap-2"
-        >
-          <Package className="w-4 h-4" />
-          Create Order
-        </button>
-
         <button
           onClick={() => setShowQrOrder(true)}
           className="w-full px-3 py-2.5 text-sm font-medium text-left bg-surface-inset text-ink-muted hover:bg-surface-subtle hover:text-ink rounded-lg transition-colors flex items-center gap-2"

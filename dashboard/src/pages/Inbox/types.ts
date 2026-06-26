@@ -127,7 +127,6 @@ export interface InboxSelectionState {
 // Inbox Modal State
 export interface InboxModalState {
   showTransferModal: boolean;
-  showCreateOrderModal: boolean;
 }
 
 // Quick Emojis

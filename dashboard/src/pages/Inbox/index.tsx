@@ -24,7 +24,6 @@ import { Loader2, AlertCircle, SlidersHorizontal, Menu, PanelRightOpen } from 'l
 import clsx from 'clsx';
 import { InboxProvider, useInbox } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
-import CreateOrderModal from '../../components/orders/CreateOrderModal';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
 import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
@@ -79,7 +78,6 @@ function InboxContent() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [showTransferModal, setShowTransferModal] = useState(false);
-  const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   // Desktop-only panel visibility (mobile uses sheets). Default: closed; open on demand.
   const [showCustomerPanel, setShowCustomerPanel] = useState(false);
@@ -215,8 +213,6 @@ function InboxContent() {
             setShowShortcutsHelp(false);
           } else if (showTransferModal) {
             setShowTransferModal(false);
-          } else if (showCreateOrderModal) {
-            setShowCreateOrderModal(false);
           } else if (searchQuery) {
             clearFilters();
           }
@@ -235,7 +231,6 @@ function InboxContent() {
       clearFilters,
       showShortcutsHelp,
       showTransferModal,
-      showCreateOrderModal,
       showCommandPalette,
     ]
   );
@@ -323,7 +318,6 @@ function InboxContent() {
           {selectedConversation && showCustomerPanel && (
             <Suspense fallback={<div className="w-72 border-l border-hairline bg-surface"><LoadingFallback /></div>}>
               <CustomerPanel
-                onCreateOrder={() => setShowCreateOrderModal(true)}
                 onSelectQuickReply={setPendingQuickReply}
                 onClose={() => setShowCustomerPanel(false)}
               />
@@ -424,10 +418,6 @@ function InboxContent() {
           >
             <Suspense fallback={<LoadingFallback />}>
               <CustomerPanel
-                onCreateOrder={() => {
-                  setShowCustomerSheet(false);
-                  setShowCreateOrderModal(true);
-                }}
                 onSelectQuickReply={(text) => {
                   setPendingQuickReply(text);
                   setShowCustomerSheet(false);
@@ -452,13 +442,6 @@ function InboxContent() {
         currentAgentId={selectedConversation?.assigned_to_id || null}
         conversationCustomerName={selectedConversation?.customer?.name || 'Unknown'}
         isTransferring={false}
-      />
-
-      {/* Create Order Modal */}
-      <CreateOrderModal
-        isOpen={showCreateOrderModal}
-        onClose={() => setShowCreateOrderModal(false)}
-        preselectedCustomerId={selectedConversation?.customer?.id}
       />
 
       {/* Keyboard Shortcuts Help Modal */}
