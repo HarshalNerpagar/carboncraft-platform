@@ -486,10 +486,12 @@ export const updateCustomer = async (
 // Orders
 export const getOrders = async (
   page = 1,
-  status?: string
+  status?: string,
+  needsVerification?: boolean
 ): Promise<PaginatedResponse<Order>> => {
   const params = new URLSearchParams({ page: String(page) });
   if (status) params.append('status', status);
+  if (needsVerification) params.append('needs_verification', 'true');
   const { data } = await api.get(`/orders?${params}`);
   // Transform backend response (orders, per_page) to frontend format (items, page_size)
   return {
@@ -525,6 +527,30 @@ export const getOrderCardDetails = async (id: string): Promise<CardEngravingDeta
 // Permanently delete the stored card-engraving details (manual purge).
 export const deleteOrderCardDetails = async (id: string): Promise<void> => {
   await api.delete(`/orders/${id}/card-details`);
+};
+
+// Record an order paid by UPI/QR in chat (advance held for supervisor verification).
+export interface QrOrderPayload {
+  conversation_id: string;
+  card_type: string;
+  card_design?: string;
+  service_type: string;
+  total_amount: number;
+  advance_amount: number;
+  upi_ref?: string;
+}
+
+export const recordQrOrder = async (
+  payload: QrOrderPayload
+): Promise<{ success: boolean; order: Order; card_link_token: string; link_sent: boolean }> => {
+  const { data } = await api.post('/orders/record-qr-order', payload);
+  return data;
+};
+
+// Supervisor verifies a QR/UPI advance (after reviewing the payment screenshot).
+export const verifyOrderPayment = async (id: string): Promise<Order> => {
+  const { data } = await api.post(`/orders/${id}/verify-payment`);
+  return data;
 };
 
 export const updateOrder = async (

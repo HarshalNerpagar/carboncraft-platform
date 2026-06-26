@@ -6,9 +6,10 @@
  */
 
 import { memo, useCallback, useState } from 'react';
-import { Package, Flame, MessageSquare, Loader2 } from 'lucide-react';
+import { Package, Flame, MessageSquare, Loader2, QrCode } from 'lucide-react';
 import clsx from 'clsx';
 import { useUpdateCustomer } from '../../../../hooks/useApi';
+import { QrOrderModal } from '../../../../components/orders';
 import type { Conversation } from '../../types';
 import QuickRepliesModal from './QuickRepliesModal';
 
@@ -21,6 +22,7 @@ interface QuickActionsProps {
 function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: QuickActionsProps) {
   const updateCustomerMutation = useUpdateCustomer();
   const [showQuickReplies, setShowQuickReplies] = useState(false);
+  const [showQrOrder, setShowQrOrder] = useState(false);
 
   const handleMarkAsHotLead = useCallback(async () => {
     if (!conversation.customer?.id) return;
@@ -56,6 +58,14 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
         </button>
 
         <button
+          onClick={() => setShowQrOrder(true)}
+          className="w-full px-3 py-2.5 text-sm font-medium text-left bg-surface-inset text-ink-muted hover:bg-surface-subtle hover:text-ink rounded-lg transition-colors flex items-center gap-2"
+        >
+          <QrCode className="w-4 h-4" />
+          Record QR Order
+        </button>
+
+        <button
           onClick={() => setShowQuickReplies(true)}
           className="w-full px-3 py-2.5 text-sm font-medium text-left bg-surface-inset text-ink-muted hover:bg-surface-subtle hover:text-ink rounded-lg transition-colors flex items-center gap-2"
         >
@@ -88,6 +98,14 @@ function QuickActions({ conversation, onCreateOrder, onSelectQuickReply }: Quick
         onClose={() => setShowQuickReplies(false)}
         onSelect={handleSelectQuickReply}
         showManageLink
+      />
+
+      {/* Record QR Order Modal */}
+      <QrOrderModal
+        isOpen={showQrOrder}
+        conversationId={conversation.id}
+        customerName={conversation.customer?.name}
+        onClose={() => setShowQrOrder(false)}
       />
     </div>
   );

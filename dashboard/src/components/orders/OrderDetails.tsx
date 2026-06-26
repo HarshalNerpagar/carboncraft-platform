@@ -39,12 +39,24 @@ import {
   useOrderPayments,
   useOrderAttachments,
   useUpdateOrderStatus,
+  useVerifyOrderPayment,
 } from '../../hooks/useApi';
 import {
   getOrderCardDetails,
   deleteOrderCardDetails,
   type CardEngravingDetails,
 } from '../../services/api';
+import { useAuth } from '../../contexts/AuthContext';
+
+// Backend origin (for /uploads/* assets) — VITE_API_URL includes the /admin path,
+// so strip it to the origin to build the screenshot image URL.
+const apiOrigin = (() => {
+  try {
+    return new URL(import.meta.env.VITE_API_URL || 'http://localhost:8000/admin').origin;
+  } catch {
+    return '';
+  }
+})();
 
 interface OrderDetailsProps {
   orderId: string;
@@ -110,6 +122,21 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
   const { data: payments, refetch: refetchPayments } = useOrderPayments(orderId);
   const { data: attachments } = useOrderAttachments(orderId);
   const updateStatus = useUpdateOrderStatus();
+  const { isAdmin } = useAuth();
+  const verifyPayment = useVerifyOrderPayment();
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const handleVerifyPayment = async () => {
+    if (!order) return;
+    setVerifyError(null);
+    try {
+      await verifyPayment.mutateAsync(order.id);
+      refetchOrder();
+      refetchPayments();
+    } catch (e: any) {
+      setVerifyError(e?.response?.data?.detail || 'Failed to verify payment. Please try again.');
+    }
+  };
 
   const toggleSection = (section: string) => {
     setExpandedSections((prev) => {
@@ -365,6 +392,69 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {/* Payment verification banner (agent QR/UPI orders) */}
+          {order.needs_payment_verification && (() => {
+            const proofUrl = order.payment_proof_url ? `${apiOrigin}${order.payment_proof_url}` : null;
+            return (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-full bg-amber-100 flex items-center justify-center flex-shrink-0">
+                    <AlertTriangle className="w-4 h-4 text-amber-600" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-amber-900">Payment verification needed</p>
+                    <p className="text-sm text-amber-700 mt-0.5">
+                      Advance {formatCurrency(parseAmount(order.advance_amount) || 1000)} paid by UPI/QR —
+                      review the screenshot before this order goes live.
+                    </p>
+                    <p className="text-xs text-amber-600 mt-1">
+                      {order.card_details_submitted_at ? 'Customer details submitted' : 'Awaiting customer details'}
+                    </p>
+
+                    {proofUrl ? (
+                      <a href={proofUrl} target="_blank" rel="noopener noreferrer" className="mt-3 block">
+                        <img
+                          src={proofUrl}
+                          alt="Payment screenshot"
+                          className="max-h-52 w-auto rounded-xl border border-amber-200 object-contain bg-white"
+                        />
+                        <span className="text-xs text-amber-700 underline mt-1 inline-block">
+                          Open full screenshot
+                        </span>
+                      </a>
+                    ) : (
+                      <div className="mt-3 flex items-center gap-2 text-sm text-amber-700 bg-amber-100/60 rounded-xl p-3">
+                        <Image className="w-4 h-4" />
+                        No payment screenshot uploaded yet.
+                      </div>
+                    )}
+
+                    {verifyError && <p className="text-sm text-red-600 mt-2">{verifyError}</p>}
+
+                    <div className="mt-3">
+                      {isAdmin ? (
+                        <button
+                          onClick={handleVerifyPayment}
+                          disabled={verifyPayment.isPending}
+                          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50"
+                        >
+                          {verifyPayment.isPending ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <CheckCircle className="w-4 h-4" />
+                          )}
+                          Verify payment
+                        </button>
+                      ) : (
+                        <p className="text-xs text-amber-600">Only a supervisor can verify this payment.</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Order Details Section */}
           <CollapsibleSection
             title="Order Details"

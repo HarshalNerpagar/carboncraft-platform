@@ -111,6 +111,11 @@ export interface Order {
   card_engraving_note?: string;
   card_member_since?: string;
   card_details_submitted_at?: string | null;
+  // QR/UPI order verification
+  source?: 'website' | 'whatsapp' | 'instagram' | 'dashboard';
+  created_by_type?: 'website' | 'agent' | 'system';
+  needs_payment_verification?: boolean;
+  payment_proof_url?: string | null;
   estimated_delivery: string | null;
   shipped_at: string | null;
   delivered_at: string | null;

@@ -107,6 +107,8 @@ interface OrderItem {
   created_by_type?: 'website' | 'agent' | 'system';
   created_by_agent?: { id: string; name: string } | null;
   brand?: { id: string; slug: string; name: string; color?: string | null } | null;
+  needs_payment_verification?: boolean;
+  card_details_submitted_at?: string | null;
 }
 
 // Helper to parse amount string to number
@@ -226,9 +228,11 @@ export default function Orders() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [activeRowMenu, setActiveRowMenu] = useState<string | null>(null);
 
-  // Use the API hook to fetch orders
-  const backendStatus = filterToBackendStatus[filterStatus];
-  const { data, isLoading, error } = useOrders(page, backendStatus);
+  // Use the API hook to fetch orders. "Needs verification" is its own queue
+  // (agent QR orders awaiting supervisor payment verification), not a status.
+  const needsVerification = filterStatus === 'needs_verification';
+  const backendStatus = needsVerification ? undefined : filterToBackendStatus[filterStatus];
+  const { data, isLoading, error } = useOrders(page, backendStatus, needsVerification);
   const { data: orderStats } = useOrderStats();
 
   const orders: OrderItem[] = data?.items || [];
@@ -296,6 +300,14 @@ export default function Orders() {
       iconColor: 'text-emerald-600',
       filter: 'delivered',
     },
+    {
+      label: 'Needs Verify',
+      value: orderStats?.needs_verification || 0,
+      icon: AlertCircle,
+      iconBg: 'bg-amber-100',
+      iconColor: 'text-amber-600',
+      filter: 'needs_verification',
+    },
   ];
 
   if (error) {
@@ -329,7 +341,7 @@ export default function Orders() {
       </div>
 
       {/* Stats Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 mb-4 sm:mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-4 sm:mb-6">
         {stats.map((stat) => (
           <StatCard
             key={stat.label}
@@ -363,7 +375,7 @@ export default function Orders() {
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl overflow-x-auto scrollbar-hide -mx-1 px-1">
-            {['all', 'pending', 'confirmed', 'in_production', 'shipped', 'delivered'].map((status) => (
+            {['all', 'needs_verification', 'pending', 'confirmed', 'in_production', 'shipped', 'delivered'].map((status) => (
               <button
                 key={status}
                 onClick={() => {
@@ -444,7 +456,15 @@ export default function Orders() {
                           </p>
                         </div>
                       </div>
-                      <StatusBadge status={order.status} />
+                      <div className="flex flex-col items-end gap-1">
+                        <StatusBadge status={order.status} />
+                        {order.needs_payment_verification && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-amber-100 text-amber-700">
+                            <AlertCircle className="w-3 h-3" />
+                            Verify
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-center bg-gray-50 rounded-lg p-2">
                       <div>
@@ -577,7 +597,15 @@ export default function Orders() {
                           </span>
                         </td>
                         <td className="px-6 py-4">
-                          <StatusBadge status={order.status} />
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={order.status} />
+                            {order.needs_payment_verification && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-amber-100 text-amber-700">
+                                <AlertCircle className="w-3 h-3" />
+                                Verify payment
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-6 py-4">
                           <CreatedByBadge

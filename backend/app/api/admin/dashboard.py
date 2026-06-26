@@ -400,6 +400,7 @@ class OrderStatusCounts(BaseModel):
     delivered: int
     cancelled: int
     total_revenue: float
+    needs_verification: int = 0
 
 
 @router.get("/orders/stats", response_model=OrderStatusCounts)
@@ -415,11 +416,20 @@ async def get_order_stats(
         total_query = select(func.count()).select_from(Order)
         total = (await db.execute(total_query)).scalar() or 0
 
-        # Pending orders
+        # Pending orders — exclude QR orders awaiting payment verification (they
+        # have their own queue/stat below).
         pending_query = select(func.count()).select_from(Order).where(
-            Order.status == OrderStatus.PENDING
+            Order.status == OrderStatus.PENDING,
+            Order.awaiting_payment_verification.is_(False),
         )
         pending = (await db.execute(pending_query)).scalar() or 0
+
+        # QR/UPI orders awaiting supervisor payment verification.
+        needs_verification_query = select(func.count()).select_from(Order).where(
+            Order.awaiting_payment_verification.is_(True),
+            Order.status.notin_([OrderStatus.CANCELLED, OrderStatus.REFUNDED]),
+        )
+        needs_verification = (await db.execute(needs_verification_query)).scalar() or 0
 
         # Confirmed orders
         confirmed_query = select(func.count()).select_from(Order).where(
@@ -467,6 +477,7 @@ async def get_order_stats(
             delivered=delivered,
             cancelled=cancelled,
             total_revenue=total_revenue,
+            needs_verification=needs_verification,
         )
     except Exception as e:
         logger.error("Failed to get order stats", error=str(e))

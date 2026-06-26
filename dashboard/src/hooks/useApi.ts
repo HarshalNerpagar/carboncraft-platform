@@ -456,10 +456,10 @@ export function useUpdateCustomer() {
 }
 
 // Orders hooks
-export function useOrders(page = 1, status?: string) {
+export function useOrders(page = 1, status?: string, needsVerification?: boolean) {
   return useQuery({
-    queryKey: ['orders', page, status],
-    queryFn: () => api.getOrders(page, status),
+    queryKey: ['orders', page, status, needsVerification ? 'needs_verification' : undefined],
+    queryFn: () => api.getOrders(page, status, needsVerification),
   });
 }
 
@@ -767,6 +767,35 @@ export function useUpdateOrderStatus() {
       api.updateOrderStatus(id, status, trackingNumber),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['order', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+    },
+  });
+}
+
+export function useRecordQrOrder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: api.recordQrOrder,
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+      const customerId = data?.order?.customer_id;
+      if (customerId) {
+        queryClient.invalidateQueries({ queryKey: ['customer', customerId, 'orders'] });
+      }
+    },
+  });
+}
+
+export function useVerifyOrderPayment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) => api.verifyOrderPayment(id),
+    onSuccess: (_, id) => {
+      queryClient.invalidateQueries({ queryKey: ['order', id] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
     },
