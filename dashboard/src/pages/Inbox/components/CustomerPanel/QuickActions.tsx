@@ -11,6 +11,7 @@ import clsx from 'clsx';
 import { useUpdateCustomer } from '../../../../hooks/useApi';
 import { QrOrderModal } from '../../../../components/orders';
 import type { Conversation } from '../../types';
+import { useBackDismiss } from '../../contexts/InboxContext';
 import QuickRepliesModal from './QuickRepliesModal';
 
 interface QuickActionsProps {
@@ -22,6 +23,10 @@ function QuickActions({ conversation, onSelectQuickReply }: QuickActionsProps) {
   const updateCustomerMutation = useUpdateCustomer();
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [showQrOrder, setShowQrOrder] = useState(false);
+
+  // Mobile: OS back / edge-swipe closes these modals instead of leaving the inbox.
+  useBackDismiss(showQuickReplies, () => setShowQuickReplies(false));
+  useBackDismiss(showQrOrder, () => setShowQrOrder(false));
 
   const handleMarkAsHotLead = useCallback(async () => {
     if (!conversation.customer?.id) return;

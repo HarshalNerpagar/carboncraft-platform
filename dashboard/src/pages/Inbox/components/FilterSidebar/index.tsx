@@ -33,9 +33,11 @@ import type { InboxFolder, QuickChip } from '../../types';
 interface FilterSidebarProps {
   /** Callback when a filter is selected (for closing bottom sheet on mobile) */
   onFilterSelect?: () => void;
+  /** Hide the primary folders block (mobile sheet — folders live in the header). */
+  hideFolders?: boolean;
 }
 
-function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
+function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarProps) {
   const {
     folder,
     activeChips,
@@ -95,7 +97,8 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
       )}
 
       <div className="flex-1 overflow-y-auto p-2 space-y-5">
-        {/* Primary folders */}
+        {/* Primary folders (hidden in the mobile sheet — they live in the header) */}
+        {!hideFolders && (
         <div className="space-y-0.5">
           <FolderButton
             icon={<InboxIcon className="w-4 h-4" />}
@@ -131,6 +134,7 @@ function FilterSidebar({ onFilterSelect }: FilterSidebarProps) {
             isMobile={isMobile}
           />
         </div>
+        )}
 
         {/* Filters */}
         <div className="space-y-3">

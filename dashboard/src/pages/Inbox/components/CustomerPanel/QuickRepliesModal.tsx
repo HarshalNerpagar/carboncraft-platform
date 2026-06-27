@@ -53,7 +53,7 @@ function QuickRepliesModal({ isOpen, onClose, onSelect, showManageLink }: QuickR
 
       {/* Modal */}
       <div className="relative min-h-full flex items-center justify-center p-4">
-        <div className="relative bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[80vh] flex flex-col">
+        <div className="relative bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[80dvh] flex flex-col">
           {/* Header */}
           <div className="flex items-center justify-between p-4 border-b border-gray-200">
             <h3 className="text-lg font-semibold text-gray-900">Quick Replies</h3>

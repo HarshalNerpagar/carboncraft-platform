@@ -60,7 +60,7 @@ function MobileNav({
   return (
     <header
       className={clsx(
-        'sticky top-0 z-40 bg-white border-b border-gray-200 px-4 h-14 flex items-center gap-3',
+        'sticky top-0 z-40 bg-white border-b border-gray-200 px-4 min-h-[3.5rem] pt-safe flex items-center gap-3',
         className
       )}
     >

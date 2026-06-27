@@ -62,7 +62,7 @@ export default function Layout() {
 
   return (
     <LayoutContext.Provider value={contextValue}>
-      <div className="min-h-screen bg-gray-50">
+      <div className={`bg-gray-50 ${isMobile ? 'min-h-[100dvh]' : 'min-h-screen'}`}>
         {/* Desktop: Fixed sidebar */}
         {!isMobile && <Sidebar />}
 
@@ -79,7 +79,7 @@ export default function Layout() {
         )}
 
         {/* Main content area */}
-        <main className={isMobile ? 'min-h-screen max-w-full overflow-x-hidden' : 'ml-16 min-h-screen'}>
+        <main className={isMobile ? 'min-h-[100dvh] max-w-full overflow-x-hidden' : 'ml-16 min-h-screen'}>
           {/* Mobile: Sticky header (except for pages that manage their own) */}
           {isMobile && !isSelfManagedPage && (
             <MobileNav onMenuClick={handleOpenDrawer} />

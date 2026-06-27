@@ -8,7 +8,7 @@
  * - Full-width on mobile with touch-optimized items
  */
 
-import { memo, useCallback, useRef } from 'react';
+import { memo, useCallback, useRef, useEffect } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Search, Loader2, Instagram, Clock, AlertTriangle } from 'lucide-react';
 import clsx from 'clsx';
@@ -85,6 +85,7 @@ function ConversationList() {
     // Mobile state
     isMobile,
     navigateToChat,
+    listScrollTopRef,
   } = useInbox();
 
   const { connectionState } = useWebSocketContext();
@@ -112,6 +113,25 @@ function ConversationList() {
     },
     [navigateToChat]
   );
+
+  // --- Mobile: preserve list scroll position across the chat<->list cycle ---
+  // Capture on scroll (a detached node reads scrollTop=0 at unmount, so we can't
+  // rely on a cleanup) and restore once after returning from a chat.
+  const handleListScroll = useCallback(() => {
+    if (isMobile && parentRef.current) {
+      listScrollTopRef.current = parentRef.current.scrollTop;
+    }
+  }, [isMobile, listScrollTopRef]);
+
+  const didRestoreScrollRef = useRef(false);
+  useEffect(() => {
+    if (!isMobile || didRestoreScrollRef.current) return;
+    const el = parentRef.current;
+    if (el && filteredConversations.length > 0 && listScrollTopRef.current > 0) {
+      el.scrollTop = listScrollTopRef.current;
+      didRestoreScrollRef.current = true;
+    }
+  }, [isMobile, filteredConversations.length, listScrollTopRef]);
 
   return (
     <div className={clsx(
@@ -168,7 +188,7 @@ function ConversationList() {
       </div>
 
       {/* Conversation List */}
-      <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix">
+      <div ref={parentRef} onScroll={handleListScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum">
         {isLoading ? (
           <div className="flex items-center justify-center h-48">
             <Loader2 className="w-6 h-6 text-ink-faint animate-spin" />
@@ -349,7 +369,13 @@ const ConversationItem = memo(function ConversationItem({
                 </span>
               )}
               {timestamp && <span className="text-xs text-ink-faint">{timestamp}</span>}
-              {unread && <span className="w-2 h-2 rounded-full bg-accent flex-shrink-0" />}
+              {isMobile && (conversation.unread || 0) > 0 ? (
+                <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-accent text-white text-[10px] font-bold flex items-center justify-center tabular-nums flex-shrink-0">
+                  {conversation.unread! > 99 ? '99+' : conversation.unread}
+                </span>
+              ) : unread ? (
+                <span className="w-2 h-2 rounded-full bg-accent flex-shrink-0" />
+              ) : null}
             </div>
           </div>
 
