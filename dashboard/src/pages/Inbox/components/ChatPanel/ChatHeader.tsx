@@ -108,24 +108,34 @@ function ChatHeader({
         <Avatar
           name={conversation.customer?.name}
           src={conversation.customer?.profile_picture_url}
-          sizeClassName="w-9 h-9 text-sm"
+          sizeClassName={isMobile ? 'w-10 h-10 text-base' : 'w-9 h-9 text-sm'}
           className="flex-shrink-0"
         />
         <div className="min-w-0">
           <p className="font-semibold text-ink truncate text-sm leading-tight">
             {conversation.customer?.name || 'Unknown'}
           </p>
-          <p className="text-xs text-ink-muted flex items-center gap-1.5 truncate leading-tight mt-0.5">
-            <span className="truncate">{identifier}</span>
-            {windowPill && (
-              <>
-                <span className="text-ink-faint">·</span>
-                <span className={clsx('flex-shrink-0', windowPill.urgent ? 'text-status-urgent font-medium' : 'text-ink-faint')}>
-                  {windowPill.text}
-                </span>
-              </>
-            )}
-          </p>
+          {/* Desktop: identifier + window. Mobile: only an urgent window pill —
+              the phone/handle live one tap away in the customer sheet. */}
+          {isMobile ? (
+            windowPill?.urgent && (
+              <p className="text-xs text-status-urgent font-medium truncate leading-tight mt-0.5">
+                {windowPill.text}
+              </p>
+            )
+          ) : (
+            <p className="text-xs text-ink-muted flex items-center gap-1.5 truncate leading-tight mt-0.5">
+              <span className="truncate">{identifier}</span>
+              {windowPill && (
+                <>
+                  <span className="text-ink-faint">·</span>
+                  <span className={clsx('flex-shrink-0', windowPill.urgent ? 'text-status-urgent font-medium' : 'text-ink-faint')}>
+                    {windowPill.text}
+                  </span>
+                </>
+              )}
+            </p>
+          )}
         </div>
         {onShowCustomerPanel && (
           <ChevronRight className="w-4 h-4 text-ink-faint flex-shrink-0 hidden sm:block" />
@@ -138,7 +148,10 @@ function ChatHeader({
           <button
             onClick={onAssignToMe}
             disabled={isAssigning}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg bg-accent text-white hover:bg-accent-strong transition-colors disabled:opacity-50"
+            className={clsx(
+              'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg bg-accent text-white hover:bg-accent-strong transition-colors disabled:opacity-50',
+              isMobile && 'min-w-[44px] min-h-[44px] justify-center'
+            )}
           >
             <UserPlus className="w-4 h-4" />
             <span className="hidden md:inline">Assign to me</span>
@@ -158,7 +171,10 @@ function ChatHeader({
             onClick={onMarkResolved}
             disabled={isResolving}
             title="Resolve (Ctrl+Shift+R)"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-hairline text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors disabled:opacity-50"
+            className={clsx(
+              'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-hairline text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors disabled:opacity-50',
+              isMobile && 'min-w-[44px] min-h-[44px] justify-center'
+            )}
           >
             <Check className="w-4 h-4" />
             <span className="hidden lg:inline">Resolve</span>
@@ -167,7 +183,10 @@ function ChatHeader({
           <button
             onClick={onReopen}
             title="Reopen conversation"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-hairline text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors"
+            className={clsx(
+              'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-hairline text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors',
+              isMobile && 'min-w-[44px] min-h-[44px] justify-center'
+            )}
           >
             <RotateCcw className="w-4 h-4" />
             <span className="hidden lg:inline">Reopen</span>

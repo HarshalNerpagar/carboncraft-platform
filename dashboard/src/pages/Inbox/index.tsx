@@ -26,6 +26,7 @@ import TransferModal from '../../components/TransferModal';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
 import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
+import { useVisualViewportHeight } from '../../hooks/useMediaQuery';
 import { updateConversationStatus } from '../../services/api';
 import CommandPalette, { type Command } from './components/CommandPalette';
 import MobileListHeader from './components/MobileListHeader';
@@ -85,6 +86,11 @@ function InboxContent() {
   useBackDismiss(showFilterSheet, () => setShowFilterSheet(false));
   useBackDismiss(showCustomerSheet, () => setShowCustomerSheet(false));
   useBackDismiss(showTransferModal, () => setShowTransferModal(false));
+
+  // Mobile chat: pin the view to the visual viewport so the composer stays above
+  // the on-screen keyboard (h-dvh doesn't account for the keyboard). Falls back
+  // to the CSS height when visualViewport is unavailable.
+  const chatViewportHeight = useVisualViewportHeight(isMobile && mobileView === 'chat');
 
   // Ref for composer focus management
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -347,7 +353,10 @@ function InboxContent() {
 
           {/* Chat View - Mobile */}
           {mobileView === 'chat' && (
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden max-w-full">
+            <div
+              className="flex-1 min-h-0 flex flex-col overflow-hidden max-w-full"
+              style={chatViewportHeight ? { height: chatViewportHeight } : undefined}
+            >
               <Suspense fallback={<div className="flex-1 bg-surface-subtle"><LoadingFallback /></div>}>
                 <ChatPanel
                   onShowTransferModal={() => setShowTransferModal(true)}

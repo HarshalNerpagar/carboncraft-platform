@@ -11,6 +11,7 @@ import { memo, useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { RefObject } from 'react';
 import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext } from '../../../../contexts/WebSocketContext';
+import { useKeyboardVisible } from '../../../../hooks/useMediaQuery';
 import {
   useInfiniteConversationMessages,
   useSendMessage,
@@ -52,6 +53,7 @@ function ChatPanel({
   } = useInbox();
 
   const { subscribe, unsubscribe, isConnected } = useWebSocketContext();
+  const keyboardVisible = useKeyboardVisible();
   const previousConversationIdRef = useRef<string | null>(null);
 
   // Subscribe to WebSocket for real-time message delivery
@@ -290,6 +292,7 @@ function ChatPanel({
         hasOlderMessages={!!hasNextPage}
         isLoadingOlder={isFetchingNextPage}
         onLoadOlderMessages={() => fetchNextPage()}
+        keyboardVisible={keyboardVisible}
       />
 
       {/* Message Input */}

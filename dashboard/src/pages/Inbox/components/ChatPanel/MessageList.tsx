@@ -20,6 +20,8 @@ interface MessageListProps {
   hasOlderMessages?: boolean;
   isLoadingOlder?: boolean;
   onLoadOlderMessages?: () => void;
+  /** Mobile: true while the on-screen keyboard is open — keep the latest message in view. */
+  keyboardVisible?: boolean;
 }
 
 // Base message height estimate
@@ -46,7 +48,7 @@ function formatDayLabel(iso?: string): string {
   });
 }
 
-function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, hasOlderMessages, isLoadingOlder, onLoadOlderMessages }: MessageListProps) {
+function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, hasOlderMessages, isLoadingOlder, onLoadOlderMessages, keyboardVisible }: MessageListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const prevMessagesLengthRef = useRef(0);
@@ -88,6 +90,16 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
 
     prevMessagesLengthRef.current = newLength;
   }, [messages.length]);
+
+  // When the on-screen keyboard opens (mobile) the chat shrinks — keep the most
+  // recent message pinned in view above the composer, like WhatsApp.
+  useEffect(() => {
+    if (!keyboardVisible) return;
+    requestAnimationFrame(() => {
+      const el = parentRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  }, [keyboardVisible]);
 
   return (
     <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum p-4 space-y-3 relative">

@@ -136,4 +136,35 @@ export function useKeyboardVisible(): boolean {
   return isKeyboardVisible;
 }
 
+/**
+ * Tracks the *visual* viewport height (the area not covered by the on-screen
+ * keyboard or browser chrome). Apply the returned value as an explicit height on
+ * a full-screen container so its bottom-pinned content (e.g. a chat composer)
+ * stays just above the keyboard instead of being hidden behind it.
+ *
+ * Returns null when disabled or when visualViewport is unavailable — callers
+ * should then fall back to their CSS height (e.g. h-dvh). Mobile-only by design.
+ */
+export function useVisualViewportHeight(enabled: boolean): number | null {
+  const [height, setHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined' || !window.visualViewport) {
+      setHeight(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    const update = () => setHeight(vv.height);
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, [enabled]);
+
+  return height;
+}
+
 export default useMediaQuery;
