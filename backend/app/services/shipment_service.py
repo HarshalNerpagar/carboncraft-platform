@@ -608,7 +608,11 @@ class ShipmentService:
         email = (first.customer.email if first.customer else None) or FALLBACK_EMAIL
         now = datetime.utcnow()
         return {
-            "order_id": shipment.shipment_number,
+            # Shiprocket dedupes by order_id FOREVER (even across cancelled orders),
+            # so this reference must be globally unique per shipment — not just the
+            # human number (which can recur). Append this shipment's UUID fragment:
+            # unique for every new shipment, yet stable across retries of the same one.
+            "order_id": f"{shipment.shipment_number}-{shipment.id.hex[:8]}",
             "order_date": now.strftime("%Y-%m-%d %H:%M"),
             "pickup_location": shipment.pickup_location_nickname,
             "billing_customer_name": shipment.ship_to_name,
