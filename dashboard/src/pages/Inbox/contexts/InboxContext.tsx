@@ -32,7 +32,6 @@ import {
   useConversationCounts,
   useResolvedCount,
   useBrands,
-  useConversation,
 } from '../../../hooks/useApi';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useIsMobile } from '../../../hooks/useMediaQuery';
@@ -299,26 +298,12 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   // Selected conversation object — search filtered list first, then all loaded conversations.
   // This prevents the chat from going blank when an assignment/status change causes
   // the conversation to no longer match the current filter.
-  const loadedSelectedConversation = useMemo(
+  const selectedConversation = useMemo(
     () => conversations.find((c) => c.id === selectedConversationId)
       || allConversations.find((c) => c.id === selectedConversationId)
       || null,
     [conversations, allConversations, selectedConversationId]
   );
-
-  // Deep-link fallback: when a selected conversation id isn't in the current
-  // loaded page (e.g. opened from the Orders "Chat" button via ?conversation=,
-  // common for agent/QR orders whose chat may be older than the first page),
-  // fetch it directly so the chat still opens. Query is disabled once the
-  // conversation is present in the loaded list.
-  const { data: fetchedSelectedConversation } = useConversation(
-    selectedConversationId && !loadedSelectedConversation ? selectedConversationId : ''
-  );
-
-  const selectedConversation =
-    loadedSelectedConversation
-    || (fetchedSelectedConversation as Conversation | undefined)
-    || null;
 
   // Loading and error state
   const isLoading = conversationsLoading;

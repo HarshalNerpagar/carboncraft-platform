@@ -253,25 +253,13 @@ function InboxContent() {
     }
 
     if (conversationParam) {
-      // Open the chat directly (and switch to the chat view on mobile). The
-      // conversation is fetched on demand if it isn't in the loaded list, so this
-      // works for agent/QR orders too — not just website orders (?search=phone).
-      navigateToChat(conversationParam);
+      setSelectedConversationId(conversationParam);
     }
-  }, [searchParams, setSearchQuery, setFolder, setSelectedTag, navigateToChat]);
+  }, [searchParams, setSearchQuery, setFolder, setSelectedTag, setSelectedConversationId]);
 
-  // Select first conversation by default — but NOT when a specific conversation or
-  // search is requested via the URL (e.g. the Orders "Chat" button uses
-  // ?conversation=<id>). Without the conversation guard, when the list is already
-  // cached this effect overrides the deep-linked selection with the most-recent
-  // chat ("lands on the latest message").
+  // Select first conversation by default (only if no URL params)
   useEffect(() => {
-    if (
-      filteredConversations.length > 0 &&
-      !selectedConversationId &&
-      !searchParams.get('search') &&
-      !searchParams.get('conversation')
-    ) {
+    if (filteredConversations.length > 0 && !selectedConversationId && !searchParams.get('search')) {
       setSelectedConversationId(filteredConversations[0].id);
     }
   }, [filteredConversations, selectedConversationId, searchParams, setSelectedConversationId]);

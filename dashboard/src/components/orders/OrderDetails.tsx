@@ -270,9 +270,9 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
               <button
                 onClick={() => {
                   onClose();
-                  if (order.conversation_id) {
-                    navigate(`/inbox?conversation=${order.conversation_id}`);
-                  } else if (order.customer?.phone) {
+                  // Open the customer's chat the same way website/Razorpay orders do:
+                  // search the inbox by phone (reliable for agent/QR orders too).
+                  if (order.customer?.phone) {
                     navigate(`/inbox?search=${order.customer.phone}`);
                   } else {
                     navigate('/inbox');
