@@ -18,6 +18,7 @@ from app.queue.tasks import (
     process_logistics_tracking_task,
     send_ig_whatsapp_redirect_task,
     send_card_details_request_task,
+    send_shipment_tracking_task,
 )
 
 logger = structlog.get_logger(__name__)
@@ -70,6 +71,7 @@ class WorkerSettings:
         process_logistics_tracking_task,
         send_ig_whatsapp_redirect_task,
         send_card_details_request_task,
+        send_shipment_tracking_task,
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     on_startup = on_startup

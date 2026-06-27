@@ -294,6 +294,25 @@ class Settings(BaseSettings):
         description="Shiprocket tracking-webhook shared secret; validated against the "
         "inbound 'x-api-key' header (set the same value in Shiprocket Settings -> API -> Webhooks)",
     )
+    # Auto WhatsApp "order shipped — track here" notification (off until templates approved)
+    shipment_tracking_whatsapp_enabled: bool = Field(
+        default=False,
+        description="When a shipment is created (AWB assigned), auto-send the customer a "
+        "WhatsApp tracking template via the order's brand channel",
+    )
+    shipment_tracking_template_name: str = Field(
+        default="order_shipped_tracking",
+        description="Approved WhatsApp template name used for the shipment tracking notification",
+    )
+    shipment_tracking_url_base: str = Field(
+        default="https://shiprocket.co/tracking/",
+        description="Base tracking URL (the AWB is appended); must match the template's URL-button base",
+    )
+    whatsapp_business_account_id_metalexpress: str = Field(
+        default="",
+        description="MetalExpress WhatsApp Business Account ID — only used to CREATE message "
+        "templates on the ME WABA (sending routes by the channel's phone_number_id/token)",
+    )
 
     # ===========================================
     # Website API

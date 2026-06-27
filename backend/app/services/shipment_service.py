@@ -589,6 +589,9 @@ class ShipmentService:
                 shipment.last_error = None
                 await self.db.commit()
 
+            # Tell the customer (WhatsApp tracking link) — fire-and-forget, never blocks.
+            await self._notify_tracking(shipment)
+
         except ShiprocketAPIError as e:
             shipment.status = ShipmentStatus.FAILED
             shipment.last_error = e.message
@@ -599,6 +602,26 @@ class ShipmentService:
                 error=e.message,
             )
             raise
+
+    async def _notify_tracking(self, shipment: Shipment) -> None:
+        """Enqueue the customer's WhatsApp tracking notification. Never raises into
+        fulfilment; falls back to in-process if the queue is unavailable."""
+        from app.core.config import settings
+
+        if not settings.shipment_tracking_whatsapp_enabled or not shipment.awb_code:
+            return
+        try:
+            from app.queue.client import enqueue
+            await enqueue("send_shipment_tracking_task", str(shipment.id), _job_id=f"tracking:{shipment.id}")
+        except Exception as e:
+            logger.warning("Enqueue tracking notify failed; sending in-process",
+                           shipment=shipment.shipment_number, error=str(e))
+            try:
+                from app.queue.tasks import send_shipment_tracking_task
+                await send_shipment_tracking_task(None, str(shipment.id))
+            except Exception as e2:
+                logger.warning("In-process tracking notify failed",
+                               shipment=shipment.shipment_number, error=str(e2))
 
     def _build_sr_payload(self, shipment: Shipment, orders: List[Order]) -> Dict[str, Any]:
         items: List[Dict[str, Any]] = []

@@ -61,6 +61,102 @@ async def process_logistics_tracking_task(ctx, body: dict) -> None:
         await ShipmentService(db).apply_tracking_update(body)
 
 
+async def send_shipment_tracking_task(ctx, shipment_id: str) -> None:
+    """
+    Deferred: WhatsApp the customer their courier tracking link once a shipment has
+    an AWB, so they self-serve tracking instead of asking an agent. Brand-routed
+    (sends from the order's own brand WhatsApp number), non-blocking, and
+    at-most-once per shipment (Redis guard survives arq retries / re-fulfils).
+    """
+    from uuid import UUID
+
+    import redis.asyncio as aioredis
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from app.api.website.deps import get_brand_whatsapp_channel
+    from app.core.config import settings
+    from app.core.database import async_session_maker
+    from app.integrations.whatsapp_client import WhatsAppAPIError, whatsapp_client_for
+    from app.models.conversation import ConversationChannel
+    from app.models.order import Order
+    from app.models.shipment import Shipment
+    from app.services.whatsapp_service import WhatsAppService
+
+    if not settings.shipment_tracking_whatsapp_enabled:
+        return
+
+    async with async_session_maker() as db:
+        shipment = (
+            await db.execute(
+                select(Shipment)
+                .options(selectinload(Shipment.orders).selectinload(Order.customer))
+                .where(Shipment.id == UUID(shipment_id))
+            )
+        ).scalar_one_or_none()
+        if shipment is None or not shipment.awb_code:
+            return
+
+        orders = list(shipment.orders or [])
+        cust = next((o.customer for o in orders if o.customer), None)
+        phone = (cust.phone if cust else None) or shipment.ship_to_phone
+        digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+        if len(digits) < 10:
+            logger.warning("tracking notify: no usable phone", shipment=shipment.shipment_number)
+            return
+        if not digits.startswith("91"):
+            digits = "91" + digits[-10:]
+
+        channel = await get_brand_whatsapp_channel(db, shipment.brand_id)
+        if channel is None:
+            logger.warning("tracking notify: no WhatsApp channel", brand_id=str(shipment.brand_id))
+            return
+
+        r = aioredis.from_url(settings.redis_url)
+        try:
+            guard = f"cc:tracking_sent:{shipment.id}"
+            if not await r.set(guard, "1", nx=True, ex=14 * 24 * 3600):
+                return  # already sent for this shipment
+
+            name = (cust.name if cust else None) or shipment.ship_to_name or "there"
+            # One parcel = one message; reference the order number when single, else the shipment.
+            ref = orders[0].order_number if (len(orders) == 1 and orders[0].order_number) else shipment.shipment_number
+            try:
+                res = await whatsapp_client_for(channel).send_template_message(
+                    to=digits,
+                    template_name=settings.shipment_tracking_template_name,
+                    language_code="en_US",
+                    components=[
+                        {"type": "body", "parameters": [
+                            {"type": "text", "text": name},
+                            {"type": "text", "text": ref},
+                        ]},
+                        {"type": "button", "sub_type": "url", "index": "0",
+                         "parameters": [{"type": "text", "text": shipment.awb_code}]},
+                    ],
+                )
+            except WhatsAppAPIError as e:
+                await r.delete(guard)  # let a retry re-send on transient failure
+                logger.error("tracking notify send failed", shipment=shipment.shipment_number,
+                             code=e.error_code, error=str(e))
+                return
+
+            await WhatsAppService().log_outbound_message(
+                db,
+                content=f"📦 {ref} shipped — track: {settings.shipment_tracking_url_base}{shipment.awb_code}",
+                customer_id=cust.id if cust else None,
+                phone=None if cust else digits,
+                whatsapp_message_id=(res.get("messages", [{}])[0].get("id") if res else None),
+                brand_id=shipment.brand_id,
+                channel_type=ConversationChannel.WHATSAPP,
+                commit=False,
+            )
+            await db.commit()
+            logger.info("tracking notification sent", shipment=shipment.shipment_number)
+        finally:
+            await r.aclose()
+
+
 async def send_card_details_request_task(ctx, order_id: str) -> None:
     """
     Deferred: a while after a SELF-TRANSFER order, send the approved
