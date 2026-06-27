@@ -1,16 +1,16 @@
 /**
- * Logistics — dashboard cockpit for shipping.
+ * Logistics — shipment tracking board.
  *
- * Two tabs:
- *  - Ready to Ship: orders auto-grouped by customer+address+brand into shippable
- *    bundles; one click consolidates a bundle into a single shipment.
- *  - Tracking: every shipment with live status, AWB, label and a refresh.
+ * Shipments are CREATED from the Orders page (per-order or bulk "Ship together").
+ * This page is the live tracking cockpit: every shipment with its status, AWB,
+ * label, pickup token and a manual refresh. Status updates arrive automatically
+ * via the Shiprocket tracking webhook (+ a 2-hour poll fallback); this list also
+ * re-fetches from our DB every 60s.
  */
 
 import { useState } from 'react';
 import {
   Truck,
-  Package,
   Loader2,
   Download,
   RefreshCw,
@@ -22,14 +22,8 @@ import {
 import clsx from 'clsx';
 import Button from '../components/ui/Button';
 import BrandLogo from '../components/BrandLogo';
-import { CreateShipmentDialog } from '../components/orders';
-import {
-  useReadyToShip,
-  useShipments,
-  useShipmentWallet,
-  useRefreshShipmentTracking,
-} from '../hooks/useApi';
-import type { ReadyToShipGroup, Shipment, ShipmentStatus } from '../types';
+import { useShipments, useShipmentWallet, useRefreshShipmentTracking } from '../hooks/useApi';
+import type { Shipment, ShipmentStatus } from '../types';
 
 const STATUS_BADGE: Record<ShipmentStatus, { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: 'bg-gray-100 text-gray-700' },
@@ -69,110 +63,34 @@ function WalletBanner() {
   );
 }
 
-function ReadyTab() {
-  const [createdHere, setCreatedHere] = useState(true);
-  const { data, isLoading } = useReadyToShip(undefined, createdHere);
-  const [shipGroup, setShipGroup] = useState<ReadyToShipGroup | null>(null);
+const FILTERS: { value: string; label: string }[] = [
+  { value: '', label: 'All' },
+  { value: 'awb_assigned', label: 'Awaiting pickup' },
+  { value: 'in_transit', label: 'In transit' },
+  { value: 'out_for_delivery', label: 'Out for delivery' },
+  { value: 'delivered', label: 'Delivered' },
+  { value: 'rto', label: 'RTO' },
+  { value: 'failed', label: 'Failed' },
+];
 
-  const sourceToggle = (
-    <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl w-fit mb-3">
-      {([[true, 'Created here'], [false, 'All orders']] as const).map(([v, label]) => (
-        <button
-          key={label}
-          onClick={() => setCreatedHere(v)}
-          className={clsx(
-            'px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg',
-            createdHere === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'
-          )}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-
-  if (isLoading) {
-    return <>{sourceToggle}<div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-primary-500 animate-spin" /></div></>;
-  }
-  const groups = data?.groups ?? [];
-  if (groups.length === 0) {
-    return (
-      <>
-        {sourceToggle}
-        <div className="text-center py-16">
-          <Package className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-600 font-medium">Nothing ready to ship</p>
-          <p className="text-sm text-gray-400">
-            {createdHere
-              ? 'Orders you create here (with a complete address) will appear here.'
-              : 'Orders with a complete address will appear here.'}
-          </p>
-        </div>
-      </>
-    );
-  }
-
-  return (
-    <>
-      {sourceToggle}
-      <div className="space-y-2">
-        {groups.map((g) => (
-          <div
-            key={g.group_key}
-            className="flex items-center justify-between gap-3 bg-white border border-gray-100 rounded-xl p-3 sm:p-4"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <BrandLogo slug={g.brand_slug || undefined} name={g.brand_name || undefined} className="w-8 h-8 flex-shrink-0" />
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-gray-900 truncate">
-                  {g.customer_name}
-                  {g.order_count > 1 && (
-                    <span className="ml-2 text-xs font-medium text-primary-600">{g.order_count} orders</span>
-                  )}
-                </p>
-                <p className="text-xs text-gray-500 truncate">
-                  {[g.ship_to.city, g.ship_to.pincode].filter(Boolean).join(' · ')} · {g.payment_method} · {money(g.total_amount)}
-                </p>
-                <p className="text-[11px] text-gray-400 truncate">{g.order_numbers.join(', ')}</p>
-              </div>
-            </div>
-            <Button size="sm" onClick={() => setShipGroup(g)} className="flex-shrink-0">
-              <Truck className="w-4 h-4 mr-1.5" />
-              Ship{g.order_count > 1 ? ` ${g.order_count}` : ''}
-            </Button>
-          </div>
-        ))}
-      </div>
-      {shipGroup && (
-        <CreateShipmentDialog
-          orderIds={shipGroup.order_ids}
-          onClose={() => setShipGroup(null)}
-          onCreated={() => setShipGroup(null)}
-        />
-      )}
-    </>
-  );
-}
-
-function TrackingTab() {
+export default function Logistics() {
   const [statusFilter, setStatusFilter] = useState<string>('');
   const { data, isLoading } = useShipments({ shipment_status: statusFilter || undefined, limit: 200 });
   const refreshMut = useRefreshShipmentTracking();
 
-  const filters: { value: string; label: string }[] = [
-    { value: '', label: 'All' },
-    { value: 'awb_assigned', label: 'Awaiting pickup' },
-    { value: 'in_transit', label: 'In transit' },
-    { value: 'out_for_delivery', label: 'Out for delivery' },
-    { value: 'delivered', label: 'Delivered' },
-    { value: 'rto', label: 'RTO' },
-    { value: 'failed', label: 'Failed' },
-  ];
-
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl overflow-x-auto scrollbar-hide">
-        {filters.map((f) => (
+    <div className="p-4 sm:p-6 min-h-screen bg-gray-50">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Logistics</h1>
+          <p className="text-sm text-gray-500 mt-0.5">Track shipments — create them from the Orders page</p>
+        </div>
+        <WalletBanner />
+      </div>
+
+      {/* Status filter */}
+      <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl overflow-x-auto scrollbar-hide mb-3">
+        {FILTERS.map((f) => (
           <button
             key={f.value}
             onClick={() => setStatusFilter(f.value)}
@@ -191,7 +109,8 @@ function TrackingTab() {
       ) : (data?.shipments?.length ?? 0) === 0 ? (
         <div className="text-center py-16">
           <Truck className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-600 font-medium">No shipments</p>
+          <p className="text-gray-600 font-medium">No shipments yet</p>
+          <p className="text-sm text-gray-400">Create a shipment from an order on the Orders page.</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -252,39 +171,6 @@ function TrackingTab() {
           })}
         </div>
       )}
-    </div>
-  );
-}
-
-export default function Logistics() {
-  const [tab, setTab] = useState<'ready' | 'tracking'>('ready');
-
-  return (
-    <div className="p-4 sm:p-6 min-h-screen bg-gray-50">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Logistics</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Create shipments and track deliveries</p>
-        </div>
-        <WalletBanner />
-      </div>
-
-      <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl w-full sm:w-auto sm:inline-flex mb-4">
-        {([['ready', 'Ready to Ship'], ['tracking', 'Tracking']] as const).map(([v, label]) => (
-          <button
-            key={v}
-            onClick={() => setTab(v)}
-            className={clsx(
-              'flex-1 sm:flex-initial px-4 py-2 text-sm font-medium rounded-lg',
-              tab === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'ready' ? <ReadyTab /> : <TrackingTab />}
     </div>
   );
 }
