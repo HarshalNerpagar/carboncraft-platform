@@ -253,9 +253,12 @@ function InboxContent() {
     }
 
     if (conversationParam) {
-      setSelectedConversationId(conversationParam);
+      // Open the chat directly (and switch to the chat view on mobile). The
+      // conversation is fetched on demand if it isn't in the loaded list, so this
+      // works for agent/QR orders too — not just website orders (?search=phone).
+      navigateToChat(conversationParam);
     }
-  }, [searchParams, setSearchQuery, setFolder, setSelectedTag, setSelectedConversationId]);
+  }, [searchParams, setSearchQuery, setFolder, setSelectedTag, navigateToChat]);
 
   // Select first conversation by default (only if no URL params)
   useEffect(() => {
