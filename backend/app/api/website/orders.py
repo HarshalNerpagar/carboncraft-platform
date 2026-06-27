@@ -263,6 +263,18 @@ async def _order_from_card_token(db: AsyncSession, token: Optional[str], brand: 
     return order
 
 
+# Per-brand WhatsApp template name for the card-details link. Meta locks a deleted
+# template's name for ~4 weeks, so CarbonCraft uses a versioned name while
+# MetalExpress keeps the original. Each must be UTILITY category with the SAME
+# structure: body vars {{1}}=customer name, {{2}}=order number; one dynamic URL
+# button = the card-link token.
+DEFAULT_CARD_DETAILS_TEMPLATE = "card_details_request"
+CARD_DETAILS_TEMPLATES = {
+    "metalexpress": "card_details_request",
+    "carboncraft": "card_details_request_v2",
+}
+
+
 async def send_card_details_link(db: AsyncSession, order, *, force: bool = False) -> bool:
     """
     Send the approved `card_details_request` WhatsApp template — a tap-button to the
@@ -279,12 +291,17 @@ async def send_card_details_link(db: AsyncSession, order, *, force: bool = False
     from sqlalchemy import select as _select
 
     from app.models import Customer
+    from app.models.brand import Brand
     from app.services.whatsapp_service import WhatsAppService
 
     channel = await get_brand_whatsapp_channel(db, order.brand_id)
     if channel is None:
         logger.warning("card_details_link: brand has no WhatsApp channel", order=order.order_number)
         return False
+
+    # Pick the brand's approved template name (see CARD_DETAILS_TEMPLATES).
+    brand = (await db.execute(_select(Brand).where(Brand.id == order.brand_id))).scalar_one_or_none()
+    template_name = CARD_DETAILS_TEMPLATES.get(brand.slug if brand else None, DEFAULT_CARD_DETAILS_TEMPLATE)
 
     customer = (
         await db.execute(_select(Customer).where(Customer.id == order.customer_id))
@@ -311,7 +328,7 @@ async def send_card_details_link(db: AsyncSession, order, *, force: bool = False
     try:
         res = await whatsapp_client_for(channel).send_template_message(
             to=digits,
-            template_name="card_details_request",
+            template_name=template_name,
             language_code="en",
             components=[
                 {
