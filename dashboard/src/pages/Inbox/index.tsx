@@ -344,7 +344,7 @@ function InboxContent() {
           {mobileView === 'list' && (
             <div className="flex-1 flex flex-col">
               {/* Mobile Header with hamburger menu */}
-              <header className="sticky top-0 z-40 bg-surface border-b border-hairline px-4 h-14 flex items-center gap-3">
+              <header className="sticky top-0 z-40 bg-surface border-b border-hairline px-4 min-h-[3.5rem] pt-safe flex items-center gap-3">
                 <button
                   onClick={openDrawer}
                   className="p-2 -ml-2 text-ink-muted hover:bg-surface-subtle active:bg-surface-inset rounded-lg transition-colors touch-target"

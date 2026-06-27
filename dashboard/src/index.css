@@ -25,11 +25,16 @@
   margin: 0;
   padding: 0;
   box-sizing: border-box;
+  /* No grey flash on tap — feels native on mobile */
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body {
   /* Prevent pull-to-refresh on mobile while preserving iOS scroll momentum */
   overscroll-behavior-y: contain;
+  /* Never let mobile browsers auto-scale text (causes reflow on input focus) */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 /* Prevent iOS auto-zoom on input focus (16px minimum) */
