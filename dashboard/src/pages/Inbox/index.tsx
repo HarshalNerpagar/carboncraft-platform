@@ -20,16 +20,15 @@
 
 import { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
-import { Loader2, AlertCircle, SlidersHorizontal, Menu, PanelRightOpen } from 'lucide-react';
-import clsx from 'clsx';
+import { Loader2, AlertCircle, PanelRightOpen } from 'lucide-react';
 import { InboxProvider, useInbox, useBackDismiss } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
 import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
-import { useLayout } from '../../components/layout/Layout';
 import { updateConversationStatus } from '../../services/api';
 import CommandPalette, { type Command } from './components/CommandPalette';
+import MobileListHeader from './components/MobileListHeader';
 
 // Lazy-load components for code splitting
 const FilterSidebar = lazy(() => import('./components/FilterSidebar'));
@@ -73,9 +72,6 @@ function InboxContent() {
     navigateBackToList,
   } = useInbox();
 
-  // Get drawer control from Layout
-  const { openDrawer } = useLayout();
-
   const [searchParams, setSearchParams] = useSearchParams();
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
@@ -89,13 +85,6 @@ function InboxContent() {
   useBackDismiss(showFilterSheet, () => setShowFilterSheet(false));
   useBackDismiss(showCustomerSheet, () => setShowCustomerSheet(false));
   useBackDismiss(showTransferModal, () => setShowTransferModal(false));
-
-  // Count active filters for FAB badge
-  const activeFilterCount = [
-    selectedConversationId !== null ? 0 : 0, // selection doesn't count
-    searchQuery ? 1 : 0,
-    // Don't count 'all' as active filter
-  ].reduce((a, b) => a + b, 0);
 
   // Ref for composer focus management
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -347,42 +336,12 @@ function InboxContent() {
         <>
           {/* Conversation List View - Mobile */}
           {mobileView === 'list' && (
-            <div className="flex-1 flex flex-col">
-              {/* Mobile Header with hamburger menu */}
-              <header className="sticky top-0 z-40 bg-surface border-b border-hairline px-4 min-h-[3.5rem] pt-safe flex items-center gap-3">
-                <button
-                  onClick={openDrawer}
-                  className="p-2 -ml-2 text-ink-muted hover:bg-surface-subtle active:bg-surface-inset rounded-lg transition-colors touch-target"
-                  aria-label="Open menu"
-                >
-                  <Menu className="w-5 h-5" />
-                </button>
-                <h1 className="flex-1 font-semibold text-ink">Inbox</h1>
-              </header>
+            <div className="flex-1 flex flex-col min-h-0">
+              <MobileListHeader onOpenFilters={() => setShowFilterSheet(true)} />
 
               <Suspense fallback={<div className="flex-1 bg-white"><LoadingFallback /></div>}>
                 <ConversationList />
               </Suspense>
-
-              {/* Floating Action Button for Filters */}
-              <button
-                onClick={() => setShowFilterSheet(true)}
-                className={clsx(
-                  'fixed bottom-6 right-6 w-14 h-14 rounded-full shadow-lg',
-                  'bg-accent text-white',
-                  'flex items-center justify-center',
-                  'hover:bg-accent-strong active:scale-95 transition-all',
-                  'z-40'
-                )}
-                aria-label="Open filters"
-              >
-                <SlidersHorizontal className="w-6 h-6" />
-                {activeFilterCount > 0 && (
-                  <span className="absolute top-0 right-0 w-4 h-4 bg-status-urgent text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-surface">
-                    {activeFilterCount}
-                  </span>
-                )}
-              </button>
             </div>
           )}
 
@@ -410,7 +369,7 @@ function InboxContent() {
             maxHeight={85}
           >
             <Suspense fallback={<LoadingFallback />}>
-              <FilterSidebar onFilterSelect={() => setShowFilterSheet(false)} />
+              <FilterSidebar hideFolders onFilterSelect={() => setShowFilterSheet(false)} />
             </Suspense>
           </BottomSheet>
 

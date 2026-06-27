@@ -369,7 +369,13 @@ const ConversationItem = memo(function ConversationItem({
                 </span>
               )}
               {timestamp && <span className="text-xs text-ink-faint">{timestamp}</span>}
-              {unread && <span className="w-2 h-2 rounded-full bg-accent flex-shrink-0" />}
+              {isMobile && (conversation.unread || 0) > 0 ? (
+                <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-accent text-white text-[10px] font-bold flex items-center justify-center tabular-nums flex-shrink-0">
+                  {conversation.unread! > 99 ? '99+' : conversation.unread}
+                </span>
+              ) : unread ? (
+                <span className="w-2 h-2 rounded-full bg-accent flex-shrink-0" />
+              ) : null}
             </div>
           </div>
 
