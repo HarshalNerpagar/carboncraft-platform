@@ -260,9 +260,18 @@ function InboxContent() {
     }
   }, [searchParams, setSearchQuery, setFolder, setSelectedTag, navigateToChat]);
 
-  // Select first conversation by default (only if no URL params)
+  // Select first conversation by default — but NOT when a specific conversation or
+  // search is requested via the URL (e.g. the Orders "Chat" button uses
+  // ?conversation=<id>). Without the conversation guard, when the list is already
+  // cached this effect overrides the deep-linked selection with the most-recent
+  // chat ("lands on the latest message").
   useEffect(() => {
-    if (filteredConversations.length > 0 && !selectedConversationId && !searchParams.get('search')) {
+    if (
+      filteredConversations.length > 0 &&
+      !selectedConversationId &&
+      !searchParams.get('search') &&
+      !searchParams.get('conversation')
+    ) {
       setSelectedConversationId(filteredConversations[0].id);
     }
   }, [filteredConversations, selectedConversationId, searchParams, setSelectedConversationId]);
