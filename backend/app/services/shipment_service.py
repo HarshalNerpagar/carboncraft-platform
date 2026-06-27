@@ -35,7 +35,14 @@ logger = structlog.get_logger(__name__)
 DEFAULT_LENGTH_CM = Decimal("18")
 DEFAULT_BREADTH_CM = Decimal("12")
 DEFAULT_HEIGHT_CM = Decimal("2")
-DEFAULT_WEIGHT_KG = Decimal("0.3")
+# Base packed-parcel weight (one card + mailer) and the increment per ADDITIONAL
+# card. A consolidation is one parcel + a little per extra card — NOT N x base —
+# so light metal cards stay in the cheapest 0.5kg slab instead of multiplying into
+# higher slabs (0.5kg=Rs56 vs 1.0kg=Rs105 on a typical route). Editable per
+# shipment in the dialog; the owner should weigh a real packed parcel and tune
+# brand.default_weight_kg — under-declaring vs Shiprocket's reweigh incurs a penalty.
+DEFAULT_WEIGHT_KG = Decimal("0.2")
+EXTRA_CARD_WEIGHT_KG = Decimal("0.07")
 HSN_METAL_CARD = 441122
 FALLBACK_EMAIL = "support@carboncraft.in"
 
@@ -248,22 +255,20 @@ class ShipmentService:
         """Merge items + aggregate weight/subtotal for a group."""
         items: List[Dict[str, Any]] = []
         item_count = 0
-        per_unit_weight = (brand.default_weight_kg if brand and brand.default_weight_kg else DEFAULT_WEIGHT_KG)
-        weight = Decimal("0")
+        base_weight = (brand.default_weight_kg if brand and brand.default_weight_kg else DEFAULT_WEIGHT_KG)
         prepaid_total = Decimal("0")
         cod_total = Decimal("0")
         for o in group:
-            o_items = _sr_items_for(o)
-            items.extend(o_items)
-            units = _order_units(o)
-            item_count += units
-            weight += per_unit_weight * units
+            items.extend(_sr_items_for(o))
+            item_count += _order_units(o)
             prepaid_total += (o.amount or Decimal("0"))
             cod_total += o.balance_due
+        # One packed parcel + a small increment per extra card (see constants).
+        weight = base_weight + EXTRA_CARD_WEIGHT_KG * max(0, item_count - 1)
         return {
             "items": items,
             "item_count": item_count,
-            "weight": weight if weight > 0 else per_unit_weight,
+            "weight": weight,
             "prepaid_total": prepaid_total,
             "cod_total": cod_total,
         }
@@ -408,8 +413,10 @@ class ShipmentService:
                     recommended=(cid == recommended_id),
                 )
             )
-        # Recommended first, then by rate.
-        couriers.sort(key=lambda x: (not x.recommended, x.rate if x.rate is not None else Decimal("999999")))
+        # Cheapest first (Shiprocket's "recommended" courier is often the priciest;
+        # we keep the recommended flag for display but sort by rate to push the
+        # cheapest serviceable courier to the top / default selection).
+        couriers.sort(key=lambda x: x.rate if x.rate is not None else Decimal("999999"))
         return ServiceabilityResponse(couriers=couriers, recommended_courier_company_id=recommended_id)
 
     # --------------------------------------------------- create + fulfil
@@ -601,6 +608,10 @@ class ShipmentService:
             "breadth": float(shipment.breadth_cm or DEFAULT_BREADTH_CM),
             "height": float(shipment.height_cm or DEFAULT_HEIGHT_CM),
             "weight": float(shipment.total_weight_kg or DEFAULT_WEIGHT_KG),
+            # Decline Shiprocket "Secure Shipment"/insurance — the per-order fee
+            # isn't worth it at our ~1/100 loss rate (also disable account-level
+            # auto-protection in the panel). Saves the protection charge per order.
+            "is_insurance_opt": False,
         }
 
     def _mirror_shipped(self, shipment: Shipment, orders: List[Order]) -> None:

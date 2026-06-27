@@ -118,11 +118,13 @@ def upgrade() -> None:
 
     # Seed pickup nicknames + default parcel weight (idempotent UPDATEs).
     op.execute(
-        "UPDATE brands SET shiprocket_pickup_location = 'work', default_weight_kg = 0.3 "
+        "UPDATE brands SET shiprocket_pickup_location = 'work', default_weight_kg = 0.2 "
         "WHERE slug = 'carboncraft'"
     )
+    # MetalExpress ships from the same Nashik workshop ('work') for now; switch to a
+    # verified 'MetalExpress-HQ' pickup later for a distinct seller identity.
     op.execute(
-        "UPDATE brands SET shiprocket_pickup_location = 'MetalExpress-HQ', default_weight_kg = 0.3 "
+        "UPDATE brands SET shiprocket_pickup_location = 'work', default_weight_kg = 0.2 "
         "WHERE slug = 'metalexpress'"
     )
 

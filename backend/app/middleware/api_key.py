@@ -33,10 +33,15 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         "/api/openapi.json",
     }
 
-    # Path prefixes that don't require API key
+    # Path prefixes that don't require the website API key. Webhook routes do their
+    # own verification (Meta/Razorpay signatures, Shiprocket x-api-key) so both the
+    # /webhooks/* and /api/v1/webhooks/* mounts are exempt — otherwise an inbound
+    # provider's own auth header (e.g. Shiprocket's x-api-key) collides with this
+    # website-key check and is wrongly rejected.
     EXEMPT_PREFIXES = (
         "/admin/",
         "/webhooks/",
+        "/api/v1/webhooks/",
         "/uploads/",
     )
 

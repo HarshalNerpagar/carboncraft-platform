@@ -77,9 +77,9 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
         height_cm: parseFloat(height) || undefined,
       }),
     onSuccess: (res) => {
+      // Couriers arrive cheapest-first; default to the cheapest to minimise cost.
       setCouriers(res.couriers);
-      const rec = res.couriers.find((c) => c.recommended) || res.couriers[0];
-      setCourierId(rec ? rec.courier_company_id : null);
+      setCourierId(res.couriers[0]?.courier_company_id ?? null);
     },
   });
 
@@ -248,6 +248,23 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
                 )}
               </div>
 
+              {/* Cost guardrails: warn before a costlier weight slab / volumetric bill */}
+              {(() => {
+                const w = parseFloat(weight) || 0;
+                const vol = ((parseFloat(length) || 0) * (parseFloat(breadth) || 0) * (parseFloat(height) || 0)) / 5000;
+                const msgs: string[] = [];
+                if (w > 0.5) msgs.push(`Above the 0.5 kg slab — bills at the ${Math.ceil(w * 2) / 2} kg slab. Confirm the real packed weight.`);
+                if (vol > w && vol > 0) msgs.push(`Volumetric weight ${vol.toFixed(2)} kg exceeds entered weight — the courier may bill the higher one.`);
+                return msgs.length ? (
+                  <div className="flex items-start gap-2 bg-amber-50 rounded-lg p-2.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-800 space-y-0.5">
+                      {msgs.map((m, i) => <p key={i}>{m}</p>)}
+                    </div>
+                  </div>
+                ) : null;
+              })()}
+
               {/* Courier selection (always shown) */}
               {!couriers ? (
                 <Button
@@ -265,7 +282,7 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
                 </div>
               ) : (
                 <div className="space-y-2 max-h-52 overflow-y-auto">
-                  {couriers.map((c) => (
+                  {couriers.map((c, idx) => (
                     <label
                       key={c.courier_company_id}
                       className={`flex items-center justify-between gap-2 p-2.5 rounded-lg border cursor-pointer ${
@@ -281,12 +298,16 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-gray-900 truncate">
                             {c.courier_name}
+                            {idx === 0 && (
+                              <span className="ml-1.5 text-[10px] font-semibold text-emerald-600">CHEAPEST</span>
+                            )}
                             {c.recommended && (
-                              <span className="ml-1.5 text-[10px] font-semibold text-primary-600">RECOMMENDED</span>
+                              <span className="ml-1.5 text-[10px] font-semibold text-gray-400">SR pick</span>
                             )}
                           </p>
                           <p className="text-xs text-gray-500">
                             {c.estimated_delivery_days ? `${c.estimated_delivery_days} days` : c.etd || ''}
+                            {c.is_surface != null ? ` · ${c.is_surface ? 'Surface' : 'Air'}` : ''}
                           </p>
                         </div>
                       </div>
