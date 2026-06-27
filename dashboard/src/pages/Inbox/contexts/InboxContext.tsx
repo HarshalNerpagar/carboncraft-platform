@@ -13,6 +13,7 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useRef,
 } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -134,6 +135,12 @@ interface InboxContextState {
   navigateBackToList: () => void;
   setShowCustomerSheet: (show: boolean) => void;
   setShowFilterSheet: (show: boolean) => void;
+
+  // Mobile back-stack (history-integrated overlay dismissal) — see useBackDismiss
+  pushBack: (close: () => void) => number;
+  popBack: (id: number) => void;
+  /** Conversation-list scrollTop, preserved across chat<->list on mobile. */
+  listScrollTopRef: { current: number };
 }
 
 const InboxContext = createContext<InboxContextState | undefined>(undefined);
@@ -170,12 +177,21 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   const [showCustomerSheet, setShowCustomerSheet] = useState(false);
   const [showFilterSheet, setShowFilterSheet] = useState(false);
 
+  // Mobile back-stack: one browser-history entry per open overlay/view so the
+  // OS back button / iOS edge-swipe dismisses overlays instead of leaving the
+  // inbox. A single popstate listener (below) keeps it in sync.
+  const backStackRef = useRef<Array<{ id: number; close: () => void; path: string }>>([]);
+  const backIdRef = useRef(0);
+  // Conversation-list scroll position, preserved across chat<->list on mobile.
+  const listScrollTopRef = useRef(0);
+
   // Reset mobile view when switching between mobile/desktop
   useEffect(() => {
     if (!isMobile) {
       setMobileView('list');
       setShowCustomerSheet(false);
       setShowFilterSheet(false);
+      backStackRef.current = [];
     }
   }, [isMobile]);
 
@@ -386,6 +402,52 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     // setSelectedConversationId(null);
   }, []);
 
+  // --- Mobile back-stack primitives ---
+  // Push one history entry tied to an overlay's close(); returns its id. We record
+  // the path so popBack can tell a same-page UI close apart from a route change.
+  const pushBack = useCallback((close: () => void): number => {
+    const id = ++backIdRef.current;
+    backStackRef.current.push({ id, close, path: window.location.pathname });
+    window.history.pushState({ inboxBack: id }, '');
+    return id;
+  }, []);
+
+  // Called when an overlay closes via the UI (or its component unmounts). If it's
+  // on top AND we're still on the same route, history.back() consumes our entry
+  // (routing through the popstate handler, which runs close() — idempotent). If the
+  // route already changed (navigated away while an overlay was open), we must NOT
+  // call back() — that would undo the navigation — so we just drop the entry.
+  const popBack = useCallback((id: number) => {
+    const stack = backStackRef.current;
+    const top = stack[stack.length - 1];
+    if (top && top.id === id && top.path === window.location.pathname) {
+      window.history.back();
+    } else {
+      const idx = stack.findIndex((e) => e.id === id);
+      if (idx !== -1) stack.splice(idx, 1);
+    }
+  }, []);
+
+  // Single popstate listener (mobile only): OS/browser back dismisses the
+  // top-most overlay before the route is allowed to change.
+  useEffect(() => {
+    if (!isMobile) return;
+    const onPop = () => {
+      const entry = backStackRef.current.pop();
+      if (entry) entry.close();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [isMobile]);
+
+  // The mobile chat view behaves like an overlay over the list: entering it
+  // registers a back entry so the first OS back goes chat -> list (not exit).
+  useEffect(() => {
+    if (!isMobile || mobileView !== 'chat') return;
+    const id = pushBack(() => setMobileView('list'));
+    return () => popBack(id);
+  }, [isMobile, mobileView, pushBack, popBack]);
+
   const value = useMemo<InboxContextState>(
     () => ({
       agent: agent as Agent | null,
@@ -434,6 +496,9 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       navigateBackToList,
       setShowCustomerSheet,
       setShowFilterSheet,
+      pushBack,
+      popBack,
+      listScrollTopRef,
     }),
     [
       agent,
@@ -475,6 +540,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       clearFilters,
       navigateToChat,
       navigateBackToList,
+      pushBack,
+      popBack,
     ]
   );
 
@@ -491,6 +558,24 @@ export function useInbox() {
     throw new Error('useInbox must be used within an InboxProvider');
   }
   return context;
+}
+
+/**
+ * Mobile-only: while `active` is true, registers one browser-history entry so the
+ * OS back button / iOS edge-swipe dismisses this overlay (running `onClose`)
+ * instead of leaving the inbox. No-op on desktop. UI-initiated closes are handled
+ * automatically — the entry is consumed when `active` flips false or the component
+ * unmounts. Must be used within an InboxProvider.
+ */
+export function useBackDismiss(active: boolean, onClose: () => void) {
+  const { isMobile, pushBack, popBack } = useInbox();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!isMobile || !active) return;
+    const id = pushBack(() => closeRef.current());
+    return () => popBack(id);
+  }, [isMobile, active, pushBack, popBack]);
 }
 
 export default InboxContext;

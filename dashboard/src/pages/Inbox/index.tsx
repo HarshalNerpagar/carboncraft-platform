@@ -22,7 +22,7 @@ import { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } fro
 import { useSearchParams, useParams } from 'react-router-dom';
 import { Loader2, AlertCircle, SlidersHorizontal, Menu, PanelRightOpen } from 'lucide-react';
 import clsx from 'clsx';
-import { InboxProvider, useInbox } from './contexts/InboxContext';
+import { InboxProvider, useInbox, useBackDismiss } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
 import BottomSheet from '../../components/ui/BottomSheet';
@@ -84,6 +84,11 @@ function InboxContent() {
   const [showFilterSidebar, setShowFilterSidebar] = useState(true);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
+
+  // Mobile: OS back / edge-swipe dismisses an open overlay before changing view.
+  useBackDismiss(showFilterSheet, () => setShowFilterSheet(false));
+  useBackDismiss(showCustomerSheet, () => setShowCustomerSheet(false));
+  useBackDismiss(showTransferModal, () => setShowTransferModal(false));
 
   // Count active filters for FAB badge
   const activeFilterCount = [
