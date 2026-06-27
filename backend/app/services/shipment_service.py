@@ -32,17 +32,18 @@ from app.models.shipment import Shipment, ShipmentStatus
 logger = structlog.get_logger(__name__)
 
 # Default parcel box (cm) for a metal-card pack; overridable per shipment.
-DEFAULT_LENGTH_CM = Decimal("18")
-DEFAULT_BREADTH_CM = Decimal("12")
+# Small SQUARE mailer. These dims keep the volumetric weight (L*B*H/5000 = 0.09kg)
+# well below the ~0.3kg actual weight, so billing uses the real weight (0.5kg slab)
+# and never an inflated volumetric figure.
+DEFAULT_LENGTH_CM = Decimal("15")
+DEFAULT_BREADTH_CM = Decimal("15")
 DEFAULT_HEIGHT_CM = Decimal("2")
-# Base packed-parcel weight (one card + mailer) and the increment per ADDITIONAL
-# card. A consolidation is one parcel + a little per extra card — NOT N x base —
-# so light metal cards stay in the cheapest 0.5kg slab instead of multiplying into
-# higher slabs (0.5kg=Rs56 vs 1.0kg=Rs105 on a typical route). Editable per
-# shipment in the dialog; the owner should weigh a real packed parcel and tune
-# brand.default_weight_kg — under-declaring vs Shiprocket's reweigh incurs a penalty.
-DEFAULT_WEIGHT_KG = Decimal("0.2")
-EXTRA_CARD_WEIGHT_KG = Decimal("0.07")
+# Real packed parcel is ~0.3kg (owner-confirmed). A consolidation is one parcel +
+# a small increment per ADDITIONAL card — NOT N x base — so up to ~5 cards stay in
+# the cheapest 0.5kg slab (Rs56 vs Rs105 at 1.0kg) without under-declaring (under-
+# declaring vs Shiprocket's reweigh incurs a penalty). Weight is editable per shipment.
+DEFAULT_WEIGHT_KG = Decimal("0.3")
+EXTRA_CARD_WEIGHT_KG = Decimal("0.05")
 HSN_METAL_CARD = 441122
 FALLBACK_EMAIL = "support@carboncraft.in"
 
