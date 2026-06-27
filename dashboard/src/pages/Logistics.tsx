@@ -70,25 +70,51 @@ function WalletBanner() {
 }
 
 function ReadyTab() {
-  const { data, isLoading } = useReadyToShip();
+  const [createdHere, setCreatedHere] = useState(true);
+  const { data, isLoading } = useReadyToShip(undefined, createdHere);
   const [shipGroup, setShipGroup] = useState<ReadyToShipGroup | null>(null);
 
+  const sourceToggle = (
+    <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl w-fit mb-3">
+      {([[true, 'Created here'], [false, 'All orders']] as const).map(([v, label]) => (
+        <button
+          key={label}
+          onClick={() => setCreatedHere(v)}
+          className={clsx(
+            'px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg',
+            createdHere === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
   if (isLoading) {
-    return <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-primary-500 animate-spin" /></div>;
+    return <>{sourceToggle}<div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-primary-500 animate-spin" /></div></>;
   }
   const groups = data?.groups ?? [];
   if (groups.length === 0) {
     return (
-      <div className="text-center py-16">
-        <Package className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-        <p className="text-gray-600 font-medium">Nothing ready to ship</p>
-        <p className="text-sm text-gray-400">Paid orders with a complete address will appear here.</p>
-      </div>
+      <>
+        {sourceToggle}
+        <div className="text-center py-16">
+          <Package className="w-10 h-10 text-gray-300 mx-auto mb-3" />
+          <p className="text-gray-600 font-medium">Nothing ready to ship</p>
+          <p className="text-sm text-gray-400">
+            {createdHere
+              ? 'Orders you create here (with a complete address) will appear here.'
+              : 'Orders with a complete address will appear here.'}
+          </p>
+        </div>
+      </>
     );
   }
 
   return (
     <>
+      {sourceToggle}
       <div className="space-y-2">
         {groups.map((g) => (
           <div

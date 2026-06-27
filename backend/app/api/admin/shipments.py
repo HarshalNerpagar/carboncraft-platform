@@ -123,12 +123,13 @@ async def list_shipments(
 @router.get("/ready-to-ship")
 async def ready_to_ship(
     brand_id: Optional[UUID] = Query(default=None),
+    created_here: bool = Query(default=True, description="Only dashboard-created orders"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
     """Auto-grouped suggested shippable bundles (customer+address+brand)."""
     service = ShipmentService(db)
-    return await service.get_ready_to_ship_groups(brand_id=brand_id)
+    return await service.get_ready_to_ship_groups(brand_id=brand_id, dashboard_only=created_here)
 
 
 @router.get("/wallet")

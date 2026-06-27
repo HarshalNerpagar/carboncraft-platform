@@ -520,10 +520,10 @@ export function useShipments(opts?: { brand_id?: string; shipment_status?: strin
   });
 }
 
-export function useReadyToShip(brandId?: string) {
+export function useReadyToShip(brandId?: string, createdHere = true) {
   return useQuery({
-    queryKey: ['ready-to-ship', brandId],
-    queryFn: () => api.getReadyToShip(brandId),
+    queryKey: ['ready-to-ship', brandId, createdHere],
+    queryFn: () => api.getReadyToShip(brandId, createdHere),
   });
 }
 

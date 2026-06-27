@@ -173,7 +173,12 @@ class ShipmentService:
         return [by_id[oid] for oid in order_ids if oid in by_id]
 
     def _eligibility(self, order: Order) -> List[str]:
-        """Return blocking reasons for shipping this order (empty = eligible)."""
+        """
+        Return HARD blocking reasons (empty = shippable). Only structural problems
+        block: already shipped/in a shipment, no brand, missing/invalid address.
+        Payment state (balance due) does NOT block — most orders ship on the booking
+        advance and collect the balance later; that surfaces as a warning instead.
+        """
         reasons: List[str] = []
         if order.shipment_id is not None:
             reasons.append("Already part of a shipment")
@@ -188,11 +193,16 @@ class ShipmentService:
             reasons.append("Invalid/placeholder pincode")
         if not _ship_phone(order):
             reasons.append("No contact phone")
-        if getattr(order, "awaiting_payment_verification", False):
-            reasons.append("Awaiting payment verification")
-        if not order.is_fully_paid and not order.is_cod:
-            reasons.append(f"Balance due ₹{order.balance_due:,.0f} — collect before shipping")
         return reasons
+
+    def _warnings(self, order: Order) -> List[str]:
+        """Non-blocking advisories shown to the agent (they still decide to ship)."""
+        w: List[str] = []
+        if not order.is_fully_paid and not order.is_cod:
+            w.append(f"{order.order_number or 'Order'}: balance due ₹{order.balance_due:,.0f}")
+        if getattr(order, "awaiting_payment_verification", False):
+            w.append(f"{order.order_number or 'Order'}: payment not yet verified")
+        return w
 
     # --------------------------------------------------- consolidation
 
@@ -241,6 +251,13 @@ class ShipmentService:
         elif not pickup_nickname:
             blocking_reason = f"No Shiprocket pickup location configured for {brand.name}"
 
+        # Non-blocking advisories across the group (e.g. balance still due).
+        warnings: List[str] = []
+        for o in group:
+            for w in self._warnings(o):
+                if w not in warnings:
+                    warnings.append(w)
+
         return {
             "ok": blocking_reason is None,
             "blocking_reason": blocking_reason,
@@ -250,6 +267,7 @@ class ShipmentService:
             "payment_method": _payment_method(anchor),
             "pickup_nickname": pickup_nickname,
             "anchor": anchor,
+            "warnings": warnings,
         }
 
     def _aggregate(self, group: List[Order], brand: Optional[Brand]) -> Dict[str, Any]:
@@ -337,6 +355,7 @@ class ShipmentService:
             suggested_length_cm=DEFAULT_LENGTH_CM,
             suggested_breadth_cm=DEFAULT_BREADTH_CM,
             suggested_height_cm=DEFAULT_HEIGHT_CM,
+            warnings=c.get("warnings", []),
         )
 
     # --------------------------------------------------- pickup resolve
@@ -821,8 +840,16 @@ class ShipmentService:
         )
         return list((await self.db.execute(query)).scalars().all())
 
-    async def get_ready_to_ship_groups(self, brand_id: Optional[UUID] = None) -> Dict[str, Any]:
-        """Auto-group eligible un-shipped orders into suggested shippable bundles."""
+    async def get_ready_to_ship_groups(
+        self, brand_id: Optional[UUID] = None, dashboard_only: bool = True
+    ) -> Dict[str, Any]:
+        """Auto-group eligible un-shipped orders into suggested shippable bundles.
+
+        dashboard_only (default): only orders created from the dashboard Orders page
+        (source=dashboard) — the ones staff actively manage here. Pass False to also
+        include website/WhatsApp/Instagram orders.
+        """
+        from app.models.order import OrderSource
         from app.schemas.shipment import ReadyToShipGroup, ReadyToShipResponse, ShipToPreview
 
         query = (
@@ -836,6 +863,8 @@ class ShipmentService:
                 Order.shipping_pincode.isnot(None),
             )
         )
+        if dashboard_only:
+            query = query.where(Order.source == OrderSource.DASHBOARD)
         if brand_id:
             query = query.where(Order.brand_id == brand_id)
         orders = list((await self.db.execute(query)).scalars().all())

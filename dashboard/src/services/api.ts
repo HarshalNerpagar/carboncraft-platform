@@ -645,9 +645,10 @@ export const refreshShipmentTracking = async (id: string): Promise<Shipment> => 
   return data;
 };
 
-export const getReadyToShip = async (brandId?: string): Promise<ReadyToShipResponse> => {
+export const getReadyToShip = async (brandId?: string, createdHere = true): Promise<ReadyToShipResponse> => {
   const params = new URLSearchParams();
   if (brandId) params.append('brand_id', brandId);
+  params.append('created_here', String(createdHere));
   const { data } = await api.get(`/shipments/ready-to-ship?${params}`);
   return data;
 };

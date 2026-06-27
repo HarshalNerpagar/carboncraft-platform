@@ -207,7 +207,7 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
                 {p.orders.map((o) => o.order_number).filter(Boolean).join(', ')}
               </div>
 
-              {/* Excluded orders */}
+              {/* Excluded orders (hard blocks) */}
               {p.excluded.length > 0 && (
                 <div className="bg-amber-50 rounded-xl p-3 space-y-1">
                   <p className="text-xs font-semibold text-amber-800">
@@ -217,6 +217,15 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
                     <p key={o.order_id} className="text-xs text-amber-700">
                       {o.order_number || o.order_id.slice(0, 8)} — {o.reasons.join('; ')}
                     </p>
+                  ))}
+                </div>
+              )}
+
+              {/* Non-blocking warnings (e.g. balance still due) */}
+              {p.warnings.length > 0 && (
+                <div className="bg-amber-50/70 rounded-xl p-3 space-y-1">
+                  {p.warnings.map((w, i) => (
+                    <p key={i} className="text-xs text-amber-700">⚠ {w}</p>
                   ))}
                 </div>
               )}
