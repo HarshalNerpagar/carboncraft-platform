@@ -152,6 +152,14 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
 
   const handleStatusUpdate = async (newStatus: OrderStatus) => {
     if (!order) return;
+    // Cancelling is destructive and the button is easy to tap by accident —
+    // require an explicit confirmation first.
+    if (newStatus === 'cancelled') {
+      const ok = window.confirm(
+        `Are you sure you want to cancel order ${order.order_number}? Click OK to cancel it.`
+      );
+      if (!ok) return;
+    }
     setIsUpdatingStatus(true);
     try {
       await updateStatus.mutateAsync({
