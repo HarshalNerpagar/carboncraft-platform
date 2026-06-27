@@ -433,6 +433,11 @@ class ShipmentService:
                     recommended=(cid == recommended_id),
                 )
             )
+        # Air-only per owner preference (faster delivery for premium cards). Fall
+        # back to all couriers if no Air option is serviceable for the route (e.g.
+        # remote pincodes that are Surface-only) so the agent is never left stuck.
+        air = [c for c in couriers if not c.is_surface]
+        couriers = air if air else couriers
         # Cheapest first (Shiprocket's "recommended" courier is often the priciest;
         # we keep the recommended flag for display but sort by rate to push the
         # cheapest serviceable courier to the top / default selection).

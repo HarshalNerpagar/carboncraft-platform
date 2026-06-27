@@ -7,7 +7,7 @@
  *   the Orders bulk bar, and the Logistics Ready-to-Ship queue.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   X,
@@ -85,6 +85,15 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
 
   const createMut = useCreateShipment();
   const pickupMut = useScheduleShipmentPickup();
+
+  // Auto-load couriers as soon as the preview confirms the group can ship — no
+  // separate "Check couriers" click needed (it stays as a manual retry on error).
+  useEffect(() => {
+    if (preview.data?.can_ship && !couriers && !serviceability.isPending && !serviceability.isError) {
+      serviceability.mutate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview.data?.can_ship]);
 
   const handleCreate = async () => {
     if (!courierId) return;
@@ -274,17 +283,22 @@ export default function CreateShipmentDialog({ orderIds, onClose, onCreated }: P
                 ) : null;
               })()}
 
-              {/* Courier selection (always shown) */}
+              {/* Courier selection — auto-loaded; button is the manual retry path */}
               {!couriers ? (
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  isLoading={serviceability.isPending}
-                  disabled={!weight || parseFloat(weight) <= 0}
-                  onClick={() => serviceability.mutate()}
-                >
-                  Check couriers
-                </Button>
+                serviceability.isPending ? (
+                  <div className="flex items-center justify-center gap-2 py-3 text-sm text-gray-500">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Loading couriers…
+                  </div>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    className="w-full"
+                    disabled={!weight || parseFloat(weight) <= 0}
+                    onClick={() => serviceability.mutate()}
+                  >
+                    Check couriers
+                  </Button>
+                )
               ) : couriers.length === 0 ? (
                 <div className="text-sm text-amber-700 bg-amber-50 rounded-lg p-3">
                   No couriers serviceable for this route/weight.
