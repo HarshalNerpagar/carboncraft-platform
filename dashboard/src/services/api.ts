@@ -10,6 +10,11 @@ import type {
   OrderCreate,
   OrderUpdate,
   Payment,
+  Shipment,
+  ShipmentPreview,
+  ServiceabilityResponse,
+  ReadyToShipResponse,
+  WalletInfo,
 } from '../types';
 import { apiUrl, isDevelopment } from '../config';
 
@@ -563,6 +568,92 @@ export const updateOrder = async (
 
 export const getCustomerOrders = async (customerId: string): Promise<Order[]> => {
   const { data } = await api.get(`/orders/customer/${customerId}`);
+  return data;
+};
+
+// ===========================================
+// Shipments / Logistics (Shiprocket)
+// ===========================================
+
+export const previewShipment = async (orderIds: string[]): Promise<ShipmentPreview> => {
+  const { data } = await api.post('/shipments/preview', { order_ids: orderIds });
+  return data;
+};
+
+export const checkShipmentServiceability = async (
+  orderIds: string[],
+  opts?: { weight_kg?: number; length_cm?: number; breadth_cm?: number; height_cm?: number }
+): Promise<ServiceabilityResponse> => {
+  const { data } = await api.post('/shipments/serviceability', { order_ids: orderIds, ...opts });
+  return data;
+};
+
+export const createShipment = async (payload: {
+  order_ids: string[];
+  weight_kg: number;
+  courier_id?: number;
+  length_cm?: number;
+  breadth_cm?: number;
+  height_cm?: number;
+  idempotency_key?: string;
+}): Promise<Shipment> => {
+  const { data } = await api.post('/shipments', payload);
+  return data;
+};
+
+export const getShipment = async (id: string): Promise<Shipment> => {
+  const { data } = await api.get(`/shipments/${id}`);
+  return data;
+};
+
+export const listShipments = async (
+  opts?: { brand_id?: string; shipment_status?: string; limit?: number }
+): Promise<{ shipments: Shipment[]; total: number }> => {
+  const params = new URLSearchParams();
+  if (opts?.brand_id) params.append('brand_id', opts.brand_id);
+  if (opts?.shipment_status) params.append('shipment_status', opts.shipment_status);
+  if (opts?.limit) params.append('limit', String(opts.limit));
+  const { data } = await api.get(`/shipments?${params}`);
+  return data;
+};
+
+export const scheduleShipmentPickup = async (id: string): Promise<Shipment> => {
+  const { data } = await api.post(`/shipments/${id}/pickup`);
+  return data;
+};
+
+export const generateShipmentDocuments = async (
+  id: string,
+  opts: { manifest?: boolean; invoice?: boolean; label?: boolean }
+): Promise<Shipment> => {
+  const { data } = await api.post(`/shipments/${id}/documents`, opts);
+  return data;
+};
+
+export const cancelShipment = async (id: string): Promise<Shipment> => {
+  const { data } = await api.post(`/shipments/${id}/cancel`);
+  return data;
+};
+
+export const retryShipment = async (id: string): Promise<Shipment> => {
+  const { data } = await api.post(`/shipments/${id}/retry`);
+  return data;
+};
+
+export const refreshShipmentTracking = async (id: string): Promise<Shipment> => {
+  const { data } = await api.post(`/shipments/${id}/refresh-tracking`);
+  return data;
+};
+
+export const getReadyToShip = async (brandId?: string): Promise<ReadyToShipResponse> => {
+  const params = new URLSearchParams();
+  if (brandId) params.append('brand_id', brandId);
+  const { data } = await api.get(`/shipments/ready-to-ship?${params}`);
+  return data;
+};
+
+export const getShipmentWallet = async (): Promise<WalletInfo> => {
+  const { data } = await api.get('/shipments/wallet');
   return data;
 };
 

@@ -23,6 +23,7 @@ import {
   Wallet,
   Target,
   Wrench,
+  Truck,
 } from 'lucide-react';
 import clsx from 'clsx';
 import BrandLogo from '../BrandLogo';
@@ -42,6 +43,7 @@ const adminNavItems = [
   { icon: MessageSquare, label: 'Inbox', path: '/inbox' },
   { icon: Users, label: 'Customers', path: '/customers' },
   { icon: ShoppingBag, label: 'Orders', path: '/orders' },
+  { icon: Truck, label: 'Logistics', path: '/logistics' },
   { icon: Wallet, label: 'Payments', path: '/payments' },
   { icon: Trophy, label: 'Performance', path: '/performance' },
   { icon: BarChart3, label: 'Analytics', path: '/analytics' },

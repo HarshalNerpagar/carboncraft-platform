@@ -22,6 +22,7 @@ from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionS
 from app.models.product import Product, ProductCategory
 from app.models.rolling_summary import RollingSummary
 from app.models.settings import SystemSettings
+from app.models.shipment import Shipment, ShipmentStatus
 from app.models.tag import Tag
 from app.models.quick_reply import QuickReply
 from app.models.error_log import ErrorLog
@@ -88,6 +89,9 @@ __all__ = [
     "TransactionStatus",
     # Settings
     "SystemSettings",
+    # Shipment (logistics)
+    "Shipment",
+    "ShipmentStatus",
     # Tags
     "Tag",
     # Quick Replies

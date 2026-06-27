@@ -52,6 +52,15 @@ async def process_instagram_webhook_task(ctx, events: list) -> None:
     await process_incoming_instagram_messages(events=events)
 
 
+async def process_logistics_tracking_task(ctx, body: dict) -> None:
+    """Apply a Shiprocket tracking event off the request loop (idempotent)."""
+    from app.core.database import async_session_maker
+    from app.services.shipment_service import ShipmentService
+
+    async with async_session_maker() as db:
+        await ShipmentService(db).apply_tracking_update(body)
+
+
 async def send_card_details_request_task(ctx, order_id: str) -> None:
     """
     Deferred: a while after a SELF-TRANSFER order, send the approved

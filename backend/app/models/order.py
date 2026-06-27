@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from app.models.order_item import OrderItem
     from app.models.payment import Payment
     from app.models.product import Product
+    from app.models.shipment import Shipment
 
 
 class OrderStatus(str, enum.Enum):
@@ -399,6 +400,17 @@ class Order(Base):
         comment="Shipping landmark for address",
     )
 
+    # Consolidated shipment this order is part of (N orders -> 1 Shipment/AWB).
+    # The per-order shiprocket_*/tracking_number/courier columns above are kept as
+    # denormalized mirrors written from the shipment, so existing order views work.
+    shipment_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("shipments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Shipment grouping this order (one AWB for N orders)",
+    )
+
     # Razorpay Integration
     razorpay_order_id: Mapped[Optional[str]] = mapped_column(
         String(100),
@@ -474,6 +486,11 @@ class Order(Base):
         back_populates="orders",
     )
     brand: Mapped[Optional["Brand"]] = relationship("Brand")
+    shipment: Mapped[Optional["Shipment"]] = relationship(
+        "Shipment",
+        back_populates="orders",
+        foreign_keys=[shipment_id],
+    )
     conversation: Mapped[Optional["Conversation"]] = relationship(
         "Conversation",
         back_populates="orders",

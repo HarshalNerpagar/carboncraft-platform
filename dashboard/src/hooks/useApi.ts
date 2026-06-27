@@ -498,6 +498,101 @@ export function useUpdateOrder() {
 }
 
 // ================================
+// Shipments / Logistics hooks
+// ================================
+
+// Statuses still in motion → poll for live tracking; terminal ones don't.
+const TERMINAL_SHIPMENT_STATUSES = ['delivered', 'cancelled'];
+
+export function useShipment(id: string) {
+  return useQuery({
+    queryKey: ['shipment', id],
+    queryFn: () => api.getShipment(id),
+    enabled: !!id,
+  });
+}
+
+export function useShipments(opts?: { brand_id?: string; shipment_status?: string; limit?: number }) {
+  return useQuery({
+    queryKey: ['shipments', opts?.brand_id, opts?.shipment_status, opts?.limit],
+    queryFn: () => api.listShipments(opts),
+    refetchInterval: 60000, // tracking board: refresh every minute
+  });
+}
+
+export function useReadyToShip(brandId?: string) {
+  return useQuery({
+    queryKey: ['ready-to-ship', brandId],
+    queryFn: () => api.getReadyToShip(brandId),
+  });
+}
+
+export function useShipmentWallet() {
+  return useQuery({
+    queryKey: ['shipment-wallet'],
+    queryFn: () => api.getShipmentWallet(),
+    staleTime: 60000,
+  });
+}
+
+// Invalidate everything a shipment mutation can touch (orders flip to SHIPPED, etc.)
+function invalidateShipmentQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['orders'] });
+  queryClient.invalidateQueries({ queryKey: ['order'] });
+  queryClient.invalidateQueries({ queryKey: ['shipments'] });
+  queryClient.invalidateQueries({ queryKey: ['ready-to-ship'] });
+  queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+}
+
+export function useCreateShipment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: Parameters<typeof api.createShipment>[0]) => api.createShipment(payload),
+    onSuccess: () => invalidateShipmentQueries(queryClient),
+  });
+}
+
+export function useShipmentAction(
+  action: (id: string) => Promise<unknown>
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => action(id),
+    onSuccess: (_data, id) => {
+      queryClient.invalidateQueries({ queryKey: ['shipment', id] });
+      invalidateShipmentQueries(queryClient);
+    },
+  });
+}
+
+export function useScheduleShipmentPickup() {
+  return useShipmentAction(api.scheduleShipmentPickup);
+}
+export function useCancelShipment() {
+  return useShipmentAction(api.cancelShipment);
+}
+export function useRetryShipment() {
+  return useShipmentAction(api.retryShipment);
+}
+export function useRefreshShipmentTracking() {
+  return useShipmentAction(api.refreshShipmentTracking);
+}
+
+export function useGenerateShipmentDocuments() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, opts }: { id: string; opts: { manifest?: boolean; invoice?: boolean; label?: boolean } }) =>
+      api.generateShipmentDocuments(id, opts),
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['shipment', variables.id] });
+      invalidateShipmentQueries(queryClient);
+    },
+  });
+}
+
+export { TERMINAL_SHIPMENT_STATUSES };
+
+// ================================
 // Agent Conversions/Orders hooks
 // ================================
 

@@ -23,6 +23,52 @@ logger = logging.getLogger(__name__)
 scheduler: Optional[AsyncIOScheduler] = None
 
 
+async def poll_shipment_tracking():
+    """
+    Fallback reconciliation for shipment tracking (webhook is primary).
+
+    Every ~2h, pull the latest status for non-terminal shipments straight from
+    Shiprocket and apply it. Covers any webhook events we missed (network/SR
+    outage). Bounded per run; honors rate limits via the client's 429 backoff.
+    """
+    from app.core.database import async_session_maker
+    from app.integrations.shiprocket_client import ShiprocketAPIError, shiprocket_client
+    from app.services.shipment_service import ShipmentService
+
+    logger.info("Starting shipment tracking poll")
+    updated = 0
+    try:
+        async with async_session_maker() as db:
+            service = ShipmentService(db)
+            shipments = await service.non_terminal_shipments_to_poll(limit=100)
+            for s in shipments:
+                if not s.shiprocket_shipment_id:
+                    continue
+                try:
+                    data = await shiprocket_client.track_by_shipment(s.shiprocket_shipment_id)
+                except ShiprocketAPIError as e:
+                    logger.warning("Tracking poll failed for shipment", shipment=s.shipment_number, error=str(e))
+                    continue
+                td = data.get("tracking_data") or {}
+                rows = td.get("shipment_track") or []
+                first = rows[0] if rows else {}
+                payload = {
+                    "awb": s.awb_code,
+                    "sr_order_id": s.shiprocket_order_id,
+                    "shipment_status_id": td.get("shipment_status"),
+                    "scans": td.get("shipment_track_activities") or [],
+                    "etd": first.get("edd"),
+                }
+                try:
+                    await service.apply_tracking_update(payload)
+                    updated += 1
+                except Exception as e:
+                    logger.warning("Tracking apply failed", shipment=s.shipment_number, error=str(e))
+        logger.info(f"Shipment tracking poll completed: {updated} shipments refreshed")
+    except Exception as e:
+        logger.error(f"Shipment tracking poll failed: {e}", exc_info=True)
+
+
 async def daily_data_retention():
     """
     Delete old rows from unbounded tables to prevent disk growth.
@@ -63,6 +109,16 @@ def start_scheduler():
         CronTrigger(hour=4, minute=0, timezone="Asia/Kolkata"),
         id="daily_data_retention",
         name="Daily Data Retention Cleanup",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    # Shipment tracking poll (fallback for missed webhooks) - every 2h at :37
+    scheduler.add_job(
+        poll_shipment_tracking,
+        CronTrigger(hour="*/2", minute=37, timezone="Asia/Kolkata"),
+        id="poll_shipment_tracking",
+        name="Shipment Tracking Poll (fallback)",
         replace_existing=True,
         max_instances=1,
     )

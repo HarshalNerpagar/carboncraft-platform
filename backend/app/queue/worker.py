@@ -15,6 +15,7 @@ from app.queue.tasks import (
     ping_task,
     process_whatsapp_webhook_task,
     process_instagram_webhook_task,
+    process_logistics_tracking_task,
     send_ig_whatsapp_redirect_task,
     send_card_details_request_task,
 )
@@ -66,6 +67,7 @@ class WorkerSettings:
         ping_task,
         process_whatsapp_webhook_task,
         process_instagram_webhook_task,
+        process_logistics_tracking_task,
         send_ig_whatsapp_redirect_task,
         send_card_details_request_task,
     ]

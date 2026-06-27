@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   MoreVertical,
@@ -22,7 +22,7 @@ import {
 import clsx from 'clsx';
 import Button from '../components/ui/Button';
 import BrandLogo from '../components/BrandLogo';
-import { OrderDetails, CreateOrderModal } from '../components/orders';
+import { OrderDetails, CreateOrderModal, BulkShipBar } from '../components/orders';
 import { useOrders, useOrderStats } from '../hooks/useApi';
 import { formatDistanceToNow } from 'date-fns';
 
@@ -109,6 +109,14 @@ interface OrderItem {
   brand?: { id: string; slug: string; name: string; color?: string | null } | null;
   needs_payment_verification?: boolean;
   card_details_submitted_at?: string | null;
+  shipment_id?: string | null;
+  shipment?: { id: string; status: string; awb_code?: string | null } | null;
+}
+
+// An order can be added to a new shipment only if it isn't already on one and
+// hasn't already shipped/cancelled.
+function isShippable(order: OrderItem): boolean {
+  return !order.shipment_id && !['shipped', 'delivered', 'cancelled'].includes(order.status);
 }
 
 // Helper to parse amount string to number
@@ -227,6 +235,22 @@ export default function Orders() {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [activeRowMenu, setActiveRowMenu] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+  const clearSelection = () => setSelectedIds(new Set());
+
+  // Selection is per-page; reset when the page or filter changes to avoid
+  // shipping orders the agent can no longer see.
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [page, filterStatus]);
 
   // Use the API hook to fetch orders. "Needs verification" is its own queue
   // (agent QR orders awaiting supervisor payment verification), not a status.
@@ -249,6 +273,14 @@ export default function Orders() {
       (order.customer?.phone || '').includes(query)
     );
   }, [orders, searchQuery]);
+
+  // Bulk-ship selection helpers (per visible page)
+  const selectableOnPage = filteredOrders.filter(isShippable);
+  const allSelected =
+    selectableOnPage.length > 0 && selectableOnPage.every((o) => selectedIds.has(o.id));
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? new Set() : new Set(selectableOnPage.map((o) => o.id)));
+  };
 
   // Format revenue for display
   const formatRevenue = (amount: number) => {
@@ -433,6 +465,15 @@ export default function Orders() {
                   >
                     <div className="flex items-start justify-between gap-3 mb-3">
                       <div className="flex items-start gap-2.5 min-w-0">
+                        {isShippable(order) && (
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(order.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleSelect(order.id)}
+                            className="w-4 h-4 mt-1 rounded border-gray-300 text-primary-600 focus:ring-primary-500 cursor-pointer flex-shrink-0"
+                          />
+                        )}
                         {(() => {
                           const brand = getOrderBrand(order);
                           return (
@@ -502,6 +543,15 @@ export default function Orders() {
               <table className="w-full">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-100">
+                    <th className="px-4 py-4 w-10">
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        onChange={toggleSelectAll}
+                        title="Select all shippable orders on this page"
+                        className="w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 cursor-pointer"
+                      />
+                    </th>
                     <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                       Order
                     </th>
@@ -540,6 +590,18 @@ export default function Orders() {
                         )}
                         onClick={() => setSelectedOrderId(order.id)}
                       >
+                        <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
+                          {isShippable(order) ? (
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.has(order.id)}
+                              onChange={() => toggleSelect(order.id)}
+                              className="w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 cursor-pointer"
+                            />
+                          ) : order.shipment_id ? (
+                            <Truck className="w-4 h-4 text-green-500" />
+                          ) : null}
+                        </td>
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-3">
                             {(() => {
@@ -724,6 +786,9 @@ export default function Orders() {
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
       />
+
+      {/* Bulk "Ship together" action bar */}
+      <BulkShipBar orderIds={Array.from(selectedIds)} onClear={clearSelection} />
 
       {/* Click outside to close row menu */}
       {activeRowMenu && (

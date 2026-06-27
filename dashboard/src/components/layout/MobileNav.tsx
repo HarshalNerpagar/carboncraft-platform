@@ -33,6 +33,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
   '/inbox': 'Inbox',
   '/orders': 'Orders',
+  '/logistics': 'Logistics',
   '/customers': 'Customers',
   '/products': 'Products',
   '/payments': 'Payments',

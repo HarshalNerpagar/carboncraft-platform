@@ -47,6 +47,7 @@ import {
   type CardEngravingDetails,
 } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
+import ShipmentPanel from './ShipmentPanel';
 
 // Backend origin (for /uploads/* assets) — VITE_API_URL includes the /admin path,
 // so strip it to the origin to build the screenshot image URL.
@@ -581,8 +582,11 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                 </div>
               )}
 
-              {/* Tracking Card */}
-              {order.tracking_number ? (
+              {/* Consolidated Shiprocket shipment (create / status / label / tracking) */}
+              <ShipmentPanel order={order} />
+
+              {/* Legacy tracking card — only for orders not on a shipment */}
+              {!order.shipment && (order.tracking_number ? (
                 <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl p-4 text-white">
                   <div className="flex items-center justify-between mb-3">
                     <div>
@@ -614,7 +618,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                   <p className="text-sm font-medium text-gray-600">No tracking info yet</p>
                   <p className="text-xs text-gray-400 mt-1">Will appear once shipped</p>
                 </div>
-              )}
+              ))}
 
               {/* Estimated & Delivered */}
               {order.estimated_delivery && (

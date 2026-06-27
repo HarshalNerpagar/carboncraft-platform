@@ -12,6 +12,7 @@ from app.api.admin import (
     conversation_locks,
     customers,
     orders,
+    shipments,
     products,
     payments,
     files,
@@ -32,6 +33,7 @@ admin_router.include_router(conversations.router, prefix="/conversations")
 admin_router.include_router(conversation_locks.router, prefix="/conversations")
 admin_router.include_router(customers.router, prefix="/customers")
 admin_router.include_router(orders.router, prefix="/orders")
+admin_router.include_router(shipments.router, prefix="/shipments")
 admin_router.include_router(products.router, prefix="/products")
 admin_router.include_router(payments.router, prefix="/payments")
 admin_router.include_router(files.router, prefix="/files")

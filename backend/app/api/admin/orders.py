@@ -52,6 +52,7 @@ from app.schemas.order import (
     OrderTrackingUpdate,
     OrderUpdate,
 )
+from app.schemas.shipment import ShipmentSummary
 from app.services.order_service import OrderService
 from app.services.order_validation_service import (
     OrderValidationError,
@@ -122,6 +123,45 @@ def _loaded_brand(order) -> Optional[BrandBasic]:
     if not brand:
         return None
     return BrandBasic(id=brand.id, slug=brand.slug, name=brand.name, color=brand.color)
+
+
+def _loaded_shipment(order) -> Optional[ShipmentSummary]:
+    """
+    Return the order's consolidated shipment as a compact schema, but ONLY if the
+    relationship is eager-loaded (avoids a lazy load in this sync helper / async
+    context). Endpoints that want it must selectinload(Order.shipment).
+    """
+    try:
+        if "shipment" in sa_inspect(order).unloaded:
+            return None
+        shipment = order.shipment
+    except Exception:
+        return None
+    if not shipment:
+        return None
+    try:
+        order_count = (
+            len(shipment.orders) if "orders" not in sa_inspect(shipment).unloaded else 1
+        )
+    except Exception:
+        order_count = 1
+    return ShipmentSummary(
+        id=shipment.id,
+        shipment_number=shipment.shipment_number,
+        status=shipment.status,
+        payment_method=shipment.payment_method,
+        awb_code=shipment.awb_code,
+        courier_name=shipment.courier_name,
+        label_url=shipment.label_url,
+        manifest_url=shipment.manifest_url,
+        invoice_url=shipment.invoice_url,
+        sr_status_label=shipment.sr_status_label,
+        edd=shipment.edd,
+        pickup_token_number=shipment.pickup_token_number,
+        pickup_scheduled_date=shipment.pickup_scheduled_date,
+        last_error=shipment.last_error,
+        order_count=order_count or 1,
+    )
 
 
 def _payment_proof_url(order) -> Optional[str]:
@@ -204,6 +244,8 @@ def _order_to_response(order) -> OrderResponse:
         tracking_number=order.tracking_number,
         courier=order.courier,
         estimated_delivery=order.estimated_delivery,
+        shipment_id=order.shipment_id,
+        shipment=_loaded_shipment(order),
         razorpay_order_id=order.razorpay_order_id,
         razorpay_payment_id=order.razorpay_payment_id,
         created_at=order.created_at,

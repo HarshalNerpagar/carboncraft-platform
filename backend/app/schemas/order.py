@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, computed_field
 
 from app.models.order import CardType, OrderCreatedByType, OrderSource, OrderStatus, PaymentStatus, ServiceType
+from app.schemas.shipment import ShipmentSummary
 
 
 # ============ Basic Nested Schemas ============
@@ -246,6 +247,10 @@ class OrderResponse(BaseModel):
     tracking_number: Optional[str] = None
     courier: Optional[str] = None
     estimated_delivery: Optional[date] = None
+
+    # Consolidated Shiprocket shipment (drives the OrderDetails ShipmentPanel)
+    shipment_id: Optional[UUID] = None
+    shipment: Optional[ShipmentSummary] = None
 
     # Razorpay
     razorpay_order_id: Optional[str] = None

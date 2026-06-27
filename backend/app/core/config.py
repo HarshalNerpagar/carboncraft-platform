@@ -286,7 +286,13 @@ class Settings(BaseSettings):
     )
     shiprocket_pickup_location: str = Field(
         default="work",
-        description="Default pickup location name in Shiprocket",
+        description="Default pickup location name in Shiprocket (legacy website form; "
+        "per-brand pickup now lives on Brand.shiprocket_pickup_location)",
+    )
+    shiprocket_webhook_secret: str = Field(
+        default="",
+        description="Shiprocket tracking-webhook shared secret; validated against the "
+        "inbound 'x-api-key' header (set the same value in Shiprocket Settings -> API -> Webhooks)",
     )
 
     # ===========================================

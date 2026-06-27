@@ -95,6 +95,8 @@ export interface Order {
   tracking_number: string | null;
   shipping_carrier: string | null;
   courier?: string;
+  shipment_id?: string | null;
+  shipment?: ShipmentSummary | null;
   shipping_address: string | null;
   shipping_name?: string;
   shipping_phone?: string;
@@ -243,4 +245,177 @@ export interface PaginatedResponse<T> {
   page: number;
   page_size: number;
   total_pages: number;
+}
+
+// ===========================================
+// Shipment / Logistics (Shiprocket) types
+// ===========================================
+export type ShipmentStatus =
+  | 'draft'
+  | 'sr_order_created'
+  | 'awb_assigned'
+  | 'label_generated'
+  | 'pickup_scheduled'
+  | 'in_transit'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'rto'
+  | 'cancelled'
+  | 'failed';
+
+export interface ShipmentSummary {
+  id: string;
+  shipment_number: string;
+  status: ShipmentStatus;
+  payment_method: string;
+  awb_code?: string | null;
+  courier_name?: string | null;
+  label_url?: string | null;
+  manifest_url?: string | null;
+  invoice_url?: string | null;
+  sr_status_label?: string | null;
+  edd?: string | null;
+  pickup_token_number?: string | null;
+  pickup_scheduled_date?: string | null;
+  last_error?: string | null;
+  order_count: number;
+}
+
+export interface ShipToPreview {
+  name?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  landmark?: string | null;
+}
+
+export interface PreviewOrder {
+  order_id: string;
+  order_number?: string | null;
+  customer_name?: string | null;
+  amount: string;
+  item_count: number;
+  eligible: boolean;
+  reasons: string[];
+}
+
+export interface ShipmentItemPreview {
+  name: string;
+  sku?: string | null;
+  units: number;
+  selling_price: string;
+}
+
+export interface ShipmentPreview {
+  can_ship: boolean;
+  blocking_reason?: string | null;
+  brand_id?: string | null;
+  brand_slug?: string | null;
+  brand_name?: string | null;
+  payment_method?: string | null;
+  pickup_location?: string | null;
+  ship_to: ShipToPreview;
+  orders: PreviewOrder[];
+  excluded: PreviewOrder[];
+  items: ShipmentItemPreview[];
+  item_count: number;
+  sub_total: string;
+  suggested_weight_kg: string;
+  weight_estimated: boolean;
+  suggested_length_cm: string;
+  suggested_breadth_cm: string;
+  suggested_height_cm: string;
+  warnings: string[];
+}
+
+export interface CourierOption {
+  courier_company_id: number;
+  courier_name: string;
+  rate?: string | null;
+  estimated_delivery_days?: string | null;
+  etd?: string | null;
+  cod?: number | null;
+  is_surface?: boolean | null;
+  rating?: number | null;
+  recommended: boolean;
+}
+
+export interface ServiceabilityResponse {
+  couriers: CourierOption[];
+  recommended_courier_company_id?: number | null;
+}
+
+export interface ShipmentOrderRef {
+  id: string;
+  order_number?: string | null;
+  customer_name?: string | null;
+  amount: string;
+  card_design?: string | null;
+  status: string;
+}
+
+export interface Shipment {
+  id: string;
+  shipment_number: string;
+  status: ShipmentStatus;
+  payment_method: string;
+  brand_id: string;
+  brand_slug?: string | null;
+  brand_name?: string | null;
+  brand_color?: string | null;
+  ship_to: ShipToPreview;
+  total_weight_kg?: string | null;
+  length_cm?: string | null;
+  breadth_cm?: string | null;
+  height_cm?: string | null;
+  sub_total?: string | null;
+  item_count: number;
+  shiprocket_order_id?: number | null;
+  shiprocket_shipment_id?: number | null;
+  awb_code?: string | null;
+  courier_company_id?: number | null;
+  courier_name?: string | null;
+  pickup_location_nickname?: string | null;
+  pickup_token_number?: string | null;
+  label_url?: string | null;
+  manifest_url?: string | null;
+  invoice_url?: string | null;
+  sr_status_id?: number | null;
+  sr_status_label?: string | null;
+  tracking_events?: any[] | null;
+  edd?: string | null;
+  last_tracked_at?: string | null;
+  pickup_scheduled_date?: string | null;
+  last_error?: string | null;
+  created_at: string;
+  updated_at: string;
+  orders: ShipmentOrderRef[];
+}
+
+export interface ReadyToShipGroup {
+  group_key: string;
+  brand_id: string;
+  brand_slug?: string | null;
+  brand_name?: string | null;
+  payment_method: string;
+  ship_to: ShipToPreview;
+  order_ids: string[];
+  order_numbers: string[];
+  customer_name?: string | null;
+  order_count: number;
+  total_amount: string;
+}
+
+export interface ReadyToShipResponse {
+  groups: ReadyToShipGroup[];
+  total_groups: number;
+  total_orders: number;
+}
+
+export interface WalletInfo {
+  balance_amount: string;
+  currency: string;
+  low_balance: boolean;
 }

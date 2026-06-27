@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.brand import Brand
 from app.models.customer import Customer
+from app.models.shipment import Shipment
 from app.models.order import (
     Order,
     OrderCreatedByType,
@@ -241,6 +242,7 @@ class OrderService:
                 selectinload(Order.payments),
                 selectinload(Order.attachments),
                 selectinload(Order.brand),
+                selectinload(Order.shipment).selectinload(Shipment.orders),
             )
             .where(Order.id == order_id)
         )
@@ -274,6 +276,7 @@ class OrderService:
             selectinload(Order.customer),
             selectinload(Order.created_by_agent),
             selectinload(Order.brand),
+            selectinload(Order.shipment),
         )
 
         # Apply filters

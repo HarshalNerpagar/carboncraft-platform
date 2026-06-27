@@ -9,6 +9,7 @@ import Dashboard from './pages/Dashboard';
 import Inbox from './pages/Inbox';
 import Customers from './pages/Customers';
 import Orders from './pages/Orders';
+import Logistics from './pages/Logistics';
 import Products from './pages/Products';
 import Payments from './pages/Payments';
 import Analytics from './pages/Analytics';
@@ -59,6 +60,7 @@ function App() {
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/customers" element={<Customers />} />
                 <Route path="/orders" element={<Orders />} />
+                <Route path="/logistics" element={<Logistics />} />
                 <Route path="/products" element={<Products />} />
                 <Route path="/payments" element={<Payments />} />
                 <Route path="/analytics" element={<Analytics />} />
