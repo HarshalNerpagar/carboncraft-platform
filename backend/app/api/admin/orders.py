@@ -30,9 +30,11 @@ from app.models.order import (
 from app.models.order_audit_log import OrderAuditAction
 
 # Brands whose website hosts the self-serve "complete your order" intake page, so a
-# QR order on that brand can auto-send the customer the WhatsApp link. (MetalExpress
-# only for now; CarbonCraft gets the page in a later phase.)
-INTAKE_LINK_BRANDS = {"metalexpress"}
+# QR order on that brand can auto-send the customer the WhatsApp link. Both brands
+# now have the page (carboncraft.in/card-details/... and metalexpress.in/...). The
+# send still requires that brand's approved `card_details_request` WhatsApp template;
+# until it exists the send fails gracefully (logged, order still created).
+INTAKE_LINK_BRANDS = {"metalexpress", "carboncraft"}
 from app.models.agent import Agent, AgentRole
 from app.models.customer import Customer
 from app.models.conversation import Conversation, ConversationChannel
