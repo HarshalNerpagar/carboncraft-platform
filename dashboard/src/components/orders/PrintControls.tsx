@@ -16,12 +16,12 @@ import type { PrintJobStatus } from '../../types';
 const ACTIVE: PrintJobStatus[] = ['queued', 'claimed', 'printing'];
 
 const PILL: Record<PrintJobStatus, { label: string; cls: string; spin?: boolean; ok?: boolean; bad?: boolean }> = {
-  queued: { label: 'Queued to print', cls: 'bg-gray-100 text-gray-600' },
-  claimed: { label: 'Printing…', cls: 'bg-blue-100 text-blue-700', spin: true },
-  printing: { label: 'Printing…', cls: 'bg-blue-100 text-blue-700', spin: true },
-  printed: { label: 'Printed', cls: 'bg-emerald-100 text-emerald-700', ok: true },
-  failed: { label: 'Print failed', cls: 'bg-red-100 text-red-700', bad: true },
-  cancelled: { label: 'Print cancelled', cls: 'bg-gray-100 text-gray-500' },
+  queued: { label: 'Queued to print', cls: 'bg-surface-inset text-ink-muted' },
+  claimed: { label: 'Printing…', cls: 'bg-accent-soft text-accent', spin: true },
+  printing: { label: 'Printing…', cls: 'bg-accent-soft text-accent', spin: true },
+  printed: { label: 'Printed', cls: 'bg-status-healthy-tint text-status-healthy', ok: true },
+  failed: { label: 'Print failed', cls: 'bg-status-urgent-tint text-status-urgent', bad: true },
+  cancelled: { label: 'Print cancelled', cls: 'bg-surface-inset text-ink-faint' },
 };
 
 export function PrintStatusPill({ status, error }: { status: PrintJobStatus; error?: string | null }) {
@@ -80,18 +80,10 @@ export function PrinterIndicator() {
           ? `Office print bridge is online${data?.printer_name ? ` — ${data.printer_name}` : ''}`
           : 'Office print bridge is offline — turn on the office PC to print'
       }
-      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm ${
-        online ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-50 text-gray-500'
-      }`}
+      className="inline-flex items-center gap-1.5 text-sm text-ink-muted"
     >
-      <span className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-gray-400'}`} />
-      {online ? (
-        <span>
-          Printer online{data?.printer_name ? <span className="hidden sm:inline"> · {data.printer_name}</span> : ''}
-        </span>
-      ) : (
-        'Printer offline'
-      )}
+      <span className={`w-1.5 h-1.5 rounded-full ${online ? 'bg-status-healthy' : 'bg-ink-faint'}`} />
+      {online ? 'Printer online' : 'Printer offline'}
     </div>
   );
 }

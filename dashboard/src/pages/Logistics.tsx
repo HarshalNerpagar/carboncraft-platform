@@ -2,15 +2,16 @@
  * Logistics — fulfillment cockpit.
  *
  * Shipments are CREATED from the Orders page (per-order or bulk "Ship together").
- * This page is the operations cockpit, organised around CUSTOMERS/ORDERS (not
- * shipment numbers):
+ * This page is the operations cockpit, organised around CUSTOMERS/ORDERS:
  *   - KPI tiles (counts by stage + in-flight value), clickable to filter
  *   - Delivery performance (last 30 days)
  *   - "Needs attention" queue (failed / RTO / pickup overdue / stuck) with actions
  *   - Customer-first rows whose order numbers deep-link to the order drawer
  *   - Brand split, search, label/print/track/refresh + bulk print
- * KPI/perf totals come from /shipments/stats (accurate across all shipments); the
- * row list is the recent window (re-fetched every 60s; webhook + poll keep it live).
+ *
+ * Visual language follows the inbox design tokens: structure is neutral
+ * (surface / hairline / ink), one accent for selection/links, and the status
+ * hues (healthy / waiting / urgent) are reserved for meaning only.
  */
 
 import { useMemo, useState } from 'react';
@@ -30,7 +31,6 @@ import {
   CornerUpLeft,
   Clock,
   Package,
-  IndianRupee,
   CheckCircle2,
   ChevronRight,
 } from 'lucide-react';
@@ -55,18 +55,42 @@ import type { Shipment, ShipmentStatus } from '../types';
 const canPrintShipment = (s: Shipment) =>
   s.status !== 'cancelled' && !!(s.label_url || s.awb_code);
 
-const STATUS_BADGE: Record<ShipmentStatus, { label: string; cls: string }> = {
-  draft: { label: 'Draft', cls: 'bg-gray-100 text-gray-700' },
-  sr_order_created: { label: 'Order created', cls: 'bg-blue-100 text-blue-700' },
-  awb_assigned: { label: 'AWB assigned', cls: 'bg-indigo-100 text-indigo-700' },
-  label_generated: { label: 'Label ready', cls: 'bg-indigo-100 text-indigo-700' },
-  pickup_scheduled: { label: 'Pickup scheduled', cls: 'bg-violet-100 text-violet-700' },
-  in_transit: { label: 'In transit', cls: 'bg-cyan-100 text-cyan-700' },
-  out_for_delivery: { label: 'Out for delivery', cls: 'bg-teal-100 text-teal-700' },
-  delivered: { label: 'Delivered', cls: 'bg-emerald-100 text-emerald-700' },
-  rto: { label: 'Return (RTO)', cls: 'bg-orange-100 text-orange-700' },
-  cancelled: { label: 'Cancelled', cls: 'bg-red-100 text-red-700' },
-  failed: { label: 'Failed', cls: 'bg-red-100 text-red-700' },
+// Clean, sentence-case stage labels (we keep Shiprocket's raw label as a tooltip).
+const STATUS_LABEL: Record<ShipmentStatus, string> = {
+  draft: 'Draft',
+  sr_order_created: 'Order created',
+  awb_assigned: 'AWB assigned',
+  label_generated: 'Label ready',
+  pickup_scheduled: 'Pickup scheduled',
+  in_transit: 'In transit',
+  out_for_delivery: 'Out for delivery',
+  delivered: 'Delivered',
+  rto: 'Returning (RTO)',
+  cancelled: 'Cancelled',
+  failed: 'Failed',
+};
+
+// Tone reserves color for meaning: green = done, amber = returning, red = broken,
+// everything mid-pipeline stays neutral (no rainbow).
+type Tone = 'neutral' | 'healthy' | 'waiting' | 'urgent';
+const STATUS_TONE: Record<ShipmentStatus, Tone> = {
+  draft: 'neutral',
+  sr_order_created: 'neutral',
+  awb_assigned: 'neutral',
+  label_generated: 'neutral',
+  pickup_scheduled: 'neutral',
+  in_transit: 'neutral',
+  out_for_delivery: 'neutral',
+  delivered: 'healthy',
+  rto: 'waiting',
+  cancelled: 'urgent',
+  failed: 'urgent',
+};
+const TONE_CLS: Record<Tone, string> = {
+  neutral: 'bg-surface-inset text-ink-muted',
+  healthy: 'bg-status-healthy-tint text-status-healthy',
+  waiting: 'bg-status-waiting-tint text-status-waiting',
+  urgent: 'bg-status-urgent-tint text-status-urgent',
 };
 
 const money = (v?: string | number | null) => {
@@ -91,15 +115,14 @@ const isInTransitStale = (s: Shipment) =>
 const needsAttention = (s: Shipment) =>
   isFailed(s) || isRto(s) || isPickupOverdue(s) || isInTransitStale(s);
 
-function attentionReason(s: Shipment): { label: string; cls: string } {
-  if (isFailed(s)) return { label: 'Shipment failed', cls: 'bg-red-100 text-red-700' };
-  if (isRto(s)) return { label: 'Returning (RTO)', cls: 'bg-orange-100 text-orange-700' };
-  if (isPickupOverdue(s)) return { label: 'Pickup not scheduled', cls: 'bg-amber-100 text-amber-800' };
-  return { label: 'Stuck in transit', cls: 'bg-amber-100 text-amber-800' };
+function attentionReason(s: Shipment): { label: string; tone: Tone } {
+  if (isFailed(s)) return { label: 'Shipment failed', tone: 'urgent' };
+  if (isRto(s)) return { label: 'Returning (RTO)', tone: 'waiting' };
+  if (isPickupOverdue(s)) return { label: 'Pickup not scheduled', tone: 'waiting' };
+  return { label: 'Stuck in transit', tone: 'waiting' };
 }
 
-const customerOf = (s: Shipment) =>
-  s.orders?.[0]?.customer_name || s.ship_to?.name || 'Customer';
+const customerOf = (s: Shipment) => s.orders?.[0]?.customer_name || s.ship_to?.name || 'Customer';
 
 const matchesSearch = (s: Shipment, q: string) => {
   if (!q) return true;
@@ -123,17 +146,15 @@ const matchesSearch = (s: Shipment, q: string) => {
 function WalletBanner() {
   const { data } = useShipmentWallet();
   if (!data) return null;
+  const low = data.low_balance;
   return (
     <div
-      className={clsx(
-        'flex items-center gap-2 px-4 py-2 rounded-xl text-sm',
-        data.low_balance ? 'bg-amber-50 text-amber-800' : 'bg-gray-50 text-gray-700'
-      )}
+      className={clsx('inline-flex items-center gap-1.5 text-sm', low ? 'text-status-waiting' : 'text-ink-muted')}
+      title={low ? 'Low balance — top up to keep shipping' : 'Shiprocket wallet balance'}
     >
-      {data.low_balance ? <AlertTriangle className="w-4 h-4" /> : <Wallet className="w-4 h-4" />}
+      {low ? <AlertTriangle className="w-4 h-4" /> : <Wallet className="w-4 h-4 text-ink-faint" />}
       <span>
-        Wallet: <b>{money(data.balance_amount)}</b>
-        {data.low_balance && ' — top up'}
+        Wallet <b className="text-ink font-semibold">{money(data.balance_amount)}</b>
       </span>
     </div>
   );
@@ -144,18 +165,16 @@ function KpiCard({
   value,
   sub,
   icon: Icon,
-  iconBg,
-  iconColor,
   active,
+  valueClass,
   onClick,
 }: {
   label: string;
   value: string | number;
   sub?: string;
-  icon: any;
-  iconBg: string;
-  iconColor: string;
+  icon?: any;
   active?: boolean;
+  valueClass?: string;
   onClick?: () => void;
 }) {
   return (
@@ -163,21 +182,31 @@ function KpiCard({
       onClick={onClick}
       disabled={!onClick}
       className={clsx(
-        'text-left bg-white rounded-xl border p-3 sm:p-4 transition-all',
-        onClick && 'hover:shadow-sm',
-        active ? 'border-primary-400 ring-1 ring-primary-300' : 'border-gray-100',
+        'text-left rounded-xl border p-3.5 transition-colors',
+        active ? 'border-accent bg-accent-soft' : 'border-hairline bg-surface',
+        onClick && !active && 'hover:bg-surface-subtle',
         !onClick && 'cursor-default'
       )}
     >
       <div className="flex items-center justify-between">
-        <span className="text-xs text-gray-500">{label}</span>
-        <span className={clsx('w-7 h-7 rounded-lg flex items-center justify-center', iconBg)}>
-          <Icon className={clsx('w-4 h-4', iconColor)} />
-        </span>
+        <span className="text-xs text-ink-muted">{label}</span>
+        {Icon && <Icon className="w-4 h-4 text-ink-faint" />}
       </div>
-      <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1.5 tabular-nums">{value}</p>
-      {sub && <p className="text-[11px] text-gray-400 mt-0.5">{sub}</p>}
+      <p className={clsx('text-2xl font-semibold mt-1.5 tabular-nums', valueClass || 'text-ink')}>{value}</p>
+      {sub && <p className="text-[11px] text-ink-faint mt-0.5">{sub}</p>}
     </button>
+  );
+}
+
+function StatusPill({ s }: { s: Shipment }) {
+  const tone = STATUS_TONE[s.status] || 'neutral';
+  return (
+    <span
+      title={s.sr_status_label || undefined}
+      className={clsx('inline-flex px-2.5 py-1 text-xs font-medium rounded-full', TONE_CLS[tone])}
+    >
+      {STATUS_LABEL[s.status] || 'Draft'}
+    </span>
   );
 }
 
@@ -219,7 +248,6 @@ export default function Logistics() {
   const shipments = useMemo(() => data?.shipments ?? [], [data]);
   const attention = useMemo(() => shipments.filter(needsAttention), [shipments]);
 
-  // KPI counts from accurate server-side stats (fallback to 0)
   const c = stats?.counts_by_status || {};
   const ex = stats?.exceptions;
   const perf = stats?.delivery_perf;
@@ -253,7 +281,7 @@ export default function Logistics() {
   const pct = (v?: number | null) => (v == null ? '—' : `${v}%`);
   const days = (v?: number | null) => (v == null ? '—' : `${v}d`);
 
-  // ---- row renderers ----
+  // ---- row pieces ----
 
   const OrderLinks = ({ s }: { s: Shipment }) => {
     const orders = s.orders || [];
@@ -264,7 +292,7 @@ export default function Logistics() {
           <button
             key={o.id}
             onClick={() => openOrder(o.id)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary-50 text-primary-700 text-xs font-medium hover:bg-primary-100"
+            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-accent-soft text-accent text-xs font-medium hover:bg-accent-soft/70 transition-colors"
             title="Open this order"
           >
             {o.order_number || 'Order'}
@@ -293,7 +321,7 @@ export default function Logistics() {
         </a>
       )}
       {s.pickup_token_number && (
-        <span className="inline-flex items-center gap-1 text-xs text-gray-500">
+        <span className="inline-flex items-center gap-1 text-xs text-ink-faint">
           <MapPin className="w-3.5 h-3.5" /> Pickup {s.pickup_token_number}
         </span>
       )}
@@ -310,68 +338,62 @@ export default function Logistics() {
     </div>
   );
 
-  const renderRow = (s: Shipment) => {
-    const badge = STATUS_BADGE[s.status] || STATUS_BADGE.draft;
-    return (
-      <div key={s.id} className="bg-white border border-gray-100 rounded-xl p-3 sm:p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            {canPrintShipment(s) && (
-              <input
-                type="checkbox"
-                className="mt-1 w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 flex-shrink-0"
-                checked={selected.has(s.id)}
-                onChange={() => toggle(s.id)}
-                aria-label={`Select ${s.shipment_number} for printing`}
-              />
-            )}
-            <BrandLogo
-              slug={s.brand_slug || undefined}
-              name={s.brand_name || undefined}
-              className="w-8 h-8 flex-shrink-0"
+  const renderRow = (s: Shipment) => (
+    <div key={s.id} className="bg-surface border border-hairline rounded-xl p-3.5 sm:p-4 transition-colors hover:bg-surface-subtle">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          {canPrintShipment(s) && (
+            <input
+              type="checkbox"
+              className="mt-1 w-4 h-4 rounded border-hairline text-accent focus:ring-accent flex-shrink-0"
+              checked={selected.has(s.id)}
+              onChange={() => toggle(s.id)}
+              aria-label={`Select ${s.shipment_number} for printing`}
             />
-            <div className="min-w-0">
-              {/* Customer is the primary line now */}
-              <p className="text-sm font-semibold text-gray-900 truncate">{customerOf(s)}</p>
-              <p className="text-xs text-gray-500 truncate">
-                {[s.ship_to?.city, s.ship_to?.pincode].filter(Boolean).join(' ')}
-                {s.orders && s.orders.length > 1 && ` · ${s.orders.length} orders`}
-              </p>
-              <div className="mt-1">
-                <OrderLinks s={s} />
-              </div>
-              <p className="text-[11px] font-mono text-gray-400 mt-1 truncate">
-                {s.shipment_number}
-                {s.awb_code ? ` · ${s.courier_name} · ${s.awb_code}` : ''}
-              </p>
+          )}
+          <BrandLogo
+            slug={s.brand_slug || undefined}
+            name={s.brand_name || undefined}
+            className="w-8 h-8 flex-shrink-0"
+          />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-ink truncate">{customerOf(s)}</p>
+            <p className="text-xs text-ink-muted truncate">
+              {[s.ship_to?.city, s.ship_to?.pincode].filter(Boolean).join(' ')}
+              {s.orders && s.orders.length > 1 && ` · ${s.orders.length} orders`}
+            </p>
+            <div className="mt-1.5">
+              <OrderLinks s={s} />
             </div>
-          </div>
-          <div className="flex flex-col items-end gap-1 flex-shrink-0">
-            <span className={clsx('inline-flex px-2.5 py-1 text-xs font-medium rounded-full', badge.cls)}>
-              {s.sr_status_label || badge.label}
-            </span>
-            {s.edd && <span className="text-[11px] text-gray-400">EDD {s.edd}</span>}
+            <p className="text-[11px] font-mono text-ink-faint mt-1.5 truncate">
+              {s.shipment_number}
+              {s.awb_code ? ` · ${s.courier_name} · ${s.awb_code}` : ''}
+            </p>
           </div>
         </div>
-        <div className="mt-3">{renderActions(s)}</div>
+        <div className="flex flex-col items-end gap-1 flex-shrink-0">
+          <StatusPill s={s} />
+          {s.edd && <span className="text-[11px] text-ink-faint">EDD {s.edd}</span>}
+        </div>
       </div>
-    );
-  };
+      <div className="mt-3">{renderActions(s)}</div>
+    </div>
+  );
 
   const renderAttention = (s: Shipment) => {
     const reason = attentionReason(s);
     const order0 = s.orders?.[0];
     return (
-      <div key={s.id} className="bg-white border border-amber-200 rounded-xl p-3 sm:p-4">
+      <div key={s.id} className="bg-surface border border-hairline rounded-xl p-3.5 sm:p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className={clsx('inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full', reason.cls)}>
+              <span className={clsx('inline-flex px-2 py-0.5 text-[11px] font-medium rounded-full', TONE_CLS[reason.tone])}>
                 {reason.label}
               </span>
-              <span className="text-sm font-semibold text-gray-900 truncate">{customerOf(s)}</span>
+              <span className="text-sm font-semibold text-ink truncate">{customerOf(s)}</span>
             </div>
-            <p className="text-[11px] font-mono text-gray-400 mt-1 truncate">
+            <p className="text-[11px] font-mono text-ink-faint mt-1.5 truncate">
               {s.shipment_number}
               {s.awb_code ? ` · ${s.awb_code}` : ''}
               {` · ${Math.round(daysSince(s.created_at))}d old`}
@@ -426,30 +448,40 @@ export default function Logistics() {
     );
   };
 
+  const KPIS: { key: View; label: string; value: number; icon: any }[] = [
+    { key: 'awaiting', label: 'Awaiting pickup', value: awaitingCount, icon: Package },
+    { key: 'in_transit', label: 'In transit', value: c.in_transit || 0, icon: Truck },
+    { key: 'out_for_delivery', label: 'Out for delivery', value: c.out_for_delivery || 0, icon: Truck },
+    { key: 'delivered', label: 'Delivered', value: c.delivered || 0, icon: CheckCircle2 },
+  ];
+
   // ---- render ----
 
   return (
-    <div className="p-4 sm:p-6 min-h-screen bg-gray-50">
+    <div className="p-4 sm:p-6 min-h-screen bg-surface-subtle">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Logistics</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Track shipments — create them from the Orders page</p>
+          <h1 className="text-xl sm:text-2xl font-semibold text-ink tracking-tight">Logistics</h1>
+          <p className="text-sm text-ink-muted mt-0.5">Track shipments — create them from the Orders page</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-4">
           <PrinterIndicator />
+          <span className="w-px h-4 bg-hairline" />
           <WalletBanner />
         </div>
       </div>
 
       {/* Brand chips */}
       {brands.length > 1 && (
-        <div className="flex items-center gap-1.5 mb-3 overflow-x-auto scrollbar-hide">
+        <div className="flex items-center gap-1.5 mb-4 overflow-x-auto scrollbar-hide">
           <button
             onClick={() => setBrandId(undefined)}
             className={clsx(
-              'px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap',
-              !brandId ? 'bg-primary-50 text-primary-700 border-primary-300' : 'bg-white text-gray-500 border-gray-200 hover:text-gray-700'
+              'px-3 py-1.5 rounded-full text-xs font-medium border transition-colors whitespace-nowrap',
+              !brandId
+                ? 'bg-accent-soft text-accent border-accent/30'
+                : 'bg-surface-inset text-ink-muted border-transparent hover:text-ink'
             )}
           >
             All brands
@@ -459,8 +491,10 @@ export default function Logistics() {
               key={b.id}
               onClick={() => setBrandId(b.id)}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap',
-                brandId === b.id ? 'bg-primary-50 text-primary-700 border-primary-300' : 'bg-white text-gray-500 border-gray-200 hover:text-gray-700'
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors whitespace-nowrap',
+                brandId === b.id
+                  ? 'bg-accent-soft text-accent border-accent/30'
+                  : 'bg-surface-inset text-ink-muted border-transparent hover:text-ink'
               )}
             >
               <BrandLogo slug={b.slug} name={b.name} color={b.color} className="w-4 h-4" />
@@ -472,46 +506,80 @@ export default function Logistics() {
 
       {/* KPI tiles */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-3">
-        <KpiCard label="Awaiting pickup" value={awaitingCount} icon={Package} iconBg="bg-indigo-100" iconColor="text-indigo-600" active={view === 'awaiting'} onClick={() => setView('awaiting')} />
-        <KpiCard label="In transit" value={c.in_transit || 0} icon={Truck} iconBg="bg-cyan-100" iconColor="text-cyan-600" active={view === 'in_transit'} onClick={() => setView('in_transit')} />
-        <KpiCard label="Out for delivery" value={c.out_for_delivery || 0} icon={Truck} iconBg="bg-teal-100" iconColor="text-teal-600" active={view === 'out_for_delivery'} onClick={() => setView('out_for_delivery')} />
-        <KpiCard label="Delivered" value={c.delivered || 0} icon={CheckCircle2} iconBg="bg-emerald-100" iconColor="text-emerald-600" active={view === 'delivered'} onClick={() => setView('delivered')} />
-        <KpiCard label="Needs attention" value={exceptionsCount} icon={AlertTriangle} iconBg="bg-amber-100" iconColor="text-amber-600" active={view === 'exceptions'} onClick={() => setView('exceptions')} />
-        <KpiCard label="In-flight value" value={money(stats?.in_flight_value)} icon={IndianRupee} iconBg="bg-gray-100" iconColor="text-gray-600" />
+        {KPIS.map((k) => (
+          <KpiCard
+            key={k.key}
+            label={k.label}
+            value={k.value}
+            icon={k.icon}
+            active={view === k.key}
+            onClick={() => setView(k.key)}
+          />
+        ))}
+        <KpiCard
+          label="Needs attention"
+          value={exceptionsCount}
+          icon={AlertTriangle}
+          active={view === 'exceptions'}
+          valueClass={exceptionsCount > 0 ? 'text-status-waiting' : 'text-ink'}
+          onClick={() => setView('exceptions')}
+        />
+        <KpiCard label="In-flight value" value={money(stats?.in_flight_value)} icon={Wallet} />
       </div>
 
-      {/* Delivery performance (30d) */}
-      <div className="grid grid-cols-3 gap-3 mb-4">
-        <KpiCard label="Avg delivery" value={days(perf?.avg_delivery_days)} sub="last 30 days" icon={Clock} iconBg="bg-blue-100" iconColor="text-blue-600" />
-        <KpiCard label="On-time" value={pct(perf?.on_time_pct)} sub="vs courier EDD" icon={CheckCircle2} iconBg="bg-emerald-100" iconColor="text-emerald-600" />
-        <KpiCard label="RTO rate" value={pct(perf?.rto_rate_pct)} sub="last 30 days" icon={CornerUpLeft} iconBg="bg-orange-100" iconColor="text-orange-600" />
+      {/* Delivery performance (30d) — one quiet panel, not 3 colourful cards */}
+      <div className="bg-surface border border-hairline rounded-xl px-4 py-3 mb-5">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint mb-2.5">
+          Delivery performance · last 30 days
+        </p>
+        <div className="grid grid-cols-3 divide-x divide-hairline">
+          <div className="pr-4">
+            <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+              <Clock className="w-3.5 h-3.5 text-ink-faint" /> Avg delivery
+            </div>
+            <p className="text-lg font-semibold text-ink tabular-nums mt-0.5">{days(perf?.avg_delivery_days)}</p>
+          </div>
+          <div className="px-4">
+            <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+              <CheckCircle2 className="w-3.5 h-3.5 text-ink-faint" /> On-time
+            </div>
+            <p className="text-lg font-semibold text-ink tabular-nums mt-0.5">{pct(perf?.on_time_pct)}</p>
+          </div>
+          <div className="pl-4">
+            <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+              <CornerUpLeft className="w-3.5 h-3.5 text-ink-faint" /> RTO rate
+            </div>
+            <p className="text-lg font-semibold text-ink tabular-nums mt-0.5">{pct(perf?.rto_rate_pct)}</p>
+          </div>
+        </div>
       </div>
 
-      {/* Search + view label */}
-      <div className="flex items-center gap-2 mb-3">
+      {/* Search */}
+      <div className="flex items-center gap-3 mb-4">
         <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-faint" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search customer, order #, AWB, pincode…"
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            className="w-full pl-9 pr-3 py-2 text-sm bg-surface-inset border border-hairline rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
           />
         </div>
         {view !== 'all' && (
-          <button onClick={() => setView('all')} className="text-xs text-gray-500 hover:text-gray-700 whitespace-nowrap">
+          <button onClick={() => setView('all')} className="text-xs text-ink-muted hover:text-ink whitespace-nowrap">
             Clear filter
           </button>
         )}
       </div>
 
-      {/* Needs-attention queue (in the default view) */}
+      {/* Needs-attention queue (default view) */}
       {showAttention && (
-        <div className="mb-4">
+        <div className="mb-5">
           <div className="flex items-center gap-2 mb-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <h2 className="text-sm font-semibold text-gray-900">Needs attention ({attention.length})</h2>
+            <AlertTriangle className="w-4 h-4 text-status-waiting" />
+            <h2 className="text-sm font-semibold text-ink">Needs attention</h2>
+            <span className="text-xs text-ink-faint">({attention.length})</span>
           </div>
           <div className="space-y-2">{attention.filter((s) => matchesSearch(s, search)).map(renderAttention)}</div>
         </div>
@@ -520,15 +588,13 @@ export default function Logistics() {
       {/* Main list */}
       {isLoading ? (
         <div className="flex justify-center py-16">
-          <Loader2 className="w-6 h-6 text-primary-500 animate-spin" />
+          <Loader2 className="w-6 h-6 text-ink-faint animate-spin" />
         </div>
       ) : list.length === 0 ? (
         <div className="text-center py-16">
-          <Truck className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-600 font-medium">
-            {shipments.length === 0 ? 'No shipments yet' : 'Nothing here'}
-          </p>
-          <p className="text-sm text-gray-400">
+          <Truck className="w-9 h-9 text-ink-faint mx-auto mb-3" />
+          <p className="text-ink font-medium">{shipments.length === 0 ? 'No shipments yet' : 'Nothing here'}</p>
+          <p className="text-sm text-ink-faint mt-0.5">
             {shipments.length === 0
               ? 'Create a shipment from an order on the Orders page.'
               : 'Try a different filter or search.'}
@@ -540,12 +606,12 @@ export default function Logistics() {
 
       {/* Sticky bulk-print bar */}
       {selected.size > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-3 bg-gray-900 text-white rounded-2xl shadow-xl">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-3 bg-ink text-white rounded-2xl shadow-card">
           <span className="text-sm font-medium">{selected.size} selected</span>
           <Button size="sm" isLoading={batchMut.isPending} onClick={printSelected}>
             <Printer className="w-4 h-4 mr-1.5" />Print labels
           </Button>
-          <button onClick={() => setSelected(new Set())} className="text-sm text-gray-300 hover:text-white">
+          <button onClick={() => setSelected(new Set())} className="text-sm text-white/70 hover:text-white">
             Clear
           </button>
         </div>
