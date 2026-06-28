@@ -414,6 +414,33 @@ export interface ReadyToShipResponse {
   total_orders: number;
 }
 
+// ---- Office label printing ----
+export type PrintJobStatus =
+  | 'queued'
+  | 'claimed'
+  | 'printing'
+  | 'printed'
+  | 'failed'
+  | 'cancelled';
+
+export interface PrintJob {
+  id: string;
+  shipment_id: string;
+  status: PrintJobStatus;
+  printer_name?: string | null;
+  attempts: number;
+  last_error?: string | null;
+  created_at: string;
+  claimed_at?: string | null;
+  printed_at?: string | null;
+}
+
+export interface PrinterStatus {
+  online: boolean;
+  printer_name?: string | null;
+  last_seen?: string | null;
+}
+
 export interface WalletInfo {
   balance_amount: string;
   currency: string;
