@@ -11,7 +11,7 @@ ShipmentSummary from here — keep the dependency one-directional).
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Optional
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -206,6 +206,29 @@ class ShipmentResponse(BaseModel):
 class ShipmentListResponse(BaseModel):
     shipments: List[ShipmentResponse]
     total: int
+
+
+# ============ Stats (cockpit KPIs) ============
+
+class ShipmentExceptionCounts(BaseModel):
+    failed: int = 0
+    rto: int = 0
+    pickup_overdue: int = 0
+    in_transit_stale: int = 0
+
+
+class ShipmentDeliveryPerf(BaseModel):
+    delivered_30d: int = 0
+    avg_delivery_days: Optional[float] = None  # avg days created -> delivered (30d)
+    on_time_pct: Optional[float] = None        # % delivered on/before courier EDD (30d)
+    rto_rate_pct: Optional[float] = None        # rto / (delivered + rto) (30d)
+
+
+class ShipmentStatsResponse(BaseModel):
+    counts_by_status: Dict[str, int] = Field(default_factory=dict)
+    exceptions: ShipmentExceptionCounts
+    in_flight_value: Decimal = Decimal("0")    # sum of sub_total for in-flight shipments
+    delivery_perf: ShipmentDeliveryPerf
 
 
 # ============ Ready-to-ship queue ============

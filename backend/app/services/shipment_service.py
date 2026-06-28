@@ -14,13 +14,13 @@ Tracking is reconciled by the webhook + scheduled poll via `apply_tracking_updat
 
 import hashlib
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import Date, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -858,6 +858,125 @@ class ShipmentService:
             query = query.where(Shipment.status == status)
         query = query.order_by(Shipment.created_at.desc()).limit(limit)
         return list((await self.db.execute(query)).scalars().all())
+
+    async def shipment_stats(self, brand_id: Optional[UUID] = None) -> Dict[str, Any]:
+        """Aggregate KPIs for the Logistics cockpit (counts, exceptions, in-flight
+        value, 30-day delivery performance). Lightweight aggregate queries only.
+
+        Delivery time uses `updated_at` as the delivery moment for delivered
+        shipments — a shipment is terminal at delivery (polling/webhook stop
+        touching it), so updated_at is effectively the delivery timestamp.
+        """
+        now = datetime.now(timezone.utc)
+        since_30d = now - timedelta(days=30)
+        overdue_cutoff = now - timedelta(hours=24)
+        stale_cutoff = now - timedelta(days=5)
+        today = now.date()
+
+        def scoped(q):
+            return q.where(Shipment.brand_id == brand_id) if brand_id else q
+
+        async def count(*conditions) -> int:
+            q = scoped(select(func.count()).select_from(Shipment))
+            for c in conditions:
+                q = q.where(c)
+            return int((await self.db.execute(q)).scalar() or 0)
+
+        # Counts by status
+        rows = (
+            await self.db.execute(scoped(select(Shipment.status, func.count()).group_by(Shipment.status)))
+        ).all()
+        counts_by_status = {
+            (s.value if hasattr(s, "value") else str(s)): int(c) for s, c in rows
+        }
+
+        in_flight_statuses = [
+            ShipmentStatus.AWB_ASSIGNED,
+            ShipmentStatus.LABEL_GENERATED,
+            ShipmentStatus.PICKUP_SCHEDULED,
+            ShipmentStatus.IN_TRANSIT,
+            ShipmentStatus.OUT_FOR_DELIVERY,
+        ]
+        in_flight_value = (
+            await self.db.execute(
+                scoped(
+                    select(func.coalesce(func.sum(Shipment.sub_total), 0)).where(
+                        Shipment.status.in_(in_flight_statuses)
+                    )
+                )
+            )
+        ).scalar() or Decimal("0")
+
+        # Exceptions (the "needs attention" signal)
+        failed = await count(Shipment.status == ShipmentStatus.FAILED)
+        rto = await count(Shipment.status == ShipmentStatus.RTO)
+        pickup_overdue = await count(
+            Shipment.status.in_([ShipmentStatus.AWB_ASSIGNED, ShipmentStatus.LABEL_GENERATED]),
+            Shipment.pickup_token_number.is_(None),
+            Shipment.created_at < overdue_cutoff,
+        )
+        in_transit_stale = await count(
+            Shipment.status == ShipmentStatus.IN_TRANSIT,
+            or_(
+                and_(Shipment.edd.isnot(None), Shipment.edd < today),
+                func.coalesce(Shipment.last_tracked_at, Shipment.created_at) < stale_cutoff,
+            ),
+        )
+
+        # 30-day delivery performance
+        delivered_30d = await count(
+            Shipment.status == ShipmentStatus.DELIVERED, Shipment.updated_at >= since_30d
+        )
+        avg_delivery_days: Optional[float] = None
+        on_time_pct: Optional[float] = None
+        if delivered_30d:
+            avg_secs = (
+                await self.db.execute(
+                    scoped(
+                        select(func.avg(func.extract("epoch", Shipment.updated_at - Shipment.created_at))).where(
+                            Shipment.status == ShipmentStatus.DELIVERED,
+                            Shipment.updated_at >= since_30d,
+                        )
+                    )
+                )
+            ).scalar()
+            if avg_secs is not None:
+                avg_delivery_days = round(float(avg_secs) / 86400.0, 1)
+
+            with_edd = await count(
+                Shipment.status == ShipmentStatus.DELIVERED,
+                Shipment.updated_at >= since_30d,
+                Shipment.edd.isnot(None),
+            )
+            if with_edd:
+                on_time = await count(
+                    Shipment.status == ShipmentStatus.DELIVERED,
+                    Shipment.updated_at >= since_30d,
+                    Shipment.edd.isnot(None),
+                    cast(Shipment.updated_at, Date) <= Shipment.edd,
+                )
+                on_time_pct = round(100.0 * on_time / with_edd)
+
+        rto_30d = await count(Shipment.status == ShipmentStatus.RTO, Shipment.updated_at >= since_30d)
+        denom = delivered_30d + rto_30d
+        rto_rate_pct = round(100.0 * rto_30d / denom) if denom else None
+
+        return {
+            "counts_by_status": counts_by_status,
+            "exceptions": {
+                "failed": failed,
+                "rto": rto,
+                "pickup_overdue": pickup_overdue,
+                "in_transit_stale": in_transit_stale,
+            },
+            "in_flight_value": in_flight_value,
+            "delivery_perf": {
+                "delivered_30d": delivered_30d,
+                "avg_delivery_days": avg_delivery_days,
+                "on_time_pct": on_time_pct,
+                "rto_rate_pct": rto_rate_pct,
+            },
+        }
 
     async def non_terminal_shipments_to_poll(self, limit: int = 100) -> List[Shipment]:
         """Shipments with an AWB that are not yet delivered/cancelled (for polling)."""

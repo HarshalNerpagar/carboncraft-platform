@@ -35,6 +35,7 @@ from app.schemas.shipment import (
     ShipmentPreviewRequest,
     ShipmentResponse,
     ShipmentServiceabilityRequest,
+    ShipmentStatsResponse,
 )
 from app.services.print_job_service import PrintJobError, PrintJobService
 from app.services.shipment_service import ShipmentError, ShipmentService
@@ -150,6 +151,16 @@ async def wallet(
         return await ShipmentService(db).wallet()
     except ShiprocketAPIError as e:
         _raise_sr(e)
+
+
+@router.get("/stats", response_model=ShipmentStatsResponse)
+async def shipment_stats(
+    brand_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Cockpit KPIs: counts by status, exception counts, in-flight value, 30d perf."""
+    return ShipmentStatsResponse(**await ShipmentService(db).shipment_stats(brand_id=brand_id))
 
 
 # ---------------------------------------------------- office printing (labels)
