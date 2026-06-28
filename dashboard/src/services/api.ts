@@ -15,6 +15,8 @@ import type {
   ServiceabilityResponse,
   ReadyToShipResponse,
   WalletInfo,
+  PrintJob,
+  PrinterStatus,
 } from '../types';
 import { apiUrl, isDevelopment } from '../config';
 
@@ -655,6 +657,29 @@ export const getReadyToShip = async (brandId?: string, createdHere = true): Prom
 
 export const getShipmentWallet = async (): Promise<WalletInfo> => {
   const { data } = await api.get('/shipments/wallet');
+  return data;
+};
+
+// ---- Office label printing ----
+export const printShipmentLabel = async (id: string): Promise<PrintJob> => {
+  const { data } = await api.post(`/shipments/${id}/print`);
+  return data;
+};
+
+export const printShipmentLabelsBatch = async (
+  shipmentIds: string[]
+): Promise<{ created: PrintJob[]; errors: { shipment_id: string; detail: string }[] }> => {
+  const { data } = await api.post('/shipments/print-batch', { shipment_ids: shipmentIds });
+  return data;
+};
+
+export const getShipmentPrintJobs = async (id: string): Promise<{ jobs: PrintJob[] }> => {
+  const { data } = await api.get(`/shipments/${id}/print-jobs`);
+  return data;
+};
+
+export const getPrinterStatus = async (): Promise<PrinterStatus> => {
+  const { data } = await api.get('/shipments/printer-status');
   return data;
 };
 

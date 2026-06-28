@@ -294,6 +294,16 @@ class Settings(BaseSettings):
         description="Shiprocket tracking-webhook shared secret; validated against the "
         "inbound 'x-api-key' header (set the same value in Shiprocket Settings -> API -> Webhooks)",
     )
+    # Office print bridge (prints shipping labels on the office printer)
+    print_bridge_token: str = Field(
+        default="",
+        description="Shared secret for the office print bridge; validated against the bridge's "
+        "'x-api-key' header. Generate with: python -c \"import secrets;print(secrets.token_urlsafe(32))\"",
+    )
+    print_bridge_online_window_seconds: int = Field(
+        default=45,
+        description="The print bridge is shown offline if it hasn't polled within this many seconds",
+    )
     # Auto WhatsApp "order shipped — track here" notification (off until templates approved)
     shipment_tracking_whatsapp_enabled: bool = Field(
         default=False,

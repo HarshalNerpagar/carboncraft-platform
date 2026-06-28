@@ -19,6 +19,7 @@ from app.models.order_attachment import AttachmentType, CardSide, OrderAttachmen
 from app.models.order_audit_log import OrderAuditAction, OrderAuditLog
 from app.models.order_item import OrderItem
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
+from app.models.print_job import PrintJob, PrintJobStatus
 from app.models.product import Product, ProductCategory
 from app.models.rolling_summary import RollingSummary
 from app.models.settings import SystemSettings
@@ -92,6 +93,9 @@ __all__ = [
     # Shipment (logistics)
     "Shipment",
     "ShipmentStatus",
+    # Print Jobs (office label printing)
+    "PrintJob",
+    "PrintJobStatus",
     # Tags
     "Tag",
     # Quick Replies

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import Button from '../ui/Button';
 import CreateShipmentDialog from './CreateShipmentDialog';
+import PrintLabelButton from './PrintControls';
 import {
   useScheduleShipmentPickup,
   useRetryShipment,
@@ -142,6 +143,9 @@ export default function ShipmentPanel({ order }: { order: Order }) {
           <a href={s.label_url} target="_blank" rel="noopener noreferrer">
             <Button variant="secondary" size="sm"><Download className="w-4 h-4 mr-1.5" />Label</Button>
           </a>
+        )}
+        {s.status !== 'cancelled' && (
+          <PrintLabelButton shipmentId={s.id} canPrint={!!(s.label_url || s.awb_code)} />
         )}
         {s.invoice_url ? (
           <a href={s.invoice_url} target="_blank" rel="noopener noreferrer">

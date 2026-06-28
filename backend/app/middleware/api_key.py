@@ -42,6 +42,9 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         "/admin/",
         "/webhooks/",
         "/api/v1/webhooks/",
+        # Office print bridge does its own token auth (x-api-key = print_bridge_token);
+        # exempt so its header doesn't collide with the website-key check.
+        "/api/v1/bridge/",
         "/uploads/",
     )
 

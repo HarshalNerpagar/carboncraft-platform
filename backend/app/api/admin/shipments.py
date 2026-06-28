@@ -19,6 +19,13 @@ from app.core.database import get_db
 from app.integrations.shiprocket_client import ShiprocketAPIError
 from app.models.agent import Agent
 from app.models.shipment import Shipment, ShipmentStatus
+from app.schemas.print_job import (
+    PrintBatchRequest,
+    PrintBatchResponse,
+    PrintJobListResponse,
+    PrintJobResponse,
+    PrinterStatusResponse,
+)
 from app.schemas.shipment import (
     ShipToPreview,
     ShipmentCreateRequest,
@@ -29,6 +36,7 @@ from app.schemas.shipment import (
     ShipmentResponse,
     ShipmentServiceabilityRequest,
 )
+from app.services.print_job_service import PrintJobError, PrintJobService
 from app.services.shipment_service import ShipmentError, ShipmentService
 
 logger = structlog.get_logger(__name__)
@@ -142,6 +150,36 @@ async def wallet(
         return await ShipmentService(db).wallet()
     except ShiprocketAPIError as e:
         _raise_sr(e)
+
+
+# ---------------------------------------------------- office printing (labels)
+# NOTE: these literal collection routes are defined BEFORE the dynamic
+# "/{shipment_id}" routes so FastAPI doesn't try to parse "printer-status" /
+# "print-batch" as a shipment UUID.
+
+@router.get("/printer-status", response_model=PrinterStatusResponse)
+async def printer_status(
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Is the office print bridge online (polled recently) and which printer?"""
+    return PrinterStatusResponse(**await PrintJobService(db).printer_status())
+
+
+@router.post("/print-batch", response_model=PrintBatchResponse)
+async def print_labels_batch(
+    data: PrintBatchRequest,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Enqueue label prints for several shipments at once (bulk Print labels)."""
+    created, errors = await PrintJobService(db).create_jobs_batch(
+        data.shipment_ids, current_agent.id
+    )
+    return PrintBatchResponse(
+        created=[PrintJobResponse.model_validate(j) for j in created],
+        errors=errors,
+    )
 
 
 # ---------------------------------------------------- preview / serviceability
@@ -317,3 +355,28 @@ async def refresh_tracking(
     }
     await service.apply_tracking_update(payload)
     return _shipment_to_response(await service.get_shipment(shipment_id))
+
+
+@router.post("/{shipment_id}/print", response_model=PrintJobResponse)
+async def print_label(
+    shipment_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Queue this shipment's label to print on the office printer."""
+    try:
+        job = await PrintJobService(db).create_job(shipment_id, current_agent.id)
+        return PrintJobResponse.model_validate(job)
+    except PrintJobError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.get("/{shipment_id}/print-jobs", response_model=PrintJobListResponse)
+async def list_print_jobs(
+    shipment_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Recent print jobs for a shipment (for the live status pill)."""
+    jobs = await PrintJobService(db).list_jobs_for_shipment(shipment_id)
+    return PrintJobListResponse(jobs=[PrintJobResponse.model_validate(j) for j in jobs])

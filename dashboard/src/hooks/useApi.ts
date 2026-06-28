@@ -590,6 +590,46 @@ export function useGenerateShipmentDocuments() {
   });
 }
 
+// ---- Office label printing ----
+export function usePrintLabel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.printShipmentLabel(id),
+    onSuccess: (_data, id) => queryClient.invalidateQueries({ queryKey: ['print-jobs', id] }),
+  });
+}
+
+export function usePrintLabelsBatch() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => api.printShipmentLabelsBatch(ids),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['print-jobs'] }),
+  });
+}
+
+export function usePrintJobs(shipmentId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['print-jobs', shipmentId],
+    queryFn: () => api.getShipmentPrintJobs(shipmentId),
+    enabled: enabled && !!shipmentId,
+    // Fetch once on mount; keep polling at 4s ONLY while a job is in flight,
+    // so a long shipments list doesn't fire N continuous polls.
+    refetchInterval: (query) => {
+      const latest = query.state.data?.jobs?.[0];
+      return latest && ['queued', 'claimed', 'printing'].includes(latest.status) ? 4000 : false;
+    },
+  });
+}
+
+export function usePrinterStatus() {
+  return useQuery({
+    queryKey: ['printer-status'],
+    queryFn: () => api.getPrinterStatus(),
+    refetchInterval: 30000,
+    staleTime: 15000,
+  });
+}
+
 export { TERMINAL_SHIPMENT_STATUSES };
 
 // ================================

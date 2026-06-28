@@ -18,12 +18,22 @@ import {
   AlertTriangle,
   MapPin,
   ExternalLink,
+  Printer,
 } from 'lucide-react';
 import clsx from 'clsx';
 import Button from '../components/ui/Button';
 import BrandLogo from '../components/BrandLogo';
-import { useShipments, useShipmentWallet, useRefreshShipmentTracking } from '../hooks/useApi';
+import PrintLabelButton, { PrinterIndicator } from '../components/orders/PrintControls';
+import {
+  useShipments,
+  useShipmentWallet,
+  useRefreshShipmentTracking,
+  usePrintLabelsBatch,
+} from '../hooks/useApi';
 import type { Shipment, ShipmentStatus } from '../types';
+
+const canPrintShipment = (s: Shipment) =>
+  s.status !== 'cancelled' && !!(s.label_url || s.awb_code);
 
 const STATUS_BADGE: Record<ShipmentStatus, { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: 'bg-gray-100 text-gray-700' },
@@ -75,8 +85,23 @@ const FILTERS: { value: string; label: string }[] = [
 
 export default function Logistics() {
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const { data, isLoading } = useShipments({ shipment_status: statusFilter || undefined, limit: 200 });
   const refreshMut = useRefreshShipmentTracking();
+  const batchMut = usePrintLabelsBatch();
+
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+
+  const printSelected = () => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    batchMut.mutate(ids, { onSuccess: () => setSelected(new Set()) });
+  };
 
   return (
     <div className="p-4 sm:p-6 min-h-screen bg-gray-50">
@@ -85,7 +110,10 @@ export default function Logistics() {
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Logistics</h1>
           <p className="text-sm text-gray-500 mt-0.5">Track shipments — create them from the Orders page</p>
         </div>
-        <WalletBanner />
+        <div className="flex items-center gap-2">
+          <PrinterIndicator />
+          <WalletBanner />
+        </div>
       </div>
 
       {/* Status filter */}
@@ -120,6 +148,15 @@ export default function Logistics() {
               <div key={s.id} className="bg-white border border-gray-100 rounded-xl p-3 sm:p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
+                    {canPrintShipment(s) && (
+                      <input
+                        type="checkbox"
+                        className="w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 flex-shrink-0"
+                        checked={selected.has(s.id)}
+                        onChange={() => toggle(s.id)}
+                        aria-label={`Select ${s.shipment_number} for printing`}
+                      />
+                    )}
                     <BrandLogo slug={s.brand_slug || undefined} name={s.brand_name || undefined} className="w-8 h-8 flex-shrink-0" />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-gray-900 truncate">
@@ -144,6 +181,7 @@ export default function Logistics() {
                       <Button variant="secondary" size="sm"><Download className="w-4 h-4 mr-1.5" />Label</Button>
                     </a>
                   )}
+                  {canPrintShipment(s) && <PrintLabelButton shipmentId={s.id} canPrint />}
                   {s.awb_code && (
                     <a href={`https://shiprocket.co/tracking/${s.awb_code}`} target="_blank" rel="noopener noreferrer">
                       <Button variant="ghost" size="sm">Track <ExternalLink className="w-3.5 h-3.5 ml-1.5" /></Button>
@@ -169,6 +207,22 @@ export default function Logistics() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Sticky bulk-print bar */}
+      {selected.size > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-3 bg-gray-900 text-white rounded-2xl shadow-xl">
+          <span className="text-sm font-medium">{selected.size} selected</span>
+          <Button size="sm" isLoading={batchMut.isPending} onClick={printSelected}>
+            <Printer className="w-4 h-4 mr-1.5" />Print labels
+          </Button>
+          <button
+            onClick={() => setSelected(new Set())}
+            className="text-sm text-gray-300 hover:text-white"
+          >
+            Clear
+          </button>
         </div>
       )}
     </div>

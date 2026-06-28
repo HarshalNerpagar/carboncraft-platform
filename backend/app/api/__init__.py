@@ -16,6 +16,7 @@ from app.api.webhooks import razorpay as razorpay_webhook
 from app.api.webhooks import shiprocket as shiprocket_webhook
 from app.api.admin import admin_router
 from app.api import auth
+from app.api import bridge as bridge_api
 
 # Main API router (no global prefix - each sub-router has its own)
 api_router = APIRouter()
@@ -36,3 +37,6 @@ api_router.include_router(shiprocket_webhook.router, prefix="/api/v1/webhooks")
 
 # Include admin routers under /admin prefix (dashboard, CRM, etc.)
 api_router.include_router(admin_router, prefix="/admin")
+
+# Office print bridge (token-auth; router carries its own /api/v1/bridge prefix)
+api_router.include_router(bridge_api.router)

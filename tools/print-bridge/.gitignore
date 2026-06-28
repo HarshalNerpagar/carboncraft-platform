@@ -1,0 +1,6 @@
+# Local, machine-specific, or secret files — never commit these.
+config.ini
+logs/
+*.log
+SumatraPDF.exe
+*.pdf
