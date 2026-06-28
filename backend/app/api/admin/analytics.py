@@ -1,78 +1,65 @@
 """
-CarbonCraft Admin API - Analytics Endpoints
+CarbonCraft Admin API - Analytics Endpoints (rebuilt)
 
-Provides real-time analytics data for the inbox dashboard.
+Founder's-eye business analytics: conversations (WhatsApp + Instagram), sales/revenue,
+and (via the shipments endpoints) logistics. Admin-only; brand/channel/date sliceable.
 """
 
-from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Dict, List
+from datetime import date
+from typing import Any, Dict, Optional
+from uuid import UUID
 
-from app.core.database import get_db
-from app.services.analytics_service import analytics_service
-from app.api.deps import get_current_agent
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import require_admin, get_db
 from app.models.agent import Agent
+from app.services.analytics_service import analytics_service
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
 
-@router.get("/inbox-metrics")
-async def get_inbox_metrics(
-    time_range_hours: int = 24,
+@router.get("/overview")
+async def get_overview(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    brand_id: Optional[UUID] = Query(None),
+    channel: Optional[str] = Query(None, description="whatsapp | instagram"),
     db: AsyncSession = Depends(get_db),
-    current_agent: Agent = Depends(get_current_agent),
-) -> Dict:
-    """
-    Get real-time inbox metrics.
-
-    Returns:
-        - total_active: Active conversations
-        - unread_count: Unread messages
-        - ai_handling: Conversations being handled by AI
-        - human_handling: Conversations assigned to humans
-        - avg_response_time_seconds: Average response time
-        - messages_today: Messages received today
-        - conversations_today: New conversations today
-        - ai_resolution_rate: Percentage resolved by AI
-    """
-    metrics = await analytics_service.get_inbox_metrics(db, time_range_hours)
-    return metrics.to_dict()
+    current_agent: Agent = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Headline business KPIs with period-over-period deltas. Admin only."""
+    return await analytics_service.get_overview(
+        db, start_date=start_date, end_date=end_date, brand_id=brand_id, channel=channel
+    )
 
 
-@router.get("/hourly-volume")
-async def get_hourly_message_volume(
-    hours: int = 24,
+@router.get("/conversations")
+async def get_conversations(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    brand_id: Optional[UUID] = Query(None),
+    channel: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_agent: Agent = Depends(get_current_agent),
-) -> List[Dict]:
-    """
-    Get hourly message volume for the past N hours.
-
-    Returns list of {"hour": datetime, "count": int}
-    """
-    return await analytics_service.get_hourly_message_volume(db, hours)
+    current_agent: Agent = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Per-channel conversation health (WhatsApp + Instagram), activity trend, peak hours. Admin only."""
+    return await analytics_service.get_conversations(
+        db, start_date=start_date, end_date=end_date, brand_id=brand_id, channel=channel
+    )
 
 
-@router.get("/agent-performance")
-async def get_agent_performance(
-    time_range_hours: int = 24,
+@router.get("/sales")
+async def get_sales(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    brand_id: Optional[UUID] = Query(None),
+    channel: Optional[str] = Query(None),
+    trend_months: int = Query(6, ge=1, le=12),
     db: AsyncSession = Depends(get_db),
-    current_agent: Agent = Depends(get_current_agent),
-) -> List[Dict]:
-    """
-    Get performance metrics for all agents.
-
-    Returns list of agent performance data.
-    """
-    performance = await analytics_service.get_agent_performance(db, time_range_hours)
-    return [
-        {
-            "agent_id": p.agent_id,
-            "agent_name": p.agent_name,
-            "conversations_handled": p.conversations_handled,
-            "messages_sent": p.messages_sent,
-            "avg_response_time_seconds": p.avg_response_time_seconds,
-            "resolution_rate": p.resolution_rate,
-        }
-        for p in performance
-    ]
+    current_agent: Agent = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Sales & revenue: booked vs collected, funnel, AOV, payment mix, verification queue. Admin only."""
+    return await analytics_service.get_sales(
+        db, start_date=start_date, end_date=end_date, brand_id=brand_id, channel=channel, trend_months=trend_months
+    )

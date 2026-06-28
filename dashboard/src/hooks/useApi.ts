@@ -823,6 +823,33 @@ export function useMyRanking(metric = 'advance_collected', f: api.PerfFilters = 
 }
 
 // ================================
+// Analytics (founder cockpit) hooks
+// ================================
+export function useAnalyticsOverview(f: api.PerfFilters = {}) {
+  return useQuery({
+    queryKey: ['analytics', 'overview', f],
+    queryFn: () => api.getAnalyticsOverview(f),
+    refetchInterval: 60000,
+  });
+}
+
+export function useAnalyticsConversations(f: api.PerfFilters = {}) {
+  return useQuery({
+    queryKey: ['analytics', 'conversations', f],
+    queryFn: () => api.getAnalyticsConversations(f),
+    refetchInterval: 60000,
+  });
+}
+
+export function useAnalyticsSales(f: api.PerfFilters = {}, trendMonths = 6) {
+  return useQuery({
+    queryKey: ['analytics', 'sales', f, trendMonths],
+    queryFn: () => api.getAnalyticsSales(f, trendMonths),
+    refetchInterval: 60000,
+  });
+}
+
+// ================================
 // Products hooks
 // ================================
 

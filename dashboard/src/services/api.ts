@@ -999,6 +999,73 @@ export const getMyRanking = async (metric = 'advance_collected', f: PerfFilters 
 };
 
 // ================================
+// Analytics API (founder cockpit) — reuses PerfFilters {brandId, channel, startDate, endDate}
+// ================================
+
+export interface MetricDelta {
+  value: number;
+  delta: number | null; // % change vs previous equal period
+}
+
+export interface AnalyticsOverview {
+  period: { start_date: string; end_date: string };
+  filters: { brand_id: string | null; channel: string | null };
+  conversations: MetricDelta;
+  customers_engaged: MetricDelta;
+  orders: MetricDelta;
+  conversion_rate: MetricDelta;
+  cash_collected: MetricDelta;
+  booked_revenue: MetricDelta;
+  waiting_backlog: { count: number; oldest_minutes: number };
+}
+
+export interface ChannelHealth {
+  total: number;
+  attended: number;
+  unreplied: number;
+  avg_first_response_seconds: number | null;
+  avg_first_response_formatted: string;
+  waiting: number;
+}
+
+export interface AnalyticsConversations {
+  period: { start_date: string; end_date: string };
+  channels: { whatsapp: ChannelHealth; instagram: ChannelHealth };
+  brand_channel: { brand: string; channel: string; total: number }[];
+  activity: { date: string; whatsapp: number; instagram: number }[];
+  peak_hours: { hour: number; whatsapp: number; instagram: number }[];
+}
+
+export interface AnalyticsSales {
+  period: { start_date: string; end_date: string };
+  funnel: { created: number; advance_paid: number; fully_paid: number };
+  aov: number;
+  booked_revenue: number;
+  collected_by_type: { type: string; amount: number; count: number }[];
+  collected_by_method: { method: string; amount: number; count: number }[];
+  by_status: { status: string; count: number }[];
+  by_source: { source: string; count: number }[];
+  aov_by_brand: { brand: string; aov: number; orders: number }[];
+  verification_queue: number;
+  trend: { month: string; booked: number; collected: number }[];
+}
+
+export const getAnalyticsOverview = async (f: PerfFilters = {}): Promise<AnalyticsOverview> => {
+  const { data } = await api.get(`/analytics/overview?${perfParams(f)}`);
+  return data;
+};
+
+export const getAnalyticsConversations = async (f: PerfFilters = {}): Promise<AnalyticsConversations> => {
+  const { data } = await api.get(`/analytics/conversations?${perfParams(f)}`);
+  return data;
+};
+
+export const getAnalyticsSales = async (f: PerfFilters = {}, trendMonths = 6): Promise<AnalyticsSales> => {
+  const { data } = await api.get(`/analytics/sales?${perfParams(f, { trend_months: String(trendMonths) })}`);
+  return data;
+};
+
+// ================================
 // Products API
 // ================================
 
