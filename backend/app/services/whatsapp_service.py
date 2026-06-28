@@ -408,6 +408,7 @@ class WhatsAppService:
         instagram_message_id: Optional[str] = None,
         media_url: Optional[str] = None,
         reply_to_message_id: Optional[UUID] = None,
+        agent_id: Optional[UUID] = None,
     ) -> Message:
         """
         Save a message to the database.
@@ -422,6 +423,8 @@ class WhatsAppService:
             instagram_message_id: Instagram's message id (mid)
             media_url: URL for media content (images, documents, etc.)
             reply_to_message_id: UUID of message being replied to (for threading)
+            agent_id: Human agent who authored this message (None for customer/AI/
+                automation). Drives per-agent performance attribution.
 
         Returns:
             Message model instance
@@ -435,6 +438,7 @@ class WhatsAppService:
             instagram_message_id=instagram_message_id,
             media_url=media_url,
             reply_to_message_id=reply_to_message_id,
+            agent_id=agent_id,
         )
         db.add(message)
         await db.commit()

@@ -661,31 +661,6 @@ export function useAgentOrderPerformance(agentId: string, days = 30) {
   });
 }
 
-// Agent Performance Stats hooks
-export function useAgentStats() {
-  return useQuery({
-    queryKey: ['agent', 'stats'],
-    queryFn: api.getAgentStats,
-    refetchInterval: 30000, // Refresh every 30 seconds
-  });
-}
-
-export function useAgentActivity(limit = 10) {
-  return useQuery({
-    queryKey: ['agent', 'activity', limit],
-    queryFn: () => api.getAgentActivity(limit),
-    refetchInterval: 30000,
-  });
-}
-
-export function useAgentPerformanceTrend(days = 7) {
-  return useQuery({
-    queryKey: ['agent', 'performance-trend', days],
-    queryFn: () => api.getAgentPerformanceTrend(days),
-    refetchInterval: 60000, // Refresh every minute
-  });
-}
-
 // Tags hooks
 export function useTagOptions() {
   return useQuery({
@@ -723,62 +698,66 @@ export function useUpdateConversationTags() {
   });
 }
 
-// Performance Tracking Hooks
+// Performance Tracking Hooks (rebuilt: brand/channel-aware, conversion-led)
+
+const PERF_REFETCH = 60000;
 
 // Admin hooks
-export function useTeamOverview(startDate?: string, endDate?: string) {
+export function useTeamOverview(f: api.PerfFilters = {}) {
   return useQuery({
-    queryKey: ['performance', 'team-overview', startDate, endDate],
-    queryFn: () => api.getTeamOverview(startDate, endDate),
-    refetchInterval: 60000, // Refresh every minute
+    queryKey: ['performance', 'team-overview', f],
+    queryFn: () => api.getTeamOverview(f),
+    refetchInterval: PERF_REFETCH,
   });
 }
 
 export function useAllAgentsPerformance(
-  startDate?: string,
-  endDate?: string,
-  sortBy = 'conversations',
+  f: api.PerfFilters = {},
+  sortBy = 'advance_collected',
   order = 'desc'
 ) {
   return useQuery({
-    queryKey: ['performance', 'all-agents', startDate, endDate, sortBy, order],
-    queryFn: () => api.getAllAgentsPerformance(startDate, endDate, sortBy, order),
-    refetchInterval: 60000,
+    queryKey: ['performance', 'all-agents', f, sortBy, order],
+    queryFn: () => api.getAllAgentsPerformance(f, sortBy, order),
+    refetchInterval: PERF_REFETCH,
   });
 }
 
-export function useAgentPerformance(
-  agentId: string,
-  startDate?: string,
-  endDate?: string
-) {
+export function useAgentPerformance(agentId: string, f: api.PerfFilters = {}) {
   return useQuery({
-    queryKey: ['performance', 'agent', agentId, startDate, endDate],
-    queryFn: () => api.getAgentPerformanceById(agentId, startDate, endDate),
+    queryKey: ['performance', 'agent', agentId, f],
+    queryFn: () => api.getAgentPerformanceById(agentId, f),
     enabled: !!agentId,
-    refetchInterval: 60000,
+    refetchInterval: PERF_REFETCH,
   });
 }
 
-export function useAgentTrend(agentId: string, days = 30) {
+export function useAgentTrend(agentId: string, days = 30, f: api.PerfFilters = {}) {
   return useQuery({
-    queryKey: ['performance', 'agent-trend', agentId, days],
-    queryFn: () => api.getAgentTrendById(agentId, days),
+    queryKey: ['performance', 'agent-trend', agentId, days, f],
+    queryFn: () => api.getAgentTrendById(agentId, days, f),
     enabled: !!agentId,
-    refetchInterval: 60000,
+    refetchInterval: PERF_REFETCH,
   });
 }
 
 export function usePerformanceLeaderboard(
-  metric = 'conversations',
-  startDate?: string,
-  endDate?: string,
-  limit = 10
+  metric = 'advance_collected',
+  f: api.PerfFilters = {},
+  limit = 5
 ) {
   return useQuery({
-    queryKey: ['performance', 'leaderboard', metric, startDate, endDate, limit],
-    queryFn: () => api.getPerformanceLeaderboard(metric, startDate, endDate, limit),
-    refetchInterval: 60000,
+    queryKey: ['performance', 'leaderboard', metric, f, limit],
+    queryFn: () => api.getPerformanceLeaderboard(metric, f, limit),
+    refetchInterval: PERF_REFETCH,
+  });
+}
+
+export function useWaitingBacklog(f: api.PerfFilters = {}) {
+  return useQuery({
+    queryKey: ['performance', 'backlog', f.brandId, f.channel],
+    queryFn: () => api.getWaitingBacklog(f),
+    refetchInterval: PERF_REFETCH,
   });
 }
 
@@ -802,19 +781,19 @@ export function useSetPerformanceTargets() {
 }
 
 // Agent self-service hooks
-export function useMyPerformance(startDate?: string, endDate?: string) {
+export function useMyPerformance(f: api.PerfFilters = {}) {
   return useQuery({
-    queryKey: ['performance', 'my-performance', startDate, endDate],
-    queryFn: () => api.getMyPerformance(startDate, endDate),
-    refetchInterval: 60000,
+    queryKey: ['performance', 'my-performance', f],
+    queryFn: () => api.getMyPerformance(f),
+    refetchInterval: PERF_REFETCH,
   });
 }
 
-export function useMyTrend(days = 30) {
+export function useMyTrend(days = 30, f: api.PerfFilters = {}) {
   return useQuery({
-    queryKey: ['performance', 'my-trend', days],
-    queryFn: () => api.getMyTrend(days),
-    refetchInterval: 60000,
+    queryKey: ['performance', 'my-trend', days, f],
+    queryFn: () => api.getMyTrend(days, f),
+    refetchInterval: PERF_REFETCH,
   });
 }
 
@@ -826,11 +805,11 @@ export function useMyTargets() {
   });
 }
 
-export function useMyRanking(metric = 'conversations', startDate?: string, endDate?: string) {
+export function useMyRanking(metric = 'advance_collected', f: api.PerfFilters = {}) {
   return useQuery({
-    queryKey: ['performance', 'my-ranking', metric, startDate, endDate],
-    queryFn: () => api.getMyRanking(metric, startDate, endDate),
-    refetchInterval: 60000,
+    queryKey: ['performance', 'my-ranking', metric, f],
+    queryFn: () => api.getMyRanking(metric, f),
+    refetchInterval: PERF_REFETCH,
   });
 }
 

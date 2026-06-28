@@ -65,6 +65,19 @@ class Message(Base):
         index=True,
     )
 
+    # Authoring agent (the HUMAN who sent this message). NULL for customer
+    # messages, AI messages, and automated outbound (greetings/notifications/
+    # system sends) — even though those are stored as sender_type=AGENT. This is
+    # the keystone for per-agent performance attribution: NULL here means "not a
+    # human agent action".
+    agent_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Human agent who authored this message (NULL = customer/AI/automation)",
+    )
+
     # Message Details
     sender_type: Mapped[SenderType] = mapped_column(
         Enum(SenderType, values_callable=lambda x: [e.value for e in x]),

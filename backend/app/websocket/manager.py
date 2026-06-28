@@ -111,6 +111,10 @@ class WebSocketManager:
         # Optional Redis pub/sub backplane (set by start_backplane when enabled)
         self._backplane = None
 
+        # Throttle DB presence writes per agent (last_seen/session upsert).
+        self._presence_last_touch: Dict[UUID, datetime] = {}
+        self._presence_touch_interval = 60  # seconds
+
     # ===========================================================================
     # Backplane lifecycle / routing
     # ===========================================================================
@@ -239,6 +243,11 @@ class WebSocketManager:
         # Register cross-worker presence (best-effort).
         if self._bp_active():
             await self._backplane.presence_add(str(agent_id), connection_id)
+
+        # Persist durable presence (last_seen_at + open/extend a presence session).
+        from app.services.presence_service import presence_service
+        await presence_service.touch(agent_id)
+        self._presence_last_touch[agent_id] = datetime.now(timezone.utc)
 
         # Send connection established event — LOCAL (this socket lives on this worker).
         await self._local_send_to_connection(
@@ -634,11 +643,20 @@ class WebSocketManager:
         if connection is None:
             return False
 
-        connection.last_heartbeat = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        connection.last_heartbeat = now
 
         # Keep cross-worker presence alive (TTL refresh).
         if self._bp_active():
             await self._backplane.presence_add(str(connection.agent_id), connection_id)
+
+        # Persist durable presence, throttled (best-effort).
+        agent_id = connection.agent_id
+        last = self._presence_last_touch.get(agent_id)
+        if last is None or (now - last).total_seconds() >= self._presence_touch_interval:
+            self._presence_last_touch[agent_id] = now
+            from app.services.presence_service import presence_service
+            await presence_service.touch(agent_id)
 
         # Send heartbeat response — LOCAL.
         await self._local_send_to_connection(connection_id, HeartbeatEvent.create().to_json())

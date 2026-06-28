@@ -38,10 +38,8 @@ const ROUTE_TITLES: Record<string, string> = {
   '/products': 'Products',
   '/payments': 'Payments',
   '/agents': 'Team',
-  '/performance': 'Performance',
-  '/agent-performance': 'Agent Stats',
-  '/my-stats': 'My Stats',
-  '/my-conversions': 'My Conversions',
+  '/performance': 'Team Performance',
+  '/my-performance': 'My Performance',
   '/tools': 'Tools',
   '/settings': 'Settings',
 };

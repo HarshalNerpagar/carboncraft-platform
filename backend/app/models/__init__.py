@@ -5,7 +5,12 @@ Export all models for easy importing throughout the application.
 """
 
 from app.models.agent import Agent, AgentRole
-from app.models.agent_performance import AgentPerformanceSnapshot, AgentTarget, ConversationRating
+from app.models.agent_performance import (
+    AgentPerformanceSnapshot,
+    AgentPresenceSession,
+    AgentTarget,
+    ConversationRating,
+)
 from app.models.brand import Brand
 from app.models.channel import Channel
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
@@ -34,6 +39,7 @@ __all__ = [
     "AgentRole",
     # Agent Performance
     "AgentPerformanceSnapshot",
+    "AgentPresenceSession",
     "AgentTarget",
     "ConversationRating",
     # Customer

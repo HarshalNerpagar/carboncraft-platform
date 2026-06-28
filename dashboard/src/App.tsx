@@ -15,8 +15,7 @@ import Payments from './pages/Payments';
 import Analytics from './pages/Analytics';
 import Settings from './pages/Settings';
 import Agents from './pages/Agents';
-import MyStats from './pages/MyStats';
-import MyConversions from './pages/MyConversions';
+import MyPerformance from './pages/MyPerformance';
 import Performance from './pages/Performance';
 import AgentPerformance from './pages/AgentPerformance';
 import Tools from './pages/Tools';
@@ -48,8 +47,7 @@ function App() {
               <Route element={<Layout />}>
                 <Route path="/inbox" element={<Inbox />} />
                 <Route path="/inbox/:brandSlug" element={<Inbox />} />
-                <Route path="/my-stats" element={<MyStats />} />
-                <Route path="/my-conversions" element={<MyConversions />} />
+                <Route path="/my-performance" element={<MyPerformance />} />
                 <Route path="/tools" element={<Tools />} />
               </Route>
             </Route>

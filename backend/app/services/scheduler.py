@@ -69,6 +69,26 @@ async def poll_shipment_tracking():
         logger.error(f"Shipment tracking poll failed: {e}", exc_info=True)
 
 
+async def close_stale_presence():
+    """Close presence sessions whose heartbeat went silent (closed tab / crash)."""
+    from app.services.presence_service import presence_service
+    try:
+        closed = await presence_service.close_stale_sessions()
+        if closed:
+            logger.info(f"Closed {closed} stale presence session(s)")
+    except Exception as e:
+        logger.error(f"Stale presence cleanup failed: {e}", exc_info=True)
+
+
+async def daily_performance_snapshot():
+    """Roll up yesterday's per-agent/brand performance into agent_performance_snapshots."""
+    from app.services.snapshot_service import snapshot_service
+    try:
+        await snapshot_service.rollup_yesterday()
+    except Exception as e:
+        logger.error(f"Performance snapshot rollup failed: {e}", exc_info=True)
+
+
 async def daily_data_retention():
     """
     Delete old rows from unbounded tables to prevent disk growth.
@@ -119,6 +139,26 @@ def start_scheduler():
         CronTrigger(hour="*/2", minute=37, timezone="Asia/Kolkata"),
         id="poll_shipment_tracking",
         name="Shipment Tracking Poll (fallback)",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    # Close stale agent presence sessions - every 3 minutes
+    scheduler.add_job(
+        close_stale_presence,
+        CronTrigger(minute="*/3", timezone="Asia/Kolkata"),
+        id="close_stale_presence",
+        name="Close Stale Presence Sessions",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    # Daily performance snapshot rollup - 3:20 AM IST (after the day closes)
+    scheduler.add_job(
+        daily_performance_snapshot,
+        CronTrigger(hour=3, minute=20, timezone="Asia/Kolkata"),
+        id="daily_performance_snapshot",
+        name="Daily Performance Snapshot Rollup",
         replace_existing=True,
         max_instances=1,
     )

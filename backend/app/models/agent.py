@@ -144,6 +144,14 @@ class Agent(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    # Real presence heartbeat: updated (throttled) while an agent has a live
+    # WebSocket connection. Live "online" = last_seen_at within a few minutes,
+    # which replaces the stale login/logout-only is_online flag for KPIs.
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Last WebSocket heartbeat; drives real online/availability status",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

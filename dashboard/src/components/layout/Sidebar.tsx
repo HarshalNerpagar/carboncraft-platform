@@ -18,10 +18,8 @@ import {
   CreditCard,
   UserCog,
   LogOut,
-  Activity,
   Trophy,
   Wallet,
-  Target,
   Wrench,
   Truck,
 } from 'lucide-react';
@@ -55,8 +53,7 @@ const adminNavItems = [
 // Agent navigation items (limited access)
 const agentNavItems = [
   { icon: MessageSquare, label: 'Inbox', path: '/inbox' },
-  { icon: Activity, label: 'My Stats', path: '/my-stats' },
-  { icon: Target, label: 'My Conversions', path: '/my-conversions' },
+  { icon: Trophy, label: 'My Performance', path: '/my-performance' },
   { icon: Wrench, label: 'Tools', path: '/tools' },
 ];
 

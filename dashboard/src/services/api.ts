@@ -796,56 +796,93 @@ export const updateConversationTags = async (
 
 // Performance Tracking API
 
-export interface TeamOverview {
-  period: { start_date: string; end_date: string };
-  team_size: number;
-  total_conversations: number;
-  total_resolved: number;
-  total_messages: number;
-  resolution_rate: number;
-  avg_response_time_seconds: number;
-  avg_response_time_formatted: string;
-  avg_satisfaction: number;
-  total_ratings: number;
-  top_performer: { id: string; name: string; conversations: number } | null;
+// ---- Team Performance (rebuilt: conversion & advance-led, brand/channel-aware) ----
+
+/** Optional brand/channel slice applied to most performance queries. */
+export interface PerfFilters {
+  startDate?: string;
+  endDate?: string;
+  brandId?: string;
+  channel?: string; // 'whatsapp' | 'instagram'
 }
 
-export interface AgentPerformanceData {
-  agent_id: string;
-  agent?: {
-    id: string;
-    name: string;
-    email: string;
-    role: string;
-    is_online: boolean;
-    avatar_url: string | null;
-    performance_tier: string;
-  };
-  period: { start_date: string; end_date: string };
+function perfParams(f: PerfFilters = {}, extra: Record<string, string> = {}): string {
+  const p = new URLSearchParams();
+  if (f.startDate) p.append('start_date', f.startDate);
+  if (f.endDate) p.append('end_date', f.endDate);
+  if (f.brandId) p.append('brand_id', f.brandId);
+  if (f.channel) p.append('channel', f.channel);
+  for (const [k, v] of Object.entries(extra)) p.append(k, v);
+  return p.toString();
+}
+
+export type AgentTier = 'top_performer' | 'on_track' | 'needs_coaching' | string;
+
+export interface PerfAgentMeta {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  avatar_url: string | null;
+  is_online: boolean;
+  last_seen_at: string | null;
+}
+
+export interface AgentPerfRow {
+  agent: PerfAgentMeta;
+  rank: number;
   conversations_handled: number;
-  conversations_resolved: number;
-  active_conversations: number;
   messages_sent: number;
-  avg_response_time_seconds: number;
-  avg_response_time_formatted: string;
-  avg_first_response_time_seconds: number;
-  avg_first_response_time_formatted: string;
-  resolution_rate: number;
-  avg_satisfaction: number;
-  total_ratings: number;
-  ai_handoffs_taken: number;
-  targets: PerformanceTargets;
-  target_achievement: {
-    conversations: number;
-    messages: number;
-    response_time: number;
-    resolution_rate: number;
-    satisfaction: number;
-  };
-  rank?: number;
+  new_chats_engaged: number;
+  avg_first_response_seconds: number | null;
+  avg_first_response_formatted: string;
+  avg_response_seconds: number | null;
+  avg_response_formatted: string;
+  orders_created: number;
+  paid_orders: number;
+  conversion_rate: number;
+  advance_collected: number;
+  revenue_collected: number;
+  total_order_value: number;
+  avg_order_value: number;
+  score: number;
+  tier: AgentTier;
+  target_achievement: { conversations: number; conversions: number; first_response: number | null };
+  // detail-only enrichments
+  funnel?: { conversations_handled: number; orders_created: number; advance_paid: number; fully_paid: number };
+  brand_channel_mix?: { brand: string; channel: string; conversations: number }[];
+  targets?: PerformanceTargets;
+  total_agents?: number;
+  period?: { start_date: string; end_date: string };
+}
+
+export interface WaitingBacklog {
+  count: number;
+  oldest_minutes: number;
+}
+
+export interface TeamOverview {
+  period: { start_date: string; end_date: string };
+  filters: { brand_id: string | null; channel: string | null };
+  active_agents: number;
+  online_agents: number;
+  conversations_handled: number;
+  messages_sent: number;
+  new_chats_engaged: number;
+  avg_first_response_seconds: number | null;
+  avg_first_response_formatted: string;
+  orders_created: number;
+  paid_orders: number;
+  conversion_rate: number;
+  advance_collected: number;
+  revenue_collected: number;
+  waiting_backlog: WaitingBacklog;
+  top_performer: { id: string; name: string; advance_collected: number; conversion_rate: number; score: number } | null;
 }
 
 export interface PerformanceTargets {
+  id?: string | null;
+  agent_id?: string | null;
   daily_conversations_target: number;
   daily_messages_target: number;
   daily_resolutions_target: number;
@@ -856,92 +893,69 @@ export interface PerformanceTargets {
   daily_conversions_target: number;
 }
 
-export interface AgentTrendData {
+export interface AgentTrendPoint {
   date: string;
-  conversations: number;
   messages_sent: number;
-  resolved: number;
+  conversations_handled: number;
+  orders_created: number;
+  paid_orders: number;
+  advance_collected: number;
 }
 
 export interface RankingData {
-  rank: number;
+  rank: number | null;
   total_agents: number;
   metric: string;
   my_metrics: {
     conversations_handled: number;
     messages_sent: number;
-    resolution_rate: number;
-    avg_satisfaction: number;
-    avg_response_time_formatted: string;
+    conversion_rate: number;
+    advance_collected: number;
+    score: number;
+    tier: AgentTier;
   };
   percentile: number;
 }
 
-// Admin Performance Endpoints
-export const getTeamOverview = async (
-  startDate?: string,
-  endDate?: string
-): Promise<TeamOverview> => {
-  const params = new URLSearchParams();
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
-  const { data } = await api.get(`/performance/overview?${params}`);
+export const getTeamOverview = async (f: PerfFilters = {}): Promise<TeamOverview> => {
+  const { data } = await api.get(`/performance/overview?${perfParams(f)}`);
   return data;
 };
 
 export const getAllAgentsPerformance = async (
-  startDate?: string,
-  endDate?: string,
-  sortBy = 'conversations',
+  f: PerfFilters = {},
+  sortBy = 'advance_collected',
   order = 'desc'
-): Promise<AgentPerformanceData[]> => {
-  const params = new URLSearchParams();
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
-  params.append('sort_by', sortBy);
-  params.append('order', order);
-  const { data } = await api.get(`/performance/agents?${params}`);
+): Promise<AgentPerfRow[]> => {
+  const { data } = await api.get(`/performance/agents?${perfParams(f, { sort_by: sortBy, order })}`);
   return data;
 };
 
-export const getAgentPerformanceById = async (
-  agentId: string,
-  startDate?: string,
-  endDate?: string
-): Promise<AgentPerformanceData> => {
-  const params = new URLSearchParams();
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
-  const { data } = await api.get(`/performance/agents/${agentId}?${params}`);
+export const getAgentPerformanceById = async (agentId: string, f: PerfFilters = {}): Promise<AgentPerfRow> => {
+  const { data } = await api.get(`/performance/agents/${agentId}?${perfParams(f)}`);
   return data;
 };
 
-export const getAgentTrendById = async (
-  agentId: string,
-  days = 30
-): Promise<AgentTrendData[]> => {
-  const { data } = await api.get(`/performance/agents/${agentId}/trend?days=${days}`);
+export const getAgentTrendById = async (agentId: string, days = 30, f: PerfFilters = {}): Promise<AgentTrendPoint[]> => {
+  const { data } = await api.get(`/performance/agents/${agentId}/trend?${perfParams(f, { days: String(days) })}`);
   return data;
 };
 
 export const getPerformanceLeaderboard = async (
-  metric = 'conversations',
-  startDate?: string,
-  endDate?: string,
-  limit = 10
-): Promise<AgentPerformanceData[]> => {
-  const params = new URLSearchParams();
-  params.append('metric', metric);
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
-  params.append('limit', String(limit));
-  const { data } = await api.get(`/performance/leaderboard?${params}`);
+  metric = 'advance_collected',
+  f: PerfFilters = {},
+  limit = 5
+): Promise<AgentPerfRow[]> => {
+  const { data } = await api.get(`/performance/leaderboard?${perfParams(f, { metric, limit: String(limit) })}`);
   return data;
 };
 
-export const getPerformanceTargets = async (
-  agentId?: string
-): Promise<PerformanceTargets> => {
+export const getWaitingBacklog = async (f: PerfFilters = {}): Promise<WaitingBacklog> => {
+  const { data } = await api.get(`/performance/backlog?${perfParams({ brandId: f.brandId, channel: f.channel })}`);
+  return data;
+};
+
+export const getPerformanceTargets = async (agentId?: string): Promise<PerformanceTargets> => {
   const params = agentId ? `?agent_id=${agentId}` : '';
   const { data } = await api.get(`/performance/targets${params}`);
   return data;
@@ -954,20 +968,14 @@ export const setPerformanceTargets = async (
   return data;
 };
 
-// Agent Self-Service Performance Endpoints
-export const getMyPerformance = async (
-  startDate?: string,
-  endDate?: string
-): Promise<AgentPerformanceData> => {
-  const params = new URLSearchParams();
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
-  const { data } = await api.get(`/performance/my-performance?${params}`);
+// Agent self-service
+export const getMyPerformance = async (f: PerfFilters = {}): Promise<AgentPerfRow> => {
+  const { data } = await api.get(`/performance/my-performance?${perfParams(f)}`);
   return data;
 };
 
-export const getMyTrend = async (days = 30): Promise<AgentTrendData[]> => {
-  const { data } = await api.get(`/performance/my-trend?days=${days}`);
+export const getMyTrend = async (days = 30, f: PerfFilters = {}): Promise<AgentTrendPoint[]> => {
+  const { data } = await api.get(`/performance/my-trend?${perfParams(f, { days: String(days) })}`);
   return data;
 };
 
@@ -976,16 +984,8 @@ export const getMyTargets = async (): Promise<PerformanceTargets> => {
   return data;
 };
 
-export const getMyRanking = async (
-  metric = 'conversations',
-  startDate?: string,
-  endDate?: string
-): Promise<RankingData> => {
-  const params = new URLSearchParams();
-  params.append('metric', metric);
-  if (startDate) params.append('start_date', startDate);
-  if (endDate) params.append('end_date', endDate);
-  const { data } = await api.get(`/performance/my-ranking?${params}`);
+export const getMyRanking = async (metric = 'advance_collected', f: PerfFilters = {}): Promise<RankingData> => {
+  const { data } = await api.get(`/performance/my-ranking?${perfParams(f, { metric })}`);
   return data;
 };
 

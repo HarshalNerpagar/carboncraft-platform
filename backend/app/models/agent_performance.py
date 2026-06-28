@@ -15,6 +15,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -38,11 +39,19 @@ class AgentPerformanceSnapshot(Base):
     agent_id: UUID = Column(PGUUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
     date: date = Column(Date, nullable=False)
 
+    # Brand / channel slice. The nightly rollup writes one row per
+    # agent x day x brand x channel, so KPIs/trends can be filtered by brand
+    # (CarbonCraft vs MetalExpress) and channel (WhatsApp vs Instagram).
+    brand_id: Optional[UUID] = Column(PGUUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE"), nullable=True)
+    channel: Optional[str] = Column(String(20), nullable=True)  # 'whatsapp' | 'instagram'
+
     # Volume Metrics
+    conversations_handled: int = Column(Integer, server_default="0", nullable=False)  # distinct convos the agent messaged in
     conversations_assigned: int = Column(Integer, server_default="0", nullable=False)
     conversations_resolved: int = Column(Integer, server_default="0", nullable=False)
     conversations_transferred: int = Column(Integer, server_default="0", nullable=False)
     messages_sent: int = Column(Integer, server_default="0", nullable=False)
+    new_chats_engaged: int = Column(Integer, server_default="0", nullable=False)  # convos whose first agent touch was this agent
 
     # Time Metrics (in seconds)
     avg_first_response_time: Optional[int] = Column(Integer, nullable=True)
@@ -54,13 +63,11 @@ class AgentPerformanceSnapshot(Base):
     customer_satisfaction: Optional[float] = Column(Float, nullable=True)
     escalation_count: int = Column(Integer, server_default="0", nullable=False)
 
-    # Conversion Metrics
-    leads_converted: int = Column(Integer, server_default="0", nullable=False)
+    # Conversion / Cash Metrics (the headline for this sales-support team)
     orders_created: int = Column(Integer, server_default="0", nullable=False)
-    revenue_generated: Decimal = Column(Numeric(10, 2), server_default="0", nullable=False)
-
-    # AI Collaboration
-    ai_handoffs_taken: int = Column(Integer, server_default="0", nullable=False)
+    paid_orders: int = Column(Integer, server_default="0", nullable=False)
+    advance_collected: Decimal = Column(Numeric(12, 2), server_default="0", nullable=False)  # advance ₹ received this day
+    revenue_generated: Decimal = Column(Numeric(12, 2), server_default="0", nullable=False)   # all paid ₹ received this day
 
     created_at: datetime = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -68,7 +75,7 @@ class AgentPerformanceSnapshot(Base):
     agent = relationship("Agent", back_populates="performance_snapshots")
 
     __table_args__ = (
-        UniqueConstraint("agent_id", "date", name="uq_agent_date_snapshot"),
+        UniqueConstraint("agent_id", "date", "brand_id", "channel", name="uq_agent_date_brand_channel_snapshot"),
     )
 
 
@@ -122,4 +129,28 @@ class ConversationRating(Base):
     __table_args__ = (
         CheckConstraint("rating >= 1 AND rating <= 5", name="ck_rating_range"),
         UniqueConstraint("conversation_id", name="uq_conversation_rating"),
+    )
+
+
+class AgentPresenceSession(Base):
+    """
+    A single live-presence span for an agent, opened on WebSocket connect and
+    closed on disconnect (or by the stale-session reaper if the socket dies).
+    `last_heartbeat_at` is bumped (throttled) while connected so a crash can be
+    detected and the session closed at its last heartbeat. Online-time / active
+    hours / occupancy per day are derived by overlapping these spans with the day.
+    """
+
+    __tablename__ = "agent_presence_sessions"
+
+    id: UUID = Column(PGUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    agent_id: UUID = Column(
+        PGUUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    started_at: datetime = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+    last_heartbeat_at: datetime = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    ended_at: Optional[datetime] = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_presence_agent_started", "agent_id", "started_at"),
     )

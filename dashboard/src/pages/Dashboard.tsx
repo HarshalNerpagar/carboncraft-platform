@@ -391,8 +391,8 @@ export default function Dashboard() {
                         <Users className="w-5 h-5 text-blue-600" />
                       </div>
                       <div>
-                        <p className="text-sm text-gray-500">Team Size</p>
-                        <p className="text-lg font-semibold text-gray-900">{teamOverview?.team_size || 0}</p>
+                        <p className="text-sm text-gray-500">Active Agents</p>
+                        <p className="text-lg font-semibold text-gray-900">{teamOverview?.active_agents || 0}</p>
                       </div>
                     </div>
                   </div>
@@ -402,9 +402,9 @@ export default function Dashboard() {
                         <CheckCircle className="w-5 h-5 text-green-600" />
                       </div>
                       <div>
-                        <p className="text-sm text-gray-500">Resolution Rate</p>
+                        <p className="text-sm text-gray-500">Conversion Rate</p>
                         <p className="text-lg font-semibold text-gray-900">
-                          {teamOverview?.resolution_rate?.toFixed(1) || 0}%
+                          {teamOverview?.conversion_rate?.toFixed(1) || 0}%
                         </p>
                       </div>
                     </div>
@@ -415,9 +415,9 @@ export default function Dashboard() {
                         <Clock className="w-5 h-5 text-orange-600" />
                       </div>
                       <div>
-                        <p className="text-sm text-gray-500">Avg Response</p>
+                        <p className="text-sm text-gray-500">Avg First Response</p>
                         <p className="text-lg font-semibold text-gray-900">
-                          {teamOverview?.avg_response_time_formatted || '0s'}
+                          {teamOverview?.avg_first_response_formatted || '0s'}
                         </p>
                       </div>
                     </div>

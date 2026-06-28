@@ -4,587 +4,320 @@ import {
   Users,
   MessageSquare,
   Clock,
-  CheckCircle,
-  Star,
-  TrendingUp,
-  TrendingDown,
-  Trophy,
   Target,
-  ArrowUpRight,
-  ArrowDownRight,
+  Wallet,
+  TrendingUp,
+  Trophy,
   Loader2,
-  Calendar,
-  Filter,
-  ChevronDown,
-  User,
-  Zap,
-  Award,
-  BarChart3,
   RefreshCw,
+  AlertTriangle,
+  IndianRupee,
+  ArrowDown,
+  ArrowUp,
 } from 'lucide-react';
 import clsx from 'clsx';
 import {
   useTeamOverview,
   useAllAgentsPerformance,
   usePerformanceLeaderboard,
+  useBrands,
 } from '../hooks/useApi';
+import type { AgentPerfRow } from '../services/api';
+import PerfFilters from '../components/performance/PerfFilters';
+import { getDateRange, formatINR, tierMeta, scoreColor } from '../components/performance/perfUtils';
 
-// Date range options
-const dateRanges = [
-  { label: 'Today', value: 'today' },
-  { label: 'Last 7 Days', value: '7days' },
-  { label: 'Last 30 Days', value: '30days' },
-  { label: 'This Month', value: 'month' },
-  { label: 'Custom', value: 'custom' },
-];
-
-// Sort options for agent table
 const sortOptions = [
+  { label: 'Advance Collected', value: 'advance_collected' },
+  { label: 'Revenue', value: 'revenue' },
+  { label: 'Conversions', value: 'conversions' },
+  { label: 'Conversion Rate', value: 'conversion_rate' },
   { label: 'Conversations', value: 'conversations' },
-  { label: 'Messages', value: 'messages' },
-  { label: 'Resolution Rate', value: 'resolution_rate' },
-  { label: 'Response Time', value: 'response_time' },
-  { label: 'Satisfaction', value: 'satisfaction' },
+  { label: 'First Response', value: 'response_time' },
+  { label: 'Score', value: 'score' },
 ];
 
-// Helper to format time
-function formatResponseTime(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  return `${Math.round(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m`;
-}
-
-// Get date range based on selection
-function getDateRange(range: string): { startDate?: string; endDate?: string } {
-  const today = new Date();
-  const formatDate = (d: Date) => d.toISOString().split('T')[0];
-
-  switch (range) {
-    case 'today':
-      return { startDate: formatDate(today), endDate: formatDate(today) };
-    case '7days': {
-      const weekAgo = new Date(today);
-      weekAgo.setDate(weekAgo.getDate() - 7);
-      return { startDate: formatDate(weekAgo), endDate: formatDate(today) };
-    }
-    case '30days': {
-      const monthAgo = new Date(today);
-      monthAgo.setDate(monthAgo.getDate() - 30);
-      return { startDate: formatDate(monthAgo), endDate: formatDate(today) };
-    }
-    case 'month': {
-      const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { startDate: formatDate(firstOfMonth), endDate: formatDate(today) };
-    }
-    default:
-      return {};
-  }
-}
-
-// Performance tier badge component
-function TierBadge({ tier }: { tier: string }) {
-  const tierStyles: Record<string, string> = {
-    gold: 'bg-yellow-100 text-yellow-800 border-yellow-200',
-    silver: 'bg-gray-100 text-gray-800 border-gray-200',
-    bronze: 'bg-orange-100 text-orange-800 border-orange-200',
-    standard: 'bg-blue-50 text-blue-700 border-blue-200',
-  };
-
-  const tierIcons: Record<string, React.ReactNode> = {
-    gold: <Trophy className="w-3 h-3" />,
-    silver: <Award className="w-3 h-3" />,
-    bronze: <Award className="w-3 h-3" />,
-    standard: <User className="w-3 h-3" />,
-  };
-
+function Avatar({ name, url, rank }: { name: string; url?: string | null; rank?: number }) {
   return (
-    <span
-      className={clsx(
-        'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full border',
-        tierStyles[tier] || tierStyles.standard
+    <div className="relative">
+      {url ? (
+        <img src={url} alt={name} className="w-10 h-10 rounded-full object-cover" />
+      ) : (
+        <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
+          {name?.charAt(0) || '?'}
+        </div>
       )}
-    >
-      {tierIcons[tier] || tierIcons.standard}
-      {tier.charAt(0).toUpperCase() + tier.slice(1)}
-    </span>
-  );
-}
-
-// Progress bar component
-function ProgressBar({
-  value,
-  target,
-  color = 'primary',
-}: {
-  value: number;
-  target: number;
-  color?: 'primary' | 'green' | 'yellow' | 'red';
-}) {
-  const percentage = Math.min((value / target) * 100, 100);
-  const colorClasses = {
-    primary: 'bg-primary-500',
-    green: 'bg-green-500',
-    yellow: 'bg-yellow-500',
-    red: 'bg-red-500',
-  };
-
-  return (
-    <div className="w-full">
-      <div className="flex justify-between text-xs mb-1">
-        <span className="text-gray-600">{value}</span>
-        <span className="text-gray-400">/ {target}</span>
-      </div>
-      <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+      {rank && rank <= 3 && (
         <div
-          className={clsx('h-full rounded-full transition-all duration-500', colorClasses[color])}
-          style={{ width: `${percentage}%` }}
-        />
-      </div>
+          className={clsx(
+            'absolute -top-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold',
+            rank === 1 ? 'bg-yellow-400 text-yellow-900' : rank === 2 ? 'bg-gray-300 text-gray-700' : 'bg-orange-300 text-orange-800'
+          )}
+        >
+          {rank}
+        </div>
+      )}
     </div>
   );
 }
 
 export default function Performance() {
   const navigate = useNavigate();
-  const [selectedRange, setSelectedRange] = useState('7days');
-  const [sortBy, setSortBy] = useState('conversations');
+  const [range, setRange] = useState('7days');
+  const [brandId, setBrandId] = useState('');
+  const [channel, setChannel] = useState('');
+  const [sortBy, setSortBy] = useState('advance_collected');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [showFilters, setShowFilters] = useState(false);
 
-  // Get date range for API calls
-  const { startDate, endDate } = useMemo(() => getDateRange(selectedRange), [selectedRange]);
+  const filters = useMemo(() => {
+    const { startDate, endDate } = getDateRange(range);
+    return { startDate, endDate, brandId: brandId || undefined, channel: channel || undefined };
+  }, [range, brandId, channel]);
 
-  // Fetch data
-  const {
-    data: teamOverview,
-    isLoading: overviewLoading,
-    refetch: refetchOverview,
-  } = useTeamOverview(startDate, endDate);
+  const { data: brandsData } = useBrands();
+  const { data: overview, isLoading: overviewLoading, refetch: refetchOverview } = useTeamOverview(filters);
+  const { data: agents, isLoading: agentsLoading, refetch: refetchAgents } = useAllAgentsPerformance(filters, sortBy, sortOrder);
+  const { data: leaderboard } = usePerformanceLeaderboard('advance_collected', filters, 5);
 
-  const {
-    data: agentsData,
-    isLoading: agentsLoading,
-    refetch: refetchAgents,
-  } = useAllAgentsPerformance(startDate, endDate, sortBy, sortOrder);
-
-  const { data: leaderboard, isLoading: leaderboardLoading } = usePerformanceLeaderboard(
-    'conversations',
-    startDate,
-    endDate,
-    5
-  );
-
-  const handleRefresh = () => {
-    refetchOverview();
-    refetchAgents();
-  };
-
-  const handleAgentClick = (agentId: string) => {
-    navigate(`/performance/${agentId}`);
-  };
-
-  // Toggle sort order
   const handleSort = (field: string) => {
-    if (sortBy === field) {
-      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
-    } else {
+    if (sortBy === field) setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+    else {
       setSortBy(field);
-      setSortOrder('desc');
+      setSortOrder(field === 'response_time' ? 'asc' : 'desc');
     }
   };
 
-  // Overview stats cards
-  const overviewCards = [
+  const cards = [
     {
-      label: 'Team Size',
-      value: teamOverview?.team_size || 0,
+      label: 'Active Agents',
+      value: overviewLoading ? '—' : `${overview?.online_agents ?? 0}/${overview?.active_agents ?? 0}`,
+      hint: 'online now',
       icon: Users,
       color: 'text-blue-600',
-      bgColor: 'bg-blue-50',
+      bg: 'bg-blue-50',
     },
     {
-      label: 'Total Conversations',
-      value: teamOverview?.total_conversations || 0,
+      label: 'Conversations Handled',
+      value: overviewLoading ? '—' : (overview?.conversations_handled ?? 0).toLocaleString('en-IN'),
+      hint: `${(overview?.messages_sent ?? 0).toLocaleString('en-IN')} messages`,
       icon: MessageSquare,
-      color: 'text-green-600',
-      bgColor: 'bg-green-50',
+      color: 'text-violet-600',
+      bg: 'bg-violet-50',
     },
     {
-      label: 'Resolution Rate',
-      value: `${teamOverview?.resolution_rate?.toFixed(1) || 0}%`,
-      icon: CheckCircle,
-      color: 'text-purple-600',
-      bgColor: 'bg-purple-50',
-    },
-    {
-      label: 'Avg Response Time',
-      value: teamOverview?.avg_response_time_formatted || '0s',
+      label: 'Avg First Response',
+      value: overviewLoading ? '—' : overview?.avg_first_response_formatted || '-',
+      hint: 'time to first reply',
       icon: Clock,
       color: 'text-orange-600',
-      bgColor: 'bg-orange-50',
+      bg: 'bg-orange-50',
     },
     {
-      label: 'Avg Satisfaction',
-      value: teamOverview?.avg_satisfaction?.toFixed(1) || '-',
-      subValue: teamOverview?.total_ratings ? `(${teamOverview.total_ratings} ratings)` : '',
-      icon: Star,
-      color: 'text-yellow-600',
-      bgColor: 'bg-yellow-50',
-    },
-    {
-      label: 'Total Resolved',
-      value: teamOverview?.total_resolved || 0,
+      label: 'Conversion Rate',
+      value: overviewLoading ? '—' : `${(overview?.conversion_rate ?? 0).toFixed(1)}%`,
+      hint: `${overview?.paid_orders ?? 0}/${overview?.orders_created ?? 0} orders paid`,
       icon: Target,
-      color: 'text-teal-600',
-      bgColor: 'bg-teal-50',
+      color: 'text-emerald-600',
+      bg: 'bg-emerald-50',
+    },
+    {
+      label: 'Advance Collected',
+      value: overviewLoading ? '—' : formatINR(overview?.advance_collected),
+      hint: 'advance ₹ received',
+      icon: Wallet,
+      color: 'text-green-700',
+      bg: 'bg-green-50',
+      highlight: true,
+    },
+    {
+      label: 'Revenue Generated',
+      value: overviewLoading ? '—' : formatINR(overview?.revenue_collected),
+      hint: 'all paid ₹ received',
+      icon: IndianRupee,
+      color: 'text-teal-700',
+      bg: 'bg-teal-50',
     },
   ];
+
+  const backlog = overview?.waiting_backlog;
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between mb-6 gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Team Performance</h1>
-          <p className="text-sm sm:text-base text-gray-500 mt-1">
-            <span className="hidden sm:inline">Monitor and analyze agent performance metrics</span>
-            <span className="sm:hidden">Agent metrics overview</span>
-          </p>
+          <p className="text-sm text-gray-500 mt-1">How the team converts chats into paid orders</p>
         </div>
-
-        <div className="flex items-center gap-3">
-          {/* Date Range Selector */}
-          <div className="relative">
-            <button
-              onClick={() => setShowFilters(!showFilters)}
-              className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              <Calendar className="w-4 h-4 text-gray-500" />
-              <span className="text-sm text-gray-700">
-                {dateRanges.find((r) => r.value === selectedRange)?.label}
-              </span>
-              <ChevronDown className="w-4 h-4 text-gray-400" />
-            </button>
-
-            {showFilters && (
-              <div className="absolute right-0 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-10">
-                {dateRanges.map((range) => (
-                  <button
-                    key={range.value}
-                    onClick={() => {
-                      setSelectedRange(range.value);
-                      setShowFilters(false);
-                    }}
-                    className={clsx(
-                      'w-full px-4 py-2 text-left text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg',
-                      selectedRange === range.value
-                        ? 'bg-primary-50 text-primary-700'
-                        : 'text-gray-700'
-                    )}
-                  >
-                    {range.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Refresh Button */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <PerfFilters
+            range={range}
+            brandId={brandId}
+            channel={channel}
+            brands={brandsData?.brands}
+            onRange={setRange}
+            onBrand={setBrandId}
+            onChannel={setChannel}
+          />
           <button
-            onClick={handleRefresh}
+            onClick={() => { refetchOverview(); refetchAgents(); }}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-            title="Refresh data"
+            title="Refresh"
           >
             <RefreshCw className="w-5 h-5 text-gray-500" />
           </button>
         </div>
       </div>
 
-      {/* Overview Cards */}
+      {/* Waiting-backlog alert */}
+      {backlog && backlog.count > 0 && (
+        <div className="mb-4 flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>{backlog.count}</strong> customer{backlog.count === 1 ? '' : 's'} waiting for a reply
+            {backlog.oldest_minutes > 0 && <> · oldest <strong>{backlog.oldest_minutes >= 60 ? `${Math.floor(backlog.oldest_minutes / 60)}h ${backlog.oldest_minutes % 60}m` : `${backlog.oldest_minutes}m`}</strong></>}
+            <span className="text-amber-600"> (last 48h)</span>
+          </span>
+        </div>
+      )}
+
+      {/* KPI cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-6">
-        {overviewCards.map((card) => (
+        {cards.map((c) => (
           <div
-            key={card.label}
-            className="bg-white rounded-lg sm:rounded-xl p-3 sm:p-4 border border-gray-200 hover:shadow-md transition-shadow"
-          >
-            {overviewLoading ? (
-              <div className="flex items-center justify-center h-14 sm:h-16">
-                <Loader2 className="w-5 h-5 text-gray-400 animate-spin" />
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center justify-between mb-2">
-                  <div className={clsx('p-1.5 sm:p-2 rounded-lg', card.bgColor)}>
-                    <card.icon className={clsx('w-3.5 h-3.5 sm:w-4 sm:h-4', card.color)} />
-                  </div>
-                </div>
-                <p className="text-xl sm:text-2xl font-bold text-gray-900">{card.value}</p>
-                <p className="text-xs text-gray-500 mt-1 truncate">{card.label}</p>
-                {card.subValue && (
-                  <p className="text-xs text-gray-400 truncate">{card.subValue}</p>
-                )}
-              </>
+            key={c.label}
+            className={clsx(
+              'bg-white rounded-xl p-3 sm:p-4 border transition-shadow hover:shadow-md',
+              c.highlight ? 'border-green-200 ring-1 ring-green-100' : 'border-gray-200'
             )}
+          >
+            <div className={clsx('inline-flex p-1.5 sm:p-2 rounded-lg mb-2', c.bg)}>
+              <c.icon className={clsx('w-4 h-4', c.color)} />
+            </div>
+            <p className="text-lg sm:text-2xl font-bold text-gray-900 leading-tight">{c.value}</p>
+            <p className="text-xs font-medium text-gray-700 mt-1 truncate">{c.label}</p>
+            <p className="text-[11px] text-gray-400 truncate">{c.hint}</p>
           </div>
         ))}
       </div>
 
-      {/* Main Content Grid */}
+      {/* Main grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-        {/* Agents Table/Cards */}
+        {/* Agents table */}
         <div className="lg:col-span-2 bg-white rounded-xl border border-gray-200">
-          <div className="p-3 sm:p-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <h2 className="text-base sm:text-lg font-semibold text-gray-900">All Agents</h2>
+          <div className="p-3 sm:p-4 border-b border-gray-200 flex items-center justify-between gap-3">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900">Agents</h2>
             <div className="flex items-center gap-2">
-              <span className="text-xs sm:text-sm text-gray-500">Sort:</span>
+              <span className="text-xs text-gray-500 hidden sm:inline">Sort:</span>
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="text-xs sm:text-sm border border-gray-200 rounded-lg px-2 sm:px-3 py-1.5 bg-white focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex-1 sm:flex-none"
+                className="text-xs sm:text-sm border border-gray-200 rounded-lg px-2 py-1.5 bg-white focus:ring-2 focus:ring-primary-500"
               >
-                {sortOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
+                {sortOptions.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
               </select>
-              <button
-                onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-                className="p-1.5 hover:bg-gray-100 active:bg-gray-200 rounded transition-colors touch-target"
-                title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
-              >
-                {sortOrder === 'desc' ? (
-                  <TrendingDown className="w-4 h-4 text-gray-500" />
-                ) : (
-                  <TrendingUp className="w-4 h-4 text-gray-500" />
-                )}
+              <button onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')} className="p-1.5 hover:bg-gray-100 rounded">
+                {sortOrder === 'desc' ? <ArrowDown className="w-4 h-4 text-gray-500" /> : <ArrowUp className="w-4 h-4 text-gray-500" />}
               </button>
             </div>
           </div>
 
           {agentsLoading ? (
-            <div className="flex items-center justify-center h-64">
-              <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
-            </div>
-          ) : !agentsData || agentsData.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-64 text-gray-500 px-4">
+            <div className="flex items-center justify-center h-64"><Loader2 className="w-6 h-6 text-gray-400 animate-spin" /></div>
+          ) : !agents || agents.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-64 text-gray-500">
               <Users className="w-12 h-12 text-gray-300 mb-2" />
-              <p>No agent data available</p>
-              <p className="text-sm text-gray-400 text-center">Agents will appear here once they start handling conversations</p>
+              <p>No agent data for this period</p>
             </div>
           ) : (
             <>
-              {/* Mobile: Card View */}
+              {/* Mobile cards */}
               <div className="sm:hidden divide-y divide-gray-100">
-                {agentsData.map((agent: any) => (
-                  <div
-                    key={agent.agent_id}
-                    className="p-4 hover:bg-gray-50 active:bg-gray-100 cursor-pointer transition-colors"
-                    onClick={() => handleAgentClick(agent.agent_id)}
-                  >
+                {agents.map((a) => (
+                  <button key={a.agent.id} onClick={() => navigate(`/performance/${a.agent.id}`)} className="w-full text-left p-4 hover:bg-gray-50 active:bg-gray-100">
                     <div className="flex items-center gap-3 mb-3">
-                      <div className="relative">
-                        <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
-                          {agent.agent?.name?.charAt(0) || '?'}
-                        </div>
-                        {agent.rank && agent.rank <= 3 && (
-                          <div
-                            className={clsx(
-                              'absolute -top-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold',
-                              agent.rank === 1
-                                ? 'bg-yellow-400 text-yellow-900'
-                                : agent.rank === 2
-                                ? 'bg-gray-300 text-gray-700'
-                                : 'bg-orange-300 text-orange-800'
-                            )}
-                          >
-                            {agent.rank}
-                          </div>
-                        )}
-                      </div>
+                      <Avatar name={a.agent.name} url={a.agent.avatar_url} rank={a.rank} />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-gray-900 truncate">
-                          {agent.agent?.name || 'Unknown'}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <div
-                            className={clsx(
-                              'w-2 h-2 rounded-full',
-                              agent.agent?.is_online ? 'bg-green-500' : 'bg-gray-300'
-                            )}
-                          />
-                          <span className="text-xs text-gray-500">
-                            {agent.agent?.is_online ? 'Online' : 'Offline'}
-                          </span>
+                        <p className="text-sm font-medium text-gray-900 truncate">{a.agent.name}</p>
+                        <div className="flex items-center gap-1.5">
+                          <span className={clsx('w-2 h-2 rounded-full', a.agent.is_online ? 'bg-green-500' : 'bg-gray-300')} />
+                          <span className="text-xs text-gray-500">{a.agent.is_online ? 'Online' : 'Offline'}</span>
                         </div>
                       </div>
+                      <span className={clsx('text-lg font-bold', scoreColor(a.score))}>{a.score}</span>
                     </div>
                     <div className="grid grid-cols-4 gap-2 text-center">
-                      <div className="bg-gray-50 rounded-lg p-2">
-                        <p className="text-sm font-semibold text-gray-900">{agent.conversations_handled || 0}</p>
-                        <p className="text-xs text-gray-500">Chats</p>
-                      </div>
-                      <div className="bg-gray-50 rounded-lg p-2">
-                        <p className={clsx(
-                          'text-sm font-semibold',
-                          (agent.resolution_rate || 0) >= 80
-                            ? 'text-green-600'
-                            : (agent.resolution_rate || 0) >= 60
-                            ? 'text-yellow-600'
-                            : 'text-red-600'
-                        )}>
-                          {(agent.resolution_rate || 0).toFixed(0)}%
-                        </p>
-                        <p className="text-xs text-gray-500">Resolved</p>
-                      </div>
-                      <div className="bg-gray-50 rounded-lg p-2">
-                        <p className="text-sm font-semibold text-gray-900">{agent.avg_response_time_formatted || '0s'}</p>
-                        <p className="text-xs text-gray-500">Response</p>
-                      </div>
-                      <div className="bg-gray-50 rounded-lg p-2">
-                        <div className="flex items-center justify-center gap-0.5">
-                          <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
-                          <span className="text-sm font-semibold text-gray-900">
-                            {agent.avg_satisfaction?.toFixed(1) || '-'}
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-500">Rating</p>
-                      </div>
+                      <Stat label="Handled" value={a.conversations_handled} />
+                      <Stat label="Conv%" value={`${a.conversion_rate}%`} />
+                      <Stat label="Advance" value={formatINR(a.advance_collected)} />
+                      <Stat label="1st Resp" value={a.avg_first_response_formatted} />
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
 
-              {/* Desktop: Table View */}
+              {/* Desktop table */}
               <div className="hidden sm:block overflow-x-auto">
-                <table className="w-full">
+                <table className="w-full text-sm">
                   <thead>
-                    <tr className="bg-gray-50 text-left">
-                      <th className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Agent
-                      </th>
-                      <th
-                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                        onClick={() => handleSort('conversations')}
-                      >
-                        Conversations
-                      </th>
-                      <th
-                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                        onClick={() => handleSort('resolution_rate')}
-                      >
-                        Resolution
-                      </th>
-                      <th
-                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                        onClick={() => handleSort('response_time')}
-                      >
-                        Avg Response
-                      </th>
-                      <th
-                        className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
-                        onClick={() => handleSort('satisfaction')}
-                      >
-                        Rating
-                      </th>
-                      <th className="px-4 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Status
-                      </th>
+                    <tr className="bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      <th className="px-4 py-3">Agent</th>
+                      <Th label="Handled" field="conversations" sortBy={sortBy} onClick={handleSort} />
+                      <Th label="1st Resp" field="response_time" sortBy={sortBy} onClick={handleSort} />
+                      <Th label="Conv %" field="conversion_rate" sortBy={sortBy} onClick={handleSort} />
+                      <Th label="Orders" field="conversions" sortBy={sortBy} onClick={handleSort} />
+                      <Th label="Advance" field="advance_collected" sortBy={sortBy} onClick={handleSort} />
+                      <Th label="Score" field="score" sortBy={sortBy} onClick={handleSort} />
+                      <th className="px-4 py-3">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {agentsData.map((agent: any) => (
-                      <tr
-                        key={agent.agent_id}
-                        className="hover:bg-gray-50 cursor-pointer transition-colors"
-                        onClick={() => handleAgentClick(agent.agent_id)}
-                      >
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            <div className="relative">
-                              <div className="w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center text-primary-600 font-medium">
-                                {agent.agent?.name?.charAt(0) || '?'}
+                    {agents.map((a) => {
+                      const tm = tierMeta(a.tier);
+                      return (
+                        <tr key={a.agent.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => navigate(`/performance/${a.agent.id}`)}>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <Avatar name={a.agent.name} url={a.agent.avatar_url} rank={a.rank} />
+                              <div>
+                                <p className="font-medium text-gray-900">{a.agent.name}</p>
+                                <p className="text-xs text-gray-500">{a.agent.email}</p>
                               </div>
-                              {agent.rank && agent.rank <= 3 && (
-                                <div
-                                  className={clsx(
-                                    'absolute -top-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold',
-                                    agent.rank === 1
-                                      ? 'bg-yellow-400 text-yellow-900'
-                                      : agent.rank === 2
-                                      ? 'bg-gray-300 text-gray-700'
-                                      : 'bg-orange-300 text-orange-800'
-                                  )}
-                                >
-                                  {agent.rank}
-                                </div>
-                              )}
                             </div>
-                            <div>
-                              <p className="text-sm font-medium text-gray-900">
-                                {agent.agent?.name || 'Unknown'}
-                              </p>
-                              <p className="text-xs text-gray-500">{agent.agent?.email || ''}</p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="text-sm font-medium text-gray-900">
-                            {agent.conversations_handled || 0}
-                          </div>
-                          <div className="text-xs text-gray-500">
-                            {agent.conversations_resolved || 0} resolved
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <div
-                              className={clsx(
-                                'text-sm font-medium',
-                                (agent.resolution_rate || 0) >= 80
-                                  ? 'text-green-600'
-                                  : (agent.resolution_rate || 0) >= 60
-                                  ? 'text-yellow-600'
-                                  : 'text-red-600'
-                              )}
-                            >
-                              {(agent.resolution_rate || 0).toFixed(1)}%
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="text-sm text-gray-900">
-                            {agent.avg_response_time_formatted || '0s'}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1">
-                            <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />
-                            <span className="text-sm font-medium text-gray-900">
-                              {agent.avg_satisfaction?.toFixed(1) || '-'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-gray-900">{a.conversations_handled}</div>
+                            <div className="text-xs text-gray-500">{a.messages_sent} msgs</div>
+                          </td>
+                          <td className="px-4 py-3 text-gray-900">{a.avg_first_response_formatted}</td>
+                          <td className="px-4 py-3">
+                            <span className={clsx('font-medium', a.conversion_rate >= 40 ? 'text-emerald-600' : a.conversion_rate >= 20 ? 'text-blue-600' : 'text-gray-600')}>
+                              {a.conversion_rate}%
                             </span>
-                            {agent.total_ratings > 0 && (
-                              <span className="text-xs text-gray-400">
-                                ({agent.total_ratings})
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-gray-900">{a.paid_orders}<span className="text-gray-400">/{a.orders_created}</span></div>
+                            <div className="text-xs text-gray-500">{formatINR(a.revenue_collected)} rev</div>
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-gray-900">{formatINR(a.advance_collected)}</td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <span className={clsx('text-base font-bold', scoreColor(a.score))}>{a.score}</span>
+                              <span className={clsx('hidden xl:inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full border', tm.chip)}>
+                                {tm.label}
                               </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <div
-                              className={clsx(
-                                'w-2 h-2 rounded-full',
-                                agent.agent?.is_online ? 'bg-green-500' : 'bg-gray-300'
-                              )}
-                            />
-                            <span className="text-xs text-gray-500">
-                              {agent.agent?.is_online ? 'Online' : 'Offline'}
-                            </span>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <span className={clsx('w-2 h-2 rounded-full', a.agent.is_online ? 'bg-green-500' : 'bg-gray-300')} />
+                              <span className="text-xs text-gray-500">{a.agent.is_online ? 'Online' : 'Offline'}</span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -592,164 +325,80 @@ export default function Performance() {
           )}
         </div>
 
-        {/* Sidebar - Leaderboard & Quick Stats */}
+        {/* Leaderboard */}
         <div className="space-y-6">
-          {/* Leaderboard */}
           <div className="bg-white rounded-xl border border-gray-200 p-4">
             <div className="flex items-center gap-2 mb-4">
               <Trophy className="w-5 h-5 text-yellow-500" />
-              <h2 className="text-lg font-semibold text-gray-900">Top Performers</h2>
+              <h2 className="text-lg font-semibold text-gray-900">Top by Advance ₹</h2>
             </div>
-
-            {leaderboardLoading ? (
-              <div className="flex items-center justify-center h-40">
-                <Loader2 className="w-5 h-5 text-gray-400 animate-spin" />
-              </div>
-            ) : !leaderboard || leaderboard.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
-                <Award className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                <p className="text-sm">No leaderboard data yet</p>
-              </div>
+            {!leaderboard || leaderboard.length === 0 ? (
+              <p className="text-sm text-gray-400 text-center py-8">No data yet</p>
             ) : (
-              <div className="space-y-3">
-                {leaderboard.map((agent: any, index: number) => (
-                  <div
-                    key={agent.agent_id}
+              <div className="space-y-2">
+                {leaderboard.map((a: AgentPerfRow, i: number) => (
+                  <button
+                    key={a.agent.id}
+                    onClick={() => navigate(`/performance/${a.agent.id}`)}
                     className={clsx(
-                      'flex items-center gap-3 p-3 rounded-lg transition-colors cursor-pointer',
-                      index === 0
-                        ? 'bg-yellow-50 border border-yellow-200'
-                        : index === 1
-                        ? 'bg-gray-50 border border-gray-200'
-                        : index === 2
-                        ? 'bg-orange-50 border border-orange-200'
-                        : 'hover:bg-gray-50'
+                      'w-full flex items-center gap-3 p-3 rounded-lg text-left transition-colors',
+                      i === 0 ? 'bg-yellow-50 border border-yellow-200' : 'hover:bg-gray-50'
                     )}
-                    onClick={() => handleAgentClick(agent.agent_id)}
                   >
-                    <div
-                      className={clsx(
-                        'w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold',
-                        index === 0
-                          ? 'bg-yellow-400 text-yellow-900'
-                          : index === 1
-                          ? 'bg-gray-300 text-gray-700'
-                          : index === 2
-                          ? 'bg-orange-300 text-orange-800'
-                          : 'bg-gray-100 text-gray-600'
-                      )}
-                    >
-                      {index + 1}
+                    <div className={clsx('w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold',
+                      i === 0 ? 'bg-yellow-400 text-yellow-900' : i === 1 ? 'bg-gray-300 text-gray-700' : i === 2 ? 'bg-orange-300 text-orange-800' : 'bg-gray-100 text-gray-600')}>
+                      {i + 1}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-gray-900 truncate">
-                        {agent.agent?.name || 'Unknown'}
-                      </p>
-                      <p className="text-xs text-gray-500">
-                        {agent.conversations_handled || 0} conversations
-                      </p>
+                      <p className="text-sm font-medium text-gray-900 truncate">{a.agent.name}</p>
+                      <p className="text-xs text-gray-500">{a.conversion_rate}% conv · {a.paid_orders} paid</p>
                     </div>
-                    {index < 3 && (
-                      <Trophy
-                        className={clsx(
-                          'w-5 h-5',
-                          index === 0
-                            ? 'text-yellow-500'
-                            : index === 1
-                            ? 'text-gray-400'
-                            : 'text-orange-400'
-                        )}
-                      />
-                    )}
-                  </div>
+                    <span className="text-sm font-semibold text-green-700">{formatINR(a.advance_collected)}</span>
+                  </button>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Top Performer Card */}
-          {teamOverview?.top_performer && (
+          {overview?.top_performer && (
             <div className="bg-gradient-to-br from-primary-500 to-primary-600 rounded-xl p-4 text-white">
               <div className="flex items-center gap-2 mb-3">
-                <Zap className="w-5 h-5" />
+                <TrendingUp className="w-5 h-5" />
                 <h3 className="font-semibold">Top Performer</h3>
               </div>
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center text-lg font-bold">
-                  {teamOverview.top_performer.name?.charAt(0) || '?'}
+                  {overview.top_performer.name?.charAt(0) || '?'}
                 </div>
                 <div>
-                  <p className="font-medium">{teamOverview.top_performer.name}</p>
-                  <p className="text-sm text-white/80">
-                    {teamOverview.top_performer.conversations} conversations this period
-                  </p>
+                  <p className="font-medium">{overview.top_performer.name}</p>
+                  <p className="text-sm text-white/80">{formatINR(overview.top_performer.advance_collected)} advance · {overview.top_performer.conversion_rate}% conv</p>
                 </div>
               </div>
             </div>
           )}
-
-          {/* Quick Metrics */}
-          <div className="bg-white rounded-xl border border-gray-200 p-4">
-            <div className="flex items-center gap-2 mb-4">
-              <BarChart3 className="w-5 h-5 text-gray-500" />
-              <h2 className="text-lg font-semibold text-gray-900">Quick Metrics</h2>
-            </div>
-            <div className="space-y-4">
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Team Resolution Rate</span>
-                  <span className="font-medium text-gray-900">
-                    {teamOverview?.resolution_rate?.toFixed(1) || 0}%
-                  </span>
-                </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                  <div
-                    className={clsx(
-                      'h-full rounded-full transition-all duration-500',
-                      (teamOverview?.resolution_rate || 0) >= 80
-                        ? 'bg-green-500'
-                        : (teamOverview?.resolution_rate || 0) >= 60
-                        ? 'bg-yellow-500'
-                        : 'bg-red-500'
-                    )}
-                    style={{ width: `${teamOverview?.resolution_rate || 0}%` }}
-                  />
-                </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-gray-600">Avg Satisfaction</span>
-                  <span className="font-medium text-gray-900">
-                    {teamOverview?.avg_satisfaction?.toFixed(1) || 0} / 5
-                  </span>
-                </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-yellow-500 rounded-full transition-all duration-500"
-                    style={{ width: `${((teamOverview?.avg_satisfaction || 0) / 5) * 100}%` }}
-                  />
-                </div>
-              </div>
-              <div className="pt-3 border-t border-gray-100">
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="text-center p-3 bg-gray-50 rounded-lg">
-                    <p className="text-2xl font-bold text-gray-900">
-                      {teamOverview?.total_messages?.toLocaleString() || 0}
-                    </p>
-                    <p className="text-xs text-gray-500">Total Messages</p>
-                  </div>
-                  <div className="text-center p-3 bg-gray-50 rounded-lg">
-                    <p className="text-2xl font-bold text-gray-900">
-                      {teamOverview?.total_resolved || 0}
-                    </p>
-                    <p className="text-xs text-gray-500">Resolved</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="bg-gray-50 rounded-lg p-2">
+      <p className="text-sm font-semibold text-gray-900 truncate">{value}</p>
+      <p className="text-xs text-gray-500">{label}</p>
+    </div>
+  );
+}
+
+function Th({ label, field, sortBy, onClick }: { label: string; field: string; sortBy: string; onClick: (f: string) => void }) {
+  return (
+    <th
+      className={clsx('px-4 py-3 cursor-pointer hover:text-gray-700 select-none', sortBy === field && 'text-primary-600')}
+      onClick={() => onClick(field)}
+    >
+      {label}
+    </th>
   );
 }

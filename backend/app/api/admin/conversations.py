@@ -1117,11 +1117,14 @@ async def send_message(
         )
 
     # Update conversation tracking - agent is now handling
-    conv_locked.last_agent_reply_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    conv_locked.last_agent_reply_at = now
+    if conv_locked.first_agent_response_at is None:
+        conv_locked.first_agent_response_at = now  # first human reply -> response-time KPI
     conv_locked.status = ConversationStatus.ACTIVE  # Agent is actively handling
     conv_locked.needs_attention = False  # Agent has responded
 
-    # Save message to database
+    # Save message to database (attributed to the sending agent)
     message = await whatsapp_service.save_message(
         db=db,
         conversation_id=conv_uuid,
@@ -1131,6 +1134,7 @@ async def send_message(
         whatsapp_message_id=whatsapp_message_id,
         instagram_message_id=instagram_message_id,
         reply_to_message_id=reply_to_message_uuid,
+        agent_id=current_agent.id,
     )
 
     # Commit both the locked conversation updates and the saved message
@@ -1314,7 +1318,10 @@ async def send_catalogue(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation was deleted during processing",
         )
-    conv_locked.last_agent_reply_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    conv_locked.last_agent_reply_at = now
+    if conv_locked.first_agent_response_at is None:
+        conv_locked.first_agent_response_at = now
     conv_locked.status = ConversationStatus.ACTIVE
     conv_locked.needs_attention = False
 
@@ -1326,6 +1333,7 @@ async def send_catalogue(
         sender_type=SenderType.AGENT,
         message_type=MessageType.TEXT,
         instagram_message_id=instagram_message_id,
+        agent_id=current_agent.id,
     )
 
     await db.commit()
@@ -1570,7 +1578,7 @@ async def upload_and_send_file(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to send file: {str(e)}"
         )
 
-    # Save message to the thread with the local media url.
+    # Save message to the thread with the local media url (attributed to the agent).
     content = caption or f"[{media_type.upper()}] {filename}"
     message = await whatsapp_service.save_message(
         db=db,
@@ -1581,6 +1589,7 @@ async def upload_and_send_file(
         whatsapp_message_id=whatsapp_message_id,
         instagram_message_id=instagram_message_id,
         media_url=local_media_url,
+        agent_id=current_agent.id,
     )
 
     return {

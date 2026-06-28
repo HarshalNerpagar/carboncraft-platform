@@ -17,7 +17,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 
 from app.core.config import settings
 from app.models.customer import Customer, CustomerSource
-from app.models.order import CardType, Order, OrderSource, OrderStatus, PaymentStatus, ServiceType
+from app.models.order import CardType, Order, OrderCreatedByType, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
 from app.models.message import Message, MessageType, SenderType
@@ -450,6 +450,20 @@ Please click "Review and Pay" to complete your order.""".strip()
 
         return customer
 
+    async def _resolve_customer_brand_id(self, customer_id: uuid.UUID):
+        """Best-effort brand for a customer = brand of their most recent conversation."""
+        from app.models.conversation import Conversation
+
+        row = (
+            await self.db.execute(
+                select(Conversation.brand_id)
+                .where(Conversation.customer_id == customer_id, Conversation.brand_id.isnot(None))
+                .order_by(Conversation.started_at.desc())
+                .limit(1)
+            )
+        ).first()
+        return row[0] if row else None
+
     async def create_payment_order(
         self,
         customer_phone: str,
@@ -510,7 +524,11 @@ Please click "Review and Pay" to complete your order.""".strip()
         catalog_price = Decimal(str(product["base_price"]))
         discount_amount = catalog_price - amount if amount < catalog_price else Decimal("0.00")
 
-        # Create order with discount tracking
+        # Resolve the customer's brand from their most recent conversation so
+        # revenue/conversion can be sliced by brand (CarbonCraft vs MetalExpress).
+        brand_id = await self._resolve_customer_brand_id(customer.id)
+
+        # Create order with discount tracking + agent attribution (for KPIs/incentives)
         order = Order(
             order_number=order_number,
             customer_id=customer.id,
@@ -529,7 +547,10 @@ Please click "Review and Pay" to complete your order.""".strip()
             status=OrderStatus.PENDING,
             payment_status=PaymentStatus.PENDING,
             source=OrderSource.DASHBOARD,
+            brand_id=brand_id,
             agent_id=agent_id,
+            created_by_agent_id=agent_id,
+            created_by_type=OrderCreatedByType.AGENT if agent_id else OrderCreatedByType.SYSTEM,
         )
 
         self.db.add(order)

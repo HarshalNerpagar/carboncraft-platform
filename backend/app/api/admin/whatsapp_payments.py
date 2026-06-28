@@ -326,6 +326,7 @@ async def create_payment_order(
             product_type=data.product_type,
             description=data.description,
             expiry_minutes=data.expiry_minutes,
+            agent_id=current_agent.id,  # attribute the conversion to the creating agent
             discount_reason=discount_reason,
             quote_verified=False,  # API orders are not verified against conversation history
         )
@@ -597,7 +598,11 @@ async def create_advance_payment_order(
         order_service = OrderService(db)
         order_number = await order_service.generate_order_number()
 
-        # Create order with total amount
+        # Resolve brand from the customer's most recent conversation (brand slicing).
+        brand_id = await service._resolve_customer_brand_id(customer.id)
+
+        # Create order with total amount + agent attribution (for KPIs/incentives)
+        from app.models.order import OrderCreatedByType
         order = Order(
             order_number=order_number,
             customer_id=customer.id,
@@ -611,6 +616,10 @@ async def create_advance_payment_order(
             status=OrderStatus.PENDING,
             payment_status=PaymentStatus.PENDING,
             source=OrderSource.WHATSAPP,
+            brand_id=brand_id,
+            agent_id=current_agent.id,
+            created_by_agent_id=current_agent.id,
+            created_by_type=OrderCreatedByType.AGENT,
         )
         db.add(order)
         await db.flush()
