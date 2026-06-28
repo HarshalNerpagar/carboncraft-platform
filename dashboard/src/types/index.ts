@@ -441,6 +441,28 @@ export interface PrinterStatus {
   last_seen?: string | null;
 }
 
+// ---- Logistics cockpit stats ----
+export interface ShipmentExceptionCounts {
+  failed: number;
+  rto: number;
+  pickup_overdue: number;
+  in_transit_stale: number;
+}
+
+export interface ShipmentDeliveryPerf {
+  delivered_30d: number;
+  avg_delivery_days?: number | null;
+  on_time_pct?: number | null;
+  rto_rate_pct?: number | null;
+}
+
+export interface ShipmentStats {
+  counts_by_status: Record<string, number>;
+  exceptions: ShipmentExceptionCounts;
+  in_flight_value: string;
+  delivery_perf: ShipmentDeliveryPerf;
+}
+
 export interface WalletInfo {
   balance_amount: string;
   currency: string;

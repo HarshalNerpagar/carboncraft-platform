@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   MoreVertical,
@@ -237,6 +238,23 @@ export default function Orders() {
   const [activeRowMenu, setActiveRowMenu] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
+  // URL is the source of truth for the open order, so other pages (e.g. Logistics)
+  // can deep-link with /orders?order=<id> and the detail drawer opens automatically.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    setSelectedOrderId(searchParams.get('order'));
+  }, [searchParams]);
+  const openOrder = (id: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('order', id);
+    setSearchParams(next);
+  };
+  const closeOrder = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('order');
+    setSearchParams(next);
+  };
+
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -461,7 +479,7 @@ export default function Orders() {
                       'p-4 active:bg-gray-50 transition-colors cursor-pointer',
                       selectedOrderId === order.id && 'bg-primary-50/50'
                     )}
-                    onClick={() => setSelectedOrderId(order.id)}
+                    onClick={() => openOrder(order.id)}
                   >
                     <div className="flex items-start justify-between gap-3 mb-3">
                       <div className="flex items-start gap-2.5 min-w-0">
@@ -588,7 +606,7 @@ export default function Orders() {
                           'hover:bg-gray-50/80 transition-colors cursor-pointer group',
                           selectedOrderId === order.id && 'bg-primary-50/50'
                         )}
-                        onClick={() => setSelectedOrderId(order.id)}
+                        onClick={() => openOrder(order.id)}
                       >
                         <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
                           {isShippable(order) ? (
@@ -692,7 +710,7 @@ export default function Orders() {
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setSelectedOrderId(order.id);
+                                    openOrder(order.id);
                                     setActiveRowMenu(null);
                                   }}
                                   className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
@@ -777,7 +795,7 @@ export default function Orders() {
       {selectedOrderId && (
         <OrderDetails
           orderId={selectedOrderId}
-          onClose={() => setSelectedOrderId(null)}
+          onClose={closeOrder}
         />
       )}
 

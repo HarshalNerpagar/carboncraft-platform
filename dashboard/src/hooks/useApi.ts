@@ -535,11 +535,20 @@ export function useShipmentWallet() {
   });
 }
 
+export function useShipmentStats(brandId?: string) {
+  return useQuery({
+    queryKey: ['shipment-stats', brandId],
+    queryFn: () => api.getShipmentStats(brandId),
+    refetchInterval: 60000,
+  });
+}
+
 // Invalidate everything a shipment mutation can touch (orders flip to SHIPPED, etc.)
 function invalidateShipmentQueries(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['orders'] });
   queryClient.invalidateQueries({ queryKey: ['order'] });
   queryClient.invalidateQueries({ queryKey: ['shipments'] });
+  queryClient.invalidateQueries({ queryKey: ['shipment-stats'] });
   queryClient.invalidateQueries({ queryKey: ['ready-to-ship'] });
   queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
 }

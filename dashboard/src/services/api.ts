@@ -17,6 +17,7 @@ import type {
   WalletInfo,
   PrintJob,
   PrinterStatus,
+  ShipmentStats,
 } from '../types';
 import { apiUrl, isDevelopment } from '../config';
 
@@ -680,6 +681,14 @@ export const getShipmentPrintJobs = async (id: string): Promise<{ jobs: PrintJob
 
 export const getPrinterStatus = async (): Promise<PrinterStatus> => {
   const { data } = await api.get('/shipments/printer-status');
+  return data;
+};
+
+export const getShipmentStats = async (brandId?: string): Promise<ShipmentStats> => {
+  const params = new URLSearchParams();
+  if (brandId) params.append('brand_id', brandId);
+  const qs = params.toString();
+  const { data } = await api.get(`/shipments/stats${qs ? `?${qs}` : ''}`);
   return data;
 };
 
