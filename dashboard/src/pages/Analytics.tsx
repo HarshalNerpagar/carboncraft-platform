@@ -1,7 +1,8 @@
 import { useState, useMemo } from 'react';
 import {
-  MessageSquare, Users, ShoppingBag, Target, Wallet, IndianRupee, Instagram, MessageCircle,
-  Clock, AlertTriangle, TrendingUp, TrendingDown, RefreshCw, Truck, PackageCheck, Loader2, Timer,
+  MessageSquare, Users, ShoppingBag, Target, Wallet, IndianRupee, Instagram,
+  Clock, AlertTriangle, ArrowUpRight, ArrowDownRight, RefreshCw, Truck, PackageCheck,
+  Timer, RotateCcw,
 } from 'lucide-react';
 import clsx from 'clsx';
 import {
@@ -12,17 +13,26 @@ import {
   useAnalyticsOverview, useAnalyticsConversations, useAnalyticsSales,
   useShipmentStats, useShipmentWallet, useLeadDistribution, useBrands,
 } from '../hooks/useApi';
+import WhatsappIcon from '../components/WhatsappIcon';
 import PerfFilters from '../components/performance/PerfFilters';
 import { getDateRange, formatINR } from '../components/performance/perfUtils';
 
-const WA = '#22c55e';   // WhatsApp green
-const IG = '#8b5cf6';   // Instagram purple
-const BLUE = '#2563eb'; // booked / primary
-const GREEN = '#16a34a';// collected / cash
-const LEAD_COLORS: Record<string, string> = {
-  New: '#3B82F6', Engaged: '#F59E0B', Qualified: '#10B981', Converted: '#8B5CF6', Lost: '#EF4444',
-};
-const PAY_COLORS: Record<string, string> = { advance: '#3b82f6', balance: '#f59e0b', full: '#16a34a', refund: '#ef4444' };
+// --- Restrained palette: one accent + one secondary (IG) + muted context + neutrals.
+const ACCENT = '#2563EB';        // primary accent (WhatsApp / primary series)
+const IGV = '#8B5CF6';           // single secondary, reserved for the Instagram series
+const MUTED = '#94A3B8';         // muted context line (booked pipeline)
+const GRID = '#EEF2F6';          // hairline-light gridlines
+const AXIS = '#9CA3AF';          // ink-faint axis labels
+const CH = { whatsapp: ACCENT, instagram: IGV };
+// Monochrome ramps keep multi-category charts calm.
+const CASH_RAMP: Record<string, string> = { advance: '#1D4ED8', balance: '#3B82F6', full: '#93C5FD', refund: '#CBD5E1' };
+const LEAD_RAMP: Record<string, string> = { New: '#1E40AF', Engaged: '#2563EB', Qualified: '#60A5FA', Converted: '#93C5FD', Lost: '#CBD5E1' };
+
+const tooltipStyle = {
+  borderRadius: 10, border: '1px solid #E5E7EB',
+  boxShadow: '0 1px 2px rgb(0 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.06)',
+  fontSize: 12, padding: '8px 10px',
+} as const;
 
 const compactINR = (v: number) => (v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : v >= 1000 ? `₹${(v / 1000).toFixed(0)}K` : `₹${v}`);
 const dayLabel = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
@@ -31,95 +41,123 @@ const hourLabel = (h: number) => { const a = h < 12 ? 'a' : 'p'; const hh = h % 
 const minsLabel = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
 const titleCase = (s: string) => s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-const tooltipStyle = { borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12 } as const;
+// ---------------------------------------------------------------- primitives
+function Skeleton({ className }: { className?: string }) {
+  return <div className={clsx('animate-pulse rounded-md bg-surface-inset', className)} />;
+}
 
-// ---- small building blocks -------------------------------------------------
 function Delta({ delta }: { delta: number | null }) {
-  if (delta == null) return <span className="text-[11px] text-gray-400">—</span>;
+  if (delta == null) return <span className="text-[11px] text-ink-faint tabular-nums">—</span>;
   const up = delta >= 0;
   return (
-    <span className={clsx('inline-flex items-center gap-0.5 text-[11px] font-medium', up ? 'text-emerald-600' : 'text-red-500')}>
-      {up ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+    <span className={clsx('inline-flex items-center gap-0.5 text-[11px] font-medium tabular-nums',
+      up ? 'text-status-healthy' : 'text-status-urgent')}>
+      {up ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
       {Math.abs(delta)}%
     </span>
   );
 }
 
-function StatCard({ label, value, hint, delta, icon: Icon, color, bg, highlight }: any) {
+function KpiCard({ label, value, hint, delta, icon: Icon, tone }: {
+  label: string; value: React.ReactNode; hint?: string; delta?: number | null; icon: any; tone?: 'urgent';
+}) {
   return (
-    <div className={clsx('bg-white rounded-xl p-3 sm:p-4 border transition-shadow hover:shadow-md',
-      highlight ? 'border-green-200 ring-1 ring-green-100' : 'border-gray-200')}>
-      <div className="flex items-center justify-between mb-2">
-        <div className={clsx('inline-flex p-1.5 sm:p-2 rounded-lg', bg)}><Icon className={clsx('w-4 h-4', color)} /></div>
-        {delta !== undefined && <Delta delta={delta} />}
+    <div className="group bg-surface rounded-lg border border-hairline shadow-card p-4 transition-colors hover:border-hairline-strong">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-ink-muted truncate">{label}</span>
+        <Icon className="w-4 h-4 text-ink-faint shrink-0" />
       </div>
-      <p className="text-lg sm:text-2xl font-bold text-gray-900 leading-tight">{value}</p>
-      <p className="text-xs font-medium text-gray-700 mt-1 truncate">{label}</p>
-      {hint && <p className="text-[11px] text-gray-400 truncate">{hint}</p>}
+      <div className="mt-2 flex items-end justify-between gap-2">
+        <span className={clsx('text-2xl font-semibold tracking-tight tabular-nums',
+          tone === 'urgent' ? 'text-status-urgent' : 'text-ink')}>{value}</span>
+        {delta !== undefined && <Delta delta={delta ?? null} />}
+      </div>
+      {hint && <p className="mt-1 text-[11px] text-ink-faint truncate">{hint}</p>}
     </div>
   );
 }
 
-function SectionHeader({ title, subtitle, icon: Icon }: { title: string; subtitle?: string; icon?: any }) {
+function Panel({ title, subtitle, right, children, className }: {
+  title?: string; subtitle?: string; right?: React.ReactNode; children: React.ReactNode; className?: string;
+}) {
   return (
-    <div className="flex items-center gap-2 mb-3 mt-2">
-      {Icon && <Icon className="w-5 h-5 text-gray-400" />}
-      <div>
-        <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
-        {subtitle && <p className="text-xs text-gray-500">{subtitle}</p>}
+    <section className={clsx('bg-surface rounded-lg border border-hairline shadow-card', className)}>
+      {title && (
+        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-ink truncate">{title}</h3>
+            {subtitle && <p className="text-[11px] text-ink-faint mt-0.5 truncate">{subtitle}</p>}
+          </div>
+          {right}
+        </div>
+      )}
+      <div className="px-5 pb-5">{children}</div>
+    </section>
+  );
+}
+
+function SectionTitle({ title, subtitle, icon: Icon }: { title: string; subtitle?: string; icon: any }) {
+  return (
+    <div className="flex items-center gap-2 mt-9 mb-3">
+      <Icon className="w-4 h-4 text-ink-faint" />
+      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+      {subtitle && <span className="text-[11px] text-ink-faint">· {subtitle}</span>}
+    </div>
+  );
+}
+
+// Horizontal proportion row (orders by source, payment method)
+function MiniBar({ label, value, max, suffix }: { label: string; value: number; max: number; suffix?: string }) {
+  return (
+    <div>
+      <div className="flex justify-between text-xs mb-1">
+        <span className="text-ink-muted truncate">{label}</span>
+        <span className="font-medium text-ink tabular-nums">{suffix ?? value}</span>
+      </div>
+      <div className="h-1.5 bg-surface-inset rounded-full overflow-hidden">
+        <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />
       </div>
     </div>
   );
 }
 
-function ChartCard({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
-  return (
-    <div className="bg-white rounded-xl border border-gray-200 p-4">
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
-        {right}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function ChannelPanel({ name, color, icon: Icon, h }: any) {
+function ChannelPanel({ name, channelKey, icon, h }: { name: string; channelKey: 'whatsapp' | 'instagram'; icon: React.ReactNode; h: any }) {
+  const color = CH[channelKey];
   const attendedPct = h.total ? Math.round((h.attended / h.total) * 100) : 0;
+  const tiles = [
+    { v: h.attended, label: 'Attended', cls: 'text-status-healthy' },
+    { v: h.unreplied, label: 'Never replied', cls: 'text-status-waiting' },
+    { v: h.waiting, label: 'Waiting now', cls: h.waiting > 0 ? 'text-status-urgent' : 'text-ink-muted' },
+  ];
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-4">
-      <div className="flex items-center gap-2 mb-3">
-        <span className="inline-flex p-1.5 rounded-lg" style={{ background: `${color}1a` }}>
-          <Icon className="w-4 h-4" style={{ color }} />
-        </span>
-        <h3 className="text-sm font-semibold text-gray-900">{name}</h3>
-        <span className="ml-auto text-2xl font-bold text-gray-900">{h.total.toLocaleString('en-IN')}</span>
+    <div className="bg-surface rounded-lg border border-hairline shadow-card p-4 transition-colors hover:border-hairline-strong">
+      <div className="flex items-center gap-2 mb-4">
+        <span style={{ color }}>{icon}</span>
+        <h3 className="text-sm font-semibold text-ink">{name}</h3>
+        <span className="ml-auto text-2xl font-semibold text-ink tabular-nums tracking-tight">{h.total.toLocaleString('en-IN')}</span>
       </div>
-      <div className="grid grid-cols-3 gap-2 text-center mb-3">
-        <div className="bg-emerald-50 rounded-lg p-2">
-          <p className="text-sm font-semibold text-emerald-700">{h.attended.toLocaleString('en-IN')}</p>
-          <p className="text-[11px] text-gray-500">Attended</p>
-        </div>
-        <div className="bg-amber-50 rounded-lg p-2">
-          <p className="text-sm font-semibold text-amber-700">{h.unreplied.toLocaleString('en-IN')}</p>
-          <p className="text-[11px] text-gray-500">Never replied</p>
-        </div>
-        <div className={clsx('rounded-lg p-2', h.waiting > 0 ? 'bg-red-50' : 'bg-gray-50')}>
-          <p className={clsx('text-sm font-semibold', h.waiting > 0 ? 'text-red-600' : 'text-gray-700')}>{h.waiting}</p>
-          <p className="text-[11px] text-gray-500">Waiting now</p>
-        </div>
+      <div className="grid grid-cols-3 divide-x divide-hairline mb-3">
+        {tiles.map((t) => (
+          <div key={t.label} className="text-center px-1 first:pl-0">
+            <p className={clsx('text-base font-semibold tabular-nums', t.cls)}>{t.v.toLocaleString('en-IN')}</p>
+            <p className="text-[11px] text-ink-faint mt-0.5">{t.label}</p>
+          </div>
+        ))}
       </div>
-      <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden mb-2">
-        <div className="h-full rounded-full" style={{ width: `${attendedPct}%`, background: color }} />
+      <div className="h-1.5 bg-surface-inset rounded-full overflow-hidden mb-2">
+        <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${attendedPct}%`, background: color }} />
       </div>
-      <div className="flex items-center justify-between text-[11px] text-gray-500">
-        <span>{attendedPct}% reached by an agent</span>
+      <div className="flex items-center justify-between text-[11px] text-ink-faint">
+        <span className="tabular-nums">{attendedPct}% reached by an agent</span>
         <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" /> {h.avg_first_response_formatted} first reply</span>
       </div>
     </div>
   );
 }
 
+const EMPTY_CH = { total: 0, attended: 0, unreplied: 0, waiting: 0, avg_first_response_formatted: '-' };
+
+// ----------------------------------------------------------------- the page
 export default function Analytics() {
   const [range, setRange] = useState('30days');
   const [brandId, setBrandId] = useState('');
@@ -141,12 +179,12 @@ export default function Analytics() {
   const refresh = () => { refetchOv(); refetchCv(); refetchSl(); };
 
   const cards = [
-    { label: 'Conversations', value: (ov?.conversations.value ?? 0).toLocaleString('en-IN'), delta: ov?.conversations.delta ?? null, hint: 'active in period', icon: MessageSquare, color: 'text-violet-600', bg: 'bg-violet-50' },
-    { label: 'Customers Engaged', value: (ov?.customers_engaged.value ?? 0).toLocaleString('en-IN'), delta: ov?.customers_engaged.delta ?? null, hint: 'unique people', icon: Users, color: 'text-blue-600', bg: 'bg-blue-50' },
-    { label: 'Orders', value: (ov?.orders.value ?? 0).toLocaleString('en-IN'), delta: ov?.orders.delta ?? null, hint: 'created in period', icon: ShoppingBag, color: 'text-indigo-600', bg: 'bg-indigo-50' },
-    { label: 'Conversion Rate', value: `${(ov?.conversion_rate.value ?? 0).toFixed(1)}%`, delta: ov?.conversion_rate.delta ?? null, hint: 'orders paid', icon: Target, color: 'text-emerald-600', bg: 'bg-emerald-50' },
-    { label: 'Cash Collected', value: formatINR(ov?.cash_collected.value), delta: ov?.cash_collected.delta ?? null, hint: 'received this period', icon: Wallet, color: 'text-green-700', bg: 'bg-green-50', highlight: true },
-    { label: 'Booked Revenue', value: formatINR(ov?.booked_revenue.value), delta: ov?.booked_revenue.delta ?? null, hint: 'order value (excl. pending)', icon: IndianRupee, color: 'text-teal-700', bg: 'bg-teal-50' },
+    { label: 'Conversations', value: (ov?.conversations.value ?? 0).toLocaleString('en-IN'), delta: ov?.conversations.delta ?? null, hint: 'active in period', icon: MessageSquare },
+    { label: 'Customers Engaged', value: (ov?.customers_engaged.value ?? 0).toLocaleString('en-IN'), delta: ov?.customers_engaged.delta ?? null, hint: 'unique people', icon: Users },
+    { label: 'Orders', value: (ov?.orders.value ?? 0).toLocaleString('en-IN'), delta: ov?.orders.delta ?? null, hint: 'created in period', icon: ShoppingBag },
+    { label: 'Conversion Rate', value: `${(ov?.conversion_rate.value ?? 0).toFixed(1)}%`, delta: ov?.conversion_rate.delta ?? null, hint: 'orders paid', icon: Target },
+    { label: 'Cash Collected', value: formatINR(ov?.cash_collected.value), delta: ov?.cash_collected.delta ?? null, hint: 'received this period', icon: Wallet },
+    { label: 'Booked Revenue', value: formatINR(ov?.booked_revenue.value), delta: ov?.booked_revenue.delta ?? null, hint: 'order value (excl. pending)', icon: IndianRupee },
   ];
 
   const leadData = leads ? [
@@ -157,9 +195,18 @@ export default function Analytics() {
 
   const funnel = sl?.funnel ?? { created: 0, advance_paid: 0, fully_paid: 0 };
   const funnelMax = Math.max(funnel.created, 1);
+  const funnelRows = [
+    { label: 'Orders created', value: funnel.created, color: '#93C5FD' },
+    { label: 'Advance paid', value: funnel.advance_paid, color: '#3B82F6' },
+    { label: 'Fully paid', value: funnel.fully_paid, color: '#1D4ED8' },
+  ];
   const statusData = (sl?.by_status ?? []).map((s) => ({ name: titleCase(s.status), count: s.count })).sort((a, b) => b.count - a.count);
   const collectedByType = (sl?.collected_by_type ?? []).filter((t) => t.amount > 0);
   const totalCollected = collectedByType.reduce((s, t) => s + t.amount, 0);
+  const methods = (sl?.collected_by_method ?? []).filter((m) => m.amount > 0);
+  const methodMax = Math.max(...methods.map((m) => m.amount), 1);
+  const sources = (sl?.by_source ?? []).slice().sort((a, b) => b.count - a.count);
+  const sourceMax = Math.max(...sources.map((s) => s.count), 1);
 
   const shipStatus = ship ? Object.entries(ship.counts_by_status).filter(([, n]) => n > 0).map(([k, n]) => ({ name: titleCase(k), count: n })) : [];
   const shipTotal = shipStatus.reduce((s, x) => s + x.count, 0);
@@ -168,272 +215,254 @@ export default function Analytics() {
   const dp = ship?.delivery_perf;
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-[1400px] mx-auto">
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Analytics</h1>
-          <p className="text-sm text-gray-500 mt-1">The complete picture — conversations, sales, and fulfilment</p>
+          <h1 className="text-xl font-semibold text-ink tracking-tight">Analytics</h1>
+          <p className="text-sm text-ink-muted mt-0.5">The complete picture — conversations, sales, and fulfilment</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <PerfFilters range={range} brandId={brandId} channel={channel} brands={brandsData?.brands}
             onRange={setRange} onBrand={setBrandId} onChannel={setChannel} />
-          <button onClick={refresh} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" title="Refresh">
-            <RefreshCw className="w-5 h-5 text-gray-500" />
+          <button onClick={refresh}
+            className="p-2 rounded-lg border border-hairline bg-surface text-ink-faint hover:text-ink hover:bg-surface-subtle transition-colors"
+            title="Refresh">
+            <RefreshCw className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Backlog alert */}
+      {/* Backlog notice */}
       {ov?.waiting_backlog && ov.waiting_backlog.count > 0 && (
-        <div className="mb-4 flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
+        <div className="mb-5 flex items-center gap-2.5 px-4 py-2.5 rounded-lg bg-status-waiting-tint border border-status-waiting/20 text-status-waiting text-sm">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span><strong>{ov.waiting_backlog.count}</strong> customer{ov.waiting_backlog.count === 1 ? '' : 's'} waiting for a reply
-            {ov.waiting_backlog.oldest_minutes > 0 && <> · oldest <strong>{minsLabel(ov.waiting_backlog.oldest_minutes)}</strong></>}
-            <span className="text-amber-600"> (last 48h)</span></span>
+          <span><span className="font-semibold tabular-nums">{ov.waiting_backlog.count}</span> customer{ov.waiting_backlog.count === 1 ? '' : 's'} waiting for a reply
+            {ov.waiting_backlog.oldest_minutes > 0 && <> · oldest <span className="font-semibold">{minsLabel(ov.waiting_backlog.oldest_minutes)}</span></>}
+            <span className="text-ink-faint"> (last 48h)</span></span>
         </div>
       )}
 
       {/* Headline KPIs */}
-      {ovLoading ? (
-        <div className="flex items-center justify-center h-28"><Loader2 className="w-6 h-6 text-gray-400 animate-spin" /></div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-8">
-          {cards.map((c) => <StatCard key={c.label} {...c} />)}
-        </div>
-      )}
-
-      {/* ===== CONVERSATIONS ===== */}
-      <SectionHeader title="Conversations" subtitle="WhatsApp + Instagram, all human-handled" icon={MessageSquare} />
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-        <ChannelPanel name="WhatsApp" color={WA} icon={MessageCircle} h={cv?.channels.whatsapp ?? { total: 0, attended: 0, unreplied: 0, waiting: 0, avg_first_response_formatted: '-' }} />
-        <ChannelPanel name="Instagram" color={IG} icon={Instagram} h={cv?.channels.instagram ?? { total: 0, attended: 0, unreplied: 0, waiting: 0, avg_first_response_formatted: '-' }} />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+        {ovLoading
+          ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-[104px]" />)
+          : cards.map((c) => <KpiCard key={c.label} {...c} />)}
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
-        <ChartCard title="Conversation activity by channel">
-          <ResponsiveContainer width="100%" height={240}>
-            <AreaChart data={(cv?.activity ?? []).map((d) => ({ ...d, label: dayLabel(d.date) }))} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+
+      {/* ===================== CONVERSATIONS ===================== */}
+      <SectionTitle title="Conversations" subtitle="WhatsApp + Instagram · all human-handled" icon={MessageSquare} />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-3 sm:mb-4">
+        <ChannelPanel name="WhatsApp" channelKey="whatsapp" icon={<WhatsappIcon className="w-4 h-4" />} h={cv?.channels.whatsapp ?? EMPTY_CH} />
+        <ChannelPanel name="Instagram" channelKey="instagram" icon={<Instagram className="w-4 h-4" />} h={cv?.channels.instagram ?? EMPTY_CH} />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
+        <Panel title="Conversation activity" subtitle="by channel">
+          <ResponsiveContainer width="100%" height={236}>
+            <AreaChart data={(cv?.activity ?? []).map((d) => ({ ...d, label: dayLabel(d.date) }))} margin={{ top: 6, right: 6, left: -16, bottom: 0 }}>
               <defs>
-                <linearGradient id="wa" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={WA} stopOpacity={0.4} /><stop offset="100%" stopColor={WA} stopOpacity={0.04} /></linearGradient>
-                <linearGradient id="ig" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={IG} stopOpacity={0.4} /><stop offset="100%" stopColor={IG} stopOpacity={0.04} /></linearGradient>
+                <linearGradient id="wa" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={ACCENT} stopOpacity={0.18} /><stop offset="100%" stopColor={ACCENT} stopOpacity={0} /></linearGradient>
+                <linearGradient id="ig" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={IGV} stopOpacity={0.18} /><stop offset="100%" stopColor={IGV} stopOpacity={0} /></linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#94a3b8' }} interval="preserveStartEnd" tickLine={false} axisLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} tickLine={false} axisLine={false} width={40} />
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={GRID} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: AXIS }} interval="preserveStartEnd" tickLine={false} axisLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={false} width={36} allowDecimals={false} />
               <Tooltip contentStyle={tooltipStyle} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Area type="monotone" dataKey="whatsapp" name="WhatsApp" stroke={WA} fill="url(#wa)" strokeWidth={2} stackId="1" />
-              <Area type="monotone" dataKey="instagram" name="Instagram" stroke={IG} fill="url(#ig)" strokeWidth={2} stackId="1" />
+              <Legend iconType="circle" wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
+              <Area type="monotone" dataKey="whatsapp" name="WhatsApp" stroke={ACCENT} fill="url(#wa)" strokeWidth={2} />
+              <Area type="monotone" dataKey="instagram" name="Instagram" stroke={IGV} fill="url(#ig)" strokeWidth={2} />
             </AreaChart>
           </ResponsiveContainer>
-        </ChartCard>
-        <ChartCard title="Peak hours (messages by time of day, IST)">
-          <ResponsiveContainer width="100%" height={240}>
-            <BarChart data={(cv?.peak_hours ?? []).map((p) => ({ ...p, label: hourLabel(p.hour) }))} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#94a3b8' }} interval={1} tickLine={false} axisLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} tickLine={false} axisLine={false} width={40} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Bar dataKey="whatsapp" name="WhatsApp" stackId="1" fill={WA} />
-              <Bar dataKey="instagram" name="Instagram" stackId="1" fill={IG} radius={[3, 3, 0, 0]} />
+        </Panel>
+        <Panel title="Peak hours" subtitle="messages by time of day · IST">
+          <ResponsiveContainer width="100%" height={236}>
+            <BarChart data={(cv?.peak_hours ?? []).map((p) => ({ ...p, label: hourLabel(p.hour) }))} margin={{ top: 6, right: 6, left: -16, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={GRID} />
+              <XAxis dataKey="label" tick={{ fontSize: 10, fill: AXIS }} interval={2} tickLine={false} axisLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={false} width={36} allowDecimals={false} />
+              <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(37,99,235,0.05)' }} />
+              <Bar dataKey="whatsapp" name="WhatsApp" stackId="1" fill={ACCENT} />
+              <Bar dataKey="instagram" name="Instagram" stackId="1" fill={IGV} radius={[3, 3, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
-        </ChartCard>
+        </Panel>
       </div>
 
-      {/* ===== SALES & REVENUE ===== */}
-      <SectionHeader title="Sales & Revenue" subtitle="Booked pipeline vs cash actually collected" icon={IndianRupee} />
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
-        <div className="lg:col-span-2">
-          <ChartCard title="Revenue trend — booked vs collected (6 months)">
-            <ResponsiveContainer width="100%" height={260}>
-              <LineChart data={(sl?.trend ?? []).map((t) => ({ ...t, label: monthLabel(t.month) }))} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#94a3b8' }} tickLine={false} axisLine={false} />
-                <YAxis tickFormatter={compactINR} tick={{ fontSize: 11, fill: '#94a3b8' }} tickLine={false} axisLine={false} width={52} />
-                <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => formatINR(v)} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Line type="monotone" dataKey="booked" name="Booked" stroke={BLUE} strokeWidth={2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="collected" name="Collected" stroke={GREEN} strokeWidth={2} dot={{ r: 3 }} />
-              </LineChart>
-            </ResponsiveContainer>
-          </ChartCard>
-        </div>
-        <ChartCard title="Cash collected this period">
+      {/* ===================== SALES & REVENUE ===================== */}
+      <SectionTitle title="Sales & Revenue" subtitle="booked pipeline vs cash actually collected" icon={IndianRupee} />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4 mb-3 sm:mb-4">
+        <Panel title="Revenue trend" subtitle="booked vs collected · 6 months" className="lg:col-span-2">
+          <ResponsiveContainer width="100%" height={256}>
+            <LineChart data={(sl?.trend ?? []).map((t) => ({ ...t, label: monthLabel(t.month) }))} margin={{ top: 6, right: 8, left: -6, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={GRID} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={false} />
+              <YAxis tickFormatter={compactINR} tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={false} width={50} />
+              <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => formatINR(v)} />
+              <Legend iconType="circle" wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
+              <Line type="monotone" dataKey="booked" name="Booked" stroke={MUTED} strokeWidth={1.5} strokeDasharray="4 3" dot={false} />
+              <Line type="monotone" dataKey="collected" name="Collected" stroke={ACCENT} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 0, fill: ACCENT }} activeDot={{ r: 5 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </Panel>
+        <Panel title="Cash collected" subtitle="this period">
           {collectedByType.length === 0 ? (
-            <div className="h-[200px] flex items-center justify-center text-sm text-gray-400">No payments in this period</div>
+            <div className="h-[208px] flex items-center justify-center text-sm text-ink-faint">No payments in this period</div>
           ) : (
             <>
-              <div className="h-[160px]">
+              <div className="relative h-[150px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie data={collectedByType} dataKey="amount" nameKey="type" cx="50%" cy="50%" innerRadius="55%" outerRadius="80%" paddingAngle={2}>
-                      {collectedByType.map((t) => <Cell key={t.type} fill={PAY_COLORS[t.type] || '#94a3b8'} />)}
+                    <Pie data={collectedByType} dataKey="amount" nameKey="type" cx="50%" cy="50%" innerRadius="64%" outerRadius="86%" paddingAngle={2} stroke="none">
+                      {collectedByType.map((t) => <Cell key={t.type} fill={CASH_RAMP[t.type] || MUTED} />)}
                     </Pie>
                     <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => formatINR(v)} />
                   </PieChart>
                 </ResponsiveContainer>
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span className="text-lg font-semibold text-ink tabular-nums">{formatINR(totalCollected)}</span>
+                  <span className="text-[11px] text-ink-faint">collected</span>
+                </div>
               </div>
-              <div className="text-center -mt-1 mb-2"><span className="text-lg font-bold text-gray-900">{formatINR(totalCollected)}</span></div>
-              <div className="space-y-1">
+              <div className="space-y-1.5 mt-3">
                 {collectedByType.map((t) => (
                   <div key={t.type} className="flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 text-gray-600"><span className="w-2 h-2 rounded-full" style={{ background: PAY_COLORS[t.type] || '#94a3b8' }} />{titleCase(t.type)}</span>
-                    <span className="font-medium text-gray-900">{formatINR(t.amount)}</span>
+                    <span className="inline-flex items-center gap-1.5 text-ink-muted"><span className="w-2 h-2 rounded-full" style={{ background: CASH_RAMP[t.type] || MUTED }} />{titleCase(t.type)}</span>
+                    <span className="font-medium text-ink tabular-nums">{formatINR(t.amount)}</span>
                   </div>
                 ))}
               </div>
             </>
           )}
-        </ChartCard>
+        </Panel>
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
-        <ChartCard title="Order funnel">
-          <div className="space-y-3 pt-1">
-            {[
-              { label: 'Orders created', value: funnel.created, color: 'bg-blue-500' },
-              { label: 'Advance paid', value: funnel.advance_paid, color: 'bg-emerald-500' },
-              { label: 'Fully paid', value: funnel.fully_paid, color: 'bg-teal-600' },
-            ].map((s) => (
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
+        <Panel title="Order funnel">
+          <div className="space-y-3.5 pt-0.5">
+            {funnelRows.map((s) => (
               <div key={s.label}>
-                <div className="flex justify-between text-sm mb-1"><span className="text-gray-600">{s.label}</span><span className="font-semibold text-gray-900">{s.value}</span></div>
-                <div className="h-3 bg-gray-100 rounded-full overflow-hidden"><div className={clsx('h-full rounded-full', s.color)} style={{ width: `${Math.max((s.value / funnelMax) * 100, s.value > 0 ? 4 : 0)}%` }} /></div>
+                <div className="flex justify-between text-sm mb-1.5"><span className="text-ink-muted">{s.label}</span><span className="font-semibold text-ink tabular-nums">{s.value}</span></div>
+                <div className="h-2 bg-surface-inset rounded-full overflow-hidden"><div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max((s.value / funnelMax) * 100, s.value > 0 ? 3 : 0)}%`, background: s.color }} /></div>
               </div>
             ))}
-            <div className="flex items-center justify-between pt-2 border-t border-gray-100">
-              <span className="text-xs text-gray-500">Avg order value</span><span className="text-sm font-semibold text-gray-900">{formatINR(sl?.aov)}</span>
+            <div className="flex items-center justify-between pt-2.5 mt-1 border-t border-hairline">
+              <span className="text-xs text-ink-muted">Avg order value</span><span className="text-sm font-semibold text-ink tabular-nums">{formatINR(sl?.aov)}</span>
             </div>
           </div>
-        </ChartCard>
-        <ChartCard title="Orders by status">
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={statusData} layout="vertical" margin={{ top: 0, right: 16, left: 8, bottom: 0 }}>
+        </Panel>
+        <Panel title="Orders by status">
+          <ResponsiveContainer width="100%" height={208}>
+            <BarChart data={statusData} layout="vertical" margin={{ top: 0, right: 18, left: 6, bottom: 0 }} barCategoryGap={6}>
               <XAxis type="number" hide />
-              <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} width={92} tickLine={false} axisLine={false} />
-              <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(37,99,235,0.06)' }} />
-              <Bar dataKey="count" fill={BLUE} radius={[0, 4, 4, 0]} maxBarSize={16} />
+              <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} width={96} tickLine={false} axisLine={false} />
+              <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(37,99,235,0.05)' }} />
+              <Bar dataKey="count" fill={ACCENT} radius={[0, 4, 4, 0]} maxBarSize={14} />
             </BarChart>
           </ResponsiveContainer>
-        </ChartCard>
-        <div className="space-y-4">
-          <ChartCard title="Payment method">
-            <div className="space-y-2 pt-1">
-              {(sl?.collected_by_method ?? []).filter((m) => m.amount > 0).map((m) => {
-                const tot = (sl?.collected_by_method ?? []).reduce((s, x) => s + x.amount, 0) || 1;
-                return (
-                  <div key={m.method}>
-                    <div className="flex justify-between text-xs mb-1"><span className="text-gray-600 uppercase">{m.method}</span><span className="font-medium text-gray-900">{formatINR(m.amount)}</span></div>
-                    <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className="h-full rounded-full bg-primary-500" style={{ width: `${(m.amount / tot) * 100}%` }} /></div>
-                  </div>
-                );
-              })}
-              {!(sl?.collected_by_method ?? []).some((m) => m.amount > 0) && <p className="text-sm text-gray-400">No payments yet</p>}
+        </Panel>
+        <div className="space-y-3 sm:space-y-4">
+          <Panel title="Payment method">
+            <div className="space-y-3 pt-0.5">
+              {methods.length === 0 ? <p className="text-sm text-ink-faint">No payments yet</p> :
+                methods.map((m) => <MiniBar key={m.method} label={m.method.toUpperCase()} value={m.amount} max={methodMax} suffix={formatINR(m.amount)} />)}
             </div>
-          </ChartCard>
+          </Panel>
           {!!sl?.verification_queue && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-center gap-3">
-              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-              <div><p className="text-lg font-bold text-amber-800">{sl.verification_queue}</p><p className="text-xs text-amber-700">payment{sl.verification_queue === 1 ? '' : 's'} awaiting verification</p></div>
+            <div className="bg-status-waiting-tint border border-status-waiting/20 rounded-lg p-4 flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-status-waiting shrink-0" />
+              <div><p className="text-lg font-semibold text-status-waiting tabular-nums leading-none">{sl.verification_queue}</p><p className="text-[11px] text-ink-muted mt-1">payment{sl.verification_queue === 1 ? '' : 's'} awaiting verification</p></div>
             </div>
           )}
         </div>
       </div>
 
-      {/* ===== LOGISTICS ===== */}
-      <SectionHeader title="Logistics" subtitle="Shiprocket fulfilment" icon={Truck} />
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-4">
-        <StatCard label="Shipments" value={shipTotal.toLocaleString('en-IN')} hint="total" icon={Truck} color="text-blue-600" bg="bg-blue-50" />
-        <StatCard label="Delivered (30d)" value={dp?.delivered_30d ?? 0} hint={dp?.avg_delivery_days ? `${dp.avg_delivery_days}d avg` : 'building…'} icon={PackageCheck} color="text-emerald-600" bg="bg-emerald-50" />
-        <StatCard label="On-time" value={dp?.on_time_pct != null ? `${dp.on_time_pct}%` : '—'} hint="vs courier ETA" icon={Timer} color="text-teal-600" bg="bg-teal-50" />
-        <StatCard label="RTO rate" value={dp?.rto_rate_pct != null ? `${dp.rto_rate_pct}%` : '—'} hint="returned" icon={TrendingDown} color="text-orange-600" bg="bg-orange-50" />
-        <StatCard label="Needs attention" value={excTotal} hint="stuck / RTO / overdue" icon={AlertTriangle} color={excTotal > 0 ? 'text-red-600' : 'text-gray-500'} bg={excTotal > 0 ? 'bg-red-50' : 'bg-gray-50'} />
-        <StatCard label="Wallet" value={wallet ? formatINR(Number(wallet.balance_amount)) : '—'} hint={wallet?.low_balance ? 'LOW — top up' : 'Shiprocket'} icon={Wallet} color={wallet?.low_balance ? 'text-red-600' : 'text-green-700'} bg={wallet?.low_balance ? 'bg-red-50' : 'bg-green-50'} />
+      {/* ===================== LOGISTICS ===================== */}
+      <SectionTitle title="Logistics" subtitle="Shiprocket fulfilment" icon={Truck} />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-3 sm:mb-4">
+        <KpiCard label="Shipments" value={shipTotal.toLocaleString('en-IN')} hint="total" icon={Truck} />
+        <KpiCard label="Delivered (30d)" value={dp?.delivered_30d ?? 0} hint={dp?.avg_delivery_days ? `${dp.avg_delivery_days}d avg` : 'building…'} icon={PackageCheck} />
+        <KpiCard label="On-time" value={dp?.on_time_pct != null ? `${dp.on_time_pct}%` : '—'} hint="vs courier ETA" icon={Timer} />
+        <KpiCard label="RTO rate" value={dp?.rto_rate_pct != null ? `${dp.rto_rate_pct}%` : '—'} hint="returned" icon={RotateCcw} />
+        <KpiCard label="Needs attention" value={excTotal} hint="stuck / RTO / overdue" icon={AlertTriangle} tone={excTotal > 0 ? 'urgent' : undefined} />
+        <KpiCard label="Wallet" value={wallet ? formatINR(Number(wallet.balance_amount)) : '—'} hint={wallet?.low_balance ? 'low — top up' : 'Shiprocket'} icon={Wallet} tone={wallet?.low_balance ? 'urgent' : undefined} />
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
-        <ChartCard title="Shipments by status">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
+        <Panel title="Shipments by status">
           {shipTotal === 0 ? (
-            <div className="h-[180px] flex items-center justify-center text-sm text-gray-400">No shipments yet</div>
+            <div className="h-[188px] flex items-center justify-center text-sm text-ink-faint">No shipments yet</div>
           ) : (
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={shipStatus} layout="vertical" margin={{ top: 0, right: 16, left: 8, bottom: 0 }}>
+            <ResponsiveContainer width="100%" height={208}>
+              <BarChart data={shipStatus} layout="vertical" margin={{ top: 0, right: 18, left: 6, bottom: 0 }} barCategoryGap={6}>
                 <XAxis type="number" hide />
-                <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} width={110} tickLine={false} axisLine={false} />
-                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(37,99,235,0.06)' }} />
-                <Bar dataKey="count" fill="#0ea5e9" radius={[0, 4, 4, 0]} maxBarSize={18} />
+                <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} width={112} tickLine={false} axisLine={false} />
+                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(37,99,235,0.05)' }} />
+                <Bar dataKey="count" fill={ACCENT} radius={[0, 4, 4, 0]} maxBarSize={16} />
               </BarChart>
             </ResponsiveContainer>
           )}
-        </ChartCard>
-        <ChartCard title="Needs attention">
-          <div className="grid grid-cols-2 gap-3 pt-1">
+        </Panel>
+        <Panel title="Needs attention" subtitle="exceptions to clear">
+          <div className="grid grid-cols-2 gap-3 pt-0.5">
             {[
               { label: 'In-transit stale', value: exc?.in_transit_stale ?? 0 },
               { label: 'Pickup overdue', value: exc?.pickup_overdue ?? 0 },
               { label: 'RTO', value: exc?.rto ?? 0 },
               { label: 'Failed', value: exc?.failed ?? 0 },
             ].map((e) => (
-              <div key={e.label} className={clsx('rounded-lg p-3 border', e.value > 0 ? 'bg-red-50 border-red-200' : 'bg-gray-50 border-gray-100')}>
-                <p className={clsx('text-xl font-bold', e.value > 0 ? 'text-red-600' : 'text-gray-400')}>{e.value}</p>
-                <p className="text-xs text-gray-500">{e.label}</p>
+              <div key={e.label} className={clsx('rounded-lg p-3 border transition-colors',
+                e.value > 0 ? 'bg-status-urgent-tint border-status-urgent/20' : 'bg-surface-subtle border-hairline')}>
+                <p className={clsx('text-xl font-semibold tabular-nums leading-none', e.value > 0 ? 'text-status-urgent' : 'text-ink-faint')}>{e.value}</p>
+                <p className="text-[11px] text-ink-muted mt-1.5">{e.label}</p>
               </div>
             ))}
           </div>
-        </ChartCard>
+        </Panel>
       </div>
 
-      {/* ===== LEADS ===== */}
-      <SectionHeader title="Leads & Customers" icon={Users} />
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <ChartCard title="Lead distribution">
+      {/* ===================== LEADS & CUSTOMERS ===================== */}
+      <SectionTitle title="Leads & Customers" icon={Users} />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
+        <Panel title="Lead distribution">
           {leadData.length === 0 ? (
-            <div className="h-[220px] flex items-center justify-center text-sm text-gray-400">No lead data</div>
+            <div className="h-[224px] flex items-center justify-center text-sm text-ink-faint">No lead data</div>
           ) : (
             <>
-              <ResponsiveContainer width="100%" height={200}>
+              <ResponsiveContainer width="100%" height={196}>
                 <PieChart>
-                  <Pie data={leadData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius="45%" outerRadius="70%" paddingAngle={2}>
-                    {leadData.map((d) => <Cell key={d.name} fill={LEAD_COLORS[d.name]} />)}
+                  <Pie data={leadData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius="56%" outerRadius="82%" paddingAngle={2} stroke="none">
+                    {leadData.map((d) => <Cell key={d.name} fill={LEAD_RAMP[d.name]} />)}
                   </Pie>
                   <Tooltip contentStyle={tooltipStyle} />
                 </PieChart>
               </ResponsiveContainer>
-              <div className="flex flex-wrap gap-2 justify-center mt-2">
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5 justify-center mt-3">
                 {leadData.map((d) => (
-                  <span key={d.name} className="inline-flex items-center gap-1 text-[11px] text-gray-600">
-                    <span className="w-2 h-2 rounded-full" style={{ background: LEAD_COLORS[d.name] }} />{d.name}: {d.value}
+                  <span key={d.name} className="inline-flex items-center gap-1.5 text-[11px] text-ink-muted">
+                    <span className="w-2 h-2 rounded-full" style={{ background: LEAD_RAMP[d.name] }} />{d.name} <span className="tabular-nums text-ink-faint">{d.value}</span>
                   </span>
                 ))}
               </div>
             </>
           )}
-        </ChartCard>
-        <div className="lg:col-span-2">
-          <ChartCard title="Orders by source · AOV by brand">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-gray-500 mb-1">Where orders come from</p>
-                {(sl?.by_source ?? []).sort((a, b) => b.count - a.count).map((s) => {
-                  const tot = (sl?.by_source ?? []).reduce((x, y) => x + y.count, 0) || 1;
-                  return (
-                    <div key={s.source}>
-                      <div className="flex justify-between text-xs mb-1"><span className="text-gray-600">{titleCase(s.source)}</span><span className="font-medium text-gray-900">{s.count}</span></div>
-                      <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className="h-full rounded-full bg-indigo-500" style={{ width: `${(s.count / tot) * 100}%` }} /></div>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="space-y-3">
-                <p className="text-xs font-medium text-gray-500 mb-1">Average order value</p>
-                {(sl?.aov_by_brand ?? []).map((b) => (
-                  <div key={b.brand} className="flex items-center justify-between bg-gray-50 rounded-lg p-3">
-                    <span className="text-sm text-gray-700 capitalize">{b.brand}</span>
-                    <div className="text-right"><p className="text-sm font-semibold text-gray-900">{formatINR(b.aov)}</p><p className="text-[11px] text-gray-400">{b.orders} orders</p></div>
+        </Panel>
+        <Panel title="Orders by source · AOV by brand" className="lg:col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 pt-0.5">
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint mb-1">Where orders come from</p>
+              {sources.length === 0 ? <p className="text-sm text-ink-faint">No orders</p> :
+                sources.map((s) => <MiniBar key={s.source} label={titleCase(s.source)} value={s.count} max={sourceMax} />)}
+            </div>
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint mb-1">Average order value</p>
+              {(sl?.aov_by_brand ?? []).length === 0 ? <p className="text-sm text-ink-faint">No orders</p> :
+                (sl?.aov_by_brand ?? []).map((b) => (
+                  <div key={b.brand} className="flex items-center justify-between rounded-lg border border-hairline px-3 py-2.5">
+                    <span className="text-sm text-ink capitalize">{b.brand}</span>
+                    <div className="text-right"><p className="text-sm font-semibold text-ink tabular-nums">{formatINR(b.aov)}</p><p className="text-[11px] text-ink-faint tabular-nums">{b.orders} orders</p></div>
                   </div>
                 ))}
-              </div>
             </div>
-          </ChartCard>
-        </div>
+          </div>
+        </Panel>
       </div>
     </div>
   );
