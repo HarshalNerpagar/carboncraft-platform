@@ -153,6 +153,10 @@ services:
       SHIPROCKET_EMAIL: ${SHIPROCKET_EMAIL:-}
       SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
       SHIPROCKET_PICKUP_LOCATION: ${SHIPROCKET_PICKUP_LOCATION:-work}
+      SHIPROCKET_WEBHOOK_SECRET: ${SHIPROCKET_WEBHOOK_SECRET:-}
+      SHIPMENT_TRACKING_WHATSAPP_ENABLED: ${SHIPMENT_TRACKING_WHATSAPP_ENABLED:-false}
+      # Office print bridge (prints shipping labels on the office printer)
+      PRINT_BRIDGE_TOKEN: ${PRINT_BRIDGE_TOKEN:-}
 
       # Instagram (Chat_Bot-IG is a SEPARATE Meta app → its own app secret;
       # per-account token lives on the channel row)
@@ -372,6 +376,10 @@ services:
       dockerfile: Dockerfile
     container_name: carboncraft_scheduler
     restart: unless-stopped
+    # Runs as root + mounts the host Google ADC (read-only) so the comment
+    # moderation LLM (Claude Haiku on Vertex) can authenticate. Internal-only
+    # container (no exposed ports); the internet-facing backend stays unprivileged.
+    user: "0:0"
     command: ["python", "-m", "app.scheduler_runner"]
     depends_on:
       postgres:
@@ -397,6 +405,22 @@ services:
 
       # CORS (not used by scheduler but required by config)
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+
+      # Shiprocket — the tracking-poll fallback runs in the scheduler
+      SHIPROCKET_EMAIL: ${SHIPROCKET_EMAIL:-}
+      SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
+      SHIPROCKET_PICKUP_LOCATION: ${SHIPROCKET_PICKUP_LOCATION:-work}
+      SHIPROCKET_WEBHOOK_SECRET: ${SHIPROCKET_WEBHOOK_SECRET:-}
+      SHIPMENT_TRACKING_WHATSAPP_ENABLED: ${SHIPMENT_TRACKING_WHATSAPP_ENABLED:-false}
+
+      # Comment Sentinel LLM smart-lane — Claude Haiku on Google Vertex (ADC auth).
+      # The 15-min comment sweep adjudicates nuanced (gray-zone) comments here.
+      COMMENT_LLM_ENABLED: "true"
+      COMMENT_LLM_MODEL: ${COMMENT_LLM_MODEL:-claude-haiku-4-5@20251001}
+      ANTHROPIC_VERTEX_PROJECT_ID: ${ANTHROPIC_VERTEX_PROJECT_ID:-gpu-reservation-sarvam}
+      CLOUD_ML_REGION: ${CLOUD_ML_REGION:-global}
+      GOOGLE_CLOUD_QUOTA_PROJECT: ${ANTHROPIC_VERTEX_PROJECT_ID:-gpu-reservation-sarvam}
+      GOOGLE_APPLICATION_CREDENTIALS: /root/.config/gcloud/application_default_credentials.json
     deploy:
       replicas: 1  # CRITICAL: Only ONE scheduler instance
       resources:
@@ -409,6 +433,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    volumes:
+      # Host Google ADC (read-only) for Vertex auth; reflects your ~12h re-auths live.
+      - /root/.config/gcloud:/root/.config/gcloud:ro
     networks:
       - carboncraft_network
 
@@ -454,6 +481,8 @@ services:
       SHIPROCKET_EMAIL: ${SHIPROCKET_EMAIL:-}
       SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
       SHIPROCKET_PICKUP_LOCATION: ${SHIPROCKET_PICKUP_LOCATION:-work}
+      SHIPROCKET_WEBHOOK_SECRET: ${SHIPROCKET_WEBHOOK_SECRET:-}
+      SHIPMENT_TRACKING_WHATSAPP_ENABLED: ${SHIPMENT_TRACKING_WHATSAPP_ENABLED:-false}
       INSTAGRAM_VERIFY_TOKEN: ${INSTAGRAM_VERIFY_TOKEN:-}
       INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
       INSTAGRAM_API_BASE: ${INSTAGRAM_API_BASE:-https://graph.instagram.com/v21.0}
