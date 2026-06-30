@@ -161,6 +161,34 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -
             logger.info("=== PROCESSING IG MESSAGES IN BACKGROUND ===", count=len(events))
             background_tasks.add_task(process_incoming_instagram_messages, events=events)
 
+    # Comment events (entry[].changes[] with field == "comments") — Comment Sentinel.
+    comment_events = []
+    for entry in body.get("entry", []):
+        ig_account_id = entry.get("id")
+        for change in entry.get("changes", []):
+            if change.get("field") != "comments":
+                continue
+            value = change.get("value") or {}
+            comment_id = value.get("id")
+            if not comment_id:
+                continue
+            frm = value.get("from") or {}
+            comment_events.append(
+                {
+                    "ig_account_id": ig_account_id,
+                    "comment_id": comment_id,
+                    "media_id": (value.get("media") or {}).get("id"),
+                    "text": value.get("text") or "",
+                    "from_id": frm.get("id"),
+                    "from_username": frm.get("username"),
+                    "parent_id": value.get("parent_id"),
+                }
+            )
+
+    if comment_events:
+        logger.info("=== PROCESSING IG COMMENTS IN BACKGROUND ===", count=len(comment_events))
+        background_tasks.add_task(process_incoming_instagram_comments, events=comment_events)
+
     return {"status": "ok"}
 
 
@@ -327,6 +355,55 @@ async def process_incoming_instagram_messages(events: list) -> None:
             logger.error(
                 "=== FAILED TO PROCESS IG MESSAGE ===",
                 mid=ev.get("mid"),
+                error=str(e),
+                traceback=traceback.format_exc(),
+            )
+
+
+async def process_incoming_instagram_comments(events: list) -> None:
+    """
+    Moderate incoming Instagram comments in real time (Comment Sentinel).
+
+    The `comments` webhook fires within seconds of a new comment; we run the same
+    ingest+moderate path as the periodic sweeper (dedup, store, fast-lane rules,
+    auto-delete brand @-tags / spam / abuse). Nuanced cases are KEPT until the LLM
+    stage adjudicates them. Idempotent on ig_comment_id, so a webhook + a sweep
+    touching the same comment is safe.
+    """
+    from app.services.comment_moderation_service import CommentModerationService
+
+    logger.info("=== STARTING IG COMMENT PROCESSING ===", count=len(events))
+    service = WhatsAppService()
+
+    for ev in events:
+        try:
+            ig_account_id = ev.get("ig_account_id")
+            # Skip the account's own comments (e.g. our own replies echoed back).
+            if ev.get("from_id") and ev.get("from_id") == ig_account_id:
+                continue
+            async with async_session_maker() as db:
+                channel = await service.get_channel_by_phone_number_id(db, ig_account_id)
+                if channel is None or channel.channel_type.value != "instagram":
+                    logger.error(
+                        "Inbound IG comment for UNKNOWN/invalid account — dropping (fail-closed).",
+                        ig_account_id=ig_account_id,
+                        comment_id=ev.get("comment_id"),
+                    )
+                    continue
+                await CommentModerationService(db).ingest_and_moderate(
+                    channel,
+                    ig_comment_id=ev.get("comment_id"),
+                    ig_media_id=ev.get("media_id") or "",
+                    text=ev.get("text") or "",
+                    author_ig_id=ev.get("from_id"),
+                    author_username=ev.get("from_username"),
+                    parent_ig_comment_id=ev.get("parent_id"),
+                    is_reply=bool(ev.get("parent_id")),
+                )
+        except Exception as e:
+            logger.error(
+                "=== FAILED TO PROCESS IG COMMENT ===",
+                comment_id=ev.get("comment_id"),
                 error=str(e),
                 traceback=traceback.format_exc(),
             )
