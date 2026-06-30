@@ -216,6 +216,18 @@ class SystemSettings(Base):
     )
 
     # ===========================================
+    # Comment Moderation Settings (Instagram Comment Sentinel)
+    # ===========================================
+
+    comment_brand_denylist: Mapped[Optional[list]] = mapped_column(
+        JSONB,
+        default=list,
+        nullable=True,
+        comment="Extra Instagram @handles whose tags trigger auto-deletion "
+        "(adds to the built-in brand/bank/regulator list)",
+    )
+
+    # ===========================================
     # Audit Fields
     # ===========================================
 
@@ -274,6 +286,9 @@ class SystemSettings(Base):
                 "email": self.notification_email,
                 "slack_enabled": self.slack_notifications_enabled,
                 "slack_webhook_url": self.slack_webhook_url,
+            },
+            "comment_moderation": {
+                "brand_denylist": self.comment_brand_denylist or [],
             },
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }

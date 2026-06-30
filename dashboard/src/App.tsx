@@ -19,6 +19,7 @@ import MyPerformance from './pages/MyPerformance';
 import Performance from './pages/Performance';
 import AgentPerformance from './pages/AgentPerformance';
 import Tools from './pages/Tools';
+import CommentModeration from './pages/CommentModeration';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -62,6 +63,7 @@ function App() {
                 <Route path="/products" element={<Products />} />
                 <Route path="/payments" element={<Payments />} />
                 <Route path="/analytics" element={<Analytics />} />
+                <Route path="/comments" element={<CommentModeration />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/agents" element={<Agents />} />
                 <Route path="/performance" element={<Performance />} />

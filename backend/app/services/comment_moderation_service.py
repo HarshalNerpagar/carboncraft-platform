@@ -66,6 +66,7 @@ class CommentModerationService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self._clf = None  # lazily built CommentClassifier
+        self._denylist_cache = None  # lazily loaded editable brand denylist
 
     async def _get_existing(self, ig_comment_id: str) -> Optional[Comment]:
         result = await self.db.execute(
@@ -79,6 +80,18 @@ class CommentModerationService:
 
             self._clf = CommentClassifier()
         return self._clf
+
+    async def _denylist(self):
+        """Editable brand-handle denylist from settings (added to the built-ins)."""
+        if self._denylist_cache is None:
+            try:
+                from app.services.settings_service import settings_service
+
+                s = await settings_service.get_settings(self.db)
+                self._denylist_cache = list(getattr(s, "comment_brand_denylist", None) or [])
+            except Exception:
+                self._denylist_cache = []
+        return self._denylist_cache
 
     async def _execute_action(self, comment: Comment, channel, action: str, ig_comment_id: str) -> None:
         """Apply delete/hide/keep on Instagram + record it. Failures -> REVIEW (retried)."""
@@ -167,7 +180,8 @@ class CommentModerationService:
             comment.text = text or comment.text  # refresh latest content on retry
 
         # --- Stage 0: deterministic fast-lane ------------------------------------
-        verdict = classify_by_rules(comment.text, extra_brand_handles=extra_brand_handles)
+        handles = list(extra_brand_handles) + await self._denylist()
+        verdict = classify_by_rules(comment.text, extra_brand_handles=handles)
         if verdict is not None:
             comment.classified_by = "rule"
             comment.confidence = 1.0
