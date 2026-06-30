@@ -13,7 +13,7 @@ row, not a code change.
 """
 
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text
@@ -25,6 +25,7 @@ from app.models.conversation import ConversationChannel
 
 if TYPE_CHECKING:
     from app.models.brand import Brand
+    from app.models.comment import Comment
 
 
 class Channel(Base):
@@ -119,6 +120,11 @@ class Channel(Base):
     brand: Mapped["Brand"] = relationship(
         "Brand",
         back_populates="channels",
+    )
+    comments: Mapped[List["Comment"]] = relationship(
+        "Comment",
+        back_populates="channel",
+        cascade="all, delete-orphan",
     )
 
     def __repr__(self) -> str:

@@ -260,6 +260,91 @@ class InstagramClient:
         )
         return result
 
+    # ------------------------------------------------------------------
+    # Comment moderation (Comment Sentinel)
+    #
+    # Requires the instagram_business_manage_comments permission. All operate on
+    # the account's OWN media. The access_token is passed as a query param (proven
+    # reliable for graph.instagram.com, matching get_user_profile) rather than via
+    # the Bearer header. Reads + hide + delete + reply were verified live.
+    # ------------------------------------------------------------------
+
+    async def list_media(
+        self,
+        limit: int = 50,
+        after: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """List the account's recent media (reels/posts) with comment counts."""
+        params: Dict[str, Any] = {
+            "fields": "id,caption,media_type,comments_count,like_count,timestamp,permalink",
+            "limit": limit,
+            "access_token": self.access_token,
+        }
+        if after:
+            params["after"] = after
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.get(f"{self.api_base}/me/media", params=params)
+        return await self._handle_response(response)
+
+    async def list_comments(
+        self,
+        media_id: str,
+        limit: int = 50,
+        after: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        List comments on a media object (with one page of replies expanded).
+
+        The commenter IGSID (from.id) is the reliable identity key; username is
+        best-effort and often empty on the Instagram Login API.
+        """
+        params: Dict[str, Any] = {
+            "fields": (
+                "id,text,timestamp,like_count,hidden,from{id,username},"
+                "replies{id,text,timestamp,like_count,hidden,from{id,username}}"
+            ),
+            "limit": limit,
+            "access_token": self.access_token,
+        }
+        if after:
+            params["after"] = after
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.get(f"{self.api_base}/{media_id}/comments", params=params)
+        return await self._handle_response(response)
+
+    async def delete_comment(self, comment_id: str) -> Dict[str, Any]:
+        """Permanently delete a comment on the account's own media."""
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.delete(
+                f"{self.api_base}/{comment_id}",
+                params={"access_token": self.access_token},
+            )
+        result = await self._handle_response(response)
+        logger.info("Instagram comment deleted", comment_id=comment_id)
+        return result
+
+    async def hide_comment(self, comment_id: str, hide: bool = True) -> Dict[str, Any]:
+        """Hide (or unhide) a comment — reversible; the author is not notified."""
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.api_base}/{comment_id}",
+                params={"hide": "true" if hide else "false", "access_token": self.access_token},
+            )
+        result = await self._handle_response(response)
+        logger.info("Instagram comment hidden", comment_id=comment_id, hide=hide)
+        return result
+
+    async def reply_to_comment(self, comment_id: str, message: str) -> Dict[str, Any]:
+        """Post a public reply under a comment (e.g. redirect a lead to WhatsApp)."""
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.post(
+                f"{self.api_base}/{comment_id}/replies",
+                params={"message": message, "access_token": self.access_token},
+            )
+        result = await self._handle_response(response)
+        logger.info("Instagram comment reply posted", parent_comment_id=comment_id)
+        return result
+
 
 def instagram_client_for(channel) -> "InstagramClient":
     """

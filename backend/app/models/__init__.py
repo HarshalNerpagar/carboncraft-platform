@@ -13,6 +13,7 @@ from app.models.agent_performance import (
 )
 from app.models.brand import Brand
 from app.models.channel import Channel
+from app.models.comment import Comment, CommentRiskCategory, CommentStatus
 from app.models.conversation import Conversation, ConversationChannel, ConversationStatus
 from app.models.conversation_lock import ConversationLock, LockType
 from app.models.conversation_summary import ConversationSummary
@@ -53,6 +54,10 @@ __all__ = [
     # Brand & Channel (multi-brand inbox)
     "Brand",
     "Channel",
+    # Instagram Comment Moderation (Comment Sentinel)
+    "Comment",
+    "CommentStatus",
+    "CommentRiskCategory",
     # Conversation Lock
     "ConversationLock",
     "LockType",
