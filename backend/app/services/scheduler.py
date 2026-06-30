@@ -113,6 +113,83 @@ async def daily_data_retention():
         logger.error(f"Data retention cleanup failed: {e}", exc_info=True)
 
 
+async def sweep_instagram_comments():
+    """
+    Safety-net sweep of recent Instagram comments on all active IG channels.
+
+    The `comments` webhook is the primary, real-time path; this periodic sweep
+    catches anything the webhook missed and backfills comments on recent posts.
+    Deterministic fast-lane rules delete brand @-tags / spam / abuse; nuanced
+    cases are stored (KEPT) until the LLM stage adjudicates them. Bounded per run
+    and idempotent (dedup on ig_comment_id), so overlapping work is safe.
+    """
+    from sqlalchemy import select
+
+    from app.core.database import async_session_maker
+    from app.integrations.instagram_client import InstagramAPIError, instagram_client_for
+    from app.models import Channel
+    from app.models.conversation import ConversationChannel
+    from app.services.comment_moderation_service import CommentModerationService
+
+    logger.info("Starting Instagram comment sweep")
+    seen = 0
+    deleted = 0
+    try:
+        async with async_session_maker() as db:
+            channels = (
+                await db.execute(
+                    select(Channel).where(
+                        Channel.channel_type == ConversationChannel.INSTAGRAM,
+                        Channel.is_active.is_(True),
+                    )
+                )
+            ).scalars().all()
+            svc = CommentModerationService(db)
+            for ch in channels:
+                client = instagram_client_for(ch)
+                try:
+                    media_resp = await client.list_media(limit=25)
+                except InstagramAPIError as e:
+                    logger.warning(f"comment sweep: list_media failed for {ch.phone_number_id}: {e}")
+                    continue
+                for media in media_resp.get("data", []):
+                    if not media.get("comments_count"):
+                        continue
+                    media_id = media.get("id")
+                    permalink = media.get("permalink")
+                    after = None
+                    pages = 0
+                    while pages < 40:
+                        try:
+                            cresp = await client.list_comments(media_id, limit=50, after=after)
+                        except InstagramAPIError as e:
+                            logger.warning(f"comment sweep: list_comments failed for {media_id}: {e}")
+                            break
+                        for c in cresp.get("data", []):
+                            cm = await svc.ingest_from_api_comment(
+                                ch, c, media_id=media_id, media_permalink=permalink
+                            )
+                            seen += 1
+                            if cm is not None and cm.action_taken == "deleted":
+                                deleted += 1
+                            for r in (c.get("replies", {}) or {}).get("data", []):
+                                rm = await svc.ingest_from_api_comment(
+                                    ch, r, media_id=media_id, media_permalink=permalink,
+                                    is_reply=True, parent_ig_comment_id=c.get("id"),
+                                )
+                                seen += 1
+                                if rm is not None and rm.action_taken == "deleted":
+                                    deleted += 1
+                        cursors = (cresp.get("paging") or {}).get("cursors") or {}
+                        after = cursors.get("after")
+                        pages += 1
+                        if not after or not (cresp.get("paging") or {}).get("next"):
+                            break
+        logger.info(f"Instagram comment sweep complete: {seen} seen, {deleted} deleted")
+    except Exception as e:
+        logger.error(f"Instagram comment sweep failed: {e}", exc_info=True)
+
+
 def start_scheduler():
     """Initialize and start the scheduler (daily data retention only)."""
     global scheduler
@@ -159,6 +236,17 @@ def start_scheduler():
         CronTrigger(hour=3, minute=20, timezone="Asia/Kolkata"),
         id="daily_performance_snapshot",
         name="Daily Performance Snapshot Rollup",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    # Instagram comment sweep (safety net; the comments webhook is primary)
+    # - every 15 min, offset off the :00 mark
+    scheduler.add_job(
+        sweep_instagram_comments,
+        CronTrigger(minute="4-59/15", timezone="Asia/Kolkata"),
+        id="sweep_instagram_comments",
+        name="Instagram Comment Sweep (safety net)",
         replace_existing=True,
         max_instances=1,
     )
