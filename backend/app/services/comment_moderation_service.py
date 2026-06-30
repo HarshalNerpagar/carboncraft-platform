@@ -8,14 +8,21 @@ sweeper. Given a comment, it:
      sweeps are safe);
   2. stores it in the `comments` table (audit trail; text retained even after
      deletion on Instagram);
-  3. runs the deterministic fast-lane rules (comment_rules.classify_by_rules);
+  3. runs the two-stage classifier:
+       Stage 0  comment_rules.classify_by_rules  — deterministic, instant, deletes
+                the unambiguous threats (brand @-tags / spam / slurs);
+       Stage 1  CommentClassifier (Claude Haiku on Vertex) — only for what the
+                rules can't decide (legal threats vs lookalike questions, etc.),
+                gated by COMMENT_LLM_ENABLED;
   4. acts: deletes / hides via the Instagram API and records the verdict.
 
-Comments the rules cannot decide (None) are KEPT for now; the LLM stage (Phase 3)
-will be slotted into that branch to adjudicate the nuanced cases (legal threats,
-defamation) that the deterministic layer deliberately leaves alone.
+Confidence policy (LLM): delete-class >=0.85 auto-deletes; abuse >=0.80 hides;
+lead/fan keeps; everything else (UNSURE / low-confidence / LLM error) goes to the
+human REVIEW queue rather than being auto-removed.
 """
 
+import asyncio
+import os
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
@@ -33,6 +40,15 @@ logger = structlog.get_logger(__name__)
 # overlapping sweeps / duplicate webhooks. PENDING/REVIEW are retried.
 _TERMINAL_STATUSES = {CommentStatus.DELETED, CommentStatus.HIDDEN, CommentStatus.KEPT}
 
+# LLM categories that warrant deletion (when confident enough).
+_LLM_DELETE_CATEGORIES = {"BRAND_TAG", "LEGAL_THREAT", "DEFAMATION", "SPAM"}
+_LLM_DELETE_MIN_CONFIDENCE = 0.85
+_LLM_ABUSE_MIN_CONFIDENCE = 0.80
+
+
+def _llm_enabled() -> bool:
+    return os.getenv("COMMENT_LLM_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+
 
 def _parse_ig_timestamp(value: Optional[str]) -> Optional[datetime]:
     """Parse an Instagram timestamp like '2026-06-12T05:09:48+0000' (best-effort)."""
@@ -45,16 +61,66 @@ def _parse_ig_timestamp(value: Optional[str]) -> Optional[datetime]:
 
 
 class CommentModerationService:
-    """Ingest + moderate a single Instagram comment (rules fast-lane)."""
+    """Ingest + moderate a single Instagram comment (rules + optional LLM)."""
 
     def __init__(self, db: AsyncSession):
         self.db = db
+        self._clf = None  # lazily built CommentClassifier
 
     async def _get_existing(self, ig_comment_id: str) -> Optional[Comment]:
         result = await self.db.execute(
             select(Comment).where(Comment.ig_comment_id == ig_comment_id)
         )
         return result.scalar_one_or_none()
+
+    def _classifier(self):
+        if self._clf is None:
+            from app.services.comment_classification_service import CommentClassifier
+
+            self._clf = CommentClassifier()
+        return self._clf
+
+    async def _execute_action(self, comment: Comment, channel, action: str, ig_comment_id: str) -> None:
+        """Apply delete/hide/keep on Instagram + record it. Failures -> REVIEW (retried)."""
+        if action == "keep":
+            comment.status = CommentStatus.KEPT
+            comment.action_taken = "kept"
+            return
+        client = instagram_client_for(channel)
+        try:
+            if action == "delete":
+                await client.delete_comment(ig_comment_id)
+                comment.status = CommentStatus.DELETED
+                comment.action_taken = "deleted"
+                comment.moderated_at = datetime.now(timezone.utc)
+                logger.info(
+                    "comment auto-deleted",
+                    ig_comment_id=ig_comment_id,
+                    category=comment.risk_category.value if comment.risk_category else None,
+                    by=comment.classified_by,
+                    brand=comment.brand_or_entity,
+                )
+            elif action == "hide":
+                await client.hide_comment(ig_comment_id, hide=True)
+                comment.status = CommentStatus.HIDDEN
+                comment.action_taken = "hidden"
+                comment.moderated_at = datetime.now(timezone.utc)
+                logger.info(
+                    "comment auto-hidden",
+                    ig_comment_id=ig_comment_id,
+                    category=comment.risk_category.value if comment.risk_category else None,
+                    by=comment.classified_by,
+                )
+        except InstagramAPIError as e:
+            comment.status = CommentStatus.REVIEW
+            comment.action_taken = f"{action}_failed"
+            comment.llm_reason = f"{comment.llm_reason or ''} | {action}_failed: {e}".strip(" |")
+            logger.warning(
+                "comment moderation action failed",
+                ig_comment_id=ig_comment_id,
+                action=action,
+                error=str(e),
+            )
 
     async def ingest_and_moderate(
         self,
@@ -100,62 +166,69 @@ class CommentModerationService:
         else:
             comment.text = text or comment.text  # refresh latest content on retry
 
+        # --- Stage 0: deterministic fast-lane ------------------------------------
         verdict = classify_by_rules(comment.text, extra_brand_handles=extra_brand_handles)
-
-        if verdict is None:
-            # Deterministic layer can't decide. The LLM stage (Phase 3) will go
-            # here. For now keep it (only rule-matched threats are auto-removed).
+        if verdict is not None:
             comment.classified_by = "rule"
-            comment.risk_category = None
-            comment.status = CommentStatus.KEPT
-            comment.action_taken = "kept"
+            comment.confidence = 1.0
+            comment.risk_category = CommentRiskCategory(verdict.category)
+            comment.contains_brand_tag = verdict.contains_brand_tag
+            comment.brand_or_entity = verdict.brand_or_entity
+            comment.llm_reason = verdict.reason
+            await self._execute_action(comment, channel, verdict.action, ig_comment_id)
             await self.db.commit()
             await self.db.refresh(comment)
             return comment
 
-        comment.classified_by = "rule"
-        comment.confidence = 1.0
-        comment.risk_category = CommentRiskCategory(verdict.category)
-        comment.contains_brand_tag = verdict.contains_brand_tag
-        comment.brand_or_entity = verdict.brand_or_entity
-        comment.llm_reason = verdict.reason
+        # --- Stage 1: LLM smart-lane (only if enabled) ---------------------------
+        if not _llm_enabled():
+            # This process has no Vertex creds (e.g. the internet-facing web tier).
+            # Leave the nuanced comment as PENDING (non-terminal) so the
+            # LLM-enabled sweeper adjudicates it on its next pass.
+            comment.classified_by = "rule"
+            comment.risk_category = None
+            comment.status = CommentStatus.PENDING
+            comment.action_taken = "awaiting_llm"
+            await self.db.commit()
+            await self.db.refresh(comment)
+            return comment
 
-        client = instagram_client_for(channel)
-        try:
-            if verdict.action == "delete":
-                await client.delete_comment(ig_comment_id)
-                comment.status = CommentStatus.DELETED
-                comment.action_taken = "deleted"
-                comment.moderated_at = datetime.now(timezone.utc)
-                logger.info(
-                    "comment auto-deleted",
-                    ig_comment_id=ig_comment_id,
-                    category=verdict.category,
-                    reason=verdict.reason,
-                    brand=verdict.brand_or_entity,
-                )
-            elif verdict.action == "hide":
-                await client.hide_comment(ig_comment_id, hide=True)
-                comment.status = CommentStatus.HIDDEN
-                comment.action_taken = "hidden"
-                comment.moderated_at = datetime.now(timezone.utc)
-                logger.info(
-                    "comment auto-hidden",
-                    ig_comment_id=ig_comment_id,
-                    category=verdict.category,
-                )
-        except InstagramAPIError as e:
-            # Don't lose the verdict — flag for human review and let the next
-            # sweep retry (status not terminal).
+        # Run the (sync) Vertex call off the event loop.
+        decision = await asyncio.to_thread(
+            self._classifier().classify, comment.text, "", comment.is_reply
+        )
+        if decision is None:
+            # LLM unavailable/unparseable — fail safe to human review; retried later.
+            comment.classified_by = "llm"
             comment.status = CommentStatus.REVIEW
-            comment.action_taken = f"{verdict.action}_failed"
-            comment.llm_reason = f"{verdict.reason} | {verdict.action}_failed: {e}"
-            logger.warning(
-                "comment moderation action failed",
-                ig_comment_id=ig_comment_id,
-                action=verdict.action,
-                error=str(e),
-            )
+            comment.action_taken = "llm_failed"
+            await self.db.commit()
+            await self.db.refresh(comment)
+            return comment
+
+        category = (decision.get("category") or "").upper()
+        confidence = float(decision.get("confidence") or 0.0)
+        comment.classified_by = "llm"
+        comment.confidence = confidence
+        comment.llm_reason = decision.get("reason")
+        comment.contains_brand_tag = bool(decision.get("contains_brand_tag"))
+        comment.brand_or_entity = decision.get("brand_or_entity")
+        try:
+            comment.risk_category = CommentRiskCategory(category.lower())
+        except ValueError:
+            comment.risk_category = None
+
+        if category in _LLM_DELETE_CATEGORIES and confidence >= _LLM_DELETE_MIN_CONFIDENCE:
+            await self._execute_action(comment, channel, "delete", ig_comment_id)
+        elif category == "ABUSE" and confidence >= _LLM_ABUSE_MIN_CONFIDENCE:
+            await self._execute_action(comment, channel, "hide", ig_comment_id)
+        elif category in ("LEAD", "FAN"):
+            comment.status = CommentStatus.KEPT
+            comment.action_taken = "kept"
+        else:
+            # UNSURE, or a delete-class verdict below the confidence bar.
+            comment.status = CommentStatus.REVIEW
+            comment.action_taken = "review"
 
         await self.db.commit()
         await self.db.refresh(comment)
