@@ -228,7 +228,7 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
 
     logger.info(
         "Razorpay webhook received",
-        event=event,
+        rzp_event=event,
         razorpay_payment_id=razorpay_payment_id,
         razorpay_order_id=razorpay_order_id,
         payment_link_id=payment_link_id,
@@ -264,7 +264,7 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
                 # logged and the balance can be reconciled manually from the dashboard.
                 logger.error(
                     "Razorpay webhook reconciliation failed",
-                    event=event,
+                    rzp_event=event,
                     razorpay_payment_id=razorpay_payment_id,
                     error=str(e),
                 )
