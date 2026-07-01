@@ -41,6 +41,159 @@ def _verify_signature(raw_body: bytes, signature: str) -> bool:
     return hmac.compare_digest(expected, signature)
 
 
+async def _capture_website_order(
+    db: AsyncSession, razorpay_payment_id: str, razorpay_order_id: str
+) -> bool:
+    """
+    Server-side capture for a website checkout whose browser success-callback never
+    fired (e.g. UPI: the customer paid in their UPI app and didn't return to the
+    tab). Creates the order from the Razorpay payment so it's never silently lost.
+
+    Returns True if this was a website order (created here OR already present), so
+    the caller skips payment-link reconciliation. Returns False for non-website
+    payments (agent razorpay.me links / legacy orders) — those are left untouched.
+
+    Idempotent: no-op if an order already exists for this razorpay_order_id
+    (the browser path may have created it), guarded by a Redis NX lock to serialize
+    against that path. The order is FLAGGED for review — product/full price are not
+    in the payment, so the team confirms them (Phase 2 fills these automatically).
+    """
+    if not razorpay_order_id:
+        return False
+
+    import razorpay as razorpay_sdk
+    import redis.asyncio as aioredis
+    from decimal import Decimal
+    from datetime import date, timedelta
+    from sqlalchemy import select
+
+    from app.models.order import Order, CardType, ServiceType
+    from app.models.brand import Brand
+    from app.models.payment import PaymentType
+    from app.schemas.order import OrderCreate
+    from app.services.order_service import OrderService
+    from app.services.payment_service import PaymentService
+    from app.api.website.orders import (
+        send_card_details_link,
+        _send_order_confirmation_notification,
+    )
+
+    # 1. Idempotency (pre-lock): did the browser path already create this order?
+    existing = (
+        await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id))
+    ).scalar_one_or_none()
+    if existing:
+        logger.info(
+            "Razorpay webhook: order already exists — skipping",
+            razorpay_order_id=razorpay_order_id, order_number=existing.order_number,
+        )
+        return True
+
+    if not (settings.razorpay_key_id and settings.razorpay_key_secret):
+        return False
+    client = razorpay_sdk.Client(
+        auth=(settings.razorpay_key_id, settings.razorpay_key_secret)
+    )
+
+    # 2. Read our order notes (brand + kind) to attribute + gate to website orders.
+    try:
+        rzp_order = client.order.fetch(razorpay_order_id)
+    except Exception as e:
+        logger.warning(
+            "Razorpay webhook: could not fetch order", razorpay_order_id=razorpay_order_id, error=str(e)
+        )
+        return False
+    notes = rzp_order.get("notes") or {}
+    if notes.get("kind") != "website_order":
+        return False  # agent link / non-website payment — not ours to auto-create
+    brand = (
+        await db.execute(select(Brand).where(Brand.slug == notes.get("brand")))
+    ).scalar_one_or_none()
+    if brand is None:
+        logger.warning(
+            "Razorpay webhook: website order with unknown brand",
+            razorpay_order_id=razorpay_order_id, brand=notes.get("brand"),
+        )
+        return False
+
+    # 3. Serialize against the browser path with a short Redis lock.
+    r = aioredis.from_url(settings.redis_url)
+    try:
+        if not await r.set(f"cc:rzp:capture:{razorpay_order_id}", "1", nx=True, ex=120):
+            return True  # another worker/path is creating it right now
+        # Re-check under the lock.
+        if (
+            await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id))
+        ).scalar_one_or_none():
+            return True
+
+        # 4. Payer context from the payment (contact/email/amount).
+        try:
+            pay = client.payment.fetch(razorpay_payment_id)
+        except Exception:
+            pay = {}
+        paise = pay.get("amount") or rzp_order.get("amount") or 0
+        amount = Decimal(str(paise)) / Decimal("100")
+        contact = (pay.get("contact") or "").lstrip("+")
+        phone10 = contact[-10:] if contact else None
+        email = pay.get("email") or None
+        if email in ("", "void@razorpay.com"):
+            email = None
+
+        # 5. Create a minimal, FLAGGED order (product/full price confirmed by the team).
+        svc = OrderService(db)
+        order = await svc.create_order(OrderCreate(
+            customer_phone=phone10, customer_email=email, brand_id=brand.id,
+            card_type=CardType.CUSTOM_DESIGN, card_design="Website order — details pending",
+            service_type=ServiceType.DIY, subtotal=amount,
+            payment_option="advance", advance_payment=amount, source="website",
+        ))
+        order.razorpay_order_id = razorpay_order_id
+        order.flagged_for_review = True
+        order.flag_reason = (
+            "Auto-captured via Razorpay webhook (browser did not finalize) — "
+            "confirm product, full price, and advance vs full payment."
+        )
+        await db.commit()
+        oid, onum = order.id, order.order_number
+
+        # 6. Record the payment (verified against Razorpay; sets advance_paid + status).
+        try:
+            await PaymentService(db).record_website_payment(
+                order_id=oid, amount=amount, payment_type=PaymentType.ADVANCE,
+                razorpay_payment_id=razorpay_payment_id, razorpay_order_id=razorpay_order_id,
+                razorpay_signature=None,
+            )
+        except Exception as e:
+            logger.error("Razorpay webhook: payment record failed", order_number=onum, error=str(e))
+
+        logger.info(
+            "Razorpay webhook: website order AUTO-CAPTURED",
+            order_number=onum, brand=brand.slug, amount=str(amount), phone=(phone10 or "")[-4:],
+        )
+
+        # 7. Notify the customer (best-effort): order-confirmed + card-details.
+        if phone10:
+            deliv = (date.today() + timedelta(days=7)).strftime("%d %B %Y")
+            try:
+                await _send_order_confirmation_notification(
+                    phone=phone10, customer_name="there", order_number=onum,
+                    product_name="your metal card", amount=amount, payment_type="advance",
+                    estimated_delivery=deliv, brand_id=brand.id, brand_name=brand.name,
+                    brand_color=brand.color, brand_slug=brand.slug, email=email,
+                    send_whatsapp=True, send_email=bool(email),
+                )
+            except Exception as e:
+                logger.warning("Razorpay webhook: order_confirm send failed", order_number=onum, error=str(e))
+            try:
+                await send_card_details_link(db, await svc.get_order(oid), force=True)
+            except Exception as e:
+                logger.warning("Razorpay webhook: card_details send failed", order_number=onum, error=str(e))
+        return True
+    finally:
+        await r.aclose()
+
+
 @router.post("")
 async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     """Handle Razorpay webhook events (fail-closed on signature)."""
@@ -66,6 +219,7 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
     link_entity = (entities.get("payment_link") or {}).get("entity") or {}
 
     razorpay_payment_id = payment_entity.get("id")
+    razorpay_order_id = payment_entity.get("order_id")
     payment_link_id = link_entity.get("id") or payment_entity.get("payment_link_id")
     # reference_id is the order number we set when generating the link.
     order_number = link_entity.get("reference_id") or (
@@ -76,26 +230,44 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
         "Razorpay webhook received",
         event=event,
         razorpay_payment_id=razorpay_payment_id,
+        razorpay_order_id=razorpay_order_id,
         payment_link_id=payment_link_id,
         order_number=order_number,
     )
 
     if event in HANDLED_EVENTS and razorpay_payment_id:
-        try:
-            await PaymentService(db).record_payment_link_paid(
-                payment_link_id=payment_link_id,
-                razorpay_payment_id=razorpay_payment_id,
-                order_number=order_number,
-            )
-        except Exception as e:
-            # Acknowledge (200) so Razorpay doesn't hammer retries; the failure is
-            # logged and the balance can be reconciled manually from the dashboard.
-            logger.error(
-                "Razorpay webhook reconciliation failed",
-                event=event,
-                razorpay_payment_id=razorpay_payment_id,
-                error=str(e),
-            )
+        handled = False
+        # Website checkout whose browser success-callback never fired (the UPI
+        # silent-leakage case): create the order server-side so a captured payment
+        # is never lost. Returns True if this was a website order (handled here).
+        if event == "payment.captured":
+            try:
+                handled = await _capture_website_order(
+                    db, razorpay_payment_id, razorpay_order_id
+                )
+            except Exception as e:
+                logger.error(
+                    "Razorpay webhook website-capture failed",
+                    razorpay_order_id=razorpay_order_id,
+                    error=str(e),
+                )
+        # Otherwise (balance payment-link, etc.) reconcile against an existing order.
+        if not handled:
+            try:
+                await PaymentService(db).record_payment_link_paid(
+                    payment_link_id=payment_link_id,
+                    razorpay_payment_id=razorpay_payment_id,
+                    order_number=order_number,
+                )
+            except Exception as e:
+                # Acknowledge (200) so Razorpay doesn't hammer retries; the failure is
+                # logged and the balance can be reconciled manually from the dashboard.
+                logger.error(
+                    "Razorpay webhook reconciliation failed",
+                    event=event,
+                    razorpay_payment_id=razorpay_payment_id,
+                    error=str(e),
+                )
 
     # Always 200 so Razorpay marks delivery successful for handled + ignored events.
     return {"status": "ok"}
