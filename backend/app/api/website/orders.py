@@ -1090,6 +1090,11 @@ async def create_razorpay_order_for_checkout(
                 "amount": amount_paise,
                 "currency": "INR",
                 "receipt": f"web_{int(datetime.now().timestamp())}",
+                # Tag the order so the Razorpay webhook can (a) attribute the brand
+                # and (b) tell a website checkout apart from an agent razorpay.me
+                # link, and create the order server-side if the browser callback
+                # never fires (the UPI silent-leakage fix).
+                "notes": {"brand": brand.slug, "kind": "website_order"},
             }
         )
 
