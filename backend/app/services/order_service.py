@@ -83,11 +83,17 @@ class OrderService:
             # Normalize phone number to 10-digit format for consistent lookup
             normalized_phone = normalize_phone_for_db(data.customer_phone) if data.customer_phone else None
 
-            # Find existing customer by phone or create new
-            result = await self.db.execute(
-                select(Customer).where(Customer.phone == normalized_phone)
-            )
-            customer = result.scalar_one_or_none()
+            # Find existing customer by phone or create new. Only dedupe when we
+            # actually have a phone — matching on NULL would collide with the many
+            # phone-less (e.g. Instagram) customers and raise MultipleResultsFound.
+            # Use first() (not scalar_one_or_none) so any legacy duplicate phones
+            # can't crash order creation either.
+            customer = None
+            if normalized_phone:
+                result = await self.db.execute(
+                    select(Customer).where(Customer.phone == normalized_phone).limit(1)
+                )
+                customer = result.scalars().first()
 
             if not customer:
                 customer = Customer(
