@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -106,6 +106,19 @@ class Order(Base):
     """
 
     __tablename__ = "orders"
+
+    __table_args__ = (
+        # At most ONE order per Razorpay order — the hard DB backstop that makes the
+        # website success-callback and the Razorpay webhook converge onto a single order
+        # instead of duplicating it. Partial so the many non-website orders (NULL
+        # razorpay_order_id) are unaffected. Also serves equality lookups by id.
+        Index(
+            "uq_orders_razorpay_order_id",
+            "razorpay_order_id",
+            unique=True,
+            postgresql_where=text("razorpay_order_id IS NOT NULL"),
+        ),
+    )
 
     # Primary Key
     id: Mapped[UUID] = mapped_column(
@@ -412,10 +425,11 @@ class Order(Base):
     )
 
     # Razorpay Integration
+    # Uniqueness (partial) is enforced by the uq_orders_razorpay_order_id index in
+    # __table_args__ — which also serves lookups, so no separate plain index here.
     razorpay_order_id: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
-        index=True,
         comment="Razorpay order ID",
     )
     razorpay_payment_id: Mapped[Optional[str]] = mapped_column(

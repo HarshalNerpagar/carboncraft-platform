@@ -495,11 +495,13 @@ export const updateCustomer = async (
 export const getOrders = async (
   page = 1,
   status?: string,
-  needsVerification?: boolean
+  needsVerification?: boolean,
+  search?: string
 ): Promise<PaginatedResponse<Order>> => {
   const params = new URLSearchParams({ page: String(page) });
   if (status) params.append('status', status);
   if (needsVerification) params.append('needs_verification', 'true');
+  if (search && search.trim()) params.append('search', search.trim());
   const { data } = await api.get(`/orders?${params}`);
   // Transform backend response (orders, per_page) to frontend format (items, page_size)
   return {

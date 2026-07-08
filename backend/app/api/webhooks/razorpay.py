@@ -79,9 +79,11 @@ async def _capture_website_order(
     )
 
     # 1. Idempotency (pre-lock): did the browser path already create this order?
+    #    .first() (not scalar_one_or_none) so any pre-cleanup legacy duplicate can't
+    #    raise MultipleResultsFound here.
     existing = (
-        await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id))
-    ).scalar_one_or_none()
+        await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id).limit(1))
+    ).scalars().first()
     if existing:
         logger.info(
             "Razorpay webhook: order already exists — skipping",
@@ -123,8 +125,8 @@ async def _capture_website_order(
             return True  # another worker/path is creating it right now
         # Re-check under the lock.
         if (
-            await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id))
-        ).scalar_one_or_none():
+            await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id).limit(1))
+        ).scalars().first():
             return True
 
         # 4. Payer context from the payment (contact/email/amount).
@@ -141,14 +143,28 @@ async def _capture_website_order(
             email = None
 
         # 5. Create a minimal, FLAGGED order (product/full price confirmed by the team).
+        #    Idempotent on razorpay_order_id with enrich_if_exists=False: if the website
+        #    finalize won the race and already created the REAL order, converge onto it and
+        #    do NOT overwrite it with this placeholder (create_order returns it unchanged).
         svc = OrderService(db)
-        order = await svc.create_order(OrderCreate(
-            customer_phone=phone10, customer_email=email, brand_id=brand.id,
-            card_type=CardType.CUSTOM_DESIGN, card_design="Website order — details pending",
-            service_type=ServiceType.DIY, subtotal=amount,
-            payment_option="advance", advance_payment=amount, source="website",
-        ))
-        order.razorpay_order_id = razorpay_order_id
+        order = await svc.create_order(
+            OrderCreate(
+                customer_phone=phone10, customer_email=email, brand_id=brand.id,
+                card_type=CardType.CUSTOM_DESIGN, card_design="Website order — details pending",
+                service_type=ServiceType.DIY, subtotal=amount,
+                payment_option="advance", advance_payment=amount, source="website",
+                razorpay_order_id=razorpay_order_id,
+            ),
+            enrich_if_exists=False,
+        )
+        if not getattr(order, "_was_created", True):
+            # The website path already finalized this payment into a real order — nothing
+            # to auto-capture. Leave it untouched (it sends its own confirmation).
+            logger.info(
+                "Razorpay webhook: order already finalized by website — skipping",
+                razorpay_order_id=razorpay_order_id, order_number=order.order_number,
+            )
+            return True
         order.flagged_for_review = True
         order.flag_reason = (
             "Auto-captured via Razorpay webhook (browser did not finalize) — "
@@ -182,11 +198,14 @@ async def _capture_website_order(
                     estimated_delivery=deliv, brand_id=brand.id, brand_name=brand.name,
                     brand_color=brand.color, brand_slug=brand.slug, email=email,
                     send_whatsapp=True, send_email=bool(email),
+                    razorpay_order_id=razorpay_order_id,
                 )
             except Exception as e:
                 logger.warning("Razorpay webhook: order_confirm send failed", order_number=onum, error=str(e))
             try:
-                await send_card_details_link(db, await svc.get_order(oid), force=True)
+                # force=False: respect the per-order guard so a card_details link the
+                # website path already sent for this order isn't duplicated.
+                await send_card_details_link(db, await svc.get_order(oid), force=False)
             except Exception as e:
                 logger.warning("Razorpay webhook: card_details send failed", order_number=onum, error=str(e))
         return True
