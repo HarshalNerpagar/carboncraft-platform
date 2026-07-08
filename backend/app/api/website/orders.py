@@ -388,6 +388,41 @@ def _fetch_razorpay_contact(payment_id: Optional[str]) -> dict:
         return {}
 
 
+async def claim_order_confirmation(razorpay_order_id: Optional[str]) -> bool:
+    """
+    Claim the right to send the ONE order-confirmation for a Razorpay payment.
+
+    The website success-callback and the Razorpay webhook can both finalize the same
+    payment; this Redis NX guard (keyed by razorpay_order_id) makes exactly one of them
+    win, so the customer never gets the confirmation twice. Returns True (unguarded) when
+    there's no razorpay_order_id — nothing to dedupe (e.g. an agent/dashboard order).
+    """
+    if not razorpay_order_id:
+        return True
+    import redis.asyncio as aioredis
+
+    r = aioredis.from_url(settings.redis_url)
+    try:
+        return bool(
+            await r.set(f"cc:rzp:confirm:{razorpay_order_id}", "1", nx=True, ex=7 * 24 * 3600)
+        )
+    finally:
+        await r.aclose()
+
+
+async def release_order_confirmation(razorpay_order_id: Optional[str]) -> None:
+    """Release the once-per-payment guard so the other path can retry after a failed send."""
+    if not razorpay_order_id:
+        return
+    import redis.asyncio as aioredis
+
+    r = aioredis.from_url(settings.redis_url)
+    try:
+        await r.delete(f"cc:rzp:confirm:{razorpay_order_id}")
+    finally:
+        await r.aclose()
+
+
 async def _send_order_confirmation_notification(
     phone: str,
     customer_name: str,
@@ -403,6 +438,7 @@ async def _send_order_confirmation_notification(
     email: Optional[str],
     send_whatsapp: bool = True,
     send_email: bool = True,
+    razorpay_order_id: Optional[str] = None,
 ) -> None:
     """
     Background task: send branded WhatsApp + HTML email order confirmations.
@@ -410,7 +446,22 @@ async def _send_order_confirmation_notification(
     Runs asynchronously without blocking the order response. WhatsApp goes from
     the brand's OWN number (never another brand's); email is brand-themed. Both
     are best-effort — failures are logged, never raised.
+
+    De-duplicated per Razorpay payment: the website callback and the webhook can both
+    invoke this for the same order; only the first claim actually sends (see
+    claim_order_confirmation). A claim whose WhatsApp send fails is released so the
+    other path can still reach the customer.
     """
+    # Once-per-payment guard.
+    if not await claim_order_confirmation(razorpay_order_id):
+        logger.info(
+            "Order confirmation already sent for this payment — skipping duplicate",
+            order_number=order_number,
+            razorpay_order_id=razorpay_order_id,
+        )
+        return
+
+    whatsapp_sent = False
     track_url_base = BRAND_TRACK_URL.get(brand_slug)
     track_url = f"{track_url_base}{order_number}" if track_url_base else None
 
@@ -435,6 +486,7 @@ async def _send_order_confirmation_notification(
                     brand_id=brand_id,
                     brand_slug=brand_slug,
                 )
+                whatsapp_sent = bool(success)
                 logger.info(
                     "WhatsApp order confirmation processed",
                     order_number=order_number,
@@ -467,6 +519,11 @@ async def _send_order_confirmation_notification(
                 order_number=order_number,
                 error=str(e),
             )
+
+    # We claimed the once-per-payment guard but the WhatsApp confirmation didn't go out —
+    # release it so the other finalize path (or a retry) can still reach the customer.
+    if razorpay_order_id and not whatsapp_sent:
+        await release_order_confirmation(razorpay_order_id)
 
 
 @router.post("/create", response_model=WebsiteOrderResponse)
@@ -643,6 +700,7 @@ async def create_website_order(
                 email=resolved_email,
                 send_whatsapp=bool(resolved_phone),
                 send_email=bool(data.email),
+                razorpay_order_id=data.razorpayOrderId,
             )
         )
 

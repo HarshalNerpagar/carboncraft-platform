@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -73,8 +74,22 @@ class OrderService:
 
         return f"{prefix}{new_num:04d}"
 
-    async def create_order(self, data: OrderCreate, agent_id: Optional[uuid.UUID] = None) -> Order:
-        """Create a new order."""
+    async def create_order(
+        self,
+        data: OrderCreate,
+        agent_id: Optional[uuid.UUID] = None,
+        enrich_if_exists: bool = True,
+    ) -> Order:
+        """
+        Create a new order.
+
+        Idempotent on razorpay_order_id: if an order already exists for that Razorpay
+        order, this returns it instead of creating a duplicate (the website callback and
+        the Razorpay webhook race on the same payment). `enrich_if_exists` controls what
+        happens to that existing row: the website finalize passes True (it has the full
+        cart, so it ENRICHES the webhook's "details pending" placeholder); the webhook
+        passes False (it has only minimal data, so it must NEVER downgrade a real order).
+        """
 
         # Get or create customer
         if data.customer_id:
@@ -103,6 +118,14 @@ class OrderService:
                 )
                 self.db.add(customer)
                 await self.db.flush()
+            else:
+                # Fill in details the customer was missing (e.g. a webhook auto-capture
+                # created them phone-only -> "Unknown"; the website finalize now supplies
+                # the real name/email). Never overwrite an existing value.
+                if data.customer_name and not customer.name:
+                    customer.name = data.customer_name
+                if data.customer_email and not customer.email:
+                    customer.email = data.customer_email
 
             customer_id = customer.id
 
@@ -158,9 +181,6 @@ class OrderService:
             if brand_row:
                 brand_prefix = brand_row.order_prefix
 
-        # Generate order number
-        order_number = await self.generate_order_number(brand_prefix)
-
         # Calculate estimated delivery (5-7 working days)
         estimated_delivery = date.today() + timedelta(days=7)
 
@@ -173,25 +193,22 @@ class OrderService:
         }
         source = source_map.get(data.source.lower(), OrderSource.DASHBOARD)
 
-        order = Order(
-            order_number=order_number,
+        # Every column we set on create. order_number/id/created_at/balance_paid are
+        # handled separately so an ENRICH (see below) never rewrites an order's identity.
+        field_values = dict(
             customer_id=customer_id,
             brand_id=data.brand_id,
             conversation_id=data.conversation_id,
             agent_id=agent_id,
-            # Status
             status=OrderStatus.CONFIRMED if data.razorpay_payment_id else OrderStatus.PENDING,
             service_type=data.service_type,
             payment_status=payment_status,
-            # Pricing
             subtotal=subtotal,
             discount=discount,
             discount_code=data.discount_code if hasattr(data, "discount_code") else None,
             amount=total,
             advance_amount=advance_amount,
             advance_paid=advance_paid,
-            balance_paid=Decimal("0"),
-            # Product/Design
             product_id=data.product_id,
             card_type=data.card_type,
             card_design=data.card_design,
@@ -199,25 +216,80 @@ class OrderService:
             customization_notes=data.customization_notes or data.special_instructions,
             name_on_card=data.name_on_card,
             name_position=data.name_position,
-            # Shipping
             shipping_name=data.shipping_name,
             shipping_phone=data.shipping_phone,
             shipping_address=data.shipping_address,
             shipping_city=data.shipping_city,
             shipping_state=data.shipping_state,
             shipping_pincode=data.shipping_pincode,
-            # Razorpay
             razorpay_order_id=data.razorpay_order_id,
             razorpay_payment_id=data.razorpay_payment_id,
-            # Other
             estimated_delivery=estimated_delivery,
             source=source,
             confirmed_at=datetime.utcnow() if data.razorpay_payment_id else None,
         )
 
-        self.db.add(order)
-        await self.db.commit()
+        # --- Idempotent upsert on razorpay_order_id ---------------------------------
+        # The website browser success-callback AND the Razorpay webhook can both
+        # finalize the SAME payment. Converge them onto ONE order: whoever arrives
+        # first INSERTs; the other ENRICHES that same row (fills the real
+        # product/price/customer, clears the webhook's "details pending" flag) instead
+        # of creating a duplicate + a second confirmation. The unique partial index on
+        # razorpay_order_id is the hard backstop for a true race (the losing INSERT
+        # raises IntegrityError -> we re-fetch and enrich).
+        existing = None
+        if data.razorpay_order_id:
+            existing = (
+                await self.db.execute(
+                    select(Order)
+                    .where(Order.razorpay_order_id == data.razorpay_order_id)
+                    .limit(1)
+                )
+            ).scalars().first()
+
+        is_new_order = existing is None
+        if existing is not None:
+            # Converge onto the existing order rather than duplicate it. Enrich only
+            # when the caller has richer data (website finalize); the webhook must not
+            # downgrade a real order back to a placeholder.
+            if enrich_if_exists:
+                self._enrich_order(existing, field_values)
+            order = existing
+            await self.db.commit()
+        else:
+            order = Order(
+                order_number=await self.generate_order_number(brand_prefix),
+                balance_paid=Decimal("0"),
+                **field_values,
+            )
+            self.db.add(order)
+            try:
+                await self.db.commit()
+            except IntegrityError:
+                # Lost the create race (unique razorpay_order_id) — the row exists now.
+                await self.db.rollback()
+                existing = None
+                if data.razorpay_order_id:
+                    existing = (
+                        await self.db.execute(
+                            select(Order)
+                            .where(Order.razorpay_order_id == data.razorpay_order_id)
+                            .limit(1)
+                        )
+                    ).scalars().first()
+                if existing is None:
+                    raise
+                is_new_order = False
+                if enrich_if_exists:
+                    self._enrich_order(existing, field_values)
+                order = existing
+                await self.db.commit()
+
         await self.db.refresh(order)
+        # Transient (non-persisted) marker so callers can tell an INSERT from a
+        # converge-onto-existing — the webhook uses it to avoid re-flagging /
+        # re-notifying an order the website path already created.
+        order._was_created = is_new_order
 
         # Load customer relationship
         await self.db.execute(
@@ -226,18 +298,56 @@ class OrderService:
             .where(Order.id == order.id)
         )
 
-        # Update lead score for order creation
-        try:
-            await score_order_event(
-                db=self.db,
-                customer_id=customer_id,
-                event_type="order_created",
-                order_value=total,
-            )
-        except Exception:
-            pass  # Don't fail order creation if scoring fails
+        # Update lead score for order creation (only for a genuinely new order — an
+        # enrich is the same order finalized by the other path, not a new event).
+        if is_new_order:
+            try:
+                await score_order_event(
+                    db=self.db,
+                    customer_id=customer_id,
+                    event_type="order_created",
+                    order_value=total,
+                )
+            except Exception:
+                pass  # Don't fail order creation if scoring fails
 
         return order
+
+    def _enrich_order(self, order: "Order", field_values: dict) -> None:
+        """
+        Fill a placeholder order (created by the other finalize path — typically the
+        webhook's "details pending" auto-capture) with the real order details, WITHOUT
+        changing its identity (order_number / id / created_at) or rewinding fulfilment.
+
+        Used by create_order's idempotent upsert so the website browser-callback and the
+        Razorpay webhook converge onto a single order instead of duplicating it.
+        """
+        was_autocapture = bool(order.flag_reason and "Auto-captured" in order.flag_reason)
+        # An order an agent has already advanced into fulfilment must never be rewound.
+        rewindable = {
+            OrderStatus.PENDING,
+            OrderStatus.CONFIRMED,
+            OrderStatus.ADVANCE_RECEIVED,
+        }
+        for key, value in field_values.items():
+            if key == "status":
+                if order.status in rewindable and value is not None:
+                    order.status = value
+                continue
+            if key == "advance_paid":
+                # Never reduce what's already recorded as paid.
+                order.advance_paid = max(order.advance_paid or Decimal("0"), value or Decimal("0"))
+                continue
+            if key == "confirmed_at":
+                order.confirmed_at = order.confirmed_at or value
+                continue
+            if key in ("customer_id", "brand_id") and value is None:
+                continue
+            setattr(order, key, value)
+        # It's now a real, complete order — drop the auto-capture review flag.
+        if was_autocapture:
+            order.flagged_for_review = False
+            order.flag_reason = None
 
     async def get_order(self, order_id: uuid.UUID) -> Optional[Order]:
         """Get order by ID with relationships."""
@@ -320,13 +430,27 @@ class OrderService:
             filters.append(Order.created_at <= datetime.combine(date_to, datetime.max.time()))
 
         if search:
-            search_filter = or_(
-                Order.order_number.ilike(f"%{search}%"),
-                Order.shipping_name.ilike(f"%{search}%"),
-                Order.shipping_phone.ilike(f"%{search}%"),
-                Order.design_description.ilike(f"%{search}%"),
+            like = f"%{search.strip()}%"
+            search_terms = [
+                Order.order_number.ilike(like),
+                Order.shipping_name.ilike(like),
+                Order.shipping_phone.ilike(like),
+                Order.design_description.ilike(like),
+            ]
+            # Also match the LINKED customer's name/phone — website/UPI orders often have
+            # blank shipping_* fields, so searching by the customer's identity must reach
+            # the customers table. Done via a subquery so both the main and count queries
+            # stay single-table (no join row-multiplication).
+            cust_conds = [Customer.name.ilike(like)]
+            digits = "".join(c for c in search if c.isdigit())
+            if digits:
+                # Customer.phone is stored 10-digit; match on the trailing digits so
+                # "+91…"/"91…"/"0…" inputs still find the customer.
+                cust_conds.append(Customer.phone.ilike(f"%{digits[-10:]}%"))
+            search_terms.append(
+                Order.customer_id.in_(select(Customer.id).where(or_(*cust_conds)))
             )
-            filters.append(search_filter)
+            filters.append(or_(*search_terms))
 
         if filters:
             query = query.where(and_(*filters))
