@@ -456,10 +456,21 @@ export function useUpdateCustomer() {
 }
 
 // Orders hooks
-export function useOrders(page = 1, status?: string, needsVerification?: boolean) {
+export function useOrders(
+  page = 1,
+  status?: string,
+  needsVerification?: boolean,
+  search?: string
+) {
   return useQuery({
-    queryKey: ['orders', page, status, needsVerification ? 'needs_verification' : undefined],
-    queryFn: () => api.getOrders(page, status, needsVerification),
+    queryKey: [
+      'orders',
+      page,
+      status,
+      needsVerification ? 'needs_verification' : undefined,
+      search?.trim() || undefined,
+    ],
+    queryFn: () => api.getOrders(page, status, needsVerification, search),
   });
 }
 

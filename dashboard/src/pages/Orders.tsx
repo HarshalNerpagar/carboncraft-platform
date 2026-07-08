@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -232,6 +232,7 @@ function CreatedByBadge({ type, agent }: { type?: string; agent?: { name: string
 export default function Orders() {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -270,27 +271,37 @@ export default function Orders() {
     setSelectedIds(new Set());
   }, [page, filterStatus]);
 
+  // Debounce the search box so we hit the API at most ~once per pause, not per keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  // A new search must start from page 1 — results span the WHOLE table (server-side
+  // search), not just the current page.
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch]);
+
   // Use the API hook to fetch orders. "Needs verification" is its own queue
   // (agent QR orders awaiting supervisor payment verification), not a status.
   const needsVerification = filterStatus === 'needs_verification';
   const backendStatus = needsVerification ? undefined : filterToBackendStatus[filterStatus];
-  const { data, isLoading, error } = useOrders(page, backendStatus, needsVerification);
+  const { data, isLoading, error } = useOrders(
+    page,
+    backendStatus,
+    needsVerification,
+    debouncedSearch || undefined
+  );
   const { data: orderStats } = useOrderStats();
 
   const orders: OrderItem[] = data?.items || [];
   const totalCount = data?.total || 0;
 
-  // Client-side search filtering
-  const filteredOrders = useMemo(() => {
-    if (!searchQuery) return orders;
-    const query = searchQuery.toLowerCase();
-    return orders.filter((order) =>
-      order.id.toLowerCase().includes(query) ||
-      (order.order_number || '').toLowerCase().includes(query) ||
-      (order.customer?.name || '').toLowerCase().includes(query) ||
-      (order.customer?.phone || '').includes(query)
-    );
-  }, [orders, searchQuery]);
+  // Search is performed SERVER-SIDE (see useOrders + debouncedSearch), so it spans the
+  // WHOLE table — including customer name/phone and orders on other pages — not just the
+  // ~20 rows currently loaded. `orders` is already the filtered result.
+  const filteredOrders = orders;
 
   // Bulk-ship selection helpers (per visible page)
   const selectableOnPage = filteredOrders.filter(isShippable);
