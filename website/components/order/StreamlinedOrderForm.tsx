@@ -227,6 +227,22 @@ export default function StreamlinedOrderForm({
       const finalAmount =
         selectedPayment.payNow + (formData.needsPickup ? 350 : 0);
 
+      // The full cart (minus razorpay ids) — sent now so the backend can stash it for
+      // the webhook (complete order if the browser never returns), and reused verbatim
+      // for the post-payment /orders/create below.
+      const orderBase = {
+        customerName: formData.customerName,
+        whatsappNumber: formData.whatsappNumber,
+        service: formData.service,
+        selectedColor: formData.selectedColor,
+        namePosition: formData.namePosition,
+        paymentOption: formData.paymentOption,
+        product: product,
+        paymentDetails: selectedPayment,
+        requirements: formData.requirements,
+        needsPickup: formData.needsPickup,
+      };
+
       // Create Razorpay order via API route
       const createOrderRes = await fetch("/api/payment/create-order", {
         method: "POST",
@@ -234,6 +250,7 @@ export default function StreamlinedOrderForm({
         body: JSON.stringify({
           amount: finalAmount,
           currency: "INR",
+          order: orderBase,
         }),
       });
 
@@ -264,24 +281,16 @@ export default function StreamlinedOrderForm({
               throw new Error("Payment verification failed");
             }
 
-            // Create order in Laravel Dashboard
+            // Create order in the dashboard backend (same cart we stashed, plus the
+            // razorpay ids now available). Idempotent with the webhook by razorpay_order_id.
             const orderRes = await fetch("/api/orders/create", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                customerName: formData.customerName,
-                whatsappNumber: formData.whatsappNumber,
-                service: formData.service,
-                selectedColor: formData.selectedColor,
-                namePosition: formData.namePosition,
-                paymentOption: formData.paymentOption,
+                ...orderBase,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpayOrderId: response.razorpay_order_id,
                 razorpaySignature: response.razorpay_signature,
-                product: product,
-                paymentDetails: selectedPayment,
-                requirements: formData.requirements,
-                needsPickup: formData.needsPickup,
               }),
             });
 

@@ -6,6 +6,7 @@ import {
   validateRequest,
   validationErrorResponse,
 } from "@/lib/validations";
+import { API_BASE_URL, WEBSITE_API_KEY } from "@/lib/api-config";
 
 // Lazy-initialize Razorpay to avoid build-time errors when env vars are not available
 let razorpayInstance: Razorpay | null = null;
@@ -22,6 +23,28 @@ function getRazorpay(): Razorpay {
     razorpayInstance = new Razorpay({ key_id, key_secret });
   }
   return razorpayInstance;
+}
+
+/**
+ * Best-effort: stash the full cart on the shared backend, keyed by the Razorpay order
+ * id, so the Razorpay webhook can rebuild a COMPLETE order if the browser success
+ * callback never fires (the UPI silent-leak case). Never blocks or fails checkout.
+ */
+async function stashCart(razorpayOrderId: string, order: unknown): Promise<void> {
+  if (!order || !WEBSITE_API_KEY) return;
+  try {
+    await fetch(`${API_BASE_URL}/orders/stash-cart`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-Key": WEBSITE_API_KEY,
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ razorpay_order_id: razorpayOrderId, order }),
+    });
+  } catch (err) {
+    console.error("stash-cart failed:", err);
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -42,6 +65,8 @@ export async function POST(request: NextRequest) {
     }
 
     const { amount, currency, receipt, notes } = validation.data;
+    // Full checkout cart (not part of the payment schema) — stashed for the webhook.
+    const orderPayload = (body as { order?: unknown })?.order;
 
     // Get Razorpay instance (will throw if not configured)
     const razorpay = getRazorpay();
@@ -51,11 +76,21 @@ export async function POST(request: NextRequest) {
       amount: Math.round(amount * 100), // Razorpay expects amount in paise
       currency: currency as "INR" | "USD",
       receipt: receipt || `order_${Date.now()}`,
-      notes: (notes || {}) as Record<string, string>,
+      // Tag the order so the shared backend's Razorpay webhook can attribute the brand
+      // AND tell a website checkout apart from an agent razorpay.me link — enabling
+      // server-side capture if the browser callback never fires (UPI silent-leak fix).
+      notes: {
+        brand: "carboncraft",
+        kind: "website_order",
+        ...((notes || {}) as Record<string, string>),
+      },
     };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const order = await razorpay.orders.create(options as any);
+
+    // Best-effort: stash the cart so a captured-but-abandoned order comes through complete.
+    await stashCart(order.id, orderPayload);
 
     // Return Razorpay order details
     return NextResponse.json({

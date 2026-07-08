@@ -74,7 +74,9 @@ async def _capture_website_order(
     from app.services.order_service import OrderService
     from app.services.payment_service import PaymentService
     from app.api.website.orders import (
+        WebsiteOrderCreate,
         send_card_details_link,
+        _build_website_order_create,
         _send_order_confirmation_notification,
     )
 
@@ -142,35 +144,75 @@ async def _capture_website_order(
         if email in ("", "void@razorpay.com"):
             email = None
 
-        # 5. Create a minimal, FLAGGED order (product/full price confirmed by the team).
-        #    Idempotent on razorpay_order_id with enrich_if_exists=False: if the website
-        #    finalize won the race and already created the REAL order, converge onto it and
-        #    do NOT overwrite it with this placeholder (create_order returns it unchanged).
+        # 5. Read the cart we stashed at checkout (Phase 2). If present, build a COMPLETE
+        #    order (real product/price/customer); otherwise fall back to a minimal,
+        #    FLAGGED "details pending" placeholder (Phase 1 — old checkout or expired stash).
         svc = OrderService(db)
-        order = await svc.create_order(
-            OrderCreate(
-                customer_phone=phone10, customer_email=email, brand_id=brand.id,
-                card_type=CardType.CUSTOM_DESIGN, card_design="Website order — details pending",
-                service_type=ServiceType.DIY, subtotal=amount,
-                payment_option="advance", advance_payment=amount, source="website",
-                razorpay_order_id=razorpay_order_id,
-            ),
-            enrich_if_exists=False,
-        )
+        stash = None
+        try:
+            raw = await r.get(f"cc:rzp:pending:{razorpay_order_id}")
+            if raw:
+                stash = json.loads(raw)
+        except Exception as e:
+            logger.warning("Razorpay webhook: stash read failed", razorpay_order_id=razorpay_order_id, error=str(e))
+
+        order = None
+        # Try the COMPLETE path from the stashed cart, via the SAME builder the browser
+        # uses. Any parse/build error here must NOT lose the payment — fall through to the
+        # minimal placeholder below. enrich_if_exists=True: if the website finalized in a
+        # race, converge onto that real order.
+        if stash and isinstance(stash.get("order"), dict):
+            try:
+                wdata = WebsiteOrderCreate(**stash["order"])
+                wdata.razorpayOrderId = razorpay_order_id
+                wdata.razorpayPaymentId = razorpay_payment_id
+                wdata.razorpaySignature = None
+                notify_name = wdata.customerName or "Customer"
+                notify_phone = wdata.whatsappNumber or phone10
+                notify_email = wdata.email or email
+                notify_product = wdata.product.name
+                order = await svc.create_order(
+                    _build_website_order_create(wdata, brand, notify_name, notify_phone, notify_email),
+                    enrich_if_exists=True,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Razorpay webhook: stash rebuild failed — using placeholder",
+                    razorpay_order_id=razorpay_order_id, error=str(e),
+                )
+                order = None
+
+        # Fall back to a minimal, FLAGGED placeholder (no usable stash). enrich_if_exists
+        # =False so a race never downgrades a real order the website already finalized.
+        if order is None:
+            notify_name, notify_phone, notify_email = "there", phone10, email
+            notify_product = "your metal card"
+            order = await svc.create_order(
+                OrderCreate(
+                    customer_phone=phone10, customer_email=email, brand_id=brand.id,
+                    card_type=CardType.CUSTOM_DESIGN, card_design="Website order — details pending",
+                    service_type=ServiceType.DIY, subtotal=amount,
+                    payment_option="advance", advance_payment=amount, source="website",
+                    razorpay_order_id=razorpay_order_id,
+                ),
+                enrich_if_exists=False,
+            )
+            if getattr(order, "_was_created", True):
+                order.flagged_for_review = True
+                order.flag_reason = (
+                    "Auto-captured via Razorpay webhook (browser did not finalize) — "
+                    "confirm product, full price, and advance vs full payment."
+                )
+                await db.commit()
+
         if not getattr(order, "_was_created", True):
-            # The website path already finalized this payment into a real order — nothing
-            # to auto-capture. Leave it untouched (it sends its own confirmation).
+            # The website path already finalized this payment into a real order — it was
+            # converged/enriched above; don't re-notify (it sends its own confirmation).
             logger.info(
                 "Razorpay webhook: order already finalized by website — skipping",
                 razorpay_order_id=razorpay_order_id, order_number=order.order_number,
             )
             return True
-        order.flagged_for_review = True
-        order.flag_reason = (
-            "Auto-captured via Razorpay webhook (browser did not finalize) — "
-            "confirm product, full price, and advance vs full payment."
-        )
-        await db.commit()
         oid, onum = order.id, order.order_number
 
         # 6. Record the payment (verified against Razorpay; sets advance_paid + status).
@@ -185,19 +227,20 @@ async def _capture_website_order(
 
         logger.info(
             "Razorpay webhook: website order AUTO-CAPTURED",
-            order_number=onum, brand=brand.slug, amount=str(amount), phone=(phone10 or "")[-4:],
+            order_number=onum, brand=brand.slug, amount=str(amount),
+            phone=(notify_phone or "")[-4:], complete=bool(stash),
         )
 
         # 7. Notify the customer (best-effort): order-confirmed + card-details.
-        if phone10:
+        if notify_phone:
             deliv = (date.today() + timedelta(days=7)).strftime("%d %B %Y")
             try:
                 await _send_order_confirmation_notification(
-                    phone=phone10, customer_name="there", order_number=onum,
-                    product_name="your metal card", amount=amount, payment_type="advance",
+                    phone=notify_phone, customer_name=notify_name, order_number=onum,
+                    product_name=notify_product, amount=amount, payment_type="advance",
                     estimated_delivery=deliv, brand_id=brand.id, brand_name=brand.name,
-                    brand_color=brand.color, brand_slug=brand.slug, email=email,
-                    send_whatsapp=True, send_email=bool(email),
+                    brand_color=brand.color, brand_slug=brand.slug, email=notify_email,
+                    send_whatsapp=True, send_email=bool(notify_email),
                     razorpay_order_id=razorpay_order_id,
                 )
             except Exception as e:
