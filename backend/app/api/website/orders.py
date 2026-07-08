@@ -10,6 +10,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Union
@@ -17,7 +18,7 @@ from uuid import UUID
 
 import razorpay
 import structlog
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -180,6 +181,16 @@ class RazorpayOrderResponse(BaseModel):
     razorpay_key_id: str
     amount: int  # Amount in paise
     currency: str = "INR"
+
+
+class StashCartRequest(BaseModel):
+    """Stash a checkout cart for a Razorpay order minted client-side (CarbonCraft),
+    so the webhook can build a COMPLETE order on a browser-callback miss. The cart is a
+    raw dict (validated by the webhook on read, not here) so a shape mismatch can never
+    reject the request and break checkout."""
+
+    razorpay_order_id: str
+    order: dict
 
 
 def _map_card_type(product_name: str, selected_color: Optional[str]) -> CardType:
@@ -526,6 +537,86 @@ async def _send_order_confirmation_notification(
         await release_order_confirmation(razorpay_order_id)
 
 
+def _build_website_order_create(
+    data: WebsiteOrderCreate,
+    brand: Brand,
+    resolved_name: str,
+    resolved_phone: Optional[str],
+    resolved_email: Optional[str],
+) -> OrderCreate:
+    """
+    Map a website checkout payload -> OrderCreate (pricing + card type + shipping).
+
+    The SINGLE source of truth shared by the browser finalize endpoint
+    (create_website_order) and the Razorpay webhook's stash-based capture, so both build
+    an identical order and the pricing (COD surcharge, pickup fee) can never diverge.
+    """
+    service_type = ServiceType.DIY if data.service == "diy" else ServiceType.FULL_SERVICE
+    payment_option = "advance"
+    if data.paymentOption == "full-payment":
+        payment_option = "full"
+    elif data.paymentOption == "cod":
+        payment_option = "cod"
+
+    # subtotal = (card price [+20% COD, applied server-side]) + brand pickup fee if chosen.
+    pickup_fee = get_pickup_fee(brand.slug)
+    card_price = Decimal(str(data.paymentDetails.price))
+    if payment_option == "cod":
+        card_price = (card_price * COD_SURCHARGE_MULTIPLIER).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    subtotal = card_price + (pickup_fee if data.needsPickup else Decimal("0"))
+
+    return OrderCreate(
+        customer_name=resolved_name,
+        customer_phone=resolved_phone,
+        customer_email=resolved_email,
+        service_type=service_type,
+        card_type=_map_card_type(data.product.name, data.selectedColor),
+        card_design=data.product.name,
+        customization_notes=data.requirements,
+        name_on_card=data.nameOnCard,
+        name_position=data.namePosition or "front",
+        shipping_name=resolved_name,
+        shipping_phone=resolved_phone,
+        shipping_address=data.shippingAddress or "To be collected",
+        shipping_city=data.shippingCity or "To be collected",
+        shipping_state=data.shippingState or "To be collected",
+        shipping_pincode=data.shippingPincode or "000000",
+        subtotal=subtotal,
+        discount=Decimal(str(data.paymentDetails.discount or 0)),
+        payment_option=payment_option,
+        razorpay_payment_id=data.razorpayPaymentId,
+        razorpay_order_id=data.razorpayOrderId,
+        source="website",
+        brand_id=brand.id,
+    )
+
+
+async def _stash_pending_order(razorpay_order_id: str, order: dict, brand: Brand) -> None:
+    """
+    Stash the full checkout cart (raw dict) in Redis keyed by razorpay_order_id (TTL 48h)
+    so the Razorpay webhook can build a COMPLETE order if the browser success-callback
+    never fires (the UPI silent-leak case).
+
+    Stored UNVALIDATED on purpose: this runs on the checkout hot path and must NEVER break
+    payment. The webhook validates the cart when it reads it and falls back to a minimal
+    placeholder if it doesn't parse. Best-effort — swallows its own errors.
+    """
+    if not razorpay_order_id or not isinstance(order, dict):
+        return
+    import redis.asyncio as aioredis
+
+    r = aioredis.from_url(settings.redis_url)
+    try:
+        payload = {"brand": brand.slug, "order": order}
+        await r.set(
+            f"cc:rzp:pending:{razorpay_order_id}", json.dumps(payload, default=str), ex=48 * 3600
+        )
+    finally:
+        await r.aclose()
+
+
 @router.post("/create", response_model=WebsiteOrderResponse)
 async def create_website_order(
     data: WebsiteOrderCreate,
@@ -545,19 +636,6 @@ async def create_website_order(
         brand=brand.slug,
     )
 
-    # Map service type
-    service_type = ServiceType.DIY if data.service == "diy" else ServiceType.FULL_SERVICE
-
-    # Map payment option
-    payment_option = "advance"  # default
-    if data.paymentOption == "full-payment":
-        payment_option = "full"
-    elif data.paymentOption == "cod":
-        payment_option = "cod"
-
-    # Map card type
-    card_type = _map_card_type(data.product.name, data.selectedColor)
-
     # Pay-first checkout defers contact details until AFTER payment — read the
     # payer's phone/email back from the Razorpay payment so we can reach them
     # immediately and dedupe the customer correctly. Falls back to whatever the
@@ -571,49 +649,15 @@ async def create_website_order(
     resolved_phone = data.whatsappNumber or rz_contact.get("contact")
     resolved_email = data.email or rz_contact.get("email")
 
-    # Create order
+    # Build the order (pricing + card type + shipping) via the shared builder — the
+    # same one the Razorpay webhook uses for its stash-based capture, so both paths
+    # produce an identical order.
     order_service = OrderService(db)
-
-    # Calculate subtotal: (card price [+20% for COD]) + pickup fee if applicable.
-    # COD carries a +20% surcharge applied SERVER-SIDE (the client only sends the
-    # base price + the "cod" option) — the surcharged total is what the courier
-    # collects on delivery. The doorstep-pickup add-on is brand-specific
-    # (CC ₹350 / ME ₹400). All of this is folded into order.amount so
-    # balance = amount - paid stays correct.
-    PICKUP_FEE = get_pickup_fee(brand.slug)
-    card_price = Decimal(str(data.paymentDetails.price))
-    if payment_option == "cod":
-        card_price = (card_price * COD_SURCHARGE_MULTIPLIER).quantize(
-            Decimal("1"), rounding=ROUND_HALF_UP
-        )
-    subtotal = card_price
-    if data.needsPickup:
-        subtotal += PICKUP_FEE
-
-    order_data = OrderCreate(
-        customer_name=resolved_name,
-        customer_phone=resolved_phone,
-        customer_email=resolved_email,
-        service_type=service_type,
-        card_type=card_type,
-        card_design=data.product.name,
-        customization_notes=data.requirements,
-        name_on_card=data.nameOnCard,
-        name_position=data.namePosition or "front",
-        shipping_name=resolved_name,
-        shipping_phone=resolved_phone,
-        shipping_address=data.shippingAddress or "To be collected",
-        shipping_city=data.shippingCity or "To be collected",
-        shipping_state=data.shippingState or "To be collected",
-        shipping_pincode=data.shippingPincode or "000000",
-        subtotal=subtotal,
-        discount=Decimal(str(data.paymentDetails.discount or 0)),
-        payment_option=payment_option,
-        razorpay_payment_id=data.razorpayPaymentId,
-        razorpay_order_id=data.razorpayOrderId,
-        source="website",
-        brand_id=brand.id,
+    order_data = _build_website_order_create(
+        data, brand, resolved_name, resolved_phone, resolved_email
     )
+    service_type = order_data.service_type
+    payment_option = order_data.payment_option
 
     try:
         order = await order_service.create_order(order_data)
@@ -1066,6 +1110,9 @@ async def track_order(
 @router.post("/create-razorpay-order", response_model=RazorpayOrderResponse)
 async def create_razorpay_order_for_checkout(
     amount: float = Query(..., gt=0, description="Amount in INR"),
+    # Raw cart (UNVALIDATED — never reject checkout on a cart-shape mismatch; the webhook
+    # validates it on read). Stashed so the webhook can build a complete order on a miss.
+    order: Optional[dict] = Body(default=None, embed=True),
     db: AsyncSession = Depends(get_db),
     brand: Brand = Depends(get_website_brand),
 ):
@@ -1162,6 +1209,14 @@ async def create_razorpay_order_for_checkout(
             amount=amount,
         )
 
+        # Phase 2: stash the full cart so the webhook can build a COMPLETE order if the
+        # browser success-callback never fires (UPI silent-leak). Best-effort.
+        if order is not None:
+            try:
+                await _stash_pending_order(razorpay_order["id"], order, brand)
+            except Exception as e:
+                logger.warning("Razorpay order: cart stash failed", error=str(e))
+
         return RazorpayOrderResponse(
             success=True,
             razorpay_order_id=razorpay_order["id"],
@@ -1176,6 +1231,25 @@ async def create_razorpay_order_for_checkout(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"success": False, "message": f"Payment gateway error: {str(e)}"},
         )
+
+
+@router.post("/stash-cart")
+async def stash_website_cart(
+    payload: StashCartRequest,
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    Stash a checkout cart for a Razorpay order minted CLIENT-SIDE (CarbonCraft mints its
+    own Razorpay order), so the webhook can build a COMPLETE order on a browser-callback
+    miss. MetalExpress mints via create-razorpay-order and stashes there instead.
+    Best-effort — failures never block checkout.
+    """
+    try:
+        await _stash_pending_order(payload.razorpay_order_id, payload.order, brand)
+    except Exception as e:
+        logger.warning("stash-cart failed", razorpay_order_id=payload.razorpay_order_id, error=str(e))
+        return {"success": False}
+    return {"success": True}
 
 
 @router.get("/status/{order_number}")
