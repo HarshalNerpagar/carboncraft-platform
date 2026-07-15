@@ -179,3 +179,4 @@ backend/scripts/output/
 *.bak
 *.bak.*
 *.orig
+exports/
