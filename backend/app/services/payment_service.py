@@ -58,18 +58,43 @@ def get_price_catalog(brand_slug: str) -> dict:
 
 # Doorstep card-pickup add-on fee per brand (₹). The customer can opt in at
 # checkout to have us collect their card instead of couriering it themselves.
-# CarbonCraft = ₹350 (existing); MetalExpress = ₹400. Server-side truth — the
-# client never sets the fee (it only sends a needsPickup flag).
+# CarbonCraft = ₹400 (new site, 2026-07); MetalExpress = ₹400. Server-side truth —
+# the client never sets the fee (it only sends a needsPickup flag).
 DEFAULT_PICKUP_FEE = Decimal("400")
 _BRAND_PICKUP_FEE = {
-    "carboncraft": Decimal("350"),
+    "carboncraft": Decimal("400"),
     "metalexpress": Decimal("400"),
+}
+
+# Fees still accepted in payment validation beyond the current one. CarbonCraft's
+# OLD site charged ₹350 and its stashed carts live up to 48h — drop the 350 entry
+# once the old website is fully retired.
+_BRAND_LEGACY_PICKUP_FEES = {
+    "carboncraft": (Decimal("350"),),
+}
+
+# Reserve-deposit tiers per brand (₹) accepted as an online "advance" charge.
+# CarbonCraft's new site reserves Classic with ₹1,000 and TapNpay with ₹2,000;
+# MetalExpress keeps the single ₹1,000 advance.
+_BRAND_ADVANCE_DEPOSITS = {
+    "carboncraft": (Decimal("1000"), Decimal("2000")),
+    "metalexpress": (Decimal("1000"),),
 }
 
 
 def get_pickup_fee(brand_slug: str) -> Decimal:
     """Return the doorstep-pickup add-on fee for a brand."""
     return _BRAND_PICKUP_FEE.get(brand_slug, DEFAULT_PICKUP_FEE)
+
+
+def get_accepted_pickup_fees(brand_slug: str) -> tuple:
+    """All pickup fees payment validation accepts for a brand (current + legacy)."""
+    return (get_pickup_fee(brand_slug),) + _BRAND_LEGACY_PICKUP_FEES.get(brand_slug, ())
+
+
+def get_advance_deposits(brand_slug: str) -> tuple:
+    """Valid online reserve-deposit amounts for a brand."""
+    return _BRAND_ADVANCE_DEPOSITS.get(brand_slug, (Decimal("1000"),))
 
 
 class PaymentService:

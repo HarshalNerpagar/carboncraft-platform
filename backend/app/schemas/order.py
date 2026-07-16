@@ -120,6 +120,9 @@ class OrderCreate(BaseModel):
         description="Payment option: advance (₹1000), full, or cod"
     )
     advance_payment: Optional[Decimal] = Field(None, ge=Decimal("0"), description="Advance payment amount received")
+    # Website checkout's actual online advance (tier deposit + upfront add-ons).
+    # When set, overrides the legacy ₹1,000 default in the advance/cod math.
+    website_advance_amount: Optional[Decimal] = Field(None, ge=Decimal("0"))
     razorpay_payment_id: Optional[str] = None
     razorpay_order_id: Optional[str] = None
 

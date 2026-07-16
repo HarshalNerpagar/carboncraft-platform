@@ -31,6 +31,8 @@ class FileService:
         "image/png",
         "image/webp",
         "image/gif",
+        "image/heic",
+        "image/heif",
     }
     ALLOWED_AUDIO_TYPES: Set[str] = {
         "audio/mpeg",
@@ -47,7 +49,7 @@ class FileService:
     }
     ALLOWED_DOC_TYPES: Set[str] = {"application/pdf"}
 
-    ALLOWED_IMAGE_EXTENSIONS: Set[str] = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+    ALLOWED_IMAGE_EXTENSIONS: Set[str] = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"}
     ALLOWED_AUDIO_EXTENSIONS: Set[str] = {".mp3", ".wav", ".m4a", ".ogg", ".webm"}
     ALLOWED_VIDEO_EXTENSIONS: Set[str] = {".mp4", ".webm", ".mov"}
     ALLOWED_DOC_EXTENSIONS: Set[str] = {".pdf"}

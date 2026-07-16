@@ -77,6 +77,7 @@ async def _capture_website_order(
         WebsiteOrderCreate,
         send_card_details_link,
         _build_website_order_create,
+        _link_custom_uploads,
         _send_order_confirmation_notification,
     )
 
@@ -175,6 +176,14 @@ async def _capture_website_order(
                     _build_website_order_create(wdata, brand, notify_name, notify_phone, notify_email),
                     enrich_if_exists=True,
                 )
+                # Custom orders: attach pre-uploaded design files (best-effort).
+                try:
+                    await _link_custom_uploads(db, order, wdata.customImageRefs)
+                except Exception as le:
+                    logger.warning(
+                        "Razorpay webhook: custom upload linking failed",
+                        razorpay_order_id=razorpay_order_id, error=str(le),
+                    )
             except Exception as e:
                 logger.warning(
                     "Razorpay webhook: stash rebuild failed — using placeholder",
@@ -315,6 +324,24 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
                 )
         # Otherwise (balance payment-link, etc.) reconcile against an existing order.
         if not handled:
+            # Website balance payments (new site's /track "pay balance") tag the
+            # Razorpay ORDER notes with kind=website_balance + order_number; the
+            # payment entity itself may not carry them, so resolve from the order.
+            if not order_number and razorpay_order_id:
+                try:
+                    import razorpay as razorpay_sdk
+
+                    client = razorpay_sdk.Client(
+                        auth=(settings.razorpay_key_id, settings.razorpay_key_secret)
+                    )
+                    rzp_order_notes = (client.order.fetch(razorpay_order_id).get("notes") or {})
+                    if rzp_order_notes.get("kind") == "website_balance":
+                        order_number = rzp_order_notes.get("order_number")
+                except Exception as e:
+                    logger.warning(
+                        "Razorpay webhook: order-notes lookup failed",
+                        razorpay_order_id=razorpay_order_id, error=str(e),
+                    )
             try:
                 await PaymentService(db).record_payment_link_paid(
                     payment_link_id=payment_link_id,

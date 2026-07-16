@@ -13,7 +13,7 @@ import hmac
 import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional, Union
+from typing import List, Optional, Union
 from uuid import UUID
 
 import razorpay
@@ -33,7 +33,12 @@ from app.models.payment import PaymentType
 from app.schemas.order import OrderCreate
 from app.utils.phone import normalize_phone_for_db
 from app.services.order_service import OrderService
-from app.services.payment_service import PaymentService, get_pickup_fee
+from app.services.payment_service import (
+    PaymentService,
+    get_accepted_pickup_fees,
+    get_advance_deposits,
+    get_pickup_fee,
+)
 from app.services.notification_service import notification_service
 from app.services.email_service import email_service
 
@@ -44,6 +49,15 @@ BRAND_TRACK_URL = {
 
 # Cash-on-delivery surcharge (+20%) applied to the card price, server-side.
 COD_SURCHARGE_MULTIPLIER = Decimal("1.20")
+
+# New-site (2026-07) reserve-deposit per tier. A cart that carries one of these
+# tiers uses the tier deposit as its online advance and the new COD model
+# (+20% on the BALANCE only, never on the deposit). Legacy carts (no tier)
+# keep the original ₹1,000-advance / +20%-on-price behavior untouched.
+WEBSITE_TIER_DEPOSITS = {
+    "classic": Decimal("1000"),
+    "tapnpay": Decimal("2000"),
+}
 
 logger = structlog.get_logger(__name__)
 
@@ -102,6 +116,15 @@ class WebsiteOrderCreate(BaseModel):
     shippingState: Optional[str] = None
     shippingPincode: Optional[str] = None
 
+    # --- New-site (2026-07) checkout extras — all optional so legacy carts stay valid.
+    # tier drives the deposit (₹1,000 Classic / ₹2,000 TapNpay) + new COD math.
+    tier: Optional[str] = Field(None, max_length=20, description="'classic' | 'tapnpay'")
+    kind: Optional[str] = Field(None, max_length=20, description="'catalog' | 'custom'")
+    plan: Optional[str] = Field(None, max_length=20, description="'deposit' | 'cod' (display only)")
+    campaign: Optional[str] = Field(None, max_length=64)
+    # OrderAttachment ids returned by /orders/custom-upload — linked to the order on create.
+    customImageRefs: Optional[List[str]] = None
+
 
 class WebsiteOrderResponse(BaseModel):
     """Matches Laravel OrderApiController response."""
@@ -156,6 +179,36 @@ class CardDetailsSubmit(BaseModel):
     shippingState: Optional[str] = Field(None, max_length=100)
     shippingPincode: Optional[str] = Field(None, max_length=10)
     shippingPhone: Optional[str] = Field(None, max_length=20)
+
+
+class BalancePaymentSubmit(BaseModel):
+    """Browser-side finalize for an on-site balance payment (new site's /track page).
+    Signature required (fail-closed); the recorded amount always comes from Razorpay."""
+
+    orderNumber: str = Field(..., max_length=30)
+    razorpayPaymentId: str = Field(..., max_length=64)
+    razorpayOrderId: str = Field(..., max_length=64)
+    razorpaySignature: str = Field(..., max_length=256)
+    # Display-only extras the site includes; never trusted.
+    kind: Optional[str] = None
+    balance: Optional[float] = None
+
+
+class RefundRequestSubmit(BaseModel):
+    """Customer-initiated refund request from the website (pre-crafting only)."""
+
+    orderNumber: str = Field(..., max_length=30)
+    reason: Optional[str] = Field(None, max_length=1000)
+
+
+# Order statuses a customer may still self-serve a refund request from
+# ("refundable until engraving starts").
+REFUND_REQUESTABLE_STATUSES = {
+    OrderStatus.PENDING,
+    OrderStatus.CONFIRMED,
+    OrderStatus.ADVANCE_RECEIVED,
+    OrderStatus.DESIGN_PENDING,
+}
 
 
 class OrderTrackRequest(BaseModel):
@@ -559,13 +612,31 @@ def _build_website_order_create(
         payment_option = "cod"
 
     # subtotal = (card price [+20% COD, applied server-side]) + brand pickup fee if chosen.
+    # New-site carts carry a tier: their deposit is tier-based and COD adds +20% on the
+    # BALANCE only (the deposit is exempt). Legacy carts keep the original model.
+    tier_deposit = WEBSITE_TIER_DEPOSITS.get(data.tier or "")
     pickup_fee = get_pickup_fee(brand.slug)
+    if brand.slug == "carboncraft" and not tier_deposit:
+        # Legacy CarbonCraft carts (retired site, stash lives ≤48h) charged ₹350.
+        pickup_fee = Decimal("350")
     card_price = Decimal(str(data.paymentDetails.price))
     if payment_option == "cod":
-        card_price = (card_price * COD_SURCHARGE_MULTIPLIER).quantize(
-            Decimal("1"), rounding=ROUND_HALF_UP
-        )
+        if tier_deposit:
+            balance = card_price - tier_deposit
+            card_price = tier_deposit + (balance * COD_SURCHARGE_MULTIPLIER).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        else:
+            card_price = (card_price * COD_SURCHARGE_MULTIPLIER).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
     subtotal = card_price + (pickup_fee if data.needsPickup else Decimal("0"))
+
+    # New-site online advance = tier deposit + pickup add-on (both charged upfront),
+    # so order.balance stays exactly the customer-facing "balance before dispatch".
+    website_advance = None
+    if tier_deposit and payment_option in ("advance", "cod"):
+        website_advance = tier_deposit + (pickup_fee if data.needsPickup else Decimal("0"))
 
     return OrderCreate(
         customer_name=resolved_name,
@@ -590,7 +661,34 @@ def _build_website_order_create(
         razorpay_order_id=data.razorpayOrderId,
         source="website",
         brand_id=brand.id,
+        website_advance_amount=website_advance,
     )
+
+
+async def _link_custom_uploads(db: AsyncSession, order, refs: Optional[List[str]]) -> None:
+    """
+    Attach pre-uploaded custom-design files (/orders/custom-upload, order_id=None)
+    to a just-created order so they show on the dashboard order view. Best-effort:
+    non-UUID refs (e.g. the frontend's testmode-N placeholders) and already-linked
+    attachments are skipped silently — a bad ref must never fail order creation.
+    """
+    if not refs:
+        return
+    from app.models.order_attachment import OrderAttachment
+
+    linked = 0
+    for ref in refs[:10]:
+        try:
+            attachment_id = UUID(str(ref))
+        except (ValueError, TypeError):
+            continue
+        attachment = await db.get(OrderAttachment, attachment_id)
+        if attachment is not None and attachment.order_id is None:
+            attachment.order_id = order.id
+            linked += 1
+    if linked:
+        await db.commit()
+        logger.info("Custom uploads linked to order", order_number=order.order_number, count=linked)
 
 
 async def _stash_pending_order(razorpay_order_id: str, order: dict, brand: Brand) -> None:
@@ -661,6 +759,12 @@ async def create_website_order(
 
     try:
         order = await order_service.create_order(order_data)
+
+        # Custom orders: attach the customer's pre-uploaded design files (best-effort).
+        try:
+            await _link_custom_uploads(db, order, data.customImageRefs)
+        except Exception as e:
+            logger.warning("Custom upload linking failed", order_number=order.order_number, error=str(e))
 
         # Record payment if Razorpay details provided
         if data.razorpayPaymentId and data.razorpayOrderId:
@@ -1127,7 +1231,6 @@ async def create_razorpay_order_for_checkout(
 
     PRODUCT_PRICE_CATALOG = get_price_catalog(brand.slug)
     pickup_fee = get_pickup_fee(brand.slug)
-    advance_with_pickup = Decimal("1000") + pickup_fee
 
     logger.info("Creating Razorpay order for website", amount=amount, brand=brand.slug)
 
@@ -1137,37 +1240,83 @@ async def create_razorpay_order_for_checkout(
             detail={"success": False, "message": "Payment gateway not configured"},
         )
 
-    # SECURITY: Validate amount against product catalog
-    # Build set of all valid amounts (base prices, min prices, and advance amounts)
     requested = Decimal(str(amount))
-    valid_amounts = set()
-    for product_key, prices in PRODUCT_PRICE_CATALOG.items():
-        base = prices["base"]
-        min_price = prices["min"]
-        # Full payment: any amount between min and base
-        # Advance payment: ₹1000 is standard advance
-        valid_amounts.add(base)
-        valid_amounts.add(min_price)
-        valid_amounts.add(Decimal("1000"))  # Standard advance
-        # Also allow amounts with the brand's pickup fee added
-        valid_amounts.add(base + pickup_fee)
-        valid_amounts.add(min_price + pickup_fee)
-        valid_amounts.add(advance_with_pickup)  # Advance + pickup
 
-    # Check if amount is valid (exact match against any valid price point)
-    # Allow any amount that falls within a product's min-max range
-    amount_valid = False
-    for product_key, prices in PRODUCT_PRICE_CATALOG.items():
-        base = prices["base"]
-        min_price = prices["min"]
-        # Full payment range (with/without pickup)
-        if min_price <= requested <= base + pickup_fee:
-            amount_valid = True
-            break
-        # Standard advance (₹1000, or ₹1000 + pickup fee)
-        if requested in (Decimal("1000"), advance_with_pickup):
-            amount_valid = True
-            break
+    # --- Balance payment mint (new site's /track "pay balance") -----------------
+    # The cart body carries {kind: "balance", orderNumber}: validate the amount
+    # against THAT order's outstanding balance (server-side truth, not the catalog)
+    # and tag the Razorpay order so the webhook reconciles it as a balance payment
+    # instead of auto-creating a new order.
+    if isinstance(order, dict) and order.get("kind") == "balance":
+        order_number = str(order.get("orderNumber") or "").strip().upper()
+        existing = await OrderService(db).get_order_by_number(order_number) if order_number else None
+        if existing is None or existing.brand_id != brand.id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"success": False, "message": "Order not found"},
+            )
+        already_paid = (existing.advance_paid or Decimal("0")) + (existing.balance_paid or Decimal("0"))
+        balance_due = existing.amount - already_paid
+        if balance_due <= 0 or not (Decimal("1") <= requested <= balance_due):
+            logger.warning(
+                "Balance mint rejected: amount does not match balance due",
+                order_number=order_number, requested=str(requested), balance_due=str(balance_due),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"success": False, "message": "Amount does not match the order's balance."},
+            )
+        client = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
+        try:
+            razorpay_order = client.order.create(
+                {
+                    "amount": int(requested * 100),
+                    "currency": "INR",
+                    "receipt": f"bal_{order_number}"[:40],
+                    "notes": {
+                        "brand": brand.slug,
+                        "kind": "website_balance",
+                        "order_number": order_number,
+                    },
+                }
+            )
+        except Exception as e:
+            logger.error("Razorpay balance order creation failed", error=str(e))
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={"success": False, "message": f"Payment gateway error: {str(e)}"},
+            )
+        logger.info(
+            "Razorpay BALANCE order created", razorpay_order_id=razorpay_order["id"],
+            order_number=order_number, amount=str(requested),
+        )
+        return RazorpayOrderResponse(
+            success=True,
+            razorpay_order_id=razorpay_order["id"],
+            razorpay_key_id=settings.razorpay_key_id,
+            amount=int(requested * 100),
+            currency="INR",
+        )
+
+    # --- Standard checkout mint: validate amount against the brand catalog ------
+    # Accepted: any full-payment amount inside a product's min..base(+pickup) range,
+    # or a reserve deposit (brand tiers: CC ₹1,000/₹2,000) + optionally a pickup fee
+    # (current or legacy — the old site's ₹350 carts live up to 48h in the stash).
+    deposits = get_advance_deposits(brand.slug)
+    accepted_pickup_fees = get_accepted_pickup_fees(brand.slug)
+    valid_advance_amounts = {
+        d + p for d in deposits for p in (Decimal("0"), *accepted_pickup_fees)
+    }
+
+    amount_valid = requested in valid_advance_amounts
+    if not amount_valid:
+        for product_key, prices in PRODUCT_PRICE_CATALOG.items():
+            base = prices["base"]
+            min_price = prices["min"]
+            # Full payment range (with/without pickup)
+            if min_price <= requested <= base + pickup_fee:
+                amount_valid = True
+                break
 
     if not amount_valid:
         logger.warning(
@@ -1250,6 +1399,172 @@ async def stash_website_cart(
         logger.warning("stash-cart failed", razorpay_order_id=payload.razorpay_order_id, error=str(e))
         return {"success": False}
     return {"success": True}
+
+
+@router.post("/custom-upload")
+async def upload_custom_design_files(
+    files: List[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    POST /api/v1/orders/custom-upload — persist a custom-design brief's reference
+    files BEFORE checkout (the "Design Your Own" flow). Files are stored unlinked
+    (order_id=None); /orders/create links them via customImageRefs once the order
+    exists (browser path and webhook stash path both do this).
+
+    Contract (matches the new site's /api/custom/upload proxy):
+    multipart files[] (≤5 files, ≤12MB each, images/PDF) →
+    {"success": true, "files": [{"ref": <attachment id>, "url": ..., "name": ...}]}
+    """
+    from app.services.file_service import FileService
+
+    MAX_FILES = 5
+    MAX_BYTES = 12 * 1024 * 1024
+
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": "No files provided"},
+        )
+    if len(files) > MAX_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": f"Maximum {MAX_FILES} files allowed"},
+        )
+
+    file_service = FileService(db)
+    uploaded = []
+    for f in files:
+        # Enforce the tighter custom-brief cap (12MB) ahead of FileService's 20MB.
+        content = await f.read()
+        if len(content) > MAX_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"success": False, "message": f"{f.filename or 'File'} is over 12MB"},
+            )
+        await f.seek(0)
+        try:
+            attachment = await file_service.upload_file(
+                file=f,
+                order_id=None,
+                description=f"Custom design reference ({brand.slug} website upload)",
+            )
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"success": False, "message": str(e)},
+            )
+        uploaded.append(
+            {
+                "ref": str(attachment.id),
+                "url": f"{settings.public_base_url}{file_service.get_file_url(attachment)}",
+                "name": attachment.file_name,
+            }
+        )
+
+    logger.info("Custom design files uploaded", brand=brand.slug, count=len(uploaded))
+    return {"success": True, "files": uploaded}
+
+
+@router.post("/balance")
+async def record_website_balance_payment(
+    data: BalancePaymentSubmit,
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    POST /api/v1/orders/balance — browser-side finalize for an on-site balance
+    payment (/track page). The Razorpay order was minted by create-razorpay-order's
+    balance branch (validated against the order's balance due). Signature verified
+    fail-closed here; the recorded amount comes from Razorpay's API, and
+    record_payment_link_paid is idempotent by payment id (the webhook may win the race).
+    """
+    order = await OrderService(db).get_order_by_number(data.orderNumber.strip().upper())
+    if order is None or order.brand_id != brand.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"success": False, "message": "Order not found"},
+        )
+
+    expected = hmac.new(
+        settings.razorpay_key_secret.encode(),
+        f"{data.razorpayOrderId}|{data.razorpayPaymentId}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, data.razorpaySignature):
+        logger.warning(
+            "Balance payment signature invalid",
+            order_number=order.order_number, razorpay_payment_id=data.razorpayPaymentId,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": "Payment verification failed"},
+        )
+
+    try:
+        payment = await PaymentService(db).record_payment_link_paid(
+            payment_link_id=None,
+            razorpay_payment_id=data.razorpayPaymentId,
+            order_number=order.order_number,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": str(e)},
+        )
+    if payment is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"success": False, "message": "Could not record balance payment"},
+        )
+
+    await db.refresh(order)
+    return {
+        "success": True,
+        "order_number": order.order_number,
+        "payment_status": order.payment_status.value,
+    }
+
+
+@router.post("/refund-request")
+async def request_order_refund(
+    data: RefundRequestSubmit,
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    POST /api/v1/orders/refund-request — customer-initiated refund request
+    ("refundable until engraving starts"). No money moves here: the order is
+    flagged for review so it surfaces on the dashboard; an admin processes the
+    actual refund via the existing admin refund endpoint.
+    """
+    order = await OrderService(db).get_order_by_number(data.orderNumber.strip().upper())
+    if order is None or order.brand_id != brand.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"success": False, "message": "Order not found"},
+        )
+
+    if order.status not in REFUND_REQUESTABLE_STATUSES:
+        return {
+            "success": False,
+            "message": "Crafting has already started on this order — message us on WhatsApp and we'll sort it out.",
+        }
+
+    reason = (data.reason or "no reason given").strip()[:500]
+    order.flagged_for_review = True
+    order.flag_reason = f"REFUND REQUESTED by customer via website: {reason}"
+    await db.commit()
+
+    logger.info(
+        "Refund requested via website",
+        order_number=order.order_number, brand=brand.slug, reason=reason[:100],
+    )
+    return {
+        "success": True,
+        "message": "Refund request received — our team will process it shortly.",
+    }
 
 
 @router.get("/status/{order_number}")
