@@ -1,0 +1,334 @@
+@import "tailwindcss";
+
+/* =========================================================================
+   CarbonCraft — Design System "Precision Atelier" v2 (plan/07)
+   Enforced LIGHT theme. No dark-mode auto-invert. Tokens are the law.
+   ========================================================================= */
+
+@theme {
+  /* ---- Color (07 v2 token table — contrast-legal) ---- */
+  --color-paper: #f8f8f6; /* page ground */
+  --color-surface: #ffffff; /* cards, buy box */
+  --color-ink: #131312; /* text, primary buttons (15:1 on paper) */
+  --color-ink-deep: #0c0c0b; /* spotlight section ground */
+  --color-steel: #9ba1a8; /* metal gradients, borders */
+  --color-steel-light: #e3e5e8; /* hairline borders, skeletons */
+  --color-text-muted: #5c5f63; /* muted text (7:1 on paper) */
+  --color-laser: #e68a1f; /* DARK grounds + pure decoration ONLY */
+  --color-laser-ink: #9a5b00; /* amber's job on LIGHT grounds (>=4.5:1) */
+  --color-verify: #166534; /* verify ✓, savings, verified (>=5:1) */
+  --color-error: #9a3412; /* form errors, failed states (6:1 on white) */
+
+  /* Inverse-block tokens (spotlight sections on ink-deep) */
+  --color-spotlight-muted: #b9bbb6;
+  --color-spotlight-border: #2a2a28;
+  --color-spotlight-dotted: #4a4a47;
+  /* warning chip ground */
+  --color-warning-bg: #fbf3e4;
+
+  /* ---- Type ---- */
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+  --font-mono: var(--font-spline-mono), ui-monospace, "SF Mono", monospace;
+
+  /* ---- Space / shape (4px base) ---- */
+  --radius-card: 24px;
+  --radius-input: 8px;
+  --radius-pill: 9999px;
+
+  /* ---- Elevation (feather shadow, 07) ---- */
+  --shadow-feather: 0 8px 30px rgb(19 19 18 / 0.06);
+  --shadow-feather-lg: 0 12px 44px rgb(19 19 18 / 0.09);
+
+  /* ---- Breakpoints (07: 360 / 768 / 1024 / 1440) ---- */
+  --breakpoint-xs: 360px;
+  --breakpoint-sm: 768px;
+  --breakpoint-md: 1024px;
+  --breakpoint-lg: 1440px;
+}
+
+/* =========================================================================
+   Enforced light theme (07 "Light-only — enforced, not declared")
+   ========================================================================= */
+:root {
+  color-scheme: light;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  -webkit-text-size-adjust: 100%;
+  /* No sideways pan, ever: hero art intentionally bleeds past its box
+     (scale-[1.08]), so the page must clip horizontal overflow, not scroll it.
+     Without this the mobile layout viewport grows past the screen and the whole
+     page wiggles on swipe. `clip` keeps position:sticky working; the `hidden`
+     line above it is the fallback for older browsers that don't know `clip`. */
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 1rem; /* 16px */
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Forced-light form controls so UA dark-mode / autofill never smears the buy box */
+input,
+textarea,
+select,
+button {
+  color-scheme: light;
+}
+
+/* -webkit-autofill override (box-shadow trick) — keeps checkout on-brand (07) */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--color-ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--color-surface) inset;
+  box-shadow: 0 0 0 1000px var(--color-surface) inset;
+  caret-color: var(--color-ink);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+/* =========================================================================
+   Focus (07 accessibility floor — visible everywhere)
+   ========================================================================= */
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+/* On dark grounds the ink ring vanishes — use a paper ring instead. */
+.on-dark :focus-visible,
+[data-on-dark] :focus-visible {
+  outline-color: var(--color-paper);
+}
+
+/* =========================================================================
+   Display typography — Fraunces (high-contrast serif) display face (type v2)
+   Owner picked Fraunces off a specimen sheet for its MASS and confidence.
+   Weight 640 reads premium without going fragile; the opsz axis (browser-driven
+   via font-optical-sizing:auto) thickens hairlines at small sizes and lets
+   contrast bloom at display sizes — no wdth play needed. The SHARP cut is the
+   default (SOFT 0 / WONK 0 axes are not loaded, so no soft/wonky alternates).
+   Display copy is ALWAYS sentence case (never caps/letterspaced).
+   ========================================================================= */
+.display {
+  font-family: var(--font-display);
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  line-height: 1.07;
+  text-wrap: balance;
+}
+
+/* H1 clamp (compact override): ~34px mobile → 60px desktop, always <=2 lines */
+.display-h1 {
+  font-size: clamp(2.125rem, 4vw + 1rem, 3.75rem); /* 34px → 60px */
+}
+/* H2 clamp (compact override): 22px mobile → 28px desktop */
+.display-h2 {
+  font-size: clamp(1.375rem, 1.5vw + 0.75rem, 1.75rem); /* 22px → 28px */
+  font-weight: 620;
+}
+
+/* Eyebrow / spec voice — Spline Sans Mono caps, English only (07) */
+.eyebrow {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+/* Price lockup: Fraunces serif numerals, ₹ in Fraunces (signature device).
+   Prices are the SERIF voice this round — Fraunces carries the ₹ (U+20B9) in its
+   latin-ext subset, so font-family is var(--font-display) and the ₹ renders
+   in-family, matching the adjacent serif numerals. tabular-nums is declared to
+   keep checkout columns aligned (harmless if the face lacks tabular figures). */
+.price-lockup {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.price-strike {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  color: var(--color-text-muted);
+}
+
+/* Links = ink + underline, NEVER amber (07 law) */
+.link {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+
+/* =========================================================================
+   Dotted annotation line (07 line law)
+   SVG-pattern based (NOT border-style:dotted — that shimmers on low-DPI Android).
+   2px round-cap dots, 4px gap. Colour = currentColor via mask.
+   ========================================================================= */
+.dotted-leader {
+  height: 2px;
+  background-color: currentColor;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='6'%20height='2'%3E%3Ccircle%20cx='1'%20cy='1'%20r='1'%20fill='%23fff'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='6'%20height='2'%3E%3Ccircle%20cx='1'%20cy='1'%20r='1'%20fill='%23fff'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-size: 6px 2px;
+  mask-size: 6px 2px;
+  color: var(--color-steel);
+}
+.dotted-leader.on-ink {
+  color: var(--color-spotlight-dotted);
+}
+
+/* =========================================================================
+   Motion (07) — laser-dot pulse for button loading; reveal helper.
+   Static amber is only permitted at enumerated slots (progress/step/settle).
+   ========================================================================= */
+@keyframes laser-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+}
+.laser-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-laser);
+}
+.laser-dot--pulse {
+  animation: laser-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes reveal-rise {
+  from {
+    opacity: 0.6;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.reveal {
+  animation: reveal-rise 240ms ease-out both;
+}
+
+/* Header surfaces (dropdown index, mobile panel) — fade + 6px rise, 240ms (07 motion) */
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.drawer-in {
+  animation: drawer-in 240ms ease-out both;
+}
+
+/* =========================================================================
+   Marquee (how-it-works Step 1) — pure CSS translateX on a duplicated track.
+   Each row renders its tile list TWICE; gaps are per-tile margins so translateX(-50%)
+   lands the second copy exactly over the first and the loop is seamless. Top row drifts
+   right, bottom row drifts left. No JS animation loop. Pauses on hover; reduced motion
+   freezes both rows to a static strip (transform:none keeps the first copy on screen).
+   ========================================================================= */
+@keyframes marquee-left {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes marquee-right {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+}
+.marquee-track--left {
+  animation: marquee-left 48s linear infinite;
+}
+.marquee-track--right {
+  animation: marquee-right 56s linear infinite;
+}
+.marquee-viewport:hover .marquee-track {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* Skeleton shimmer (07) */
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-steel-light) 25%,
+    color-mix(in srgb, var(--color-steel-light) 55%, white) 37%,
+    var(--color-steel-light) 63%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+/* =========================================================================
+   Reduced motion (07) — final states everywhere; loops stop.
+   ========================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .laser-dot--pulse,
+  .skeleton {
+    animation: none !important;
+  }
+}

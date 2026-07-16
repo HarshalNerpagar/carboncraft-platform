@@ -1,0 +1,9 @@
+# Never bake local env files, installs, or build output into the image —
+# NEXT_PUBLIC_* values arrive as build args; server secrets via compose environment.
+.env*
+!.env.example
+node_modules
+.next
+.git
+npm-debug.log*
+README.md
