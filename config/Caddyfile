@@ -69,7 +69,8 @@
             minimum_length 512
         }
 
-        reverse_proxy website:3000 {
+        # 2026-07-17 cutover: new Next.js site (was website:3000; rollback = revert + caddy reload)
+        reverse_proxy website-next:3000 {
             flush_interval -1
 
             transport http {
@@ -189,7 +190,8 @@
         @api_routes path /api/*
         header @api_routes Cache-Control "no-store, no-cache, must-revalidate"
 
-        reverse_proxy website:3000 {
+        # 2026-07-17 cutover: new Next.js site (was website:3000; rollback = revert + caddy reload)
+        reverse_proxy website-next:3000 {
             # Passive health checks - retry on failure, auto-recover after 30s
             lb_try_duration 30s
             lb_try_interval 1s

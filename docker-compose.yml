@@ -378,7 +378,8 @@ services:
 
       # Health check targets
       WATCHDOG_BACKEND_URL: http://backend:8000
-      WATCHDOG_WEBSITE_URL: http://website:3000
+      # 2026-07-17 cutover: carboncraft.in is served by website-next
+      WATCHDOG_WEBSITE_URL: http://website-next:3000
       WATCHDOG_DASHBOARD_URL: http://dashboard:80
 
       # Check configuration
