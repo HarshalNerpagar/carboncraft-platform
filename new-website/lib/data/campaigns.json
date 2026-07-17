@@ -1,0 +1,50 @@
+[
+  {
+    "campaign": "onyx",
+    "design_slug": "premier-onyx",
+    "headline_variant": "Your bank. Your name. Real metal.",
+    "reel_embed_id": null,
+    "utm_defaults": {
+      "utm_source": "meta",
+      "utm_medium": "paid_social",
+      "utm_campaign": "onyx_executive_black"
+    },
+    "ref_code": "ON1"
+  },
+  {
+    "campaign": "trader",
+    "design_slug": "day-trader",
+    "headline_variant": "The desk flex that's still your own card.",
+    "reel_embed_id": null,
+    "utm_defaults": {
+      "utm_source": "meta",
+      "utm_medium": "paid_social",
+      "utm_campaign": "trader_crypto"
+    },
+    "ref_code": "TR1"
+  },
+  {
+    "campaign": "anime",
+    "design_slug": "naruto",
+    "headline_variant": "Your main character. On your card. In metal.",
+    "reel_embed_id": null,
+    "utm_defaults": {
+      "utm_source": "meta",
+      "utm_medium": "paid_social",
+      "utm_campaign": "anime_drop"
+    },
+    "ref_code": "AN1"
+  },
+  {
+    "campaign": "yt",
+    "design_slug": "premier-onyx",
+    "headline_variant": "The card from the video — now in your name.",
+    "reel_embed_id": null,
+    "utm_defaults": {
+      "utm_source": "youtube",
+      "utm_medium": "pinned_comment",
+      "utm_campaign": "yt_pin"
+    },
+    "ref_code": "YT1"
+  }
+]

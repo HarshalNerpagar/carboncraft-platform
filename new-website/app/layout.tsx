@@ -8,6 +8,7 @@ import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { ChromeGate } from "@/components/layout/ChromeGate";
+import { PageViewTracker } from "@/components/analytics/PageViewTracker";
 
 /**
  * Font loading strategy (typography v2 — Fraunces display upgrade)
@@ -134,6 +135,8 @@ export default function RootLayout({
         <ChromeGate>
           <Footer />
         </ChromeGate>
+        {/* First-party page_view beacons for the admin Website Analytics page. */}
+        <PageViewTracker />
         {/* GA4 (afterInteractive) — rendered only when NEXT_PUBLIC_GA_ID is set. lib/analytics
             forwards funnel events to window.gtag once this is on the page. */}
         {GA_ID && (

@@ -29,7 +29,10 @@ downloads/
 eggs/
 .eggs/
 lib/
+# ...but the Next.js sites' lib/ source dirs are real code (the bare lib/ rule
+# above is for Python venv layouts) — keep them tracked:
 !website/lib/
+!new-website/lib/
 lib64/
 parts/
 sdist/
