@@ -198,7 +198,16 @@ export default function WebsiteAnalytics() {
             <KpiCard label="Page views" value={num(cards.pageviews.value)} delta={cards.pageviews.delta} icon={Eye} />
             <KpiCard label="Bounce rate" value={`${cards.bounce_rate.value}%`} delta={cards.bounce_rate.delta} icon={TrendingDown} invertDelta hint="left after one page" />
             <KpiCard label="Avg session" value={secsLabel(cards.avg_session_seconds.value)} delta={cards.avg_session_seconds.delta} icon={Timer} />
-            <KpiCard label="Conversion" value={`${cards.conversion_rate.value}%`} delta={cards.conversion_rate.delta} icon={ShoppingBag} hint="sessions that became a paid order" />
+            {/* Orders predate beacon tracking, so until a full period of traffic
+                exists the sessions denominator is too small — show a calm "—"
+                instead of a nonsense >100% rate while data warms up. */}
+            <KpiCard
+              label="Conversion"
+              value={cards.conversion_rate.value > 100 ? '—' : `${cards.conversion_rate.value}%`}
+              delta={cards.conversion_rate.value > 100 ? undefined : cards.conversion_rate.delta}
+              icon={ShoppingBag}
+              hint={cards.conversion_rate.value > 100 ? 'collecting traffic data…' : 'sessions that became a paid order'}
+            />
             <KpiCard label="Paid orders" value={num(cards.paid_orders.value)} delta={cards.paid_orders.delta} icon={IndianRupee} />
             <KpiCard label="Collected" value={formatINR(cards.collected.value)} delta={cards.collected.delta} icon={IndianRupee} hint={`advance ${formatINR(overview?.extras.advance_collected ?? 0)}`} />
           </>

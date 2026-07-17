@@ -340,7 +340,7 @@ class WebsiteAnalyticsService:
                                session_id,
                                COALESCE(
                                    NULLIF(utm_source, ''),
-                                   NULLIF(substring(referrer FROM '^https?://(?:www\\.)?([^/]+)'), ''),
+                                   NULLIF(substring(referrer FROM '^https?://(?\\:www\\.)?([^/]+)'), ''),
                                    'direct'
                                ) AS source
                         FROM website_events
