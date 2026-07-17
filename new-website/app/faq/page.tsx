@@ -137,16 +137,20 @@ const CATEGORIES: Category[] = [
       {
         key: "atm",
         q: "Will it go inside ATM machines? Is metal not too thick?",
+        // Owner-measured 2026-07-17: thickness 0.8 mm, weight 28–30 g, same
+        // footprint as a standard debit card (~1 mm tolerance).
         plain:
-          "Yes, it works in ATMs. Many banks already give metal cards, and ATM machines are made to accept them. Our card is made to the same thickness as a normal card. You can watch it go inside an ATM in our video.",
+          "Yes, it works in ATMs. The card is only 0.8 mm thin — about the same as a normal card — and the same size as your debit card. Many banks already give metal cards, and ATM machines are made to accept them. It is heavier than plastic (about 28–30 g), which gives it the premium feel, but weight makes no difference to an ATM. You can watch it go inside an ATM in our video.",
         body: (
           <>
-            {/* OWNER-MEASURED (pending): exact thickness in mm on calipers, to be shown
-                next to a bank-issued metal card in the proof film. Add the number here
-                once measured. */}
             <p>
-              Yes, it works in ATMs. Many banks already give metal cards, and ATM machines are made
-              to accept them. Our card is made to the same thickness as a normal card.
+              Yes, it works in ATMs. The card is only <strong>0.8 mm thin</strong> — about the same
+              as a normal card — and the same size as your debit card. Many banks already give metal
+              cards, and ATM machines are made to accept them.
+            </p>
+            <p>
+              It is heavier than plastic (about <strong>28–30 g</strong>). That is the premium metal
+              feel in your hand — weight makes no difference to an ATM.
             </p>
             <p>
               <Link href="/how-it-works">Watch it go inside an ATM →</Link>
