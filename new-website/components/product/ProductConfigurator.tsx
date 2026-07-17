@@ -5,7 +5,7 @@
 // On mount it reads ?tier / ?method / ?campaign from the URL (client-side, so the PDP
 // stays statically generated) — the checkout "Change" link routes back here with the
 // current selection. Fires view_design (mount), tier_selected, method_selected, reserve_click.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   MethodRadioCard,
@@ -120,6 +120,63 @@ export function ProductConfigurator({
   );
   const [image, setImage] = useState(images[0] ?? design.image);
 
+  // ── Finger-swipe between variant images (touch only; thumbnails stay for tap).
+  // touch-action: pan-y on the frame keeps vertical page scroll native; we only
+  // claim the gesture once it is clearly horizontal, follow the finger (with
+  // rubber-band resistance at the ends), and switch on a >48px fling/drag.
+  const imageIndex = Math.max(0, images.indexOf(image));
+  const swipeRef = useRef<{
+    x: number;
+    y: number;
+    id: number;
+    active: boolean;
+    claimed: boolean;
+  } | null>(null);
+  const [dragX, setDragX] = useState(0);
+
+  function warmNeighbours() {
+    // Pre-fetch the adjacent variants so the post-swipe render is instant.
+    [imageIndex - 1, imageIndex + 1].forEach((i) => {
+      const src = images[i];
+      if (src) new window.Image().src = shopifySized(src, 1080);
+    });
+  }
+  function onGalleryTouchStart(e: React.TouchEvent) {
+    if (images.length < 2) return;
+    const t = e.touches[0];
+    swipeRef.current = { x: t.clientX, y: t.clientY, id: t.identifier, active: true, claimed: false };
+    warmNeighbours();
+  }
+  function onGalleryTouchMove(e: React.TouchEvent) {
+    const s = swipeRef.current;
+    if (!s?.active) return;
+    const t = Array.from(e.touches).find((x) => x.identifier === s.id) ?? e.touches[0];
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    if (!s.claimed) {
+      if (Math.abs(dx) < 8) return; // ignore jitter until intent is clear
+      if (Math.abs(dx) <= Math.abs(dy) * 1.2) {
+        s.active = false; // vertical intent — let the page scroll
+        return;
+      }
+      s.claimed = true;
+    }
+    const atStart = imageIndex === 0 && dx > 0;
+    const atEnd = imageIndex === images.length - 1 && dx < 0;
+    setDragX(atStart || atEnd ? dx / 3 : dx); // rubber-band past the ends
+  }
+  function onGalleryTouchEnd() {
+    const s = swipeRef.current;
+    swipeRef.current = null;
+    const dx = dragX;
+    setDragX(0);
+    if (!s?.claimed) return;
+    if (Math.abs(dx) > 48) {
+      const next = images[dx < 0 ? imageIndex + 1 : imageIndex - 1];
+      if (next) setImage(next);
+    }
+  }
+
   useEffect(() => {
     track({ name: "view_design", slug: design.slug });
     // Read ?tier / ?method / ?campaign client-side (keeps the PDP fully static). The
@@ -172,18 +229,49 @@ export function ProductConfigurator({
         <div className="min-w-0 lg:sticky lg:top-24 lg:self-start">
           {/* Plain card-art frame — same visual language as DesignTile (aspect-[900/573],
               rounded, bg-surface, object-contain edge-to-edge). No overlay, no name input. */}
-          <div className="relative aspect-[900/573] overflow-hidden rounded-lg bg-surface">
-            {/* key remounts per variant so switching shimmers instead of blanking.
-                eager: this is the PDP's LCP element — high fetch priority, no fade. */}
-            <CardImage
-              key={image}
-              src={shopifySized(image, 1080)}
-              srcSet={shopifySrcSet(image, [720, 1080, 1440])}
-              sizes="(max-width: 1024px) 100vw, 588px"
-              alt={`${design.name} metal card`}
-              eager
-              className="absolute inset-0 h-full w-full object-contain"
-            />
+          <div
+            className="relative aspect-[900/573] touch-pan-y overflow-hidden rounded-lg bg-surface"
+            onTouchStart={onGalleryTouchStart}
+            onTouchMove={onGalleryTouchMove}
+            onTouchEnd={onGalleryTouchEnd}
+            onTouchCancel={onGalleryTouchEnd}
+          >
+            {/* Drag-follow wrapper: tracks the finger during a horizontal swipe and
+                springs back on release (the switch itself remounts CardImage below). */}
+            <div
+              className="absolute inset-0"
+              style={{
+                transform: dragX ? `translateX(${dragX}px)` : undefined,
+                transition: dragX ? "none" : "transform 200ms ease",
+              }}
+            >
+              {/* key remounts per variant so switching shimmers instead of blanking.
+                  eager: this is the PDP's LCP element — high fetch priority, no fade. */}
+              <CardImage
+                key={image}
+                src={shopifySized(image, 1080)}
+                srcSet={shopifySrcSet(image, [720, 1080, 1440])}
+                sizes="(max-width: 1024px) 100vw, 588px"
+                alt={`${design.name} metal card`}
+                eager
+                className="absolute inset-0 h-full w-full object-contain"
+              />
+            </div>
+            {/* Position dots — the swipe affordance on touch screens. Purely visual
+                (thumbnails below remain the tappable/accessible variant picker). */}
+            {images.length > 1 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center gap-1.5" aria-hidden>
+                {images.map((src, i) => (
+                  <span
+                    key={src + i}
+                    className={cn(
+                      "h-1.5 rounded-full transition-all duration-200",
+                      i === imageIndex ? "w-4 bg-ink/70" : "w-1.5 bg-ink/20",
+                    )}
+                  />
+                ))}
+              </div>
+            )}
           </div>
           {images.length > 1 && (
             <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
