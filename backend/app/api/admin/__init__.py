@@ -20,6 +20,7 @@ from app.api.admin import (
     scoring,
     whatsapp_payments,
     analytics,
+    website_analytics,
     settings,
     tags,
     quick_replies,
@@ -42,6 +43,7 @@ admin_router.include_router(performance.router, tags=["performance"])
 admin_router.include_router(scoring.router)
 admin_router.include_router(whatsapp_payments.router)
 admin_router.include_router(analytics.router)
+admin_router.include_router(website_analytics.router)
 admin_router.include_router(settings.router)
 admin_router.include_router(tags.router)
 admin_router.include_router(quick_replies.router)

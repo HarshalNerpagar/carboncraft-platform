@@ -1,0 +1,213 @@
+"""
+CarbonCraft AI System - Website Analytics Ingest
+
+First-party analytics beacons from the brand storefronts (page_view + funnel
+events). The browser posts to the site's own /api/track route, which forwards
+here server-side with the brand X-API-Key plus the visitor's IP / User-Agent /
+CF-IPCountry headers. Privacy-clean by construction (Plausible model):
+
+  - visitor_id = sha256(secret : IST-date : ip : ua) — rotates at IST midnight,
+    raw IP/UA are hashed and DISCARDED, never stored.
+  - Known bots/link-preview fetchers are dropped before insert.
+  - The endpoint is deliberately forgiving: bad rows are skipped, and any
+    failure still returns 200 so analytics can never break the storefront.
+"""
+
+import hashlib
+import re
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+import structlog
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.api.website.deps import get_website_brand
+from app.models import Brand
+from app.models.website_event import WebsiteEvent
+
+logger = structlog.get_logger(__name__)
+
+router = APIRouter(prefix="/events", tags=["website-events"])
+
+IST = ZoneInfo("Asia/Kolkata")
+
+# Beacons only fire from JS, so most crawlers never reach us — this catches the
+# ones that execute pages (headless) plus link-preview fetchers (WhatsApp/Meta).
+BOT_UA_RE = re.compile(
+    r"bot|crawl|spider|slurp|headless|lighthouse|pingdom|uptime|monitor|"
+    r"facebookexternalhit|whatsapp|telegrambot|preview|python-requests|curl|wget",
+    re.IGNORECASE,
+)
+
+ALLOWED_EVENTS = {
+    "page_view",
+    "view_lp",
+    "view_design",
+    "compat_check_opened",
+    "method_selected",
+    "tier_selected",
+    "reserve_click",
+    "custom_book_click",
+    "custom_booked",
+    "pickup_toggled",
+    "payment_pending",
+    "payment_success",
+    "payment_failed",
+    "details_completed",
+    "balance_paid",
+    "cod_confirmed",
+    "whatsapp_click",
+    "video_play",
+    "faq_open",
+    "proof_video_progress",
+    "ticker_pause",
+}
+
+MAX_EVENTS_PER_BATCH = 20
+MAX_META_KEYS = 12
+
+
+class BeaconEvent(BaseModel):
+    event: str = Field(..., max_length=48)
+    session_id: str = Field(..., min_length=8, max_length=64)
+    path: str = Field(default="/", max_length=500)
+    referrer: Optional[str] = Field(None, max_length=500)
+    utm_source: Optional[str] = Field(None, max_length=100)
+    utm_medium: Optional[str] = Field(None, max_length=100)
+    utm_campaign: Optional[str] = Field(None, max_length=100)
+    value: Optional[float] = Field(None, ge=0, le=10_000_000)
+    meta: Optional[Dict[str, Any]] = None
+
+
+class BeaconBatch(BaseModel):
+    events: List[BeaconEvent] = Field(..., max_length=MAX_EVENTS_PER_BATCH)
+    # Visitor context, forwarded by the site's server-side /api/track route.
+    # Hashed into visitor_id + parsed into device/browser, then discarded.
+    ua: str = Field(default="", max_length=500)
+    ip: str = Field(default="", max_length=64)
+    country: Optional[str] = Field(None, max_length=2)
+
+
+def _visitor_hash(ip: str, ua: str) -> str:
+    """Daily-rotating pseudonymous visitor id (rotates at IST midnight)."""
+    day = datetime.now(IST).strftime("%Y-%m-%d")
+    raw = f"{settings.secret_key}:{day}:{ip}:{ua}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def _parse_device(ua: str) -> str:
+    u = ua.lower()
+    if "ipad" in u or ("tablet" in u and "mobile" not in u):
+        return "tablet"
+    if "mobi" in u or "android" in u or "iphone" in u:
+        return "mobile"
+    return "desktop"
+
+
+def _parse_browser(ua: str) -> str:
+    u = ua.lower()
+    if "edg/" in u:
+        return "edge"
+    if "samsungbrowser" in u:
+        return "samsung"
+    if "opr/" in u or "opera" in u:
+        return "opera"
+    if "firefox" in u:
+        return "firefox"
+    if "chrome" in u or "crios" in u:
+        return "chrome"
+    if "safari" in u:
+        return "safari"
+    return "other"
+
+
+async def _bump_live_session(brand_slug: str, session_id: str) -> None:
+    """Track 'visitors right now' in a Redis ZSET (score = unix ts). Best-effort."""
+    import time
+
+    import redis.asyncio as aioredis
+
+    r = aioredis.from_url(settings.redis_url)
+    try:
+        key = f"cc:wa:live:{brand_slug}"
+        now = time.time()
+        pipe = r.pipeline()
+        pipe.zadd(key, {session_id: now})
+        pipe.zremrangebyscore(key, 0, now - 300)  # 5-minute activity window
+        pipe.expire(key, 600)
+        await pipe.execute()
+    finally:
+        await r.aclose()
+
+
+@router.post("")
+@router.post("/")
+async def ingest_events(
+    batch: BeaconBatch,
+    db: AsyncSession = Depends(get_db),
+    brand: Brand = Depends(get_website_brand),
+):
+    """
+    POST /api/v1/events — store a batch of analytics beacons for a brand.
+    Always answers {success: true} (with counts); analytics must never surface
+    errors to the storefront.
+    """
+    if BOT_UA_RE.search(batch.ua or ""):
+        return {"success": True, "stored": 0, "dropped": len(batch.events)}
+
+    visitor_id = _visitor_hash(batch.ip or "0", batch.ua or "-")
+    device = _parse_device(batch.ua or "")
+    browser = _parse_browser(batch.ua or "")
+    country = (batch.country or "").upper()[:2] or None
+
+    stored = 0
+    last_session: Optional[str] = None
+    try:
+        for ev in batch.events:
+            if ev.event not in ALLOWED_EVENTS:
+                continue
+            meta = None
+            if isinstance(ev.meta, dict) and ev.meta:
+                # Keep rows tiny: shallow, capped, stringified values only.
+                meta = {
+                    str(k)[:40]: (str(v)[:120] if not isinstance(v, (int, float, bool)) else v)
+                    for k, v in list(ev.meta.items())[:MAX_META_KEYS]
+                }
+            db.add(
+                WebsiteEvent(
+                    brand_id=brand.id,
+                    event=ev.event,
+                    session_id=ev.session_id,
+                    visitor_id=visitor_id,
+                    path=(ev.path or "/")[:500],
+                    referrer=(ev.referrer or None),
+                    utm_source=ev.utm_source,
+                    utm_medium=ev.utm_medium,
+                    utm_campaign=ev.utm_campaign,
+                    country=country,
+                    device=device,
+                    browser=browser,
+                    value=ev.value,
+                    meta=meta,
+                )
+            )
+            last_session = ev.session_id
+            stored += 1
+        if stored:
+            await db.commit()
+    except Exception as e:
+        logger.warning("website_events ingest failed", brand=brand.slug, error=str(e))
+        return {"success": True, "stored": 0}
+
+    if last_session:
+        try:
+            await _bump_live_session(brand.slug, last_session)
+        except Exception:
+            pass
+
+    return {"success": True, "stored": stored}

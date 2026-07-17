@@ -30,6 +30,7 @@ from app.models.product import Product, ProductCategory
 from app.models.rolling_summary import RollingSummary
 from app.models.settings import SystemSettings
 from app.models.shipment import Shipment, ShipmentStatus
+from app.models.website_event import WebsiteEvent
 from app.models.tag import Tag
 from app.models.quick_reply import QuickReply
 from app.models.error_log import ErrorLog
@@ -104,6 +105,8 @@ __all__ = [
     # Shipment (logistics)
     "Shipment",
     "ShipmentStatus",
+    # Website analytics events
+    "WebsiteEvent",
     # Print Jobs (office label printing)
     "PrintJob",
     "PrintJobStatus",
