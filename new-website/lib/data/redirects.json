@@ -214,5 +214,7 @@
   "/product/peek_a_boo": "/design/peek-a-boo",
   "/product/pompompurin": "/design/pompompurin",
   "/product/blastoise_in_color": "/design/blastoise-in-color",
-  "/product/mcduck_color_copy": "/design/mcduck-color-2"
+  "/product/mcduck_color_copy": "/design/mcduck-color-2",
+  "/shipping/delivery": "/delivery",
+  "/shipping/pickup": "/pickup"
 }
