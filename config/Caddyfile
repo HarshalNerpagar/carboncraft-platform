@@ -25,6 +25,13 @@
             max_size 25MB
         }
 
+        # 2026-07-17 perf: compress JSON responses (inbox list ~100KB -> ~10KB).
+        # Agents are ~95% on mobile data; uncompressed payloads dominated their
+        # perceived load times. Every other vhost already had encode.
+        encode zstd gzip {
+            minimum_length 512
+        }
+
         reverse_proxy backend:8000 {
             # Passive health checks - mark unhealthy after failures, auto-recover
             lb_try_duration 30s
