@@ -128,7 +128,7 @@ WA_CATALOGUE_BUTTON = "Shop all designs"
 # CarbonCraft is the premium metal-card brand. Same two-message WhatsApp first-touch
 # shape as MetalExpress (How It Works image+button, then catalogue image+button), but
 # its own copy, images, and links. Images are hosted on the CC storefront (carboncraft.in).
-CC_IMAGE_VERSION = "cc2"  # bump when howitworks.jpg / catalogue.jpg change (busts caches)
+CC_IMAGE_VERSION = "cc3"  # bump when howitworks.jpg / catalogue.jpg change (busts caches)
 
 # The "How It Works" graphic is brand-neutral and hosted on carboncraft.in. The
 # MetalExpress storefront runs on separate infra we can't deploy to from here, but
@@ -152,16 +152,10 @@ CC_HOWITWORKS_BUTTON = "See how it works"
 # The new site (2026-07-17) has a real how-it-works page — was /faq on the old site.
 CC_HOWITWORKS_URL = f"{CC_SITE}/how-it-works"
 
-CC_CATALOGUE_BODY = (
-    "*Our metal card designs*\n\n"
-    "• *180+ designs* to choose from\n"
-    "• Strong, premium metal cards\n"
-    "• Price starts at *₹2,999*\n"
-    "• Pay only *₹1,000* to book now\n"
-    "• Pay the rest before delivery\n"
-    "• Free home delivery\n\n"
-    '_Tap "View all designs" to see and order._'
-)
+# Owner (2026-07-17): the catalogue message is image + button ONLY, no copy.
+# Meta requires interactive.body to be non-empty, so send a lone left-to-right
+# mark (U+200E) — it renders as nothing in the chat.
+CC_CATALOGUE_BODY = "‎"
 CC_CATALOGUE_BUTTON = "View all designs"
 # /designs is the new site's catalogue (the old /products URL 308s there anyway).
 CC_CATALOGUE_URL = f"{CC_SITE}/designs"
