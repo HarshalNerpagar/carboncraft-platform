@@ -1,27 +1,21 @@
 "use client";
 // components/layout/HeaderNav.tsx — the interactive header (plan/05, redesigned).
-// Desktop: wordmark · full page nav with laser-dot active marker · "Designs" opens
-// the annotated catalog index (dotted leaders + live counts, the 07 annotation
-// voice) · WhatsApp icon + "Choose your design" pill.
-// Mobile: wordmark + WhatsApp + hamburger opening a full-screen ink-deep panel
-// (inverse tokens) carrying the same annotated index, category pills and the two
+// Desktop: wordmark · full page nav with laser-dot active marker · WhatsApp icon +
+// "Choose your design" pill. Mobile: wordmark + WhatsApp + hamburger opening a
+// full-screen ink-deep panel (inverse tokens) with the same links and the two
 // actions. One WhatsApp entry visible per view (owner rule).
+// 2026-07-17 (owner): category browsing ("Browse by style" + the Designs dropdown)
+// removed from the nav on all devices — categories live on /designs itself.
+// Contact added; nav text one step smaller.
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { COPY, PRICING, formatINR } from "@/lib/constants";
-import { ArrowRightIcon, WhatsAppIcon } from "@/components/ui";
+import { WhatsAppIcon } from "@/components/ui";
 import { WhatsAppLink } from "@/components/home/WhatsAppLink";
 import { cn } from "@/lib/cn";
 
-export interface NavCategory {
-  label: string;
-  slug: string;
-  count: number;
-}
-
 interface HeaderNavProps {
-  categories: NavCategory[];
   totalDesigns: number;
   totalReviews: number;
 }
@@ -81,7 +75,7 @@ function DesktopLink({ def, active }: { def: NavLinkDef; active: boolean }) {
     <Link
       href={def.href}
       className={cn(
-        "relative py-1 text-[15px] font-medium transition-colors",
+        "relative py-1 text-[14px] font-medium transition-colors",
         active ? "text-laser-ink" : "text-text-muted hover:text-ink",
       )}
     >
@@ -96,17 +90,10 @@ function DesktopLink({ def, active }: { def: NavLinkDef; active: boolean }) {
   );
 }
 
-export function HeaderNav({
-  categories,
-  totalDesigns,
-  totalReviews,
-}: HeaderNavProps) {
+export function HeaderNav({ totalDesigns, totalReviews }: HeaderNavProps) {
   const pathname = usePathname() ?? "/";
   const [menuOpen, setMenuOpen] = useState(false);
-  const [ddOpen, setDdOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const ddCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ddRef = useRef<HTMLLIElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const hamburgerRef = useRef<HTMLButtonElement>(null);
 
@@ -136,6 +123,7 @@ export function HeaderNav({
       note: `${totalReviews} reviews`,
     },
     { label: "FAQ", href: "/faq", match: ["/faq"] },
+    { label: "Contact", href: "/contact", match: ["/contact"] },
     { label: "Track order", href: "/track", match: ["/track"] },
   ];
   // Desktop keeps /custom inside the Designs index instead of the top row.
@@ -147,7 +135,6 @@ export function HeaderNav({
   if (prevPathname !== pathname) {
     setPrevPathname(pathname);
     setMenuOpen(false);
-    setDdOpen(false);
   }
 
   // Feather shadow once content scrolls under the bar.
@@ -173,27 +160,6 @@ export function HeaderNav({
     };
   }, [menuOpen]);
 
-  // Designs index: outside click closes.
-  useEffect(() => {
-    if (!ddOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (ddRef.current && !ddRef.current.contains(e.target as Node)) {
-        setDdOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [ddOpen]);
-
-  const ddEnter = () => {
-    if (ddCloseTimer.current) clearTimeout(ddCloseTimer.current);
-    setDdOpen(true);
-  };
-  const ddLeave = () => {
-    if (ddCloseTimer.current) clearTimeout(ddCloseTimer.current);
-    ddCloseTimer.current = setTimeout(() => setDdOpen(false), 140);
-  };
-
   // Minimal focus trap for the full-screen panel.
   const onDrawerKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
@@ -218,8 +184,6 @@ export function HeaderNav({
     }
   };
 
-  const designs = desktopLinks[0];
-
   return (
     <header className="sticky top-0 z-50 w-full">
       <div
@@ -231,103 +195,10 @@ export function HeaderNav({
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <Wordmark />
 
-          {/* Desktop nav */}
+          {/* Desktop nav — plain links only (category browsing lives on /designs). */}
           <nav aria-label="Primary" className="hidden md:block">
             <ul className="flex items-center gap-7">
-              <li
-                ref={ddRef}
-                className="relative"
-                onMouseEnter={ddEnter}
-                onMouseLeave={ddLeave}
-              >
-                <div className="flex items-center">
-                  <DesktopLink def={designs} active={isActive(pathname, designs)} />
-                  <button
-                    type="button"
-                    aria-expanded={ddOpen}
-                    aria-controls="designs-index"
-                    aria-label="Browse design categories"
-                    onClick={() => setDdOpen((v) => !v)}
-                    onKeyDown={(e) => e.key === "Escape" && setDdOpen(false)}
-                    className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-text-muted hover:text-ink"
-                  >
-                    <svg
-                      width={14}
-                      height={14}
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={1.5}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden
-                      className={cn(
-                        "transition-transform duration-200",
-                        ddOpen && "rotate-180",
-                      )}
-                    >
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
-                  </button>
-                </div>
-
-                {/* The annotated catalog index */}
-                {ddOpen && (
-                  <div
-                    id="designs-index"
-                    className="absolute left-0 top-full z-50 pt-3"
-                    onKeyDown={(e) => e.key === "Escape" && setDdOpen(false)}
-                  >
-                    <div className="drawer-in w-[340px] rounded-2xl border border-steel-light bg-surface p-2 shadow-[var(--shadow-feather-lg)]">
-                      <p className="eyebrow px-3 pb-1 pt-2">
-                        The catalog · {totalDesigns} designs
-                      </p>
-                      <ul>
-                        {categories.map((c) => (
-                          <li key={c.slug}>
-                            <Link
-                              href={`/designs/${c.slug}`}
-                              onClick={() => setDdOpen(false)}
-                              className="flex items-baseline gap-3 rounded-lg px-3 py-2 hover:bg-paper"
-                            >
-                              <span className="text-[15px] font-medium text-ink">
-                                {c.label}
-                              </span>
-                              <span
-                                aria-hidden
-                                className="dotted-leader min-w-6 flex-1 self-center"
-                              />
-                              <span className="font-mono text-xs text-text-muted">
-                                {c.count}
-                              </span>
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                      <div className="mt-1 border-t border-steel-light pt-1">
-                        <Link
-                          href="/designs"
-                          onClick={() => setDdOpen(false)}
-                          className="flex items-center justify-between rounded-lg px-3 py-2 text-[15px] font-semibold text-ink hover:bg-paper"
-                        >
-                          All {totalDesigns} designs
-                          <ArrowRightIcon size={16} className="text-text-muted" />
-                        </Link>
-                        <Link
-                          href="/custom"
-                          onClick={() => setDdOpen(false)}
-                          className="flex items-center justify-between rounded-lg px-3 py-2 text-[15px] font-semibold text-ink hover:bg-paper"
-                        >
-                          Design your own
-                          <ArrowRightIcon size={16} className="text-text-muted" />
-                        </Link>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </li>
-
-              {desktopLinks.slice(1).map((def) => (
+              {desktopLinks.map((def) => (
                 <li key={def.href}>
                   <DesktopLink def={def} active={isActive(pathname, def)} />
                 </li>
@@ -425,7 +296,7 @@ export function HeaderNav({
                     >
                       <span
                         className={cn(
-                          "display text-[26px]",
+                          "display text-[24px]",
                           active ? "text-laser" : "text-paper",
                         )}
                       >
@@ -448,28 +319,6 @@ export function HeaderNav({
               })}
             </ul>
 
-            <p
-              className="reveal mt-7 font-mono text-[11px] uppercase tracking-[0.08em] text-spotlight-muted"
-              style={{ animationDelay: "220ms" }}
-            >
-              Browse by style
-            </p>
-            <ul
-              className="reveal mt-3 flex flex-wrap gap-2"
-              style={{ animationDelay: "250ms" }}
-            >
-              {categories.map((c) => (
-                <li key={c.slug}>
-                  <Link
-                    href={`/designs/${c.slug}`}
-                    onClick={() => setMenuOpen(false)}
-                    className="inline-flex min-h-[44px] items-center rounded-[var(--radius-pill)] border border-spotlight-border px-4 text-sm text-paper"
-                  >
-                    {c.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
           </nav>
 
           <div className="border-t border-spotlight-border px-4 pb-6 pt-4">
