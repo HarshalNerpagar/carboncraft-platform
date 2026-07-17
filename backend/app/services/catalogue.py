@@ -149,7 +149,8 @@ CC_HOWITWORKS_BODY = (
     "_Tap below to see all the steps._"
 )
 CC_HOWITWORKS_BUTTON = "See how it works"
-CC_HOWITWORKS_URL = f"{CC_SITE}/faq"
+# The new site (2026-07-17) has a real how-it-works page — was /faq on the old site.
+CC_HOWITWORKS_URL = f"{CC_SITE}/how-it-works"
 
 CC_CATALOGUE_BODY = (
     "*Our metal card designs*\n\n"
@@ -162,7 +163,8 @@ CC_CATALOGUE_BODY = (
     '_Tap "View all designs" to see and order._'
 )
 CC_CATALOGUE_BUTTON = "View all designs"
-CC_CATALOGUE_URL = f"{CC_SITE}/products"
+# /designs is the new site's catalogue (the old /products URL 308s there anyway).
+CC_CATALOGUE_URL = f"{CC_SITE}/designs"
 
 
 # --- Per-brand WhatsApp welcome registry --------------------------------------
