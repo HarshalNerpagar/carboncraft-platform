@@ -52,6 +52,16 @@
 
     @dashboard host dashboard.carboncraft.in
     handle @dashboard {
+        # 2026-07-17: the SPA shell (index.html, served for every route) must not
+        # be heuristically cached by browsers — a stale shell points at old
+        # fingerprinted bundles ("hard refresh needed to see updates"). Hashed
+        # /assets/* keep nginx's immutable 1y header. Also enforced in the
+        # dashboard image's nginx.conf; this layer covers already-built images.
+        @dash_shell {
+            not path /assets/*
+        }
+        header @dash_shell Cache-Control "no-cache"
+
         reverse_proxy dashboard:80 {
             # Passive health checks
             lb_try_duration 30s
