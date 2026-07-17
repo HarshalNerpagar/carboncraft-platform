@@ -1068,6 +1068,84 @@ export const getAnalyticsSales = async (f: PerfFilters = {}, trendMonths = 6): P
 };
 
 // ================================
+// Website Analytics API (admin-only, first-party storefront events)
+// ================================
+
+export interface WebsiteAnalyticsOverview {
+  period: { start_date: string; end_date: string };
+  cards: {
+    visitors: MetricDelta;
+    sessions: MetricDelta;
+    pageviews: MetricDelta;
+    bounce_rate: MetricDelta;
+    avg_session_seconds: MetricDelta;
+    conversion_rate: MetricDelta;
+    paid_orders: MetricDelta;
+    collected: MetricDelta;
+  };
+  extras: { reserve_sessions: number; whatsapp_sessions: number; advance_collected: number };
+}
+
+export interface WebsiteAnalyticsTimeseries {
+  period: { start_date: string; end_date: string };
+  series: { date: string; visitors: number; sessions: number; pageviews: number }[];
+}
+
+export interface WebsiteFunnelStep {
+  key: string;
+  label: string;
+  count: number;
+  pct_of_total: number;
+  pct_of_prev: number;
+}
+
+export interface WebsiteAnalyticsFunnel {
+  period: { start_date: string; end_date: string };
+  steps: WebsiteFunnelStep[];
+  custom_branch: { book_click_sessions: number; booked_sessions: number; paid_custom_orders: number };
+  paid_sessions_beacon: number;
+}
+
+export interface WebsiteAnalyticsBreakdowns {
+  period: { start_date: string; end_date: string };
+  top_pages: { path: string; views: number; sessions: number }[];
+  entry_pages: { path: string; sessions: number }[];
+  exit_pages: { path: string; sessions: number }[];
+  sources: { source: string; sessions: number }[];
+  campaigns: { campaign: string; sessions: number; reserve_sessions: number }[];
+  countries: { country: string; visitors: number; sessions: number }[];
+  buyer_states: { state: string; orders: number; collected: number }[];
+  devices: { device: string; sessions: number }[];
+  browsers: { browser: string; sessions: number }[];
+  design_conversion: { slug: string; viewers: number; reservers: number }[];
+}
+
+export const getWebsiteAnalyticsOverview = async (f: PerfFilters = {}): Promise<WebsiteAnalyticsOverview> => {
+  const { data } = await api.get(`/website-analytics/overview?${perfParams(f)}`);
+  return data;
+};
+
+export const getWebsiteAnalyticsTimeseries = async (f: PerfFilters = {}): Promise<WebsiteAnalyticsTimeseries> => {
+  const { data } = await api.get(`/website-analytics/timeseries?${perfParams(f)}`);
+  return data;
+};
+
+export const getWebsiteAnalyticsFunnel = async (f: PerfFilters = {}): Promise<WebsiteAnalyticsFunnel> => {
+  const { data } = await api.get(`/website-analytics/funnel?${perfParams(f)}`);
+  return data;
+};
+
+export const getWebsiteAnalyticsBreakdowns = async (f: PerfFilters = {}): Promise<WebsiteAnalyticsBreakdowns> => {
+  const { data } = await api.get(`/website-analytics/breakdowns?${perfParams(f)}`);
+  return data;
+};
+
+export const getWebsiteAnalyticsLive = async (): Promise<{ active_sessions: number }> => {
+  const { data } = await api.get('/website-analytics/live');
+  return data;
+};
+
+// ================================
 // Products API
 // ================================
 

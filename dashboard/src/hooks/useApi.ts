@@ -861,6 +861,49 @@ export function useAnalyticsSales(f: api.PerfFilters = {}, trendMonths = 6) {
 }
 
 // ================================
+// Website Analytics hooks (admin-only, first-party storefront events)
+// ================================
+export function useWebsiteAnalyticsOverview(f: api.PerfFilters = {}) {
+  return useQuery({
+    queryKey: ['website-analytics', 'overview', f],
+    queryFn: () => api.getWebsiteAnalyticsOverview(f),
+    refetchInterval: 60000,
+  });
+}
+
+export function useWebsiteAnalyticsTimeseries(f: api.PerfFilters = {}) {
+  return useQuery({
+    queryKey: ['website-analytics', 'timeseries', f],
+    queryFn: () => api.getWebsiteAnalyticsTimeseries(f),
+    refetchInterval: 60000,
+  });
+}
+
+export function useWebsiteAnalyticsFunnel(f: api.PerfFilters = {}) {
+  return useQuery({
+    queryKey: ['website-analytics', 'funnel', f],
+    queryFn: () => api.getWebsiteAnalyticsFunnel(f),
+    refetchInterval: 60000,
+  });
+}
+
+export function useWebsiteAnalyticsBreakdowns(f: api.PerfFilters = {}) {
+  return useQuery({
+    queryKey: ['website-analytics', 'breakdowns', f],
+    queryFn: () => api.getWebsiteAnalyticsBreakdowns(f),
+    refetchInterval: 60000,
+  });
+}
+
+export function useWebsiteAnalyticsLive() {
+  return useQuery({
+    queryKey: ['website-analytics', 'live'],
+    queryFn: () => api.getWebsiteAnalyticsLive(),
+    refetchInterval: 15000, // "right now" tile — poll faster than the aggregates
+  });
+}
+
+// ================================
 // Products hooks
 // ================================
 

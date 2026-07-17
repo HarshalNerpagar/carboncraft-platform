@@ -13,6 +13,7 @@ import Logistics from './pages/Logistics';
 import Products from './pages/Products';
 import Payments from './pages/Payments';
 import Analytics from './pages/Analytics';
+import WebsiteAnalytics from './pages/WebsiteAnalytics';
 import Settings from './pages/Settings';
 import Agents from './pages/Agents';
 import MyPerformance from './pages/MyPerformance';
@@ -63,6 +64,7 @@ function App() {
                 <Route path="/products" element={<Products />} />
                 <Route path="/payments" element={<Payments />} />
                 <Route path="/analytics" element={<Analytics />} />
+                <Route path="/website-analytics" element={<WebsiteAnalytics />} />
                 <Route path="/comments" element={<CommentModeration />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/agents" element={<Agents />} />
