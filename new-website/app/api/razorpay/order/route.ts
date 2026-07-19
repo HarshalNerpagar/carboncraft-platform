@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { API_BASE_URL, WEBSITE_API_KEY } from "@/lib/api-config";
 import { rateLimiters, getClientIP, checkRateLimit } from "@/lib/checkout/rate-limit";
 import { validateCreateRazorpayOrder, validationError } from "@/lib/checkout/validation";
+import { withCatalogImage } from "@/lib/checkout/designs";
 
 export const runtime = "nodejs";
 
@@ -56,7 +57,9 @@ export async function POST(req: Request) {
         },
         // Forward the cart so the backend stashes it for the webhook (completes the order
         // if the browser callback never fires). `embed=True` on the backend → wrap in { order }.
-        body: JSON.stringify({ order: parsed.data.order }),
+        // withCatalogImage stamps the selected design's image URL server-side (and strips
+        // any client-sent one) so webhook-built orders get the card image too.
+        body: JSON.stringify({ order: withCatalogImage(parsed.data.order) }),
       },
     );
     const data = await res.json();

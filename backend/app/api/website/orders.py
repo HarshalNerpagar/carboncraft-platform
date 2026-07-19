@@ -124,6 +124,10 @@ class WebsiteOrderCreate(BaseModel):
     campaign: Optional[str] = Field(None, max_length=64)
     # OrderAttachment ids returned by /orders/custom-upload — linked to the order on create.
     customImageRefs: Optional[List[str]] = None
+    # Catalog image of the selected design, injected SERVER-SIDE by the website proxy
+    # (never trusted from the browser there). Downloaded into an OrderAttachment on
+    # create so agents see which card was bought; host-whitelisted in _attach_product_image.
+    productImage: Optional[str] = Field(None, max_length=500)
 
 
 class WebsiteOrderResponse(BaseModel):
@@ -691,6 +695,100 @@ async def _link_custom_uploads(db: AsyncSession, order, refs: Optional[List[str]
         logger.info("Custom uploads linked to order", order_number=order.order_number, count=linked)
 
 
+# Hosts the selected-card image may be fetched from. The catalog lives on the old
+# Shopify CDN today; our own domains are allowed for when images move in-house.
+_PRODUCT_IMAGE_HOSTS = {"cdn.shopify.com", "carboncraft.in", "www.carboncraft.in"}
+_PRODUCT_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+_PRODUCT_IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+
+
+async def _attach_product_image(db: AsyncSession, order, image_url: Optional[str]) -> None:
+    """
+    Download the selected catalog design's image and store it as an OrderAttachment,
+    so agents see the exact card the customer paid for (dashboard order drawer →
+    Attachments). The URL is injected server-side by the website proxy, but is treated
+    as hostile anyway: https only, host whitelist, no redirects, image content-type,
+    size cap. Best-effort — never raises; a missed image must not affect the order.
+    Idempotent across the browser and webhook create paths via the "Selected card"
+    description marker (both may run for the same order).
+    """
+    if not image_url:
+        return
+    try:
+        from urllib.parse import urlparse
+        from uuid import uuid4
+
+        import httpx
+        from sqlalchemy import select as _select
+
+        from app.models.order_attachment import AttachmentType, OrderAttachment
+        from app.services.file_service import FileService
+
+        parsed = urlparse(image_url)
+        if parsed.scheme != "https" or parsed.hostname not in _PRODUCT_IMAGE_HOSTS:
+            logger.warning(
+                "Selected-card image URL rejected",
+                order_number=order.order_number, url=image_url[:200],
+            )
+            return
+
+        existing = await db.execute(
+            _select(OrderAttachment.id)
+            .where(
+                OrderAttachment.order_id == order.id,
+                OrderAttachment.description.like("Selected card:%"),
+            )
+            .limit(1)
+        )
+        if existing.scalar_one_or_none() is not None:
+            return
+
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            resp = await client.get(image_url)
+        content_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if resp.status_code != 200 or content_type not in _PRODUCT_IMAGE_EXT:
+            logger.warning(
+                "Selected-card image fetch rejected",
+                order_number=order.order_number, http_status=resp.status_code, content_type=content_type,
+            )
+            return
+        if len(resp.content) > _PRODUCT_IMAGE_MAX_BYTES:
+            logger.warning(
+                "Selected-card image too large",
+                order_number=order.order_number, size=len(resp.content),
+            )
+            return
+
+        ext = _PRODUCT_IMAGE_EXT[content_type]
+        target_dir = FileService.UPLOAD_BASE_DIR / "images"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        file_path = target_dir / f"{uuid4()}{ext}"
+        file_path.write_bytes(resp.content)
+
+        db.add(
+            OrderAttachment(
+                order_id=order.id,
+                file_type=AttachmentType.IMAGE,
+                file_path=str(file_path),
+                file_name=f"selected-card-{order.order_number}{ext}",
+                file_size=len(resp.content),
+                mime_type=content_type,
+                description=f"Selected card: {order.card_design or 'catalog design'}",
+                storage_provider="local",
+            )
+        )
+        await db.commit()
+        logger.info(
+            "Selected-card image attached",
+            order_number=order.order_number, card=order.card_design, size=len(resp.content),
+        )
+    except Exception as e:
+        logger.warning(
+            "Selected-card image attach failed",
+            order_number=getattr(order, "order_number", None), error=str(e),
+        )
+
+
 async def _stash_pending_order(razorpay_order_id: str, order: dict, brand: Brand) -> None:
     """
     Stash the full checkout cart (raw dict) in Redis keyed by razorpay_order_id (TTL 48h)
@@ -765,6 +863,9 @@ async def create_website_order(
             await _link_custom_uploads(db, order, data.customImageRefs)
         except Exception as e:
             logger.warning("Custom upload linking failed", order_number=order.order_number, error=str(e))
+
+        # Catalog orders: attach the selected design's image (best-effort, never raises).
+        await _attach_product_image(db, order, data.productImage)
 
         # Record payment if Razorpay details provided
         if data.razorpayPaymentId and data.razorpayOrderId:

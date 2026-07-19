@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { API_BASE_URL, WEBSITE_API_KEY } from "@/lib/api-config";
 import { rateLimiters, getClientIP, checkRateLimit } from "@/lib/checkout/rate-limit";
 import { validateOrderCreate, validationError } from "@/lib/checkout/validation";
+import { withCatalogImage } from "@/lib/checkout/designs";
 
 export const runtime = "nodejs";
 
@@ -42,7 +43,9 @@ export async function POST(req: Request) {
         "X-API-Key": WEBSITE_API_KEY,
         Accept: "application/json",
       },
-      body: JSON.stringify(parsed.data),
+      // withCatalogImage stamps the selected design's image URL server-side (and
+      // strips any client-sent one) so the backend can attach it to the order.
+      body: JSON.stringify(withCatalogImage(parsed.data)),
     });
     const data = await res.json();
     return NextResponse.json(data, { status: res.status });

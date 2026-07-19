@@ -76,6 +76,7 @@ async def _capture_website_order(
     from app.api.website.orders import (
         WebsiteOrderCreate,
         send_card_details_link,
+        _attach_product_image,
         _build_website_order_create,
         _link_custom_uploads,
         _send_order_confirmation_notification,
@@ -184,6 +185,8 @@ async def _capture_website_order(
                         "Razorpay webhook: custom upload linking failed",
                         razorpay_order_id=razorpay_order_id, error=str(le),
                     )
+                # Catalog orders: attach the selected design's image (best-effort, never raises).
+                await _attach_product_image(db, order, wdata.productImage)
             except Exception as e:
                 logger.warning(
                     "Razorpay webhook: stash rebuild failed — using placeholder",
