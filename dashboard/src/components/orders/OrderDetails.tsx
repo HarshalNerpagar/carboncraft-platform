@@ -718,14 +718,14 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                 {attachments.map((attachment: OrderAttachment) => (
                   <a
                     key={attachment.id}
-                    href={attachment.file_url}
+                    href={`${apiOrigin}${attachment.url}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="aspect-square bg-gray-100 rounded-xl overflow-hidden hover:opacity-80 transition-opacity group"
                   >
-                    {attachment.file_type.startsWith('image/') ? (
+                    {attachment.file_type === 'image' || attachment.mime_type?.startsWith('image/') ? (
                       <img
-                        src={attachment.file_url}
+                        src={`${apiOrigin}${attachment.url}`}
                         alt={attachment.file_name}
                         className="w-full h-full object-cover"
                       />

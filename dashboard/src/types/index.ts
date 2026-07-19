@@ -203,16 +203,20 @@ export interface OrderTimelineEvent {
   created_at: string;
 }
 
-// Order Attachment
+// Order Attachment — mirrors backend AttachmentResponse (GET /admin/files/order/{id}).
+// file_type is the storage category enum ("image" | "document" | ...), NOT a mime type;
+// url is relative to the API origin (e.g. /uploads/...).
 export interface OrderAttachment {
   id: string;
-  order_id: string;
-  file_name: string;
+  order_id: string | null;
   file_type: string;
-  file_size: number;
-  file_url: string;
-  uploaded_by_id: string | null;
-  created_at: string;
+  file_name: string;
+  file_size: number | null;
+  mime_type: string | null;
+  card_side: string | null;
+  description: string | null;
+  uploaded_at: string;
+  url: string;
 }
 
 // Analytics types

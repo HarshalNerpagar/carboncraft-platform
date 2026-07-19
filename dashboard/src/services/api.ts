@@ -1203,7 +1203,7 @@ export const getOrderTimeline = async (id: string): Promise<any[]> => {
 };
 
 export const getOrderAttachments = async (id: string): Promise<any[]> => {
-  const { data } = await api.get(`/orders/${id}/attachments`);
+  const { data } = await api.get(`/files/order/${id}`);
   return data;
 };
 
