@@ -35,6 +35,18 @@ from app.api.website.orders import _attach_product_image  # noqa: E402
 
 SKIP_STATUSES = (OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REFUNDED)
 
+# Legacy card_design values from the old site that no longer match any catalog name,
+# each verified by hand against designs.json (2026-07-20) to have exactly ONE
+# counterpart. 'goku' is intentionally absent — ambiguous (young-goku vs
+# vincent-van-goku), and a wrong image is worse than none.
+ALIASES = {
+    "bitcoin_studio": "bitcoin",
+    "ace_of_spade": "ace_of_spades",
+    "millionaire_club": "millionaires_club",
+    "apple_card": "apple",
+    "moon_&_dagger": "moon_dagger",
+}
+
 
 def _norm(s: str) -> str:
     return s.strip().lower().replace("-", "_").replace(" ", "_")
@@ -93,7 +105,8 @@ async def run(designs_path: str, apply: bool) -> None:
 
         matched, unmatched = [], []
         for order in orders:
-            url = index.get(_norm(order.card_design or ""))
+            key = _norm(order.card_design or "")
+            url = index.get(ALIASES.get(key, key))
             (matched if url else unmatched).append((order, url))
 
         for order, url in matched:
