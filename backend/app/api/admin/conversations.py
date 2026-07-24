@@ -962,6 +962,12 @@ async def get_conversation_messages(
             # Customer reaction on this message (for outbound messages)
             "customer_reaction_emoji": msg.customer_reaction_emoji,
             "customer_reaction_at": msg.customer_reaction_at.isoformat() if msg.customer_reaction_at else None,
+            # WhatsApp delivery receipts (ticks) — None for customer/Instagram messages
+            "delivered_at": msg.delivered_at.isoformat() if msg.delivered_at else None,
+            "read_at": msg.read_at.isoformat() if msg.read_at else None,
+            "failed_at": msg.failed_at.isoformat() if msg.failed_at else None,
+            "failure_reason": msg.failure_reason,
+            "delivery_status": msg.delivery_status,
         })
 
     return PaginatedResponse(
@@ -1170,6 +1176,7 @@ async def send_message(
             sender_name=current_agent.name,
             created_at=message.created_at.isoformat() if message.created_at else None,
             is_ai_generated=False,
+            delivery_status=message.delivery_status,
         )
         ws_list_event = ConversationListUpdateEvent.create(
             conversation_id=str(conv.id),
@@ -1206,6 +1213,11 @@ async def send_message(
         "content": message.content,
         "is_ai_generated": False,
         "created_at": message.created_at.isoformat(),
+        "delivered_at": message.delivered_at.isoformat() if message.delivered_at else None,
+        "read_at": message.read_at.isoformat() if message.read_at else None,
+        "failed_at": message.failed_at.isoformat() if message.failed_at else None,
+        "failure_reason": message.failure_reason,
+        "delivery_status": message.delivery_status,
     }
 
 
@@ -1367,6 +1379,7 @@ async def send_catalogue(
             sender_name=current_agent.name,
             created_at=message.created_at.isoformat() if message.created_at else None,
             is_ai_generated=False,
+            delivery_status=message.delivery_status,
         )
         ws_list_event = ConversationListUpdateEvent.create(
             conversation_id=str(conv.id),
@@ -1397,6 +1410,11 @@ async def send_catalogue(
         "content": message.content,
         "is_ai_generated": False,
         "created_at": message.created_at.isoformat(),
+        "delivered_at": message.delivered_at.isoformat() if message.delivered_at else None,
+        "read_at": message.read_at.isoformat() if message.read_at else None,
+        "failed_at": message.failed_at.isoformat() if message.failed_at else None,
+        "failure_reason": message.failure_reason,
+        "delivery_status": message.delivery_status,
     }
 
 
@@ -1611,6 +1629,11 @@ async def upload_and_send_file(
         "filename": filename,
         "is_ai_generated": False,
         "created_at": message.created_at.isoformat(),
+        "delivered_at": message.delivered_at.isoformat() if message.delivered_at else None,
+        "read_at": message.read_at.isoformat() if message.read_at else None,
+        "failed_at": message.failed_at.isoformat() if message.failed_at else None,
+        "failure_reason": message.failure_reason,
+        "delivery_status": message.delivery_status,
     }
 
 

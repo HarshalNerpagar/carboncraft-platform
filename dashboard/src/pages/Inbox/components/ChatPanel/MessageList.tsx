@@ -11,6 +11,7 @@ import { Loader2, Reply } from 'lucide-react';
 import clsx from 'clsx';
 import type { Message } from '../../types';
 import { getMediaUrl } from '../../../../services/api';
+import MessageStatusTicks from './MessageStatusTicks';
 
 interface MessageListProps {
   messages: Message[];
@@ -204,10 +205,12 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
         </button>
       )}
 
-      <div className="relative">
+      {/* max-w lives on this wrapper (not the bubble) so the failure-reason
+          line below a failed bubble wraps at the same width as the bubble */}
+      <div className="relative max-w-[80%] sm:max-w-md">
         <div
           className={clsx(
-            'max-w-[80%] sm:max-w-md rounded-2xl overflow-hidden break-words',
+            'rounded-2xl overflow-hidden break-words',
             isOutbound
               ? 'bg-primary-100 text-ink rounded-br-md'
               : 'bg-surface text-ink rounded-bl-md shadow-card border border-hairline',
@@ -296,8 +299,24 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
                 })
               : ''}
           </span>
+          {isOutbound && (
+            <MessageStatusTicks
+              deliveryStatus={message.delivery_status}
+              failureReason={message.failure_reason}
+            />
+          )}
         </div>
         </div>
+
+        {/* Failure reason - quiet line under a failed bubble, timestamp-sized */}
+        {isOutbound && message.delivery_status === 'failed' && (
+          <p
+            className="mt-1 px-1 text-xs text-status-urgent/80 text-right break-words"
+            title={message.failure_reason || 'Not delivered'}
+          >
+            {message.failure_reason || 'Not delivered'}
+          </p>
+        )}
 
         {/* Customer reaction emoji - shown on outbound messages */}
         {isOutbound && message.customer_reaction_emoji && (

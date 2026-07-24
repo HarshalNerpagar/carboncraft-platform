@@ -76,6 +76,10 @@ export interface Customer {
 // Message types - matching global types
 export type MessageType = 'text' | 'image' | 'audio' | 'document' | 'video' | 'button_reply' | 'location';
 
+// WhatsApp delivery receipt status for outbound messages.
+// null for customer (inbound) messages and for Instagram conversations.
+export type DeliveryStatus = 'sent' | 'delivered' | 'read' | 'failed';
+
 // Message (from API)
 export interface Message {
   id: string;
@@ -98,6 +102,12 @@ export interface Message {
   // Customer reaction on outbound messages
   customer_reaction_emoji?: string | null;
   customer_reaction_at?: string | null;
+  // WhatsApp delivery receipts (ticks) — null/absent means "render no ticks"
+  delivery_status?: DeliveryStatus | null;
+  failure_reason?: string | null;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  failed_at?: string | null;
 }
 
 // Agent (from API)

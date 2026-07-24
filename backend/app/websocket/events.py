@@ -16,6 +16,7 @@ class EventType(str, Enum):
     """Types of WebSocket events."""
     # Message events
     NEW_MESSAGE = "new_message"
+    MESSAGE_STATUS = "message_status"
     MESSAGE_STATUS_UPDATE = "message_status_update"
     MESSAGE_REACTION = "message_reaction"
 
@@ -78,6 +79,7 @@ class NewMessageEvent(WebSocketEvent):
         media_url: Optional[str] = None,
         created_at: Optional[str] = None,
         is_ai_generated: bool = False,
+        delivery_status: Optional[str] = None,
     ) -> "NewMessageEvent":
         return cls(
             data={
@@ -91,6 +93,9 @@ class NewMessageEvent(WebSocketEvent):
                 "media_url": media_url,
                 "created_at": created_at or datetime.utcnow().isoformat(),
                 "is_ai_generated": is_ai_generated,
+                # WhatsApp tick for outbound messages ("sent" right after send);
+                # None for customer messages and Instagram conversations.
+                "delivery_status": delivery_status,
             }
         )
 
@@ -251,6 +256,32 @@ class ConnectionEstablishedEvent(WebSocketEvent):
                 "agent_name": agent_name,
                 "connection_id": connection_id,
                 "message": "WebSocket connection established",
+            }
+        )
+
+
+class MessageStatusEvent(WebSocketEvent):
+    """Event for WhatsApp delivery-receipt updates (ticks) on outbound messages."""
+    type: EventType = EventType.MESSAGE_STATUS
+
+    @classmethod
+    def create(
+        cls,
+        conversation_id: str,
+        message_id: str,
+        whatsapp_message_id: str,
+        delivery_status: str,
+        failure_reason: Optional[str] = None,
+        timestamp: Optional[str] = None,
+    ) -> "MessageStatusEvent":
+        return cls(
+            data={
+                "conversation_id": conversation_id,
+                "message_id": message_id,
+                "whatsapp_message_id": whatsapp_message_id,
+                "delivery_status": delivery_status,
+                "failure_reason": failure_reason,
+                "timestamp": timestamp or datetime.utcnow().isoformat(),
             }
         )
 

@@ -31,6 +31,7 @@ from app.services.whatsapp_service import WhatsAppService
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.welcome_service import should_send_first_touch, send_first_touch
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
+from app.services.message_status_service import process_message_statuses
 from app.services.deduplication_service import deduplication_service
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, MessageReactionEvent, ConversationListUpdateEvent
@@ -137,7 +138,9 @@ async def receive_webhook(
     )
 
     has_payment = bool(statuses) and any(s.payment for s in statuses)
-    has_work = bool(message_pairs) or has_payment
+    # Delivery receipts (delivered/read/failed ticks) make EVERY status batch
+    # actionable now, not just payment ones.
+    has_work = bool(message_pairs) or bool(statuses)
 
     # Prefer the arq queue (off the request/event loop) when enabled; fall back to
     # in-process BackgroundTasks if the queue is off OR an enqueue fails — so an
@@ -159,6 +162,9 @@ async def receive_webhook(
             background_tasks.add_task(
                 process_incoming_messages, payload=payload, message_pairs=message_pairs
             )
+        if statuses:
+            # Delivery receipts -> ticks on the stored outbound messages.
+            background_tasks.add_task(process_message_statuses, statuses)
         if has_payment:
             for s in statuses:
                 if s.payment:

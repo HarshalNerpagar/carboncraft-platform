@@ -115,6 +115,7 @@ async def send_greeting(conversation_id: UUID, channel_id: UUID, customer_id: UU
                     media_url=None,
                     created_at=msg.created_at.isoformat() if msg.created_at else None,
                     is_ai_generated=False,
+                    delivery_status=msg.delivery_status,
                 )
                 list_event = ConversationListUpdateEvent.create(
                     conversation_id=str(conversation.id),

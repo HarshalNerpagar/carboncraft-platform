@@ -33,6 +33,7 @@ async def process_whatsapp_webhook_task(ctx, body: dict) -> None:
         process_incoming_messages,
         process_payment_status_update,
     )
+    from app.services.message_status_service import process_message_statuses
 
     payload = WhatsAppWebhookPayload.model_validate(body)
     message_pairs = payload.get_messages_with_phone_number_id()
@@ -40,6 +41,11 @@ async def process_whatsapp_webhook_task(ctx, body: dict) -> None:
 
     if message_pairs:
         await process_incoming_messages(payload=payload, message_pairs=message_pairs)
+
+    if statuses:
+        # Delivery receipts (delivered/read/failed) -> ticks on stored messages.
+        # Idempotent (first receipt wins), so arq's at-least-once delivery is safe.
+        await process_message_statuses(statuses)
 
     for s in (statuses or []):
         if getattr(s, "payment", None):

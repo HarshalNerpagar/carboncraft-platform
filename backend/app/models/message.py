@@ -141,6 +141,15 @@ class Message(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    failed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    failure_reason: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="Short human-readable reason a WhatsApp send failed (from status webhook)",
+    )
 
     # Customer Reaction (on outbound messages)
     customer_reaction_emoji: Mapped[Optional[str]] = mapped_column(
@@ -175,6 +184,28 @@ class Message(Base):
         foreign_keys=[reply_to_message_id],
         uselist=False,
     )
+
+    @property
+    def delivery_status(self) -> Optional[str]:
+        """
+        Computed WhatsApp delivery tick for this message.
+
+        Returns one of "sent" | "delivered" | "read" | "failed" for outbound
+        (agent/AI) messages that went out via WhatsApp, or None for customer
+        messages and Instagram messages (no ticks there). This is the single
+        source of truth for tick computation — every serializer must use it.
+        """
+        if self.sender_type == SenderType.CUSTOMER:
+            return None
+        if not self.whatsapp_message_id:
+            return None
+        if self.failed_at is not None:
+            return "failed"
+        if self.read_at is not None:
+            return "read"
+        if self.delivered_at is not None:
+            return "delivered"
+        return "sent"
 
     def __repr__(self) -> str:
         content_preview = self.content[:30] + "..." if len(self.content) > 30 else self.content

@@ -42,6 +42,12 @@ class MessageResponse(MessageBase):
     whatsapp_message_id: Optional[str] = None
     delivered_at: Optional[datetime] = None
     read_at: Optional[datetime] = None
+    failed_at: Optional[datetime] = None
+    failure_reason: Optional[str] = None
+    delivery_status: Optional[str] = Field(
+        None,
+        description='Computed tick: "sent"|"delivered"|"read"|"failed"; None for customer/Instagram messages',
+    )
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -184,6 +190,20 @@ class WhatsAppPaymentInfo(BaseModel):
     transaction: Optional[WhatsAppPaymentTransaction] = None
 
 
+class WhatsAppStatusError(BaseModel):
+    """Error details attached to a failed WhatsApp status update.
+
+    Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/payload-examples#message-failed
+    """
+
+    code: Optional[int] = Field(None, description="Meta error code (e.g. 131047)")
+    title: Optional[str] = Field(None, description="Short error title from Meta")
+    message: Optional[str] = Field(None, description="Longer error message from Meta")
+    error_data: Optional[Dict[str, Any]] = Field(
+        None, description="Extra error context (e.g. {'details': ...})"
+    )
+
+
 class WhatsAppStatusUpdate(BaseModel):
     """WhatsApp message status update."""
 
@@ -191,6 +211,10 @@ class WhatsAppStatusUpdate(BaseModel):
     status: str = Field(description="Status: sent, delivered, read, failed")
     timestamp: str
     recipient_id: str
+    errors: Optional[List[WhatsAppStatusError]] = Field(
+        None,
+        description="Error details, present when status is 'failed'"
+    )
     payment: Optional[WhatsAppPaymentInfo] = Field(
         None,
         description="Payment information for order_details messages"

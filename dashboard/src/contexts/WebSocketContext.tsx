@@ -14,6 +14,7 @@ import api from '../services/api';
 // Event types (matching backend)
 export const EventType = {
   NEW_MESSAGE: 'new_message',
+  MESSAGE_STATUS: 'message_status',
   MESSAGE_STATUS_UPDATE: 'message_status_update',
   MESSAGE_REACTION: 'message_reaction',
   CONVERSATION_UPDATE: 'conversation_update',
@@ -106,6 +107,18 @@ const requestNotificationPermission = () => {
   if ('Notification' in window && Notification.permission === 'default') {
     Notification.requestPermission();
   }
+};
+
+/**
+ * Delivery-status rank for WhatsApp receipts. Status updates may arrive out of
+ * order (e.g. a late "delivered" after "read") — only ever upgrade, never
+ * downgrade. "failed" is terminal: nothing overwrites it.
+ */
+const DELIVERY_STATUS_RANK: Record<string, number> = {
+  sent: 1,
+  delivered: 2,
+  read: 3,
+  failed: 4, // terminal
 };
 
 // ---------------------------------------------------------------------------
@@ -215,6 +228,13 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
               media_url: data.data.media_url || null,
               is_ai_generated: data.data.is_ai_generated || false,
               created_at: data.data.created_at || new Date().toISOString(),
+              // WhatsApp delivery receipts (null for inbound / Instagram)
+              whatsapp_message_id: data.data.whatsapp_message_id ?? null,
+              delivery_status: data.data.delivery_status ?? null,
+              failure_reason: data.data.failure_reason ?? null,
+              delivered_at: data.data.delivered_at ?? null,
+              read_at: data.data.read_at ?? null,
+              failed_at: data.data.failed_at ?? null,
             };
 
             // 1. Add message to the conversation's message cache (instant update)
@@ -302,6 +322,57 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
             );
           }
           break;
+
+        case EventType.MESSAGE_STATUS: {
+          // WhatsApp delivery receipt (delivered / read / failed) — patch the
+          // matching message in the cached thread. Same pattern as reactions.
+          const status: string | undefined = data.data.delivery_status;
+          if (!data.data.conversation_id || !data.data.message_id || !status) break;
+          console.log('[WebSocket] Message status:', data.data.message_id, status);
+
+          queryClient.setQueriesData(
+            { queryKey: ['conversation', data.data.conversation_id, 'messages'] },
+            (oldData: any) => {
+              if (!oldData?.pages) return oldData;
+              return {
+                ...oldData,
+                pages: oldData.pages.map((page: any) => ({
+                  ...page,
+                  items: page.items.map((msg: any) => {
+                    const matches =
+                      msg.id === data.data.message_id ||
+                      (data.data.whatsapp_message_id &&
+                        msg.whatsapp_message_id === data.data.whatsapp_message_id);
+                    if (!matches) return msg;
+
+                    // Never downgrade (late "delivered" after "read");
+                    // "failed" is terminal and is never overwritten.
+                    const currentRank = DELIVERY_STATUS_RANK[msg.delivery_status] ?? 0;
+                    const incomingRank = DELIVERY_STATUS_RANK[status] ?? 0;
+                    if (incomingRank <= currentRank) return msg;
+
+                    const ts = data.data.timestamp || new Date().toISOString();
+                    return {
+                      ...msg,
+                      delivery_status: status,
+                      failure_reason:
+                        status === 'failed'
+                          ? data.data.failure_reason ?? null
+                          : msg.failure_reason ?? null,
+                      ...(status === 'delivered' ? { delivered_at: ts } : {}),
+                      // "read" implies delivered — backfill delivered_at if missing
+                      ...(status === 'read'
+                        ? { read_at: ts, delivered_at: msg.delivered_at ?? ts }
+                        : {}),
+                      ...(status === 'failed' ? { failed_at: ts } : {}),
+                    };
+                  }),
+                })),
+              };
+            }
+          );
+          break;
+        }
 
         case EventType.CONVERSATION_UPDATE:
         case EventType.CONVERSATION_ASSIGNED:

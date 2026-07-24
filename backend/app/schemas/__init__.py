@@ -35,6 +35,7 @@ from app.schemas.message import (
     WebhookVerification,
     WhatsAppContact,
     WhatsAppMessage,
+    WhatsAppStatusError,
     WhatsAppStatusUpdate,
     WhatsAppWebhookPayload,
 )
@@ -101,6 +102,7 @@ __all__ = [
     "WhatsAppWebhookPayload",
     "WhatsAppMessage",
     "WhatsAppContact",
+    "WhatsAppStatusError",
     "WhatsAppStatusUpdate",
     "WebhookVerification",
     # Order
