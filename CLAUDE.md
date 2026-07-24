@@ -650,7 +650,11 @@ docker exec carboncraft_backend alembic stamp <revision>
 ## Known Issues & Solutions
 
 ### Phone Number Normalization
-All phone numbers must be stored in **10-digit format** (without country code).
+**Indian** numbers are stored in **10-digit format** (without country code).
+**Non-Indian** numbers are stored as **full international digits** (no `+`),
+exactly as WhatsApp's `wa_id` gives them. Never truncate a foreign number —
+the old last-10-digits fallback silently sent every reply to a wrong number
+(fixed July 2026; historical rows repaired via wamid decoding).
 
 | Input Format | Normalized |
 |--------------|------------|
@@ -658,12 +662,19 @@ All phone numbers must be stored in **10-digit format** (without country code).
 | 918149804558 | 8149804558 |
 | 08149804558 | 8149804558 |
 | 8149804558 | 8149804558 |
+| 923318080180 (+92 Pakistan) | 923318080180 |
+| +39 329 497 1821 (Italy) | 393294971821 |
+
+Rules live in ONE place: `backend/app/utils/phone.py`
+- `normalize_phone_for_db()` - raw/wa_id → storage format
+- `to_wa_send_number()` - storage format → WhatsApp API `to` (adds 91 only for 10-digit)
+- `format_phone_display()` - storage format → `+91 8149...` / `+92331...`
 
 Key files:
-- `backend/app/services/whatsapp_service.py` - `_normalize_indian_phone()`
-- `backend/app/services/whatsapp_payment_service.py` - `normalize_phone_for_db()`
-- `backend/app/services/order_service.py` - Uses `normalize_phone_for_db()`
-- `backend/scripts/normalize_phone_numbers.py` - Deduplication script
+- `backend/app/utils/phone.py` - THE phone format authority (use these helpers, never inline `91` prefixing)
+- `backend/app/services/whatsapp_service.py` - `_normalize_indian_phone()` (delegates to utils)
+- `backend/scripts/fix_foreign_phone_numbers.py` - repairs mangled foreign numbers from message wamids
+- `backend/scripts/normalize_phone_numbers.py` - legacy deduplication script
 
 ---
 

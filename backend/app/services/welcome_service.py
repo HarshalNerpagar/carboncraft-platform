@@ -45,6 +45,7 @@ from app.services.greeting_service import (
     should_greet as greeting_should_greet,
 )
 from app.services.whatsapp_service import WhatsAppService
+from app.utils.phone import to_wa_send_number
 from app.websocket.events import ConversationListUpdateEvent, NewMessageEvent
 from app.websocket.manager import connection_manager
 
@@ -181,9 +182,7 @@ async def _send_wa_welcome(db, service, channel, customer, conversation, brand) 
     if cfg is None:
         return
     client = whatsapp_client_for(channel)
-    phone = customer.phone or ""
-    if phone and not phone.startswith("91"):
-        phone = f"91{phone}"
+    phone = to_wa_send_number(customer.phone or "")
     if not phone:
         return
     try:

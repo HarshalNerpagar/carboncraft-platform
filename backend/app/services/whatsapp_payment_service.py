@@ -24,7 +24,7 @@ from app.models.message import Message, MessageType, SenderType
 from app.models.brand import Brand
 from app.models.channel import Channel
 from app.integrations.whatsapp_client import whatsapp_client_for
-from app.utils.phone import normalize_phone_for_db
+from app.utils.phone import normalize_phone_for_db, to_wa_send_number
 from app.services.order_service import OrderService
 
 logger = structlog.get_logger(__name__)
@@ -112,10 +112,7 @@ def amount_to_paise(amount: Decimal) -> int:
 
 def format_phone_number(phone: str) -> str:
     """Format phone number for WhatsApp API (without + prefix)."""
-    cleaned = "".join(filter(str.isdigit, phone))
-    if len(cleaned) == 10:
-        return f"91{cleaned}"
-    return cleaned
+    return to_wa_send_number(normalize_phone_for_db(phone))
 
 
 def get_expiry_timestamp(minutes: int) -> str:

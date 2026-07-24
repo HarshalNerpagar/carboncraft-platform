@@ -25,6 +25,7 @@ from app.integrations.whatsapp_client import whatsapp_client_for
 from app.models import Channel, Conversation, Customer, MessageType, SenderType
 from app.models.conversation import ConversationChannel
 from app.services.whatsapp_service import WhatsAppService
+from app.utils.phone import to_wa_send_number
 from app.websocket.events import ConversationListUpdateEvent, NewMessageEvent
 from app.websocket.manager import connection_manager
 
@@ -80,9 +81,7 @@ async def send_greeting(conversation_id: UUID, channel_id: UUID, customer_id: UU
                 )
                 ig_message_id = resp.get("message_id") or resp.get("mid")
             else:
-                phone = customer.phone or ""
-                if phone and not phone.startswith("91"):
-                    phone = f"91{phone}"
+                phone = to_wa_send_number(customer.phone or "")
                 if not phone:
                     return
                 resp = await whatsapp_client_for(channel).send_text_message(to=phone, message=text)

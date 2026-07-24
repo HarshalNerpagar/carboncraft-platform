@@ -57,15 +57,14 @@ export default function Customers() {
     { label: 'Converted', value: leadDistribution?.converted || 0, color: 'bg-purple-500' },
   ];
 
-  // Format phone number for display
+  // Format phone number for display. Storage convention: 10 digits = Indian
+  // (needs +91), anything longer already includes its own country code.
   const formatPhone = (phone: string) => {
     if (!phone) return '';
-    // If phone already has +91, format nicely
-    if (phone.startsWith('+91')) {
+    if (phone.startsWith('+')) {
       return phone;
     }
-    // Add +91 prefix for Indian numbers
-    return `+91 ${phone}`;
+    return phone.length === 10 ? `+91 ${phone}` : `+${phone}`;
   };
 
   // Get display status from backend status

@@ -24,6 +24,7 @@ from app.models import (
     SenderType,
 )
 from app.schemas.message import WhatsAppMessage
+from app.utils.phone import is_indian_mobile, normalize_phone_for_db
 
 logger = structlog.get_logger(__name__)
 
@@ -156,6 +157,29 @@ class WhatsAppService:
                 customer.phone = normalized_phone
                 await db.commit()
 
+        # Legacy mangled rows: the old normalizer truncated foreign numbers to
+        # their last 10 digits, so this person's history may live under that
+        # truncated phone. Heal the row to the full number — but only when the
+        # stored value cannot be a real Indian mobile, so a digit coincidence
+        # can never hijack an Indian customer's row. (Indian-looking truncations
+        # are repaired from message wamids by scripts/fix_foreign_phone_numbers.py.)
+        if not customer and len(normalized_phone) > 10:
+            truncated = normalized_phone[-10:]
+            if not is_indian_mobile(truncated):
+                result = await db.execute(
+                    select(Customer).where(Customer.phone == truncated)
+                )
+                customer = result.scalar_one_or_none()
+                if customer:
+                    logger.info(
+                        "Healing legacy truncated foreign phone",
+                        old_phone=truncated,
+                        new_phone=normalized_phone,
+                        customer_id=str(customer.id),
+                    )
+                    customer.phone = normalized_phone
+                    await db.commit()
+
         if customer:
             # Update name if provided and not already set
             if name and not customer.name:
@@ -258,40 +282,12 @@ class WhatsAppService:
 
     def _normalize_indian_phone(self, phone: str) -> str:
         """
-        Normalize phone number to consistent 10-digit Indian format.
+        Normalize a raw phone number / wa_id to the storage format.
 
-        Handles various input formats:
-        - +918149804558 -> 8149804558
-        - 918149804558 -> 8149804558
-        - 08149804558 -> 8149804558
-        - 8149804558 -> 8149804558
-        - +91 8149804558 -> 8149804558
-
-        Args:
-            phone: Raw phone number in any format
-
-        Returns:
-            10-digit phone number without country code
+        Indian numbers are stored as 10 digits; non-Indian numbers keep
+        their full international form. See app.utils.phone for the rules.
         """
-        # Remove all non-digit characters
-        digits = ''.join(c for c in phone if c.isdigit())
-
-        # Handle various formats
-        if len(digits) == 12 and digits.startswith('91'):
-            # 918149804558 -> 8149804558
-            return digits[2:]
-        elif len(digits) == 11 and digits.startswith('0'):
-            # 08149804558 -> 8149804558
-            return digits[1:]
-        elif len(digits) == 10:
-            # Already correct format
-            return digits
-        elif len(digits) > 10:
-            # Take last 10 digits as fallback
-            return digits[-10:]
-        else:
-            # Return as-is for shorter numbers
-            return digits
+        return normalize_phone_for_db(phone)
 
     async def get_channel_by_phone_number_id(
         self,

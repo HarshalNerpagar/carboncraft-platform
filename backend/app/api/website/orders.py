@@ -31,7 +31,7 @@ from app.models import Brand
 from app.models.order import CardType, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import PaymentType
 from app.schemas.order import OrderCreate
-from app.utils.phone import normalize_phone_for_db
+from app.utils.phone import normalize_phone_for_db, to_wa_send_number
 from app.services.order_service import OrderService
 from app.services.payment_service import (
     PaymentService,
@@ -378,9 +378,7 @@ async def send_card_details_link(db: AsyncSession, order, *, force: bool = False
     if not phone:
         logger.warning("card_details_link: no phone for order", order=order.order_number)
         return False
-    digits = "".join(c for c in str(phone) if c.isdigit())
-    if len(digits) == 10:  # stored 10-digit Indian number -> add country code
-        digits = "91" + digits
+    digits = to_wa_send_number(normalize_phone_for_db(str(phone)))
     name = (customer.name if customer and customer.name else None) or order.shipping_name or "there"
 
     # At-most-once: claim the send before doing it so a retry can't double-send.

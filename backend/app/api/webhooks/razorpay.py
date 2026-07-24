@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.services.payment_service import PaymentService
+from app.utils.phone import normalize_phone_for_db
 
 logger = structlog.get_logger(__name__)
 
@@ -141,7 +142,9 @@ async def _capture_website_order(
         paise = pay.get("amount") or rzp_order.get("amount") or 0
         amount = Decimal(str(paise)) / Decimal("100")
         contact = (pay.get("contact") or "").lstrip("+")
-        phone10 = contact[-10:] if contact else None
+        # Indian contacts normalize to 10 digits; foreign ones keep their country
+        # code (never blind-truncate — that fabricates someone else's number).
+        phone10 = normalize_phone_for_db(contact) if contact else None
         email = pay.get("email") or None
         if email in ("", "void@razorpay.com"):
             email = None

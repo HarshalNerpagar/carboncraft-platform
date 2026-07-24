@@ -43,6 +43,7 @@ from app.services.media_security_service import (
     MediaNotFoundError,
 )
 from app.api.deps import get_current_agent, require_agent_or_admin
+from app.utils.phone import format_phone_display, to_wa_send_number
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, ConversationUpdateEvent, ConversationListUpdateEvent
 
@@ -335,10 +336,21 @@ async def get_conversations(
     # Apply search filter (server-side search by customer name or phone)
     if search and search.strip():
         search_term = f"%{search.strip()}%"
-        search_filter = or_(
-            Customer.name.ilike(search_term),
-            Customer.phone.ilike(search_term)
-        )
+        conditions = [Customer.name.ilike(search_term)]
+        # Phone matching works on digits only, so "+92 331-8080180" finds the
+        # stored "923318080180". Stored Indian numbers have no country code,
+        # so a query typed with 91/+91/0 also gets a stripped variant.
+        digits = "".join(c for c in search if c.isdigit())
+        if digits:
+            variants = {digits}
+            if len(digits) == 12 and digits.startswith("91"):
+                variants.add(digits[2:])
+            if len(digits) == 11 and digits.startswith("0"):
+                variants.add(digits[1:])
+            conditions.extend(Customer.phone.ilike(f"%{v}%") for v in variants)
+        else:
+            conditions.append(Customer.phone.ilike(search_term))
+        search_filter = or_(*conditions)
         query = query.where(search_filter)
         count_query = count_query.where(search_filter)
 
@@ -843,8 +855,8 @@ async def get_conversation(
         "customer_id": str(conv.customer_id),
         "customer": {
             "id": str(conv.customer.id),
-            "name": (conv.customer.name or (f"@{conv.customer.instagram_username}" if conv.customer.instagram_username else None) or (f"+{conv.customer.phone}" if conv.customer.phone else "Instagram user")),
-            "phone": ((conv.customer.phone if conv.customer.phone.startswith("+") else f"+91 {conv.customer.phone}") if conv.customer.phone else None),
+            "name": (conv.customer.name or (f"@{conv.customer.instagram_username}" if conv.customer.instagram_username else None) or (format_phone_display(conv.customer.phone) or "Instagram user")),
+            "phone": format_phone_display(conv.customer.phone),
             "instagram_username": conv.customer.instagram_username,
             "profile_picture_url": conv.customer.profile_picture_url,
             "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
@@ -1076,9 +1088,7 @@ async def send_message(
             instagram_message_id = ig_response.get("message_id") or ig_response.get("mid")
         else:
             # WhatsApp: format phone with country code and send from the brand's number.
-            phone = conv.customer.phone
-            if not phone.startswith("91"):
-                phone = f"91{phone}"
+            phone = to_wa_send_number(conv.customer.phone)
             wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
             wa_response = await wa_client.send_text_message(
                 to=phone,
@@ -1553,9 +1563,7 @@ async def upload_and_send_file(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Failed to upload file to WhatsApp",
                 )
-            phone = conv.customer.phone
-            if phone and not phone.startswith("91"):
-                phone = f"91{phone}"
+            phone = to_wa_send_number(conv.customer.phone)
             wa_response = await wa_client.send_media_by_id(
                 to=phone,
                 media_id=media_id,
@@ -1739,8 +1747,8 @@ async def update_conversation(
         "customer_id": str(conv.customer_id),
         "customer": {
             "id": str(conv.customer.id),
-            "name": (conv.customer.name or (f"@{conv.customer.instagram_username}" if conv.customer.instagram_username else None) or (f"+{conv.customer.phone}" if conv.customer.phone else "Instagram user")),
-            "phone": ((conv.customer.phone if conv.customer.phone.startswith("+") else f"+91 {conv.customer.phone}") if conv.customer.phone else None),
+            "name": (conv.customer.name or (f"@{conv.customer.instagram_username}" if conv.customer.instagram_username else None) or (format_phone_display(conv.customer.phone) or "Instagram user")),
+            "phone": format_phone_display(conv.customer.phone),
             "instagram_username": conv.customer.instagram_username,
             "profile_picture_url": conv.customer.profile_picture_url,
             "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
