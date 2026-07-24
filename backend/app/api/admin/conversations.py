@@ -2739,14 +2739,11 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
 
         # Null-safe contact display: Instagram customers have no phone (IGSID only).
         _cust = conv.customer
-        if _cust.phone:
-            _phone_display = _cust.phone if _cust.phone.startswith("+") else f"+91 {_cust.phone}"
-        else:
-            _phone_display = None
+        _phone_display = format_phone_display(_cust.phone)
         _name_display = (
             _cust.name
             or (f"@{_cust.instagram_username}" if _cust.instagram_username else None)
-            or (f"+{_cust.phone}" if _cust.phone else "Instagram user")
+            or (_phone_display if _cust.phone else "Instagram user")
         )
         items.append({
             "id": str(conv.id),

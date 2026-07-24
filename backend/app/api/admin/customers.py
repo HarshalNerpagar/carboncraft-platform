@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models import Customer, LeadStatus, Agent
 from app.api.deps import get_current_agent
+from app.utils.phone import format_phone_display
 
 logger = structlog.get_logger(__name__)
 
@@ -60,15 +61,25 @@ async def get_customers(
         except ValueError:
             pass
 
-    # Apply search filter
+    # Apply search filter. Phone matching works on digits only, so "+1 941..."
+    # finds the stored "19412685772"; stored Indian numbers carry no country
+    # code, so 91/+91/0-prefixed queries also get a stripped variant.
+    search_filter = None
     if search:
         search_pattern = f"%{search}%"
-        query = query.where(
-            or_(
-                Customer.name.ilike(search_pattern),
-                Customer.phone.ilike(search_pattern),
-            )
-        )
+        conditions = [Customer.name.ilike(search_pattern)]
+        digits = "".join(c for c in search if c.isdigit())
+        if digits:
+            variants = {digits}
+            if len(digits) == 12 and digits.startswith("91"):
+                variants.add(digits[2:])
+            if len(digits) == 11 and digits.startswith("0"):
+                variants.add(digits[1:])
+            conditions.extend(Customer.phone.ilike(f"%{v}%") for v in variants)
+        else:
+            conditions.append(Customer.phone.ilike(search_pattern))
+        search_filter = or_(*conditions)
+        query = query.where(search_filter)
 
     # Order by most recent first
     query = query.order_by(Customer.created_at.desc())
@@ -81,14 +92,8 @@ async def get_customers(
             count_query = count_query.where(Customer.lead_status == status_enum)
         except ValueError:
             pass
-    if search:
-        search_pattern = f"%{search}%"
-        count_query = count_query.where(
-            or_(
-                Customer.name.ilike(search_pattern),
-                Customer.phone.ilike(search_pattern),
-            )
-        )
+    if search_filter is not None:
+        count_query = count_query.where(search_filter)
 
     total_result = await db.execute(count_query)
     total = total_result.scalar() or 0
@@ -106,8 +111,8 @@ async def get_customers(
     for cust in customers:
         items.append({
             "id": str(cust.id),
-            "phone": (f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone) if cust.phone else None,
-            "name": cust.name or (f"+{cust.phone}" if cust.phone else None) or cust.instagram_username or "Customer",
+            "phone": format_phone_display(cust.phone),
+            "name": cust.name or format_phone_display(cust.phone) or cust.instagram_username or "Customer",
             "email": cust.email,
             "city": cust.city,
             "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
@@ -156,8 +161,8 @@ async def get_customer(
 
     return {
         "id": str(cust.id),
-        "phone": (f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone) if cust.phone else None,
-        "name": cust.name or (f"+{cust.phone}" if cust.phone else None) or cust.instagram_username or "Customer",
+        "phone": format_phone_display(cust.phone),
+        "name": cust.name or format_phone_display(cust.phone) or cust.instagram_username or "Customer",
         "email": cust.email,
         "city": cust.city,
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
@@ -239,8 +244,8 @@ async def update_customer(
 
     return {
         "id": str(cust.id),
-        "phone": (f"+91 {cust.phone}" if not cust.phone.startswith("+") else cust.phone) if cust.phone else None,
-        "name": cust.name or (f"+{cust.phone}" if cust.phone else None) or cust.instagram_username or "Customer",
+        "phone": format_phone_display(cust.phone),
+        "name": cust.name or format_phone_display(cust.phone) or cust.instagram_username or "Customer",
         "email": cust.email,
         "city": cust.city,
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
