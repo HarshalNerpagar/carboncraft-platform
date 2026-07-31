@@ -22,19 +22,27 @@ from urllib.parse import quote
 ME_SITE = "https://metalexpress.in"
 CC_SITE = "https://carboncraft.in"
 
-# Mirrors products.ts DESIGNS[]: (id, display name, price ₹, JPG image basename).
+# Mirrors products.ts DESIGNS[]: (id, price ₹, JPG image basename). `name` is the
+# DM display name and deliberately does NOT mirror the storefront: AMEX/American
+# Express text was stripped from all auto-sent copy after Meta's 2026-07-31
+# fraud-policy restriction (financial-brand impersonation signal) — never
+# reintroduce it here even if products.ts still uses it.
 # price_inr is the ADVERTISED price the customer sees on the storefront — i.e. the
 # self-transfer (recommended/default) price = design base price − ₹500 surcharge.
 METALEXPRESS_CATALOGUE: List[Dict[str, Any]] = [
-    {"id": "amex-platinum", "name": "AMEX Platinum", "price_inr": 2999, "image_file": "amex-platinum.jpg"},
-    {"id": "amex-gold", "name": "AMEX Gold", "price_inr": 2999, "image_file": "amex-gold.jpg"},
-    {"id": "black-centurion", "name": "Black Centurion", "price_inr": 3499, "image_file": "amex-black.jpg"},
-    {"id": "amex-satellite", "name": "AMEX Satellite", "price_inr": 3499, "image_file": "amex-space.jpg"},
-    {"id": "black-centurion-forest", "name": "Black Centurion Forest", "price_inr": 3499, "image_file": "amex-flora.jpg"},
+    {"id": "amex-platinum", "name": "Platinum Card", "price_inr": 2999, "image_file": "amex-platinum.jpg"},
+    {"id": "amex-gold", "name": "Gold Card", "price_inr": 2999, "image_file": "amex-gold.jpg"},
+    {"id": "black-centurion", "name": "Centurion Card", "price_inr": 3499, "image_file": "amex-black.jpg"},
+    {"id": "amex-satellite", "name": "Satellite Card", "price_inr": 3499, "image_file": "amex-space.jpg"},
+    {"id": "black-centurion-forest", "name": "Centurion Forest", "price_inr": 3499, "image_file": "amex-flora.jpg"},
 ]
 
-# One-line value prop under each card (≤80 chars for Meta).
-CATALOGUE_SUBTITLE = "Confirm for just ₹1,000. Pay the balance before delivery."
+# One-line value prop under each card (≤80 chars for Meta). MUST stay free of
+# payment instructions — a ₹ amount + pay-verb here ("Confirm for just ₹1,000…")
+# pattern-matches Meta's advance-fee fraud policy and got the ME account's
+# messaging restricted on 2026-07-31. The advance/booking mechanic lives on the
+# website checkout and in human agent replies only, never in automated copy.
+CATALOGUE_SUBTITLE = "Ships worldwide"
 
 # IG crops carousel images toward square; "square" + square images (1:1) shows the
 # full card without cropping. The design JPGs are generated 1080x1080 to match.

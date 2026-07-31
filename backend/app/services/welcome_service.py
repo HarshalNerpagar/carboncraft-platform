@@ -44,6 +44,7 @@ from app.services.greeting_service import (
     send_greeting,
     should_greet as greeting_should_greet,
 )
+from app.services import ig_send_guard
 from app.services.whatsapp_service import WhatsAppService
 from app.utils.phone import to_wa_send_number
 from app.websocket.events import ConversationListUpdateEvent, NewMessageEvent
@@ -165,6 +166,8 @@ async def _send_ig_welcome(db, service, channel, customer, conversation, brand) 
                                  ig_message_id=resp.get("message_id") or resp.get("mid"))
     except Exception as e:
         logger.error("First-touch how-it-works failed (IG)", conversation_id=str(conversation.id), error=str(e))
+        await ig_send_guard.note_send_error(channel.id, e)
+        return  # account-block or hard failure — don't immediately fire the 2nd card
     try:
         resp = await client.send_generic_template(
             to_igsid=igsid, elements=cat_elements, image_aspect_ratio=CATALOGUE_IMAGE_ASPECT_RATIO,
@@ -173,6 +176,7 @@ async def _send_ig_welcome(db, service, channel, customer, conversation, brand) 
                                  ig_message_id=resp.get("message_id") or resp.get("mid"))
     except Exception as e:
         logger.error("First-touch catalogue failed (IG)", conversation_id=str(conversation.id), error=str(e))
+        await ig_send_guard.note_send_error(channel.id, e)
 
 
 async def _send_wa_welcome(db, service, channel, customer, conversation, brand) -> None:
@@ -216,6 +220,12 @@ async def send_first_touch(conversation_id: UUID, channel_id: UUID, customer_id:
         async with async_session_maker() as db:
             channel = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalar_one_or_none()
             if channel is None:
+                return
+            if channel.channel_type == ConversationChannel.INSTAGRAM and await ig_send_guard.is_blocked(channel.id):
+                logger.warning(
+                    "First-touch skipped — automated IG sends paused (account block)",
+                    conversation_id=str(conversation_id), channel_id=str(channel.id),
+                )
                 return
             brand = (await db.execute(select(Brand).where(Brand.id == channel.brand_id))).scalar_one_or_none()
 

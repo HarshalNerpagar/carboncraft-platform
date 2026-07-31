@@ -227,6 +227,7 @@ async def send_ig_whatsapp_redirect_task(ctx, conversation_id: str) -> None:
         whatsapp_redirect_url,
         CONTACT_WHATSAPP_ASPECT_RATIO,
     )
+    from app.services import ig_send_guard
     from app.services.welcome_service import _log_and_broadcast
     from app.services.whatsapp_service import WhatsAppService
 
@@ -281,6 +282,12 @@ async def send_ig_whatsapp_redirect_task(ctx, conversation_id: str) -> None:
         elements = build_whatsapp_redirect_card(brand.slug)
         if not elements:
             return
+        if await ig_send_guard.is_blocked(channel.id):
+            logger.warning(
+                "IG redirect skipped — automated IG sends paused (account block)",
+                conversation_id=conversation_id, channel_id=str(channel.id),
+            )
+            return
         try:
             resp = await instagram_client_for(channel).send_generic_template(
                 to_igsid=customer.instagram_id,
@@ -292,6 +299,7 @@ async def send_ig_whatsapp_redirect_task(ctx, conversation_id: str) -> None:
                 "IG->WhatsApp redirect send failed",
                 conversation_id=conversation_id, code=e.error_code, error=str(e),
             )
+            await ig_send_guard.note_send_error(channel.id, e)
             return
 
         # Log to the thread + push live to the dashboard (same as first-touch).
