@@ -133,6 +133,11 @@ services:
       # BackgroundTasks fallback). Validated via ping_task; enabled. Rollback: "false".
       WEBHOOK_QUEUE_ENABLED: "true"
 
+      # PAUSED 2026-08-16: all Instagram auto-DMs stopped after the MetalExpress IG
+      # suspension (catalogue/greeting first-touch is off via channels.greeting_enabled).
+      # Re-enable deliberately: set "true" here AND greeting_enabled=true in channels.
+      IG_WHATSAPP_REDIRECT_ENABLED: "false"
+
       # Rate Limiting
       RATE_LIMIT_PER_MINUTE: 100
 
@@ -518,6 +523,9 @@ services:
       WS_BACKPLANE_ENABLED: "true"
       # Scheduler runs in its own container.
       DISABLE_SCHEDULER: "true"
+      # PAUSED 2026-08-16: see backend service note — IG->WhatsApp auto-redirect off
+      # after the MetalExpress IG suspension.
+      IG_WHATSAPP_REDIRECT_ENABLED: "false"
       RATE_LIMIT_PER_MINUTE: 100
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
