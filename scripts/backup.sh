@@ -426,6 +426,15 @@ main() {
         exit 1
     fi
 
+    # Only one backup at a time. The hourly cron can collide with a manual run
+    # or with weekly/monthly, and two runs sharing pg_dump, the same tier
+    # directory and the same offsite target corrupt each other's work.
+    exec 8>"/var/lock/carboncraft-backup.lock"
+    if ! flock -w 3600 8; then
+        log_error "Another backup held the lock for 60m - aborting ${tier} run"
+        exit 1
+    fi
+
     log_info "=========================================="
     log_info "Starting ${tier} backup"
     log_info "=========================================="

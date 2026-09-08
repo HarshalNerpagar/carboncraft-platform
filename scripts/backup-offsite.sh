@@ -71,6 +71,21 @@ TRANSFERRED=0
 # ===========================================
 mkdir -p "${LOG_DIR}"
 
+# ===========================================
+# Single-instance lock
+# ===========================================
+# backup.sh calls this after every tier, so it fires hourly and can overlap with
+# a manual or weekly run. Two concurrent `rsync --delete` against the same remote
+# directory fight: one deletes the other's in-flight temp file and that run dies
+# with "stat .backup_x.tar.gz.dHWyDg failed". Observed live on 2026-09-08.
+# Wait rather than skip - the waiting run may hold an archive the other never saw.
+LOCKFILE="/var/lock/carboncraft-backup-offsite.lock"
+exec 9>"${LOCKFILE}"
+if ! flock -w 1800 9; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] Another offsite sync held the lock for 30m - giving up" | tee -a "${LOG_FILE}"
+    exit 1
+fi
+
 log() {
     local level=$1; shift
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [${level}] $*" | tee -a "${LOG_FILE}"
