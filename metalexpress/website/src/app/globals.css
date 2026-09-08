@@ -1,0 +1,185 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --porcelain: #f5f6f7;
+  --ink: #0b0b0c;
+  --line: #e4e6e9;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+html,
+body {
+  background: var(--porcelain);
+  color: var(--ink);
+  overflow-x: hidden;
+}
+
+body {
+  font-family: var(--font-body), system-ui, sans-serif;
+  font-feature-settings: "ss01", "cv05", "kern";
+  letter-spacing: -0.011em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* === SELECTION === */
+::selection {
+  background: var(--ink);
+  color: var(--porcelain);
+}
+
+/* === SCROLLBAR (light) === */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: #eceef1;
+}
+::-webkit-scrollbar-thumb {
+  background: #ced2d8;
+  border-radius: 6px;
+  border: 2px solid #eceef1;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b4b9c0;
+}
+
+/* === FOCUS RING === */
+:where(a, button, input, [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #f5f6f7, 0 0 0 4px #0b0b0c;
+  border-radius: 8px;
+}
+
+/* === EYEBROW LABEL === */
+.eyebrow {
+  font-family: var(--font-body), system-ui, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #73777e;
+}
+
+/* === DISPLAY HEADING (Bodoni Didone) === */
+.display {
+  font-family: var(--font-display), ui-serif, Georgia, serif;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.02;
+}
+.display-tight {
+  font-family: var(--font-display), ui-serif, Georgia, serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 0.98;
+}
+
+/* === HAIRLINE DIVIDER === */
+.hairline {
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(90deg, transparent, #d2d5da 16%, #d2d5da 84%, transparent);
+}
+
+/* === STUDIO PEDESTAL GLOW (behind hero card) === */
+.pedestal {
+  background:
+    radial-gradient(120% 90% at 50% 8%, rgba(255, 255, 255, 0.95), transparent 60%),
+    radial-gradient(80% 60% at 50% 50%, rgba(183, 151, 104, 0.06), transparent 70%),
+    linear-gradient(180deg, #ffffff 0%, #eef0f2 100%);
+}
+
+/* === CARD SHEEN (specular pass over metal mock) === */
+.sheen-wrap {
+  position: relative;
+  overflow: hidden;
+}
+.sheen-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(
+    100deg,
+    transparent,
+    rgba(255, 255, 255, 0.55),
+    transparent
+  );
+  pointer-events: none;
+  transform: translateX(-130%) skewX(-12deg);
+  animation: sheen 6s ease-in-out infinite;
+}
+
+/* === METALLIC TEXT (champagne foil) === */
+.foil {
+  background: linear-gradient(180deg, #d8b985 0%, #b79768 45%, #8f7349 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* === EMBLA CAROUSEL HELPERS === */
+.embla {
+  overflow: hidden;
+}
+.embla__container {
+  display: flex;
+  touch-action: pan-y pinch-zoom;
+}
+.embla__slide {
+  min-width: 0;
+}
+
+/* === NUMERALS === */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* === HIDE SCROLLBAR (rails) === */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* horizontal snap rail.
+   `proximity` (not `mandatory`) is deliberate: a mandatory horizontal snap
+   container hijacks vertical wheel/touch scrolling, so the page gets "stuck"
+   when the cursor is over the rail. proximity keeps the gentle snap without
+   trapping the page scroll. overscroll-behavior-x contains horizontal
+   overscroll so reaching a rail's end never chains/locks the page. */
+.snap-rail {
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  /* ROOT CAUSE of the "page sticks over the rail" bug: setting only overflow-x
+     to auto makes the browser COMPUTE overflow-y to `auto` as well, so the rail
+     becomes a (near-zero-height) VERTICAL scroll container that swallows
+     vertical thumb-drags and never lets them reach the page. Pin overflow-y so
+     the rail scrolls only horizontally and vertical swipes chain to the page. */
+  overflow-y: hidden;
+}
+.snap-item {
+  scroll-snap-align: start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheen-wrap::after,
+  .animate-floaty {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

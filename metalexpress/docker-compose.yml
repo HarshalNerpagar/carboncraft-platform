@@ -1,0 +1,82 @@
+# =============================================================================
+# MetalExpress website — CarbonCraft VPS (207.180.211.24)
+# =============================================================================
+# Migrated 2026-09-08 from the standalone VPS 167.86.114.152, whose subscription
+# is being closed. This compose is ADDITIVE: it joins the existing
+# carboncraft_network and does NOT touch /opt/carboncraft/docker-compose.yml.
+#
+# Two things changed versus the old box:
+#   1. No reverse proxy of its own. carboncraft_caddy already owns :80/:443 and
+#      now routes metalexpress.in via a host matcher in config/Caddyfile.
+#   2. No WireGuard hop. On the old VPS the site reached the shared backend at
+#      http://10.8.0.1:8000 through the tunnel + metalexpress_backend_bridge.
+#      Both containers now sit on carboncraft_network, so API_BASE_URL points
+#      straight at carboncraft_backend:8000 — the tunnel and the bridge become
+#      redundant.
+#
+# Run with:  docker compose --env-file .env up -d
+services:
+  # Service name == container_name (unique on carboncraft_network). Reusing an
+  # alias like "website" would silently round-robin traffic between unrelated
+  # containers — the same trap documented in the old backend-bridge compose.
+  metalexpress_website:
+    build:
+      context: ./website
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-${RAZORPAY_KEY_ID:-}}
+    image: metalexpress-website:latest
+    container_name: metalexpress_website
+    restart: unless-stopped
+
+    # --- Hardening (carried over verbatim from the old VPS, 2026-06-24) -------
+    # Root FS read-only; only Next.js's runtime cache + /tmp are writable, and
+    # both are noexec/nosuid tmpfs so a dropper cannot write+execute a binary
+    # (this is exactly how the botnet ran last time). Drop all Linux caps and
+    # block privilege escalation. Next.js (non-root) needs none of these.
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+      - /app/.next/cache:noexec,nosuid,uid=1001,gid=1001,size=192m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # -------------------------------------------------------------------------
+
+    environment:
+      NODE_ENV: production
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-${RAZORPAY_KEY_ID:-}}
+      WEBSITE_API_KEY: ${WEBSITE_API_KEY:-}
+      API_BASE_URL: ${API_BASE_URL:-http://carboncraft_backend:8000/api/v1}
+
+    expose:
+      - "3000"
+    ports:
+      # Loopback only — for curl checks from the host. Public traffic arrives
+      # through carboncraft_caddy over carboncraft_network, never this port.
+      - "127.0.0.1:3000:3000"
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+    networks:
+      - carboncraft_network
+
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+        reservations:
+          memory: 384M
+
+networks:
+  carboncraft_network:
+    name: carboncraft_network
+    external: true

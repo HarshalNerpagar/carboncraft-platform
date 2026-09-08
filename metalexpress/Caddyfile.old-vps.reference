@@ -1,0 +1,85 @@
+# MetalExpress (new VPS 167.86.114.152) — standalone reverse proxy.
+# HTTP origin only; Cloudflare terminates TLS ("Flexible"), parity with old box.
+# Catch-all on :80 so the site is previewable by raw IP before the DNS cutover.
+
+{
+    auto_https off
+    servers {
+        protocols h1 h2c
+    }
+}
+
+:80 {
+    encode zstd gzip {
+        minimum_length 512
+    }
+
+    # ---------------------------------------------------------------------
+    # SECURITY (2026-06-24): block the Next.js Server Action RCE vector.
+    # This app uses NO server actions — its only legitimate writes are POSTs
+    # to /api/* (Razorpay/orders). So:
+    #   1) reject any Next-Action header (server-action invocation), and
+    #   2) reject any non-read method to a non-/api path.
+    # Normal browsing (GET) and checkout (POST /api/*) are unaffected.
+    @server_action header Next-Action *
+    respond @server_action "Forbidden" 403
+
+    @bad_write {
+        not method GET HEAD OPTIONS
+        not path /api/*
+    }
+    respond @bad_write "Forbidden" 403
+    # ---------------------------------------------------------------------
+
+    # Next.js hashed static assets — cache forever (immutable)
+    @nextjs_static path /_next/static/*
+    header @nextjs_static Cache-Control "public, max-age=31536000, immutable"
+
+    # Images — immutable caching for 1 year
+    @images path /images/* /_next/image/*
+    header @images Cache-Control "public, max-age=31536000, immutable"
+
+    # Fonts — immutable caching
+    @fonts path /fonts/*
+    header @fonts Cache-Control "public, max-age=31536000, immutable"
+
+    # HTML pages — revalidate on each request
+    @html {
+        not path /_next/*
+        not path /api/*
+        not path /images/*
+        not path /fonts/*
+    }
+    header @html Cache-Control "public, s-maxage=3600, max-age=0, must-revalidate"
+
+    # API routes — never cache
+    @api_routes path /api/*
+    header @api_routes Cache-Control "no-store, no-cache, must-revalidate"
+
+    reverse_proxy metalexpress_website:3000 {
+        lb_try_duration 30s
+        lb_try_interval 1s
+        fail_duration 30s
+
+        flush_interval -1
+
+        transport http {
+            keepalive 2m
+            keepalive_idle_conns 10
+            dial_timeout 10s
+            response_header_timeout 30s
+        }
+
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+}

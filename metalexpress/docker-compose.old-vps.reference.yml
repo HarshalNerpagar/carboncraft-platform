@@ -1,0 +1,81 @@
+services:
+  # Service name == container_name (unique). Standalone site; talks to the shared
+  # CarbonCraft backend over the WireGuard tunnel (API_BASE_URL).
+  metalexpress_website:
+    build:
+      context: ./website
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-${RAZORPAY_KEY_ID:-}}
+    image: metalexpress-website:latest
+    container_name: metalexpress_website
+    restart: unless-stopped
+    # --- Hardening (2026-06-24): contain any future RCE -----------------------
+    # Root FS read-only; only Next.js's runtime cache + /tmp are writable, and
+    # both are noexec/nosuid tmpfs so a dropper cannot write+execute a binary
+    # (this is exactly how the botnet ran last time). Drop all Linux caps and
+    # block privilege escalation. Next.js (non-root) needs none of these.
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+      - /app/.next/cache:noexec,nosuid,uid=1001,gid=1001,size=192m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - autoheal=true
+    # -------------------------------------------------------------------------
+    environment:
+      NODE_ENV: production
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-${RAZORPAY_KEY_ID:-}}
+      WEBSITE_API_KEY: ${WEBSITE_API_KEY:-}
+      API_BASE_URL: ${API_BASE_URL:-}
+    expose:
+      - "3000"
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+        reservations:
+          memory: 384M
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: metalexpress_caddy
+    restart: unless-stopped
+    depends_on:
+      - metalexpress_website
+    ports:
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Auto-restart any container marked autoheal=true that goes UNHEALTHY.
+  # The last outage was a hung-but-unhealthy container that never self-restarted.
+  autoheal:
+    image: willfarrell/autoheal:latest
+    container_name: metalexpress_autoheal
+    restart: unless-stopped
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: 10
+      AUTOHEAL_START_PERIOD: 60
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -312,6 +312,85 @@
         }
     }
 
+    # ===========================================
+    # METALEXPRESS (metalexpress.in)
+    # ===========================================
+    # Migrated 2026-09-08 from the standalone VPS 167.86.114.152 (subscription
+    # closed). Config carried over from that box's own Caddyfile; matcher names
+    # are @me_*-prefixed because named matchers are scoped to the whole site
+    # block, not to a handle.
+    @metalexpress host metalexpress.in www.metalexpress.in
+    handle @metalexpress {
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        # -------------------------------------------------------------------
+        # SECURITY (carried over from the old VPS, 2026-06-24): block the
+        # Next.js Server Action RCE vector. This app uses NO server actions —
+        # its only legitimate writes are POSTs to /api/* (Razorpay/orders). So:
+        #   1) reject any Next-Action header (server-action invocation), and
+        #   2) reject any non-read method to a non-/api path.
+        # Normal browsing (GET) and checkout (POST /api/*) are unaffected.
+        # -------------------------------------------------------------------
+        @me_server_action header Next-Action *
+        respond @me_server_action "Forbidden" 403
+
+        @me_bad_write {
+            not method GET HEAD OPTIONS
+            not path /api/*
+        }
+        respond @me_bad_write "Forbidden" 403
+
+        # Next.js hashed static assets - cache forever (immutable)
+        @me_nextjs_static path /_next/static/*
+        header @me_nextjs_static Cache-Control "public, max-age=31536000, immutable"
+
+        # Images - immutable caching for 1 year
+        @me_images path /images/* /_next/image/*
+        header @me_images Cache-Control "public, max-age=31536000, immutable"
+
+        # Fonts - immutable caching
+        @me_fonts path /fonts/*
+        header @me_fonts Cache-Control "public, max-age=31536000, immutable"
+
+        # HTML pages - revalidate on each request
+        @me_html {
+            not path /_next/*
+            not path /api/*
+            not path /images/*
+            not path /fonts/*
+        }
+        header @me_html Cache-Control "public, s-maxage=3600, max-age=0, must-revalidate"
+
+        # API routes - no caching
+        @me_api_routes path /api/*
+        header @me_api_routes Cache-Control "no-store, no-cache, must-revalidate"
+
+        reverse_proxy metalexpress_website:3000 {
+            # Passive health checks - retry on failure, auto-recover after 30s
+            lb_try_duration 30s
+            lb_try_interval 1s
+            fail_duration 30s
+
+            # Streaming support for React Server Components
+            flush_interval -1
+
+            # Connection pooling
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+                dial_timeout 10s
+                response_header_timeout 30s
+            }
+
+            # Forward headers
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
     # Security headers (applied to all)
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"

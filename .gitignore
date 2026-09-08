@@ -34,6 +34,7 @@ lib/
 # above is for Python venv layouts) — keep them tracked:
 !website/lib/
 !new-website/lib/
+!metalexpress/website/src/lib/
 lib64/
 parts/
 sdist/
