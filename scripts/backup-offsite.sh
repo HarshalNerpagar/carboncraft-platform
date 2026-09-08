@@ -64,6 +64,7 @@ DRY_RUN=false
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=true
 
 FAILURES=0
+TRANSFERRED=0
 
 # ===========================================
 # Logging
@@ -125,25 +126,44 @@ sync_tier() {
         return 0
     fi
 
-    local rsync_flags=(-az --delete --partial --human-readable
+    local rsync_flags=(-az --delete --partial --human-readable --stats
                        --exclude 'latest.tar.gz' --exclude 'latest.tar.gz.sha256'
                        -e "ssh ${SSH_OPTS}")
     ${DRY_RUN} && rsync_flags+=(--dry-run)
 
     log_info "${tier}: syncing ${n} archive(s)..."
-    if rsync "${rsync_flags[@]}" "${src}" "${dst}" >>"${LOG_FILE}" 2>&1; then
-        log_success "${tier}: ${n} archive(s) offsite"
+
+    local out
+    if out=$(rsync "${rsync_flags[@]}" "${src}" "${dst}" 2>&1); then
+        echo "${out}" >>"${LOG_FILE}"
+        # Only count as "changed" when files actually moved. This runs hourly and
+        # most runs have nothing new, so it gates the expensive checksum verify.
+        local moved
+        moved=$(echo "${out}" | sed -n 's/^Number of regular files transferred: *//p' | tr -d ',')
+        if [ "${moved:-0}" -gt 0 ]; then
+            TRANSFERRED=$((TRANSFERRED + moved))
+            log_success "${tier}: ${moved} archive(s) newly shipped (${n} held offsite)"
+        else
+            log_info "${tier}: already up to date (${n} held offsite)"
+        fi
         return 0
     fi
 
+    echo "${out}" >>"${LOG_FILE}"
     log_error "${tier}: rsync FAILED"
     FAILURES=$((FAILURES + 1))
     return 0
 }
 
 # Prove the newest archive really arrived intact, rather than trusting rsync's
-# exit code alone.
+# exit code alone. Skipped when nothing moved: this runs hourly and hashing a
+# 3.3 GB archive on both ends every hour would burn CPU and IO for no answer.
 verify_newest() {
+    if [ "${TRANSFERRED}" -eq 0 ]; then
+        log_info "Nothing new shipped - skipping checksum verification"
+        return 0
+    fi
+
     local newest local_sum remote_sum tier
     for tier in weekly daily monthly; do
         newest=$(ls -1t "${BACKUP_ROOT}/${tier}"/backup_*.tar.gz 2>/dev/null | head -1 || true)
