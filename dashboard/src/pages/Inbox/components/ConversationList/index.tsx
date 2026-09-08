@@ -396,12 +396,16 @@ const ConversationItem = memo(function ConversationItem({
               {lastMessagePreview}
             </p>
             {adLabel && (
+              /* Icon only. The ad name is long ("CC-CTWA-Warm-IN-2609 | IG engagers")
+                 and crowded the row out of readability; the horn alone says "from an
+                 ad", and the name stays one hover away. The full label, ad set and
+                 campaign live in the customer panel's Acquisition card. */
               <span
                 title={`From ad: ${adLabel}`}
-                className="inline-flex items-center gap-1 flex-shrink-0 max-w-[7.5rem] rounded px-1.5 py-0.5 text-[11px] font-medium bg-surface-inset text-ink-muted"
+                aria-label={`From ad: ${adLabel}`}
+                className="flex-shrink-0 inline-flex items-center text-ink-muted"
               >
-                <Megaphone className="w-3 h-3 flex-shrink-0" />
-                <span className="truncate">{adLabel}</span>
+                <Megaphone className="w-3.5 h-3.5" />
               </span>
             )}
             {chip && (
