@@ -101,79 +101,6 @@
         }
     }
 
-    @neozap_portal host neozap-portal.carboncraft.in
-    handle @neozap_portal {
-        encode zstd gzip {
-            minimum_length 512
-        }
-
-        reverse_proxy neozap_partner:9100 {
-            lb_try_duration 30s
-            lb_try_interval 1s
-            fail_duration 30s
-
-            transport http {
-                keepalive 2m
-                keepalive_idle_conns 10
-            }
-
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-
-    @neozap host neozap.carboncraft.in
-    handle @neozap {
-        # Enable compression with zstd (best) and gzip fallback
-        encode zstd gzip {
-            minimum_length 512
-        }
-
-        # NextJS hashed static assets - cache forever (immutable)
-        @nz_nextjs_static path /_next/static/*
-        header @nz_nextjs_static Cache-Control "public, max-age=31536000, immutable"
-
-        # Images - immutable caching for 1 year
-        @nz_images path /images/* /_next/image/*
-        header @nz_images Cache-Control "public, max-age=31536000, immutable"
-
-        # Fonts - immutable caching
-        @nz_fonts path /fonts/*
-        header @nz_fonts Cache-Control "public, max-age=31536000, immutable"
-
-        # HTML pages - revalidate on each request
-        @nz_html {
-            not path /_next/*
-            not path /api/*
-            not path /images/*
-            not path /fonts/*
-        }
-        header @nz_html Cache-Control "public, s-maxage=3600, max-age=0, must-revalidate"
-
-        # API routes - no caching
-        @nz_api_routes path /api/*
-        header @nz_api_routes Cache-Control "no-store, no-cache, must-revalidate"
-
-        reverse_proxy neozap_website:3001 {
-            lb_try_duration 30s
-            lb_try_interval 1s
-            fail_duration 30s
-
-            flush_interval -1
-
-            transport http {
-                keepalive 2m
-                keepalive_idle_conns 10
-                dial_timeout 10s
-                response_header_timeout 30s
-            }
-
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
 
     @website host carboncraft.in www.carboncraft.in
     handle @website {
@@ -232,49 +159,6 @@
         }
     }
 
-    # ===========================================
-    # SNACQO E-COMMERCE
-    # ===========================================
-
-    @snacqo_frontend host snacqo.com www.snacqo.com
-    handle @snacqo_frontend {
-        encode gzip
-
-        reverse_proxy snacqo_frontend:80 {
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-
-    @snacqo_webhook host webhook.snacqo.com
-    handle @snacqo_webhook {
-        reverse_proxy 172.18.0.1:9000 {
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-
-    @snacqo_admin host admin.snacqo.com
-    handle @snacqo_admin {
-        encode gzip
-
-        reverse_proxy snacqo_admin:80 {
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-
-    @snacqo_api host api.snacqo.com
-    handle @snacqo_api {
-        reverse_proxy snacqo_backend:3001 {
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
 
     # ===========================================
     # GENIE AI (genie.veyu.ai)
@@ -347,50 +231,6 @@
         }
     }
 
-    # ===========================================
-    # HERMES COCKPIT (app-hermes.veyu.ai + api-hermes.veyu.ai)
-    # ===========================================
-
-    # Cockpit API + WebSocket (FastAPI on host :8081)
-    @api_hermes host api-hermes.veyu.ai
-    handle @api_hermes {
-        reverse_proxy 172.18.0.1:8081 {
-            lb_try_duration 30s
-            lb_try_interval 1s
-            fail_duration 30s
-
-            # WebSocket-friendly: long timeouts on response headers
-            transport http {
-                keepalive 2m
-                keepalive_idle_conns 10
-                dial_timeout 10s
-                response_header_timeout 60s
-            }
-
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-            header_up Host {host}
-            # CF Access headers pass through automatically (Caddy default)
-        }
-    }
-
-    # Cockpit Web (Vite SPA, static from bind-mounted dist/)
-    @app_hermes host app-hermes.veyu.ai
-    handle @app_hermes {
-        encode zstd gzip {
-            minimum_length 512
-        }
-
-        # Cache hashed assets aggressively (Vite generates content-hashed filenames)
-        @cockpit_static path /assets/*
-        header @cockpit_static Cache-Control "public, max-age=31536000, immutable"
-
-        # SPA fallback: try file, else index.html (lets React Router handle deep links)
-        root * /srv/hermes-cockpit
-        try_files {path} /index.html
-        file_server
-    }
 
     # ===========================================
     # REMORA.IN (perfume e-commerce)

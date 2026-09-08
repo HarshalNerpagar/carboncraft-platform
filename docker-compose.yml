@@ -334,8 +334,6 @@ services:
       - ./config:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
-      # Hermes Cockpit SPA (Vite dist/) - read-only, populated by GH Actions deploy
-      - /opt/hermes-cockpit/apps/web/dist:/srv/hermes-cockpit:ro
       # Remora.in SPA (Vite frontend) - read-only, served by Caddy directly
       - /opt/remora/frontend:/srv/remora-frontend:ro
     depends_on:
@@ -354,8 +352,6 @@ services:
       start_period: 10s
     networks:
       - carboncraft_network
-      - snacqo_caddy_bridge
-      - neozap_caddy_bridge
 
   # ===========================================
   # Watchdog Service (Infrastructure Monitoring)
@@ -603,7 +599,3 @@ networks:
   carboncraft_network:
     name: carboncraft_network
     driver: bridge
-  snacqo_caddy_bridge:
-    external: true
-  neozap_caddy_bridge:
-    external: true
