@@ -1,8 +1,8 @@
 /**
  * CarbonCraft Inbox - Customer Panel
  *
- * Right context panel: customer snapshot, tags, recent orders (with balance due),
- * and quick actions. Open by default on desktop; collapsible via a slim toggle
+ * Right context panel: customer snapshot, ad acquisition (when the thread came
+ * from an ad), tags, recent orders (with balance due), and quick actions. Open by default on desktop; collapsible via a slim toggle
  * tab or Ctrl+I. Full-width in a bottom sheet on mobile.
  */
 
@@ -12,6 +12,7 @@ import { useInbox } from '../../contexts/InboxContext';
 import Avatar from '../../../../components/Avatar';
 import type { Conversation } from '../../types';
 import CustomerInfo from './CustomerInfo';
+import AcquisitionCard from './AcquisitionCard';
 import TagsManager from './TagsManager';
 import OrderHistory from './OrderHistory';
 import CustomerNotes from './CustomerNotes';
@@ -57,6 +58,14 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
     <>
       {/* Contact & identity */}
       <CustomerInfo customer={customer} />
+
+      {/* Where they came from — ad-attributed conversations only */}
+      {conversation.ad && (
+        <>
+          <hr className="border-hairline" />
+          <AcquisitionCard ad={conversation.ad} />
+        </>
+      )}
 
       <hr className="border-hairline" />
 

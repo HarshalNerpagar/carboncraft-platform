@@ -138,6 +138,62 @@ class WhatsAppReaction(BaseModel):
     emoji: str = Field(description="Reaction emoji, empty string means remove reaction")
 
 
+class WhatsAppReferral(BaseModel):
+    """
+    Click-to-WhatsApp referral — the ad the customer tapped to open this chat.
+
+    Meta attaches this to the FIRST message of a CTWA thread (and to Instagram
+    click-to-Direct messages). It is the only source of the real Meta ad id;
+    the `[ad:<slug>]` prefill only carries our own creative naming.
+
+    Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/guides/set-up-ads-that-click-to-whatsapp
+
+    Deliberately permissive: `extra="allow"` keeps fields Meta adds later (they
+    are persisted whole into ad_referrals.raw), and every field is coerced to a
+    string rather than validated strictly. A validation error here would fail
+    WhatsAppWebhookPayload.model_validate and drop the customer's message
+    entirely — the marketing metadata must never be able to do that.
+    """
+
+    source_url: Optional[str] = Field(None, description="Ad/post permalink")
+    source_id: Optional[str] = Field(None, description="The Meta ad id")
+    source_type: Optional[str] = Field(None, description="'ad' or 'post'")
+    headline: Optional[str] = None
+    body: Optional[str] = None
+    media_type: Optional[str] = Field(None, description="image, video, ...")
+    ctwa_clid: Optional[str] = Field(None, description="Click id; absent on Status placements")
+    image_url: Optional[str] = None
+    video_url: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    welcome_message: Optional[Any] = Field(
+        None, description="Prefilled welcome text; shape varies, kept untyped"
+    )
+    ref: Optional[str] = Field(None, description="Advertiser-set ref payload")
+
+    model_config = {"extra": "allow"}
+
+    @field_validator(
+        "source_url",
+        "source_id",
+        "source_type",
+        "headline",
+        "body",
+        "media_type",
+        "ctwa_clid",
+        "image_url",
+        "video_url",
+        "thumbnail_url",
+        "ref",
+        mode="before",
+    )
+    @classmethod
+    def coerce_to_string(cls, v: Any) -> Optional[str]:
+        """Accept whatever Meta sends (ids have arrived as ints) without failing."""
+        if v is None or isinstance(v, str):
+            return v
+        return str(v)
+
+
 class WhatsAppMessage(BaseModel):
     """Individual WhatsApp message from webhook."""
 
@@ -152,6 +208,9 @@ class WhatsAppMessage(BaseModel):
     document: Optional[WhatsAppDocumentMessage] = None
     context: Optional[WhatsAppContext] = Field(None, description="Reply context - present when message is a reply")
     reaction: Optional[WhatsAppReaction] = Field(None, description="Reaction payload - present when type is 'reaction'")
+    referral: Optional[WhatsAppReferral] = Field(
+        None, description="Click-to-WhatsApp ad referral - present on the first message of an ad thread"
+    )
 
     model_config = {"populate_by_name": True}
 

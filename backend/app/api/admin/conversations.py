@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, or_, and_, case, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -23,7 +23,7 @@ from app.core.database import get_db
 # Directory for storing uploaded files
 UPLOADS_DIR = Path(__file__).parent.parent.parent.parent / "uploads"
 UPLOADS_DIR.mkdir(exist_ok=True)
-from app.models import Agent, Brand, Channel, Conversation, Customer, Message, SenderType, MessageType, ConversationStatus, ConversationChannel, Tag
+from app.models import Agent, Brand, Channel, Conversation, Customer, MetaAdLabel, Message, SenderType, MessageType, ConversationStatus, ConversationChannel, Tag
 from app.integrations.whatsapp_client import whatsapp_client, whatsapp_client_for, WhatsAppAPIError
 from app.integrations.instagram_client import instagram_client_for, InstagramAPIError
 from app.core.config import settings
@@ -43,6 +43,7 @@ from app.services.media_security_service import (
     MediaNotFoundError,
 )
 from app.api.deps import get_current_agent, require_agent_or_admin
+from app.schemas.conversation import AdSlugCount, ConversationAdInfo
 from app.utils.phone import format_phone_display, to_wa_send_number
 from app.websocket.manager import connection_manager
 from app.websocket.events import NewMessageEvent, ConversationUpdateEvent, ConversationListUpdateEvent
@@ -162,6 +163,11 @@ class ConversationCountsResponse(BaseModel):
     window_active: int = 0
     window_expiring: int = 0
     replied_waiting: int = 0
+    # Ad attribution (spec 2.3). `ads` uses the inbox predicate exactly:
+    # conversations.first_ad_at IS NOT NULL.
+    ads: int = 0
+    ads_unassigned: int = 0
+    ad_slugs: List[AdSlugCount] = Field(default_factory=list)
 
 
 @router.get("/counts", response_model=ConversationCountsResponse)
@@ -244,24 +250,63 @@ async def get_conversation_counts(
             Conversation.last_agent_reply_at > Conversation.last_customer_message_at,
             Conversation.status != ConversationStatus.CLOSED
         ).label('replied_waiting_count'),
+        # Ads: came from a Meta ad. The predicate is exactly first_ad_at IS NOT NULL
+        # (first touch wins, so the column is set once and never cleared).
+        func.count().filter(
+            Conversation.first_ad_at.isnot(None)
+        ).label('ads_count'),
+        # Ad conversations nobody has picked up yet — same "unassigned" definition as
+        # the sidebar count above (open only), narrowed to ad-attributed rows.
+        func.count().filter(
+            Conversation.first_ad_at.isnot(None),
+            Conversation.assigned_to_id.is_(None),
+            Conversation.status != ConversationStatus.CLOSED
+        ).label('ads_unassigned_count'),
     ).select_from(Conversation)
+
+    # The per-slug breakdown cannot be a conditional aggregate (one row per slug), so
+    # it gets its own small grouped query — scoped by the SAME brand/channel filters as
+    # the aggregate above. Parse the scope once so the two can never drift apart.
+    scope_conditions = []
 
     # Scope every count to a single brand for the per-brand inbox views.
     if brand_id:
         try:
-            counts_query = counts_query.where(Conversation.brand_id == UUID(brand_id))
+            scope_conditions.append(Conversation.brand_id == UUID(brand_id))
         except ValueError:
             pass  # Ignore invalid brand UUID
 
     # Scope counts to a channel (whatsapp / instagram) when filtering by channel.
     if channel:
         try:
-            counts_query = counts_query.where(Conversation.channel == ConversationChannel(channel))
+            scope_conditions.append(Conversation.channel == ConversationChannel(channel))
         except ValueError:
             pass  # Ignore invalid channel
 
+    ad_slugs_query = (
+        select(
+            Conversation.first_ad_slug.label('slug'),
+            func.count().label('slug_count'),
+        )
+        .select_from(Conversation)
+        .where(Conversation.first_ad_slug.isnot(None))
+        .group_by(Conversation.first_ad_slug)
+        # Descending by count; slug breaks ties so paging/UI order is deterministic.
+        .order_by(func.count().desc(), Conversation.first_ad_slug.asc())
+    )
+
+    if scope_conditions:
+        counts_query = counts_query.where(*scope_conditions)
+        ad_slugs_query = ad_slugs_query.where(*scope_conditions)
+
     result = await db.execute(counts_query)
     row = result.one()
+
+    ad_slugs_result = await db.execute(ad_slugs_query)
+    ad_slugs = [
+        AdSlugCount(slug=slug_row.slug, count=slug_row.slug_count)
+        for slug_row in ad_slugs_result
+    ]
 
     return ConversationCountsResponse(
         all=row.all_count,
@@ -273,6 +318,9 @@ async def get_conversation_counts(
         window_active=row.window_active_count,
         window_expiring=row.window_expiring_count,
         replied_waiting=row.replied_waiting_count,
+        ads=row.ads_count,
+        ads_unassigned=row.ads_unassigned_count,
+        ad_slugs=ad_slugs,
     )
 
 
@@ -285,6 +333,9 @@ async def get_conversations(
     assigned_to: Optional[str] = Query(default=None, description="Filter by assignment: 'me', 'unassigned', or agent_id"),
     brand_id: Optional[str] = Query(default=None, description="Filter by brand UUID"),
     channel: Optional[str] = Query(default=None, description="Filter by channel: 'whatsapp' or 'instagram'"),
+    source: Optional[str] = Query(default=None, description="Attribution filter: 'ads' or 'organic'"),
+    ad_slug: Optional[str] = Query(default=None, description="Narrow to one creative slug"),
+    ad_id: Optional[str] = Query(default=None, description="Narrow to one Meta ad id"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
@@ -297,6 +348,12 @@ async def get_conversations(
         status: Filter by conversation status (active, waiting, resolved, archived)
         search: Search by customer name or phone number
         assigned_to: Filter by assignment ('me', 'unassigned', or agent UUID)
+        source: 'ads' (first_ad_at IS NOT NULL) or 'organic' (IS NULL)
+        ad_slug: Only conversations whose first ad touch carried this creative slug
+        ad_id: Only conversations whose first ad touch carried this Meta ad id
+
+    Every filter is applied server-side to BOTH the page query and the count query —
+    narrowing client-side on the fetched page would silently lie under pagination.
     """
     # Build base query with customer relationship
     query = select(Conversation).options(selectinload(Conversation.customer)).join(
@@ -332,6 +389,29 @@ async def get_conversations(
             count_query = count_query.where(Conversation.channel == channel_enum)
         except ValueError:
             pass  # Ignore invalid channel values
+
+    # Ad attribution filters (spec 2.1). The inbox predicate is exactly
+    # first_ad_at IS NOT NULL / IS NULL; any other `source` value is ignored, matching
+    # the status/brand_id/channel behaviour above.
+    if source == "ads":
+        query = query.where(Conversation.first_ad_at.isnot(None))
+        count_query = count_query.where(Conversation.first_ad_at.isnot(None))
+    elif source == "organic":
+        query = query.where(Conversation.first_ad_at.is_(None))
+        count_query = count_query.where(Conversation.first_ad_at.is_(None))
+
+    # Narrow to one creative. Exact match — slugs are a controlled vocabulary parsed
+    # from the ad prefill, not free text.
+    if ad_slug and ad_slug.strip():
+        slug_value = ad_slug.strip()
+        query = query.where(Conversation.first_ad_slug == slug_value)
+        count_query = count_query.where(Conversation.first_ad_slug == slug_value)
+
+    # Narrow to one Meta ad — how warm and cold audiences get separated.
+    if ad_id and ad_id.strip():
+        ad_id_value = ad_id.strip()
+        query = query.where(Conversation.first_ad_id == ad_id_value)
+        count_query = count_query.where(Conversation.first_ad_id == ad_id_value)
 
     # Apply search filter (server-side search by customer name or phone)
     if search and search.strip():
@@ -2744,6 +2824,16 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
         channel_rows = await db.execute(select(Channel).where(Channel.id.in_(channel_ids)))
         channels_map = {c.id: c for c in channel_rows.scalars().all()}
 
+    # Batch fetch readable Meta ad names for this page's distinct ad ids (ONE query,
+    # not one per row). This is the LEFT JOIN of the spec expressed as a batched
+    # lookup: a conversation with no matching meta_ad_labels row simply gets None
+    # names, and prefill-only attribution (no first_ad_id) never queries at all.
+    ad_ids = {conv.first_ad_id for conv in conversations if conv.first_ad_id}
+    ad_labels_map = {}
+    if ad_ids:
+        label_rows = await db.execute(select(MetaAdLabel).where(MetaAdLabel.ad_id.in_(ad_ids)))
+        ad_labels_map = {label.ad_id: label for label in label_rows.scalars().all()}
+
     # Map new statuses to frontend-friendly values
     status_map = {
         "active": "active",
@@ -2768,6 +2858,24 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
             or (f"@{_cust.instagram_username}" if _cust.instagram_username else None)
             or (_phone_display if _cust.phone else "Instagram user")
         )
+
+        # Ad attribution block (spec 2.2) — null for organic conversations. Built
+        # through the schema so this inline dict and the documented response shape
+        # cannot drift apart (mode="json" gives the same ISO strings as the fields
+        # around it).
+        _ad = None
+        if conv.first_ad_at is not None:
+            _label = ad_labels_map.get(conv.first_ad_id) if conv.first_ad_id else None
+            _ad = ConversationAdInfo(
+                slug=conv.first_ad_slug,
+                ad_id=conv.first_ad_id,
+                at=conv.first_ad_at,
+                source=conv.first_ad_source,
+                ad_name=_label.ad_name if _label else None,
+                adset_name=_label.adset_name if _label else None,
+                campaign_name=_label.campaign_name if _label else None,
+            ).model_dump(mode="json")
+
         items.append({
             "id": str(conv.id),
             "customer_id": str(conv.customer_id),
@@ -2804,6 +2912,8 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
             "last_ai_reply_at": conv.last_ai_reply_at.isoformat() if conv.last_ai_reply_at else None,
             "needs_attention": conv.needs_attention,
             "ai_confidence_low": conv.ai_confidence_low,
+            # Where this conversation came from (null = organic)
+            "ad": _ad,
         })
 
     return items

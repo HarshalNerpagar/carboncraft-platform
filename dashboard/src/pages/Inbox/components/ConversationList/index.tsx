@@ -10,12 +10,13 @@
 
 import { memo, useCallback, useRef, useEffect } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Search, Loader2, Instagram, Clock, AlertTriangle } from 'lucide-react';
+import { Search, Loader2, Instagram, Clock, AlertTriangle, Megaphone } from 'lucide-react';
 import clsx from 'clsx';
 import { useInbox } from '../../contexts/InboxContext';
 import { useWebSocketContext, ConnectionState } from '../../../../contexts/WebSocketContext';
 import Avatar from '../../../../components/Avatar';
 import WhatsappIcon from '../../../../components/WhatsappIcon';
+import { formatAdSlug } from '../../types';
 import type { Conversation } from '../../types';
 
 // Relative "time ago" label for the row timestamp. Neutral colour only —
@@ -315,6 +316,13 @@ const ConversationItem = memo(function ConversationItem({
   const assignedToMe = !!conversation.assigned_to_id && conversation.assigned_to_id === currentAgentId;
 
   const chip = getPriorityChip(conversation);
+
+  // Acquisition badge: the pushed ad name when the ads engine has sent labels,
+  // else the creative slug made readable. Absent on organic conversations.
+  const adLabel = conversation.ad
+    ? (conversation.ad.ad_name || (conversation.ad.slug ? formatAdSlug(conversation.ad.slug) : 'From ad'))
+    : null;
+
   const timestamp = formatTimeAgo(
     conversation.last_message_at || conversation.last_customer_message_at || conversation.created_at
   );
@@ -387,6 +395,15 @@ const ConversationItem = memo(function ConversationItem({
             )}>
               {lastMessagePreview}
             </p>
+            {adLabel && (
+              <span
+                title={`From ad: ${adLabel}`}
+                className="inline-flex items-center gap-1 flex-shrink-0 max-w-[7.5rem] rounded px-1.5 py-0.5 text-[11px] font-medium bg-surface-inset text-ink-muted"
+              >
+                <Megaphone className="w-3 h-3 flex-shrink-0" />
+                <span className="truncate">{adLabel}</span>
+              </span>
+            )}
             {chip && (
               <span className={clsx(
                 'inline-flex items-center gap-1 flex-shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium',

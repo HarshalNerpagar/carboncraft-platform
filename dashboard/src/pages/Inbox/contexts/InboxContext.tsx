@@ -24,7 +24,9 @@ import type {
   Conversation,
   Agent,
   Brand,
+  SourceFilter,
 } from '../types';
+import type { AdSlugCount } from '../../../services/api';
 import { TAG_DEFINITIONS } from '../types';
 import {
   useInfiniteConversations,
@@ -63,6 +65,10 @@ function isExpiring(conv: Conversation): boolean {
   return remaining <= 2 * 60 * 60 * 1000; // within 2h of close (includes closed)
 }
 
+// Stable empty list: keeps `counts.adSlugs` referentially stable between
+// renders while the counts endpoint has no ad breakdown yet.
+const EMPTY_AD_SLUGS: AdSlugCount[] = [];
+
 // Mobile view types for navigation between panels
 export type MobileView = 'list' | 'chat';
 
@@ -79,6 +85,8 @@ interface InboxContextState {
   selectedTag: string | null;
   selectedBrand: string | null;
   selectedChannel: string | null;
+  selectedSource: SourceFilter | null; // acquisition scope — SERVER-SIDE filter
+  selectedAdSlug: string | null; // one creative inside the ads scope — SERVER-SIDE
   lockedBrand: Brand | null; // non-null when the view is a per-brand inbox route
   expandedSections: ExpandedSections;
 
@@ -109,6 +117,12 @@ interface InboxContextState {
     unreplied: number;
     expiring: number;
     tagCounts: Record<string, number>;
+    /** Conversations attributable to an ad (first_ad_at IS NOT NULL). */
+    ads: number;
+    /** ...of which nobody has picked up yet. */
+    adsUnassigned: number;
+    /** Per-creative breakdown that drives the sidebar's creative list. */
+    adSlugs: AdSlugCount[];
   };
 
   // Mobile State
@@ -125,6 +139,8 @@ interface InboxContextState {
   setSelectedTag: (tag: string | null) => void;
   setSelectedBrand: (brandId: string | null) => void;
   setSelectedChannel: (channel: string | null) => void;
+  setSelectedSource: (source: SourceFilter | null) => void;
+  setSelectedAdSlug: (slug: string | null) => void;
   setSelectedConversationId: (id: string | null) => void;
   toggleSection: (section: keyof ExpandedSections) => void;
   clearFilters: () => void;
@@ -165,6 +181,12 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
+  // Acquisition scope. Unlike the tag + quick chips (which narrow the already
+  // fetched page, below), these are sent to the server: `first_ad_at IS NOT NULL`
+  // cannot be evaluated client-side, and narrowing a page would show a wrong,
+  // page-dependent subset the moment the list paginates.
+  const [selectedSource, setSelectedSourceState] = useState<SourceFilter | null>(null);
+  const [selectedAdSlug, setSelectedAdSlugState] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<ExpandedSections>({
     tags: false,
   });
@@ -229,9 +251,22 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   // Channel filter (whatsapp / instagram), composes with the brand scope.
   const effectiveChannel = selectedChannel || undefined;
 
+  // Acquisition scope, composes with brand + channel. A creative only narrows
+  // anything inside "From ads", so it is dropped with the source.
+  const effectiveSource = selectedSource || undefined;
+  const effectiveAdSlug = selectedSource === 'ads' ? (selectedAdSlug || undefined) : undefined;
+
   // PERFORMANCE: Fetch counts from server (single query), scoped to brand + channel.
-  const { data: serverCounts } = useConversationCounts(effectiveBrandId, effectiveChannel);
-  const { data: resolvedCount } = useResolvedCount(effectiveBrandId, effectiveChannel);
+  // The acquisition scope rides along so the folder badges can follow the active
+  // filter; today the endpoint ignores it and keeps every count brand+channel
+  // scoped, which is what the source picker needs (`ads` / `ad_slugs` are its own
+  // numbers — narrowing them by the active source would empty the picker).
+  const { data: serverCounts } = useConversationCounts(
+    effectiveBrandId, effectiveChannel, effectiveSource, effectiveAdSlug
+  );
+  const { data: resolvedCount } = useResolvedCount(
+    effectiveBrandId, effectiveChannel, effectiveSource, effectiveAdSlug
+  );
 
   // Use infinite scroll for conversations with server-side search
   const {
@@ -247,7 +282,9 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     folderParams.status, // status applied server-side ("closed" for the Resolved folder)
     100, // page size: loads 100 conversations per page
     effectiveBrandId, // brand scope applied server-side (correct with pagination)
-    effectiveChannel // channel scope (whatsapp/instagram) applied server-side
+    effectiveChannel, // channel scope (whatsapp/instagram) applied server-side
+    effectiveSource, // ads / organic applied server-side (?source=)
+    effectiveAdSlug // one creative applied server-side (?ad_slug=)
   );
 
   const { data: agentsData } = useAgents();
@@ -282,6 +319,9 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       unreplied: serverCounts?.window_active ?? 0,
       expiring: serverCounts?.window_expiring ?? 0,
       tagCounts,
+      ads: serverCounts?.ads ?? 0,
+      adsUnassigned: serverCounts?.ads_unassigned ?? 0,
+      adSlugs: serverCounts?.ad_slugs ?? EMPTY_AD_SLUGS,
     };
   }, [serverCounts, resolvedCount, totalConversations, allConversations]);
 
@@ -365,6 +405,23 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     setSelectedConversationId(null);
   }, []);
 
+  const handleSetSelectedSource = useCallback((source: SourceFilter | null) => {
+    setSelectedSourceState(source);
+    // A creative only exists inside the ads scope.
+    if (source !== 'ads') setSelectedAdSlugState(null);
+    // Same convention as brand/channel: drop the open thread so the chat panel
+    // never shows a conversation the new scope hides.
+    setSelectedConversationId(null);
+  }, []);
+
+  const handleSetSelectedAdSlug = useCallback((slug: string | null) => {
+    setSelectedAdSlugState(slug);
+    // Picking a creative implies the ads scope (keeps the sent params coherent
+    // for any caller, not just the sidebar).
+    if (slug) setSelectedSourceState((prev) => (prev === 'ads' ? prev : 'ads'));
+    setSelectedConversationId(null);
+  }, []);
+
   const handleSetSelectedConversationId = useCallback((id: string | null) => {
     setSelectedConversationId(id);
   }, []);
@@ -383,6 +440,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     setSelectedTag(null);
     setSelectedBrand(null);
     setSelectedChannel(null);
+    setSelectedSourceState(null);
+    setSelectedAdSlugState(null);
     if (searchParams.has('search') || searchParams.has('conversation')) {
       setSearchParams({});
     }
@@ -458,6 +517,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       selectedTag,
       selectedBrand,
       selectedChannel,
+      selectedSource,
+      selectedAdSlug,
       lockedBrand,
       expandedSections,
       selectedConversationId,
@@ -487,6 +548,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       setSelectedTag: handleSetSelectedTag,
       setSelectedBrand: handleSetSelectedBrand,
       setSelectedChannel: handleSetSelectedChannel,
+      setSelectedSource: handleSetSelectedSource,
+      setSelectedAdSlug: handleSetSelectedAdSlug,
       setSelectedConversationId: handleSetSelectedConversationId,
       toggleSection,
       clearFilters,
@@ -509,6 +572,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       selectedTag,
       selectedBrand,
       selectedChannel,
+      selectedSource,
+      selectedAdSlug,
       lockedBrand,
       expandedSections,
       selectedConversationId,
@@ -535,6 +600,8 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       handleSetSelectedTag,
       handleSetSelectedBrand,
       handleSetSelectedChannel,
+      handleSetSelectedSource,
+      handleSetSelectedAdSlug,
       handleSetSelectedConversationId,
       toggleSection,
       clearFilters,

@@ -66,10 +66,20 @@ export function useOrderStats() {
  * Get conversation counts for sidebar badges.
  * PERFORMANCE: Single database query instead of fetching all conversations.
  */
-export function useConversationCounts(brandId?: string, channel?: string) {
+export function useConversationCounts(
+  brandId?: string,
+  channel?: string,
+  source?: string,
+  adSlug?: string
+) {
   return useQuery({
-    queryKey: ['conversation-counts', brandId, channel],
-    queryFn: () => api.getConversationCounts(brandId, channel),
+    // source/adSlug belong in the key: they change the response, so omitting them
+    // would serve counts for the previous acquisition scope from cache.
+    queryKey: ['conversation-counts', brandId, channel, source, adSlug],
+    queryFn: () => api.getConversationCounts(brandId, channel, source, adSlug),
+    // A filter change starts a new cache entry; show the last counts until it
+    // resolves so the sidebar badges never blink to zero.
+    placeholderData: (previous) => previous,
     staleTime: 60000, // Cache for 1 minute
     refetchInterval: 60000, // Light refresh every minute (not 30s)
   });
@@ -80,13 +90,21 @@ export function useConversationCounts(brandId?: string, channel?: string) {
  * The counts endpoint has no closed count, so derive it cheaply from the list total
  * (page_size=1 keeps it light). Invalidated by useUpdateConversation (resolve/reopen).
  */
-export function useResolvedCount(brandId?: string, channel?: string) {
+export function useResolvedCount(
+  brandId?: string,
+  channel?: string,
+  source?: string,
+  adSlug?: string
+) {
   return useQuery({
-    queryKey: ['resolved-count', brandId, channel],
+    queryKey: ['resolved-count', brandId, channel, source, adSlug],
     queryFn: async () => {
-      const res = await api.getConversations(1, 'closed', 1, undefined, undefined, brandId, channel);
+      const res = await api.getConversations(
+        1, 'closed', 1, undefined, undefined, brandId, channel, source, adSlug
+      );
       return res.total;
     },
+    placeholderData: (previous) => previous,
     staleTime: 60000,
     refetchInterval: 60000,
   });
@@ -277,12 +295,22 @@ export function useInfiniteConversations(
   status?: string,
   pageSize = 50,
   brandId?: string,
-  channel?: string
+  channel?: string,
+  /** Acquisition scope: 'ads' | 'organic'. Applied server-side. */
+  source?: string,
+  /** One ad creative slug. Applied server-side. */
+  adSlug?: string
 ) {
   return useInfiniteQuery({
-    queryKey: ['infinite-conversations', search, assignedTo, status, pageSize, brandId, channel],
+    // Every param that reaches the request is in the key, so a filter change
+    // starts a fresh paginated query instead of appending to the old one.
+    queryKey: [
+      'infinite-conversations', search, assignedTo, status, pageSize, brandId, channel, source, adSlug,
+    ],
     queryFn: async ({ pageParam = 1 }) => {
-      return api.getConversations(pageParam, status, pageSize, search, assignedTo, brandId, channel);
+      return api.getConversations(
+        pageParam, status, pageSize, search, assignedTo, brandId, channel, source, adSlug
+      );
     },
     getNextPageParam: (lastPage) => {
       if (lastPage.page < lastPage.total_pages) {

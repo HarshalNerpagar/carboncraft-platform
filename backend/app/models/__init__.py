@@ -4,6 +4,7 @@ CarbonCraft AI System - SQLAlchemy Models
 Export all models for easy importing throughout the application.
 """
 
+from app.models.ad_referral import AdReferral
 from app.models.agent import Agent, AgentRole
 from app.models.agent_performance import (
     AgentPerformanceSnapshot,
@@ -20,6 +21,7 @@ from app.models.conversation_summary import ConversationSummary
 from app.models.customer import Customer, CustomerSource, LeadStatus
 from app.models.lead_score import LeadScoreAlert, LeadScoreHistory, ScoreEventType, ScoringPattern
 from app.models.message import Message, MessageType, SenderType
+from app.models.meta_ad_label import MetaAdLabel
 from app.models.order import CardType, Order, OrderCreatedByType, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.models.order_attachment import AttachmentType, CardSide, OrderAttachment
 from app.models.order_audit_log import OrderAuditAction, OrderAuditLog
@@ -36,6 +38,9 @@ from app.models.quick_reply import QuickReply
 from app.models.error_log import ErrorLog
 
 __all__ = [
+    # Ad attribution (click-to-message capture + Meta labels)
+    "AdReferral",
+    "MetaAdLabel",
     # Agent
     "Agent",
     "AgentRole",

@@ -28,6 +28,7 @@ from app.models.message import Message
 from app.integrations.instagram_client import instagram_client_for
 from app.services.profile_picture_service import fetch_instagram_profile_picture
 from app.services.whatsapp_service import WhatsAppService
+from app.services.ad_attribution_service import capture_attribution
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.welcome_service import (
     should_send_first_touch,
@@ -134,6 +135,12 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -
                 for a in (msg.get("attachments") or [])
                 if (a.get("payload") or {}).get("url")
             ]
+            # Click-to-Direct ads: Meta hangs the same referral object off the
+            # messaging event (and, on the very first message, off the message
+            # itself). Carried through to the worker so ad attribution survives
+            # the queue hop; absent on organic DMs, where the [ad:<slug>] prefill
+            # is still the fallback signal.
+            referral = m.get("referral") or msg.get("referral")
             if sender and recipient and mid:
                 events.append(
                     {
@@ -142,6 +149,7 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -
                         "mid": mid,
                         "text": text,
                         "attachments": attachments,
+                        "referral": referral,
                     }
                 )
 
@@ -285,6 +293,8 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 # touched post-commit) for the independent WhatsApp-redirect scheduling.
                 sched_channel_type = channel.channel_type.value
                 sched_brand_slug = brand.slug if brand is not None else None
+                # Same reason: the brand owning this account, for ad attribution.
+                attribution_brand_id = channel.brand_id
 
                 incoming_msg = await service.save_message(
                     db=db,
@@ -295,6 +305,35 @@ async def process_incoming_instagram_messages(events: list) -> None:
                     instagram_message_id=mid,
                     media_url=media_url,
                 )
+
+                # Ad attribution: click-to-Direct referral if Meta sent one, else
+                # the [ad:<slug>] prefill in the text. Same session as the message
+                # so the touch and the message land in one commit.
+                #
+                # This is the ONE place a broad `except Exception` is correct.
+                # Message ingestion is the customer-facing path: losing a
+                # customer's DM because a marketing field would not parse is a far
+                # worse bug than losing one attribution row — and the raw payload
+                # stays recoverable from Meta. The rollback clears the failed
+                # statement so the commit below still runs (the message row itself
+                # is already persisted by save_message).
+                try:
+                    await capture_attribution(
+                        db,
+                        conversation=conversation,
+                        customer=customer,
+                        message=incoming_msg,
+                        brand_id=attribution_brand_id,
+                        channel=sched_channel_type,
+                        wamid=mid,
+                        referral=ev.get("referral"),
+                        content=content,
+                        received_at=incoming_msg.created_at,
+                    )
+                except Exception as e:
+                    await db.rollback()
+                    logger.error("Ad attribution capture failed (IG)", wamid=mid, error=str(e))
+
                 await db.commit()
                 logger.info("IG message saved", message_id=str(incoming_msg.id), conversation_id=str(conversation.id))
 

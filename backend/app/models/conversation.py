@@ -116,6 +116,33 @@ class Conversation(Base):
         comment="Brand this conversation belongs to (denormalized from channel)",
     )
 
+    # Ad attribution — FIRST touch only, written once and never overwritten.
+    # Set by ad_attribution_service on the first inbound message that carries
+    # Meta's click-to-message `referral` or an `[ad:<slug>]` prefill. Every touch
+    # (including later ones) is also appended to ad_referrals, so keeping these
+    # frozen costs no analysis and keeps cost-per-conversation stable.
+    # The inbox "Ads" filter predicate is exactly `first_ad_at IS NOT NULL`.
+    first_ad_slug: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        comment="Creative slug from the [ad:<slug>] prefill (our own naming)",
+    )
+    first_ad_id: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        comment="Meta ad id (referral.source_id); null when only a prefill was seen",
+    )
+    first_ad_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When the first ad touch arrived; NOT NULL means ad-sourced",
+    )
+    first_ad_source: Mapped[Optional[str]] = mapped_column(
+        String(16),
+        nullable=True,
+        comment="How it was attributed: ctwa | prefill | website_ref",
+    )
+
     # Agent Assignment
     assigned_to_id: Mapped[Optional[UUID]] = mapped_column(
         PGUUID(as_uuid=True),

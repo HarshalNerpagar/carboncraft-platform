@@ -37,7 +37,7 @@ const FOLDERS: { key: InboxFolder; label: string; icon: ReactNode }[] = [
 ];
 
 interface Props {
-  /** Open the Filters bottom sheet (channel / brand / tags / quick chips). */
+  /** Open the Filters bottom sheet (channel / source / brand / tags / quick chips). */
   onOpenFilters: () => void;
 }
 
@@ -50,6 +50,7 @@ function MobileListHeader({ onOpenFilters }: Props) {
     selectedChannel,
     selectedBrand,
     selectedTag,
+    selectedSource,
     lockedBrand,
   } = useInbox();
   const { openDrawer } = useLayout();
@@ -71,7 +72,8 @@ function MobileListHeader({ onOpenFilters }: Props) {
     activeChips.size > 0 ||
     !!selectedChannel ||
     (!lockedBrand && !!selectedBrand) ||
-    !!selectedTag;
+    !!selectedTag ||
+    !!selectedSource;
 
   return (
     <header className="sticky top-0 z-40 bg-surface border-b border-hairline px-2 min-h-[3.5rem] pt-safe flex items-center gap-1">

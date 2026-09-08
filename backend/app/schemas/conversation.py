@@ -71,6 +71,32 @@ class ConversationWithCustomer(ConversationResponse):
     model_config = {"from_attributes": True}
 
 
+class ConversationAdInfo(BaseModel):
+    """Ad attribution block on a conversation (growth stack spec 2.2).
+
+    Serialised as `null` on organic conversations (`first_ad_at IS NULL`). The three
+    `*_name` fields are filled from `meta_ad_labels` and stay `None` until the ads
+    engine pushes labels in via `POST /api/v1/ads/labels`.
+    """
+
+    slug: Optional[str] = Field(None, description="Creative slug parsed from the ad prefill")
+    ad_id: Optional[str] = Field(None, description="Meta ad id (absent for prefill-only attribution)")
+    at: Optional[datetime] = Field(None, description="First ad touch — set once, never overwritten")
+    source: Optional[str] = Field(None, description="Attribution source: ctwa | prefill | website_ref")
+    ad_name: Optional[str] = None
+    adset_name: Optional[str] = None
+    campaign_name: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
+class AdSlugCount(BaseModel):
+    """One row of the `ad_slugs` breakdown on the conversation counts endpoint."""
+
+    slug: str
+    count: int
+
+
 class ConversationSummary(BaseModel):
     """Minimal conversation info for lists."""
 
@@ -103,6 +129,8 @@ class ConversationListItem(BaseModel):
     last_ai_reply_at: Optional[datetime] = None
     needs_attention: bool = Field(default=False, description="Needs human attention")
     ai_confidence_low: bool = Field(default=False, description="AI flagged low confidence")
+    # Ad attribution (spec 2.2) — None for organic conversations
+    ad: Optional[ConversationAdInfo] = None
 
     model_config = {"from_attributes": True}
 

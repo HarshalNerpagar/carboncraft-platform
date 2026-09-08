@@ -17,6 +17,7 @@ from app.api.webhooks import shiprocket as shiprocket_webhook
 from app.api.admin import admin_router
 from app.api import auth
 from app.api import bridge as bridge_api
+from app.api import ads as ads_api
 
 # Main API router (no global prefix - each sub-router has its own)
 api_router = APIRouter()
@@ -40,3 +41,6 @@ api_router.include_router(admin_router, prefix="/admin")
 
 # Office print bridge (token-auth; router carries its own /api/v1/bridge prefix)
 api_router.include_router(bridge_api.router)
+
+# Ads engine label push (bearer-auth; router carries its own /api/v1/ads prefix)
+api_router.include_router(ads_api.router)

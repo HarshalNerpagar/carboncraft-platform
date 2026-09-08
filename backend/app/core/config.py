@@ -304,6 +304,13 @@ class Settings(BaseSettings):
         default=45,
         description="The print bridge is shown offline if it hasn't polled within this many seconds",
     )
+    # Ads engine bridge (/opt/carboncraft-ads pushes readable Meta ad names in)
+    ads_bridge_token: str = Field(
+        default="",
+        description="Shared secret for the ads engine's label push to POST /api/v1/ads/labels; "
+        "validated against the 'Authorization: Bearer ...' header. Unset = endpoint refuses "
+        "every request (fail-closed). Generate with: python -c \"import secrets;print(secrets.token_urlsafe(32))\"",
+    )
     # Auto WhatsApp "order shipped — track here" notification (off until templates approved)
     shipment_tracking_whatsapp_enabled: bool = Field(
         default=False,

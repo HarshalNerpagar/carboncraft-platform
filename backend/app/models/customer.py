@@ -177,6 +177,27 @@ class Customer(Base):
         nullable=False,
     )
 
+    # Ad attribution — the FIRST ad touch across ALL of this customer's
+    # conversations, written once and never overwritten (a returning customer
+    # stays credited to the ad that originally acquired them). Mirrors the
+    # conversation-level columns, minus first_ad_source: at the person level the
+    # only question that matters is which creative brought them in.
+    first_ad_slug: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        comment="Creative slug from the [ad:<slug>] prefill (our own naming)",
+    )
+    first_ad_id: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        comment="Meta ad id (referral.source_id); null when only a prefill was seen",
+    )
+    first_ad_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When this customer's first ad touch arrived",
+    )
+
     # Location
     city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     state: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

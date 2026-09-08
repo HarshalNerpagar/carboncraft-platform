@@ -3,8 +3,9 @@
  *
  * Slim left rail:
  * - Primary folders (Unassigned / Mine / All / Resolved) — mutually exclusive
- * - Filter group: channel segmented control, brand pills (all-brands only),
- *   quick chips (Unreplied / Expiring), collapsible Tags
+ * - Filter group: channel segmented control, source (ads / organic) with its
+ *   creative list, brand pills (all-brands only), quick chips
+ *   (Unreplied / Expiring), collapsible Tags
  *
  * Responsive: fixed width on desktop, full-width inside a bottom sheet on mobile.
  */
@@ -22,13 +23,15 @@ import {
   Loader2,
   Clock,
   AlertTriangle,
+  Megaphone,
 } from 'lucide-react';
 import clsx from 'clsx';
 import WhatsappIcon from '../../../../components/WhatsappIcon';
 import BrandLogo from '../../../../components/BrandLogo';
 import { useInbox } from '../../contexts/InboxContext';
 import { useTagOptions, useBrands } from '../../../../hooks/useApi';
-import type { InboxFolder, QuickChip } from '../../types';
+import { formatAdSlug } from '../../types';
+import type { InboxFolder, QuickChip, SourceFilter } from '../../types';
 
 interface FilterSidebarProps {
   /** Callback when a filter is selected (for closing bottom sheet on mobile) */
@@ -44,6 +47,8 @@ function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarPro
     selectedTag,
     selectedBrand,
     selectedChannel,
+    selectedSource,
+    selectedAdSlug,
     lockedBrand,
     expandedSections,
     counts,
@@ -52,6 +57,8 @@ function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarPro
     setSelectedTag,
     setSelectedBrand,
     setSelectedChannel,
+    setSelectedSource,
+    setSelectedAdSlug,
     toggleSection,
     isMobile,
   } = useInbox();
@@ -62,6 +69,22 @@ function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarPro
   const selectChannel = useCallback((c: string | null) => { setSelectedChannel(c); close?.(); }, [setSelectedChannel, close]);
   const handleBrand = useCallback((id: string) => { setSelectedBrand(selectedBrand === id ? null : id); close?.(); }, [setSelectedBrand, selectedBrand, close]);
   const handleTag = useCallback((id: string) => { setSelectedTag(selectedTag === id ? null : id); close?.(); }, [setSelectedTag, selectedTag, close]);
+  const selectSource = useCallback((s: SourceFilter | null) => {
+    setSelectedSource(s);
+    // "From ads" reveals the creative list in place — keep the mobile sheet open
+    // so the agent can narrow further. The other two options are terminal.
+    if (s !== 'ads') close?.();
+  }, [setSelectedSource, close]);
+  const handleAdSlug = useCallback((slug: string) => {
+    setSelectedAdSlug(selectedAdSlug === slug ? null : slug);
+    close?.();
+  }, [setSelectedAdSlug, selectedAdSlug, close]);
+
+  // Creatives, busiest first (the endpoint's order is not guaranteed).
+  const adSlugs = useMemo(
+    () => [...counts.adSlugs].sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug)),
+    [counts.adSlugs]
+  );
 
   // Fetch tags + brands from API
   const { data: tagsData, isLoading: tagsLoading } = useTagOptions();
@@ -142,6 +165,51 @@ function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarPro
 
           {/* Channel selector — all options visible, selected = white */}
           <ChannelSelect value={selectedChannel} onChange={selectChannel} />
+
+          {/* Source — acquisition scope. Sent to the server (?source=/?ad_slug=),
+              not narrowed client-side, so it stays correct under pagination. */}
+          <div className="space-y-1.5">
+            <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Source</p>
+            <SourceSelect
+              value={selectedSource}
+              onChange={selectSource}
+              adsCount={counts.ads}
+              adsUnassigned={counts.adsUnassigned}
+            />
+            {selectedSource === 'ads' && (
+              <div className="ml-2 pl-1.5 border-l border-hairline space-y-0.5">
+                {adSlugs.length > 0 ? (
+                  adSlugs.map((creative) => {
+                    const active = selectedAdSlug === creative.slug;
+                    return (
+                      <button
+                        key={creative.slug}
+                        onClick={() => handleAdSlug(creative.slug)}
+                        title={creative.slug}
+                        className={clsx(
+                          'flex items-center gap-2 w-full px-2.5 rounded-lg text-sm transition-colors',
+                          isMobile ? 'py-3 active:bg-surface-subtle' : 'py-2 hover:bg-surface-subtle',
+                          active ? 'bg-accent-soft text-accent font-medium' : 'text-ink-muted'
+                        )}
+                      >
+                        <span className="flex-1 text-left truncate">{formatAdSlug(creative.slug)}</span>
+                        {creative.count > 0 && (
+                          <span className={clsx(
+                            'text-xs px-1.5 py-0.5 rounded-full tabular-nums',
+                            active ? 'bg-accent/10 text-accent' : 'bg-surface-inset text-ink-muted'
+                          )}>
+                            {creative.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <p className="px-2.5 py-2 text-xs text-ink-faint">No creatives yet</p>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Quick chips */}
           <div className="flex flex-wrap gap-1.5">
@@ -315,6 +383,63 @@ function ChannelSelect({ value, onChange }: { value: string | null; onChange: (v
           >
             {c.icon ?? <span className="w-3.5 flex-shrink-0" />}
             {c.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// Source selector — same grey/white stacked control as ChannelSelect. Only
+// "From ads" carries counts: the endpoint reports the ad totals, and organic has
+// no number of its own (deriving it from `all` would be a different scope).
+const SOURCE_OPTIONS: { value: SourceFilter | null; label: string }[] = [
+  { value: null, label: 'All sources' },
+  { value: 'ads', label: 'From ads' },
+  { value: 'organic', label: 'Organic' },
+];
+
+interface SourceSelectProps {
+  value: SourceFilter | null;
+  onChange: (value: SourceFilter | null) => void;
+  /** Conversations attributable to an ad, in the current brand/channel scope. */
+  adsCount: number;
+  /** ...of which nobody has picked up yet — the queue worth reacting to. */
+  adsUnassigned: number;
+}
+
+function SourceSelect({ value, onChange, adsCount, adsUnassigned }: SourceSelectProps) {
+  return (
+    <div className="p-1 rounded-lg bg-surface-inset space-y-0.5">
+      {SOURCE_OPTIONS.map((option) => {
+        const active = option.value === value;
+        const isAds = option.value === 'ads';
+        return (
+          <button
+            key={option.label}
+            onClick={() => onChange(option.value)}
+            className={clsx(
+              'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-sm transition-colors',
+              active ? 'bg-surface shadow-card text-ink font-medium' : 'text-ink-muted hover:text-ink'
+            )}
+          >
+            {isAds
+              ? <Megaphone className="w-3.5 h-3.5 flex-shrink-0" />
+              : <span className="w-3.5 flex-shrink-0" />}
+            <span className="flex-1 text-left truncate">{option.label}</span>
+            {isAds && adsUnassigned > 0 && (
+              <span
+                title={`${adsUnassigned} not picked up yet`}
+                className="text-[11px] px-1.5 py-0.5 rounded-full tabular-nums font-medium bg-status-waiting-tint text-status-waiting"
+              >
+                {adsUnassigned}
+              </span>
+            )}
+            {isAds && adsCount > 0 && (
+              <span className={clsx('text-xs tabular-nums font-semibold', active ? 'text-ink' : 'text-ink-muted')}>
+                {adsCount}
+              </span>
+            )}
           </button>
         );
       })}

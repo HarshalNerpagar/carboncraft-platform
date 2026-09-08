@@ -206,6 +206,12 @@ export const getOrderStats = async () => {
 
 // Conversations
 
+// One creative in the counts payload's ad breakdown.
+export interface AdSlugCount {
+  slug: string;
+  count: number;
+}
+
 // Counts response type
 export interface ConversationCounts {
   all: number;
@@ -217,16 +223,33 @@ export interface ConversationCounts {
   window_active: number;
   window_expiring: number;
   replied_waiting: number;
+  // Ad attribution (growth stack contract §2.3). Optional: absent on a backend
+  // that predates the ad-referral migration, so every reader must default.
+  ads?: number;
+  ads_unassigned?: number;
+  ad_slugs?: AdSlugCount[];
 }
 
 /**
  * Get conversation counts in a single query.
  * Use this instead of fetching all conversations just for badge counts.
  */
-export const getConversationCounts = async (brandId?: string, channel?: string): Promise<ConversationCounts> => {
+export const getConversationCounts = async (
+  brandId?: string,
+  channel?: string,
+  source?: string,
+  adSlug?: string
+): Promise<ConversationCounts> => {
   const params = new URLSearchParams();
   if (brandId) params.append('brand_id', brandId);
   if (channel) params.append('channel', channel);
+  // Acquisition scope, sent so the folder/window counts can follow the active
+  // filter. The endpoint declares only brand_id/channel today (contract §2.3) and
+  // ignores these, which is the safe default: `ads` / `ads_unassigned` /
+  // `ad_slugs` are the source picker's OWN numbers and must never be narrowed by
+  // them — that would erase the list you pick creatives from.
+  if (source) params.append('source', source);
+  if (adSlug) params.append('ad_slug', adSlug);
   const qs = params.toString();
   const { data } = await api.get(`/conversations/counts${qs ? `?${qs}` : ''}`);
   return data;
@@ -247,7 +270,11 @@ export const getConversations = async (
   search?: string,
   assignedTo?: string,
   brandId?: string,
-  channel?: string
+  channel?: string,
+  /** 'ads' | 'organic' — first_ad_at IS NOT NULL / IS NULL (server-side). */
+  source?: string,
+  /** Narrow to one ad creative, e.g. 'ace-of-spades' (server-side). */
+  adSlug?: string
 ): Promise<PaginatedResponse<Conversation>> => {
   const params = new URLSearchParams({
     page: String(page),
@@ -258,6 +285,8 @@ export const getConversations = async (
   if (assignedTo) params.append('assigned_to', assignedTo);
   if (brandId) params.append('brand_id', brandId);
   if (channel) params.append('channel', channel);
+  if (source) params.append('source', source);
+  if (adSlug) params.append('ad_slug', adSlug);
   const { data } = await api.get(`/conversations?${params}`);
   return data;
 };

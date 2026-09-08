@@ -162,6 +162,10 @@ services:
       SHIPMENT_TRACKING_WHATSAPP_ENABLED: ${SHIPMENT_TRACKING_WHATSAPP_ENABLED:-false}
       # Office print bridge (prints shipping labels on the office printer)
       PRINT_BRIDGE_TOKEN: ${PRINT_BRIDGE_TOKEN:-}
+      # Ads engine (/opt/carboncraft-ads) pushes readable ad/adset/campaign
+      # names to POST /api/v1/ads/labels with this bearer token. Fail-closed
+      # when unset, so the endpoint simply 401s until it is configured.
+      ADS_BRIDGE_TOKEN: ${ADS_BRIDGE_TOKEN:-}
 
       # Instagram (Chat_Bot-IG is a SEPARATE Meta app → its own app secret;
       # per-account token lives on the channel row)

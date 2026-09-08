@@ -276,6 +276,42 @@
         }
     }
 
+    # ===========================================
+    # GROWTH COCKPIT (growth.carboncraft.in)
+    # ===========================================
+    # Read-only Meta ads control room. The FastAPI service on the Docker gateway
+    # serves BOTH the static dashboard and /api/v1/*, so adding this vhost needs
+    # only a `caddy reload` — no compose change and no container recreate.
+    # Basic auth is enforced here, at the edge; the service itself is bound to
+    # 127.0.0.1 and 172.18.0.1 only and is never publicly reachable.
+    @growth host growth.carboncraft.in
+    handle @growth {
+        basic_auth {
+            carboncraft $2a$14$5Y3cusWOb1fdPlyoeELfE.8fKm5zprGlIVJ2Eofjgqu9wZMZHSfH.
+        }
+
+        encode zstd gzip {
+            minimum_length 512
+        }
+
+        reverse_proxy 172.18.0.1:8790 {
+            lb_try_duration 10s
+            lb_try_interval 1s
+            fail_duration 30s
+
+            transport http {
+                keepalive 2m
+                keepalive_idle_conns 10
+                dial_timeout 10s
+                response_header_timeout 30s
+            }
+
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
     # Security headers (applied to all)
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"

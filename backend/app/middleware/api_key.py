@@ -45,6 +45,9 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         # Office print bridge does its own token auth (x-api-key = print_bridge_token);
         # exempt so its header doesn't collide with the website-key check.
         "/api/v1/bridge/",
+        # Ads engine label push authenticates itself with a bearer token
+        # (Authorization: Bearer ads_bridge_token), so it needs no website API key.
+        "/api/v1/ads/",
         "/uploads/",
     )
 

@@ -28,6 +28,7 @@ from app.models.conversation import ConversationStatus
 from app.models.message import Message
 from app.schemas.message import WhatsAppWebhookPayload
 from app.services.whatsapp_service import WhatsAppService
+from app.services.ad_attribution_service import capture_attribution
 from app.services.lead_scoring_service import LeadScoringService
 from app.services.welcome_service import should_send_first_touch, send_first_touch
 from app.services.whatsapp_payment_service import WhatsAppPaymentService
@@ -478,6 +479,40 @@ async def process_incoming_messages(
                     content=content,
                     sender_type=SenderType.CUSTOMER.value,
                 )
+
+                # === AD ATTRIBUTION ===
+                # Record where this customer came from: Meta's click-to-WhatsApp
+                # referral (the real ad id) and/or the [ad:<slug>] prefill in the
+                # body. Runs on the same session as the message so the touch and
+                # the message land in one commit.
+                #
+                # This is the ONE place a broad `except Exception` is correct.
+                # Message ingestion is the customer-facing path: losing a
+                # customer's message because a marketing field would not parse is
+                # a far worse bug than losing one attribution row — and the raw
+                # payload stays recoverable from Meta. The rollback clears the
+                # failed statement so the message's own commit below still runs
+                # (the message row itself is already persisted by save_message).
+                try:
+                    await capture_attribution(
+                        db,
+                        conversation=conversation,
+                        customer=customer,
+                        message=incoming_msg,
+                        brand_id=channel.brand_id,
+                        channel=channel.channel_type.value,
+                        wamid=message.id,
+                        referral=message.referral.model_dump() if message.referral else None,
+                        content=content,
+                        received_at=incoming_msg.created_at,
+                    )
+                except Exception as e:
+                    await db.rollback()
+                    logger.error(
+                        "Ad attribution capture failed",
+                        wamid=message.id,
+                        error=str(e),
+                    )
 
                 # CRITICAL FIX: Use commit() instead of flush() to ensure data is actually
                 # persisted to database before broadcasting WebSocket event
