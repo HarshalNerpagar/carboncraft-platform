@@ -361,11 +361,30 @@ main() {
                 exit 1
             fi
 
-            # Restore other components if not db-only
+            # Restore other components if not db-only.
+            # Explicit if/then, not `[ -f x ] && cmd`: under `set -e` an AND-list
+            # whose test fails returns 1, and if it lands as the last statement of
+            # a block the shell aborts mid-restore. hourly/daily archives legitimately
+            # carry no uploads.tar.gz (see backup.sh INCLUDE_UPLOADS), so a missing
+            # component must be a normal, logged outcome - never a failure.
             if [ "$db_only" != "true" ]; then
-                [ -f "${extract_path}/redis.rdb" ] && restore_redis "${extract_path}/redis.rdb"
-                [ -f "${extract_path}/uploads.tar.gz" ] && restore_uploads "${extract_path}/uploads.tar.gz"
-                [ -f "${extract_path}/config.tar.gz" ] && restore_config "${extract_path}/config.tar.gz"
+                if [ -f "${extract_path}/redis.rdb" ]; then
+                    restore_redis "${extract_path}/redis.rdb"
+                else
+                    log_info "No redis.rdb in this archive - skipping Redis"
+                fi
+
+                if [ -f "${extract_path}/uploads.tar.gz" ]; then
+                    restore_uploads "${extract_path}/uploads.tar.gz"
+                else
+                    log_warn "No uploads.tar.gz in this archive (hourly/daily are DB-only) - uploads NOT restored; use the latest weekly or monthly archive to recover files"
+                fi
+
+                if [ -f "${extract_path}/config.tar.gz" ]; then
+                    restore_config "${extract_path}/config.tar.gz"
+                else
+                    log_info "No config.tar.gz in this archive - skipping config"
+                fi
             fi
 
             rm -rf "${temp_dir}"

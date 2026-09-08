@@ -15,14 +15,26 @@
 #   - SHA256 checksums for integrity verification
 #   - Comprehensive logging
 #
-# Retention Policy:
-#   - hourly:  12 backups (12 hours)
-#   - daily:   7 backups (1 week)
-#   - weekly:  4 backups (1 month)
-#   - monthly: 3 backups (3 months)
-#   - manual:  10 backups
+# Retention Policy (see RETENTION / INCLUDE_UPLOADS below):
+#   - hourly:  12 backups, DB+redis+config only  (~270 MB each)
+#   - daily:    7 backups, DB+redis+config only  (~270 MB each)
+#   - weekly:   3 backups, FULL incl. uploads    (~3.3 GB each)
+#   - monthly:  2 backups, FULL incl. uploads    (~3.3 GB each)
+#   - manual:   3 backups, FULL incl. uploads
+#
+# Why hourly/daily skip uploads: the uploads volume is ~3.8 GB and only ~100 of
+# its 16,800 files change per day, so re-tarring it every hour produced 33
+# near-identical copies and 86 GB of backups. The database is what changes
+# constantly, and it is only ~270 MB compressed. Uploads are still captured
+# every week and every month. restore.sh already treats uploads.tar.gz as
+# optional, so DB-only archives restore cleanly.
+#
+# A global size cap (MAX_TOTAL_GB) is enforced after every run: if the backup
+# root exceeds it, the oldest archives are deleted across tiers, never touching
+# the newest archive of any tier.
 #
 # Created: December 2025
+# Rebalanced: September 2026 (composition + global cap)
 # ===========================================
 
 set -e  # Exit on any error
@@ -48,10 +60,24 @@ DB_NAME="carboncraft_db"
 declare -A RETENTION=(
     ["hourly"]=12
     ["daily"]=7
-    ["weekly"]=4
-    ["monthly"]=3
-    ["manual"]=10
+    ["weekly"]=3
+    ["monthly"]=2
+    ["manual"]=3
 )
+
+# Which tiers include the ~3.8 GB uploads volume. Frequent tiers skip it so the
+# database can be backed up often without dragging a near-identical copy of
+# every customer image along with it.
+declare -A INCLUDE_UPLOADS=(
+    ["hourly"]=false
+    ["daily"]=false
+    ["weekly"]=true
+    ["monthly"]=true
+    ["manual"]=true
+)
+
+# Hard ceiling for the whole backup root. Enforced after every run.
+MAX_TOTAL_GB=30
 
 # ===========================================
 # Functions
@@ -206,8 +232,14 @@ create_combined_backup() {
         redis_ok=true
     fi
 
-    if backup_uploads "${temp_dir}/uploads.tar.gz"; then
-        uploads_ok=true
+    local uploads_skipped=false
+    if [ "${INCLUDE_UPLOADS[$tier]}" = "true" ]; then
+        if backup_uploads "${temp_dir}/uploads.tar.gz"; then
+            uploads_ok=true
+        fi
+    else
+        uploads_skipped=true
+        log_info "Skipping uploads for '${tier}' tier by policy (captured weekly + monthly)"
     fi
 
     if backup_config "${temp_dir}/config.tar.gz"; then
@@ -226,7 +258,8 @@ create_combined_backup() {
         "redis": ${redis_ok},
         "uploads": ${uploads_ok},
         "config": ${config_ok}
-    }
+    },
+    "uploads_skipped_by_policy": ${uploads_skipped}
 }
 EOF
 
@@ -281,6 +314,84 @@ cleanup_old_backups() {
     fi
 }
 
+# Loose one-off dumps live at the backup root (pre_*.sql.gz / pre_*.dump) and
+# belong to no tier, so nothing ever rotated them. Keep the newest few and any
+# taken recently; retire the rest.
+cleanup_loose_dumps() {
+    local keep_newest=2
+    local max_age_days=30
+
+    local loose
+    loose=$(ls -1t "${BACKUP_ROOT}"/*.sql.gz "${BACKUP_ROOT}"/*.dump 2>/dev/null || true)
+    if [ -z "${loose}" ]; then
+        return 0
+    fi
+
+    local n=0
+    local f age
+    while IFS= read -r f; do
+        [ -n "${f}" ] || continue
+        n=$((n + 1))
+        if [ ${n} -le ${keep_newest} ]; then
+            continue
+        fi
+        age=$(( ( $(date +%s) - $(stat -c %Y "${f}" 2>/dev/null || date +%s) ) / 86400 ))
+        if [ ${age} -ge ${max_age_days} ]; then
+            log_info "Retiring loose dump (${age}d old): $(basename "${f}")"
+            rm -f "${f}" "${f}.sha256"
+        fi
+    done <<< "${loose}"
+}
+
+# Hard ceiling on the whole backup root. Deletes oldest-first across every tier
+# but never the newest archive of any tier, so each tier always keeps one.
+enforce_global_cap() {
+    local cap_bytes=$(( MAX_TOTAL_GB * 1073741824 ))
+    local total
+    total=$(du -sb "${BACKUP_ROOT}" 2>/dev/null | cut -f1)
+    total=${total:-0}
+
+    if [ "${total}" -le "${cap_bytes}" ]; then
+        log_info "Global cap OK: $(( total / 1073741824 )) GB of ${MAX_TOTAL_GB} GB"
+        return 0
+    fi
+
+    log_warn "Backup root at $(( total / 1073741824 )) GB exceeds the ${MAX_TOTAL_GB} GB cap - trimming oldest"
+
+    local protected=()
+    local t newest
+    for t in hourly daily weekly monthly manual; do
+        newest=$(ls -1t "${BACKUP_ROOT}/${t}"/backup_*.tar.gz 2>/dev/null | head -1 || true)
+        if [ -n "${newest}" ]; then
+            protected+=("${newest}")
+        fi
+    done
+
+    local f p sz is_protected
+    while IFS= read -r f; do
+        [ -n "${f}" ] || continue
+        if [ "${total}" -le "${cap_bytes}" ]; then
+            break
+        fi
+        is_protected=false
+        for p in "${protected[@]}"; do
+            if [ "${f}" = "${p}" ]; then
+                is_protected=true
+                break
+            fi
+        done
+        if [ "${is_protected}" = "true" ]; then
+            continue
+        fi
+        sz=$(stat -c %s "${f}" 2>/dev/null || echo 0)
+        log_warn "Global cap: deleting $(basename "${f}")"
+        rm -f "${f}" "${f}.sha256"
+        total=$(( total - sz ))
+    done < <(ls -1tr "${BACKUP_ROOT}"/*/backup_*.tar.gz 2>/dev/null || true)
+
+    log_info "Global cap enforced: backup root now $(( total / 1073741824 )) GB"
+}
+
 print_summary() {
     local tier=$1
     local backup_dir="${BACKUP_ROOT}/${tier}"
@@ -328,6 +439,8 @@ main() {
 
     if create_combined_backup "${tier}"; then
         cleanup_old_backups "${tier}"
+        cleanup_loose_dumps
+        enforce_global_cap
         print_summary "${tier}"
         log_info "Backup completed successfully!"
         # Sync to offsite storage (R2) after successful backup
@@ -349,7 +462,9 @@ sync_to_offsite() {
     if [ -f "$sync_script" ] && [ -f "/root/.config/rclone/rclone.conf" ]; then
         if grep -q "\[r2\]" "/root/.config/rclone/rclone.conf" 2>/dev/null; then
             log_info "Syncing to offsite storage (R2)..."
-            "$sync_script" 2>>"${LOG_FILE}" || log_warn "Offsite sync failed (non-critical)"
+            if ! "$sync_script" 2>>"${LOG_FILE}"; then
+                log_error "OFFSITE SYNC FAILED - this backup exists ONLY on this VPS. Check ${LOG_DIR}/backup-sync.log"
+            fi
         fi
     fi
 }

@@ -18,6 +18,10 @@
 
 set -e
 
+# Count of tiers that failed to sync; main() reports on this instead of always
+# claiming success.
+SYNC_FAILURES=0
+
 # ===========================================
 # Configuration
 # ===========================================
@@ -114,6 +118,7 @@ sync_to_r2() {
                 log_success "${tier}: ${count} files synced"
             else
                 log_error "Failed to sync ${tier}"
+                SYNC_FAILURES=$((SYNC_FAILURES + 1))
             fi
         else
             log_info "${tier}: No files to sync"
@@ -261,7 +266,16 @@ main() {
     # Show status
     show_remote_status
 
-    log_info "Sync completed!"
+    # Report honestly. This script used to print "Sync completed!" unconditionally,
+    # which is why R2 returning 403 NotEntitled from 2026-07-15 onward went
+    # unnoticed for months while backups had no offsite copy at all.
+    if [ "${SYNC_FAILURES}" -gt 0 ]; then
+        log_error "OFFSITE SYNC FAILED for ${SYNC_FAILURES} tier(s) - backups exist ONLY on this VPS"
+        return 1
+    fi
+
+    log_info "Sync completed successfully (all tiers offsite)"
+    return 0
 }
 
 main "$@"
