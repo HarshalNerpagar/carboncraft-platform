@@ -718,19 +718,32 @@ A comprehensive multi-tier backup system protects all data:
 
 | Component | What's Backed Up | Location |
 |-----------|------------------|----------|
-| PostgreSQL | All tables (customers, conversations, messages, orders, payments) | Local + Cloudflare R2 |
-| Redis | Cache data (RDB snapshot) | Local + Cloudflare R2 |
-| Uploads | Customer files, images | Local + Cloudflare R2 |
-| Config | .env, Caddyfile, docker-compose.yml | Local + Cloudflare R2 |
-| WAL Archives | Point-in-time recovery data | Local + Cloudflare R2 |
+| PostgreSQL | All tables (customers, conversations, messages, orders, payments) | Local + MetalExpress VPS |
+| Redis | Cache data (RDB snapshot) | Local + MetalExpress VPS |
+| Uploads | Customer files, images | Local (weekly/monthly tiers) + MetalExpress VPS |
+| Config | .env, Caddyfile, docker-compose.yml | Local + MetalExpress VPS |
+| WAL Archives | NOT ENABLED (`wal_level=minimal`) - no point-in-time recovery | n/a |
 
 ### Automatic Backup Schedule
 
-| Tier | Schedule | Retention | R2 Sync |
-|------|----------|-----------|---------|
-| Hourly | Every hour (0 * * * *) | 24 backups | Auto |
-| Daily | 2:00 AM (0 2 * * *) | 7 backups | Auto |
-| Weekly | Sunday 3:00 AM (0 3 * * 0) | 4 backups | Auto |
+Rebalanced September 2026. Hourly and daily are **database-only** (~268 MB):
+re-tarring the 3.8 GB uploads volume every hour produced 33 near-identical
+copies and 86 GB of backups, while only ~100 of 16,800 upload files change per
+day. Uploads still ship in the weekly and monthly tiers.
+
+| Tier | Schedule (IST) | Keeps | Contents | Offsite |
+|------|----------------|-------|----------|---------|
+| Hourly | every hour (`0 * * * *`) | 12 | DB + Redis + config (~268 MB) | no (local fast recovery) |
+| Daily | 20:30 (`30 20 * * *`) | 7 | DB + Redis + config (~268 MB) | yes |
+| Weekly | Sunday 21:30 (`30 21 * * 0`) | 3 | FULL incl. uploads (~3.3 GB) | yes |
+| Monthly | 1st, 22:30 (`30 22 1 * *`) | 2 | FULL incl. uploads (~3.3 GB) | yes |
+| Manual | on demand | 3 | FULL incl. uploads | yes |
+
+A hard **30 GB global cap** (`MAX_TOTAL_GB` in `backup.sh`) is enforced after
+every run. It deletes oldest-first across tiers but never the newest archive of
+any tier, so each tier always retains at least one. Steady state is ~25 GB.
+Loose `pre_*.sql.gz` / `pre_*.dump` files at the backup root belong to no tier
+and are rotated separately: newest 2 kept, anything over 30 days retired.
 
 ### Backup Scripts
 
@@ -738,8 +751,9 @@ A comprehensive multi-tier backup system protects all data:
 # Manual backup
 /opt/carboncraft/scripts/backup.sh manual
 
-# Sync to R2
-/opt/carboncraft/scripts/backup-sync.sh
+# Sync offsite (MetalExpress VPS)
+/opt/carboncraft/scripts/backup-offsite.sh
+/opt/carboncraft/scripts/backup-offsite.sh --dry-run   # preview only
 
 # Verify backup integrity
 /opt/carboncraft/scripts/verify-backup.sh
@@ -759,10 +773,10 @@ ls -la /opt/carboncraft/backups/daily/
 /opt/carboncraft/scripts/restore.sh /opt/carboncraft/backups/daily/latest.tar.gz
 ```
 
-#### Restore from Cloudflare R2 (disaster recovery)
+#### Restore from the offsite VPS (disaster recovery)
 ```bash
-# 1. Download backup from R2
-rclone copy r2:carboncraft-backups/daily/latest.tar.gz /tmp/
+# 1. Pull the backup from the MetalExpress VPS
+scp root@167.86.114.152:/opt/carboncraft-offsite/daily/backup_*.tar.gz /tmp/
 
 # 2. Restore
 /opt/carboncraft/scripts/restore.sh /tmp/latest.tar.gz
@@ -776,13 +790,11 @@ git clone https://github.com/HarshalNerpagar/Contabo_Docker_Carboncraft.git /opt
 # 2. Copy .env file (from secure storage)
 cp /path/to/.env.backup /opt/carboncraft/.env
 
-# 3. Install rclone and configure R2
-apt install rclone
-mkdir -p /root/.config/rclone
-# Add rclone.conf with R2 credentials
+# 3. Restore SSH access to the offsite host
+# (copy /root/.ssh/id_ed25519 from secure storage)
 
-# 4. Download latest backup from R2
-rclone copy r2:carboncraft-backups/daily/latest.tar.gz /tmp/
+# 4. Pull the latest backup from the offsite VPS
+scp root@167.86.114.152:/opt/carboncraft-offsite/weekly/backup_*.tar.gz /tmp/
 
 # 5. Start services (creates empty database)
 cd /opt/carboncraft
@@ -818,10 +830,13 @@ docker exec carboncraft_postgres psql -U carboncraft -d carboncraft_db -c "SELEC
 **Root Cause:** No protection against destructive commands + backups stored only locally on same VPS.
 
 **Resolution:** Implemented comprehensive backup system:
-1. Multi-tier backups (hourly/daily/weekly)
-2. Offsite backup to Cloudflare R2
-3. WAL archiving for point-in-time recovery
-4. Docker safety wrapper to prevent accidental deletion
+1. Multi-tier backups (hourly/daily/weekly/monthly)
+2. Offsite backup to a second VPS (rsync over SSH)
+3. Docker safety wrapper to prevent accidental deletion
+
+NOTE: WAL archiving was planned but never actually enabled - Postgres still runs
+`wal_level=minimal` with no `archive_command`, so there is NO point-in-time
+recovery. Worst-case data loss is one hour, not five minutes.
 
 **Data Recovery Options (if you have old backups):**
 
@@ -846,22 +861,26 @@ docker compose up -d
 - Order records may exist in Razorpay dashboard
 - Customer phone numbers may be in WhatsApp contact exports
 
-### R2 Configuration
+### Offsite Configuration
 
-**Bucket:** `carboncraft-backups`
-**Account ID:** `04e95fdaa97a20a01f560b9d1db63933`
-**Endpoint:** `https://04e95fdaa97a20a01f560b9d1db63933.r2.cloudflarestorage.com`
+**Host:** MetalExpress VPS `167.86.114.152` (separate physical machine, already owned)
+**Path:** `/opt/carboncraft-offsite/` (mode 700, root only)
+**Auth:** existing root key `/root/.ssh/id_ed25519`
+**Ships:** daily, weekly, monthly, manual. Hourly stays local (fast same-box recovery).
+**Retention:** none of its own - `rsync --delete` mirrors whatever backup.sh keeps,
+so there is only one retention policy to reason about.
 
-**rclone config locations:**
-- `/root/.config/rclone/rclone.conf` (for cron jobs as root)
-- `/home/deploy/.config/rclone/rclone.conf` (for deploy user)
+Cloudflare R2 was dropped in September 2026: it needs a paid plan, and had been
+returning `403 NotEntitled` since 2026-07-15 while the sync script still printed
+"Sync completed!", so the business ran with a single copy for two months.
+If the old R2 API token is still live in Cloudflare, revoke it - nothing uses it.
 
 ### Key Backup Files
 
 | File | Purpose |
 |------|---------|
 | `scripts/backup.sh` | Main backup script (PostgreSQL, Redis, uploads, config, WAL) |
-| `scripts/backup-sync.sh` | Sync local backups to Cloudflare R2 |
+| `scripts/backup-offsite.sh` | Sync local backups to the MetalExpress VPS over SSH |
 | `scripts/restore.sh` | Restore from backup archive |
 | `scripts/verify-backup.sh` | Verify backup integrity |
 | `scripts/docker-safety.sh` | Prevent accidental volume deletion |
@@ -872,8 +891,8 @@ docker compose up -d
 |--------|-------|
 | RPO (Recovery Point Objective) | 1 hour (worst case data loss) |
 | RTO (Recovery Time Objective) | ~30 minutes |
-| Backup Locations | 2 (local VPS + Cloudflare R2) |
-| Point-in-Time Recovery | Yes (5 minute granularity) |
+| Backup Locations | 2 (this VPS + MetalExpress VPS 167.86.114.152) |
+| Point-in-Time Recovery | NO - WAL archiving is off (`wal_level=minimal`) |
 
 ---
 

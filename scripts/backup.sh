@@ -457,15 +457,19 @@ main() {
 # ===========================================
 
 sync_to_offsite() {
-    local sync_script="/opt/carboncraft/scripts/backup-sync.sh"
+    # Cloudflare R2 was dropped in September 2026 (paid plan required; it had
+    # been failing with 403 NotEntitled since 2026-07-15). Offsite is now a
+    # straight rsync to the MetalExpress VPS, which the owner already pays for.
+    local sync_script="/opt/carboncraft/scripts/backup-offsite.sh"
 
-    if [ -f "$sync_script" ] && [ -f "/root/.config/rclone/rclone.conf" ]; then
-        if grep -q "\[r2\]" "/root/.config/rclone/rclone.conf" 2>/dev/null; then
-            log_info "Syncing to offsite storage (R2)..."
-            if ! "$sync_script" 2>>"${LOG_FILE}"; then
-                log_error "OFFSITE SYNC FAILED - this backup exists ONLY on this VPS. Check ${LOG_DIR}/backup-sync.log"
-            fi
-        fi
+    if [ ! -x "$sync_script" ]; then
+        log_error "No offsite sync script at ${sync_script} - this backup exists ONLY on this VPS"
+        return 0
+    fi
+
+    log_info "Syncing to offsite host..."
+    if ! "$sync_script" >>"${LOG_FILE}" 2>&1; then
+        log_error "OFFSITE SYNC FAILED - this backup exists ONLY on this VPS. Check ${LOG_DIR}/backup-offsite.log"
     fi
 }
 
