@@ -184,8 +184,8 @@ backend/scripts/output/
 *.orig
 exports/
 
-# New-website delivery payload (extracted to new-website/; media kept on disk only)
-carboncraft-new-website-2026-07-17.zip
-AmexShowcaseVideo.mp4
-amex-showcase.mp4
-CardDetails.webp
+# assets/ = source media (see assets/README.md). Small originals are tracked;
+# videos and delivery archives stay on disk only.
+assets/**/*.mp4
+assets/**/*.webm
+assets/archive/
