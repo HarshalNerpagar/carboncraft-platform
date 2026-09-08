@@ -1,20 +1,28 @@
 # =============================================================================
 # MetalExpress website — CarbonCraft VPS (207.180.211.24)
 # =============================================================================
-# Migrated 2026-09-08 from the standalone VPS 167.86.114.152, whose subscription
-# is being closed. This compose is ADDITIVE: it joins the existing
-# carboncraft_network and does NOT touch /opt/carboncraft/docker-compose.yml.
+# STANDBY — nothing runs from this file today. metalexpress.in is served by its
+# own VPS (167.86.114.152); this is the tested path to bring it up here if that
+# box ever goes away. See RESTORE.md for the full procedure.
 #
-# Two things changed versus the old box:
-#   1. No reverse proxy of its own. carboncraft_caddy already owns :80/:443 and
-#      now routes metalexpress.in via a host matcher in config/Caddyfile.
-#   2. No WireGuard hop. On the old VPS the site reached the shared backend at
+# This compose is ADDITIVE: it joins the existing carboncraft_network and does
+# NOT touch /opt/carboncraft/docker-compose.yml.
+#
+# Two things differ from the old box's compose:
+#   1. No reverse proxy of its own. carboncraft_caddy already owns :80/:443, so
+#      routing comes from the host matcher in caddy-vhost.snippet instead.
+#   2. No WireGuard hop. On the old VPS the site reaches the shared backend at
 #      http://10.8.0.1:8000 through the tunnel + metalexpress_backend_bridge.
-#      Both containers now sit on carboncraft_network, so API_BASE_URL points
-#      straight at carboncraft_backend:8000 — the tunnel and the bridge become
-#      redundant.
+#      Run here, both containers sit on carboncraft_network, so API_BASE_URL can
+#      point straight at carboncraft_backend:8000.
+#      NOTE: the tunnel and metalexpress_backend_bridge are still LIVE and still
+#      required by the old VPS — do not remove them while it serves the site.
 #
-# Run with:  docker compose --env-file .env up -d
+# Before running, set API_BASE_URL in .env to the in-network backend:
+#   API_BASE_URL=http://carboncraft_backend:8000/api/v1
+# (the backed-up .env mirrors the old VPS, where it goes over the WireGuard hop)
+#
+# Run with:  docker compose --env-file .env up -d --no-build
 services:
   # Service name == container_name (unique on carboncraft_network). Reusing an
   # alias like "website" would silently round-robin traffic between unrelated
