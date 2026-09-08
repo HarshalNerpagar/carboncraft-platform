@@ -137,7 +137,8 @@ class Settings(BaseSettings):
 │
 ├── docker-compose.yml           # 6-service orchestration
 ├── .env.example                 # Configuration template
-└── VPS_Infra_Audit.md          # Infrastructure audit report
+├── assets/                      # Source media not served by any app (see assets/README.md)
+└── docs/                        # Audits (docs/audits) & reports (docs/reports)
 ```
 
 ---
@@ -572,10 +573,9 @@ Before merging:
 
 ## Infrastructure Notes
 
-### Current VPS Status (from audit)
-- **Score:** 78/100 (WARNING)
-- **Critical Issues:** 3 (backup automation, SSH hardening, build cache)
-- **Resources:** 6 vCPU, 12GB RAM, 97GB disk (23% used)
+### Current VPS
+- **Resources:** 8 vCPU, 24GB RAM, 194GB disk
+- Reports and post-mortems live in `docs/reports/`; audits in `docs/audits/`
 
 ### Performance Tuning
 - PostgreSQL: 2GB shared buffers, 6GB effective cache, 200 max connections
@@ -603,7 +603,7 @@ Before merging:
 | Dashboard config | `dashboard/src/config.ts` |
 | Website config | `website/next.config.ts` |
 | Deploy script | `scripts/deploy.sh` |
-| Infrastructure audit | `VPS_Infra_Audit.md` |
+| Audits & reports | `docs/audits/`, `docs/reports/` |
 
 ---
 
@@ -682,7 +682,7 @@ Key files:
 
 ### Security & Optimization Audit Complete
 
-A comprehensive security audit was performed addressing 54+ unprotected API endpoints. See `OPTIMIZATION_CHANGELOG.md` for full details.
+A comprehensive security audit was performed addressing 54+ unprotected API endpoints.
 
 **Key Changes:**
 
@@ -707,7 +707,6 @@ A comprehensive security audit was performed addressing 54+ unprotected API endp
 - `app/services/settings_service.py` - Settings with caching
 - `app/api/admin/settings.py` - Settings API
 - `dashboard/src/hooks/useSettings.ts` - React hooks
-- `OPTIMIZATION_CHANGELOG.md` - Full documentation
 
 ---
 
