@@ -4,7 +4,6 @@
 // (lib/analytics) on activation. Used by Header, Footer, the float, and in-page CTAs.
 import type { ReactNode } from "react";
 import { waLink } from "@/lib/constants";
-import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 
 export interface WhatsAppLinkProps {
@@ -29,7 +28,8 @@ export function WhatsAppLink({
       target="_blank"
       rel="noopener noreferrer"
       className={cn(className)}
-      onClick={() => track({ name: "whatsapp_click", context, refCode })}
+      data-whatsapp-context={context}
+      data-whatsapp-ref-code={refCode}
       {...rest}
     >
       {children}

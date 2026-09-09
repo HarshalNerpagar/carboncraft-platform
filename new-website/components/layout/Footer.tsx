@@ -50,7 +50,7 @@ function OrganizationJsonLd() {
       addressCountry: "IN",
     },
     // sameAs intentionally empty: the codebase carries no canonical channel/profile URLs
-    // (only a deep link to one unlisted YouTube Short). Owner must supply the YouTube
+    // (the tutorial's Drive URL is not a social profile). Owner must supply the YouTube
     // CHANNEL and Instagram profile URLs before these are added — never invent them.
     sameAs: [] as string[],
   };

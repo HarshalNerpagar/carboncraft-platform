@@ -144,6 +144,7 @@ function DoneInner() {
           <SectionEyebrow className="mb-3">Your step by step video</SectionEyebrow>
           <VideoPoster
             href={SELF_TRANSFER_VIDEO.url}
+            source={SELF_TRANSFER_VIDEO.source}
             poster={SELF_TRANSFER_VIDEO.poster}
             alt="Placing a gold chip into a matte black CarbonCraft metal card with tweezers"
             label={SELF_TRANSFER_VIDEO.title}
@@ -151,7 +152,7 @@ function DoneInner() {
             context="checkout_done_self"
           />
           <p className="mt-2 text-center text-xs text-text-muted">
-            Watch the full transfer on YouTube before your kit arrives.
+            Watch the full self-transfer before your kit arrives. Pause and replay each step.
           </p>
         </div>
       )}

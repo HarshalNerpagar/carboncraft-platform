@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -108,6 +108,12 @@ function CheckoutInner() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ kind: "error" | "testmode"; msg: string } | null>(null);
   const [showPending, setShowPending] = useState(false);
+  const enteredDesign = useRef<string | null>(null);
+  useEffect(() => {
+    if (!design || showPending || readPending() || enteredDesign.current === design.slug) return;
+    enteredDesign.current = design.slug;
+    track({ name: "checkout_started", plan, slug: design.slug, campaign });
+  }, [design, plan, campaign, showPending]);
 
   // WebView-death detection: if a previous attempt set the pending marker but the page
   // reloaded without resolving (Android in-app WebView torn down on a UPI app-switch),
@@ -157,12 +163,12 @@ function CheckoutInner() {
   // Show the itemised receipt whenever anything sits on top of a plain card price.
   const showBreakdown = isCustom || pickupOn || isCod;
 
-  const onPay = useCallback(async () => {
+  const onPay = async () => {
     if (busy || !design) return;
     setBusy(true);
     setNote(null);
 
-    track({ name: "reserve_click", plan, slug: design.slug, campaign });
+    track({ name: "payment_started", plan, slug: design.slug, campaign });
 
     const paymentOption = plan === "cod" ? "cod" : "advance";
     const methodLabel = method === "self" ? "Self-transfer" : "Full-service";
@@ -283,7 +289,7 @@ function CheckoutInner() {
       track({ name: "payment_failed", reason: res.message });
       setNote({ kind: "error", msg: res.message });
     }
-  }, [busy, design, plan, method, tier, total, orderTotal, payNow, pickupOn, pickupCost, balanceDispatch, codCash, campaign, router, isCustom, fileCount, customDraft]);
+  };
 
   if (showPending) {
     return (

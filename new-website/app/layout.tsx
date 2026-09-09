@@ -153,12 +153,11 @@ gtag('config', '${GA_ID}');`}
             </Script>
           </>
         )}
-        {/* Meta Pixel (lazyOnload for LCP) — rendered only when NEXT_PUBLIC_META_PIXEL_ID
-            is set. lib/analytics forwards funnel events to window.fbq (standard-event
-            mapping) once this is on the page. Ported from legacy/website MetaPixel.tsx. */}
+        {/* Establish the small queue before hydration so initial product events survive.
+            The SDK itself remains asynchronous; PageViewTracker owns route PageViews. */}
         {META_PIXEL_ID && (
           <>
-            <Script id="meta-pixel" strategy="lazyOnload">
+            <Script id="meta-pixel" strategy="beforeInteractive">
               {`!function(f,b,e,v,n,t,s)
 {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
@@ -168,7 +167,7 @@ t.src=v;s=b.getElementsByTagName(e)[0];
 s.parentNode.insertBefore(t,s)}(window, document,'script',
 'https://connect.facebook.net/en_US/fbevents.js');
 fbq('init', '${META_PIXEL_ID}');
-fbq('track', 'PageView');`}
+window.dispatchEvent(new Event('cc:meta-ready'));`}
             </Script>
             <noscript>
               {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -189,5 +189,7 @@ exports/
 # assets/ = source media (see assets/README.md). Small originals are tracked;
 # videos and delivery archives stay on disk only.
 assets/**/*.mp4
+# Deployed tutorial media is reproducible from the source/encoding manifest.
+new-website/public/videos/*.mp4
 assets/**/*.webm
 assets/archive/

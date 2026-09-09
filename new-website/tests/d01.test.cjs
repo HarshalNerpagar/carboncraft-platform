@@ -151,3 +151,44 @@ test("corrupt or blocked storage never fabricates acquisition or prevents paymen
   assert.equal(sent, 1);
   assert.equal(firstPaid.isVerifiedFirstPayment({ success: true, payment_verified: true, verified_amount: -1, first_paid_event_id: eventId }), false);
 });
+
+test("events before Pixel bootstrap retain route context and flush once in order", () => {
+  browser(); delete window.fbq;
+  window.location.origin = "https://carboncraft.in";
+  const load = loader(), analytics = load("lib/analytics.ts"), meta = load("lib/meta-pixel.ts");
+  analytics.trackPageView(); analytics.trackPageView();
+  analytics.track({ name: "view_design", slug: "ace-of-spades-feather" });
+  window.location.pathname = "/checkout";
+  analytics.trackPageView();
+  analytics.track({ name: "checkout_started", plan: "deposit", slug: "ace-of-spades-feather" });
+  const calls = []; window.fbq = (...args) => calls.push(args); meta.flushMetaEvents(); meta.flushMetaEvents();
+  assert.deepEqual(calls.map(x => x[1]), ["PageView", "ViewContent", "PageView", "InitiateCheckout"]);
+  assert.equal(calls[0][2].page_location, "https://carboncraft.in/design/ace-of-spades-feather");
+  assert.equal(calls[2][2].page_path, "/checkout");
+  assert.equal(calls[1][2].currency, "INR"); assert.equal(calls[3][2].currency, "INR");
+  window.location.pathname = "/checkout/details/private-token";
+  assert.equal(meta.pixelPageContext().page_path, "/checkout/details/[order]");
+});
+
+test("only checkout entry is InitiateCheckout; late verified Purchase stays single", () => {
+  const calls = browser(); const load = loader(), analytics = load("lib/analytics.ts");
+  for (const name of ["reserve_click", "checkout_started", "payment_started"]) analytics.track({ name, plan: "deposit", slug: "ace-of-spades-feather" });
+  analytics.track({ name: "custom_book_click", tier: "classic", method: "self", images: 1 });
+  assert.equal(calls.filter(x => x[1] === "InitiateCheckout").length, 1);
+  delete window.fbq;
+  for (let i = 0; i < 2; i++) analytics.track({ name: "payment_success", plan: "deposit", value: 1000, paymentVerified: true, eventId });
+  window.fbq = (...args) => calls.push(args); load("lib/meta-pixel.ts").flushMetaEvents();
+  assert.equal(calls.filter(x => x[1] === "Purchase").length, 1);
+});
+
+test("a broken GA sink cannot drop Meta, and absent bootstrap buffering is bounded", () => {
+  const calls = browser(); window.gtag = () => { throw Error("analytics unavailable"); };
+  const load = loader(), analytics = load("lib/analytics.ts"), meta = load("lib/meta-pixel.ts");
+  analytics.track({ name: "video_open", id: "tutorial", context: "help" });
+  assert.ok(calls.some(x => x[0] === "trackCustom" && x[1] === "video_open"));
+  delete window.fbq;
+  analytics.track({ name: "payment_success", plan: "deposit", value: 1000, paymentVerified: true, eventId });
+  for (let i = 0; i < 110; i++) analytics.track({ name: "view_design", slug: "ace-of-spades-feather" });
+  const drained = []; window.fbq = (...args) => drained.push(args); meta.flushMetaEvents();
+  assert.equal(drained.length, 100); assert.equal(drained.filter(x => x[1] === "Purchase").length, 1);
+});

@@ -203,15 +203,17 @@ export const DELIVERY = {
 /* ─────────────────────────  MEDIA (brand video)  ─────────────────────────── */
 
 /**
- * The self-transfer how-to (unlisted YouTube Short). Clicking opens YouTube in a new tab,
- * which is intentional (owner: it also drives channel engagement). The 1280x720 poster lives
- * in /public and is shown on /how-it-works (self flow) and the self-transfer order
- * confirmation so customers can see the whole chip move done before they do it themselves.
- * SINGLE SOURCE OF TRUTH for the video id, link and poster.
+ * Owner-supplied self-transfer tutorial, verified 9 September 2026. Drive remains the
+ * public fallback; the optimized MP4 is served from the dedicated VPS media hostname.
+ * Shared by how-it-works and the self-transfer order confirmation.
  */
 export const SELF_TRANSFER_VIDEO = {
-  id: "Jsb9TZ8msFQ",
-  url: "https://www.youtube.com/shorts/Jsb9TZ8msFQ",
+  id: "self-transfer-v1",
+  url: "https://drive.google.com/file/d/14HNEfLAgZu2K-xHaTpue_uG5suqdKLiN/view",
+  source: {
+    kind: "video",
+    url: "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
+  },
   poster: "/how-it-works/self-transfer-poster.webp",
   title: "Watch the full self-transfer",
 } as const;

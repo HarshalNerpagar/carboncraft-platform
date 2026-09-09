@@ -102,11 +102,12 @@ export function TransferSteps() {
         ))}
 
         {/* The "step by step video" the self-transfer kit references — see the whole chip
-            move done in one short clip before you try it. Opens on YouTube. */}
+            move done in one short clip before you try it. Loads only when opened. */}
         {flow === "self" && (
           <div className="rounded-[var(--radius-card)] border border-steel-light bg-surface p-4 shadow-feather sm:p-5">
             <VideoPoster
               href={SELF_TRANSFER_VIDEO.url}
+              source={SELF_TRANSFER_VIDEO.source}
               poster={SELF_TRANSFER_VIDEO.poster}
               alt="Placing a gold chip into a matte black CarbonCraft metal card with tweezers"
               label={SELF_TRANSFER_VIDEO.title}
@@ -114,8 +115,7 @@ export function TransferSteps() {
               context="how_it_works_self"
             />
             <p className="mt-3 text-sm text-text-muted">
-              {SELF_TRANSFER_VIDEO.title}. Watch the whole chip move done in one short video.
-              Opens on YouTube.
+              Watch the full self-transfer in this 95-second tutorial. Pause and replay each step.
             </p>
           </div>
         )}

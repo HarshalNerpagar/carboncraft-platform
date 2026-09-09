@@ -5,7 +5,6 @@
 import { WhatsAppIcon } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { waLink } from "@/lib/constants";
-import { track } from "@/lib/analytics";
 
 export interface TrackedWhatsAppProps {
   /** Prefill context, e.g. "Looking at Premier Onyx". */
@@ -32,9 +31,8 @@ export function TrackedWhatsApp({
       href={waLink(context, refCode)}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={() =>
-        track({ name: "whatsapp_click", context: eventContext ?? context, refCode })
-      }
+      data-whatsapp-context={eventContext ?? context}
+      data-whatsapp-ref-code={refCode}
       className={cn(
         "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[var(--radius-pill)] px-5 font-semibold",
         "border transition-colors",

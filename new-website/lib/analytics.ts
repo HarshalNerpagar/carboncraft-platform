@@ -4,7 +4,7 @@
  * Without analytics IDs configured this is a safe no-op (console.debug in dev).
  */
 import { analyticsSession, getAcquisition } from "./acquisition";
-import { sendFirstPaidPixelOnce } from "./first-paid";
+import { pixelPageContext, sendMetaEvent } from "./meta-pixel";
 
 export type FunnelEvent =
   | { name: "view_lp"; campaign: string }
@@ -13,6 +13,8 @@ export type FunnelEvent =
   | { name: "method_selected"; method: "self" | "full"; surface: "pdp" | "checkout" | "go" | "home" }
   | { name: "tier_selected"; tier: "classic" | "tapnpay"; surface: "pdp" | "checkout" | "go" }
   | { name: "reserve_click"; plan: "deposit" | "cod"; slug?: string; campaign?: string }
+  | { name: "checkout_started"; plan: "deposit" | "cod"; slug: string; campaign?: string }
+  | { name: "payment_started"; plan: "deposit" | "cod"; slug: string; campaign?: string }
   | { name: "custom_book_click"; tier: "classic" | "tapnpay"; method: "self" | "full"; images: number }
   | { name: "custom_booked"; value: number }
   | { name: "pickup_toggled"; on: boolean }
@@ -23,6 +25,7 @@ export type FunnelEvent =
   | { name: "balance_paid"; value: number }
   | { name: "cod_confirmed" }
   | { name: "whatsapp_click"; context: string; refCode?: string }
+  | { name: "video_open"; id: string; context: string }
   | { name: "video_play"; id: string; context: string }
   | { name: "faq_open"; q: string }
   | { name: "proof_video_progress"; percent: 25 | 50 | 75 | 100 }
@@ -76,11 +79,15 @@ function beacon(name: string, params: Record<string, unknown>): void {
   }
 }
 
-/** Page view beacon — fired by PageViewTracker on every route change.
- *  First-party only (GA4's enhanced measurement handles its own page_views). */
+let lastPixelPath: string | undefined;
+/** One Meta PageView per App Router pathname transition; GA4 owns its page views. */
 export function trackPageView(): void {
   if (typeof window === "undefined") return;
   getAcquisition();
+  if (lastPixelPath !== window.location.pathname) {
+    lastPixelPath = window.location.pathname;
+    sendMetaEvent("track", "PageView", pixelPageContext());
+  }
   beacon("page_view", {});
 }
 
@@ -92,8 +99,7 @@ export function trackPageView(): void {
  */
 const META_STANDARD_EVENTS: Partial<Record<FunnelEvent["name"], string>> = {
   view_design: "ViewContent",
-  reserve_click: "InitiateCheckout",
-  custom_book_click: "InitiateCheckout",
+  checkout_started: "InitiateCheckout",
   payment_success: "Purchase",
   details_completed: "CompleteRegistration",
   whatsapp_click: "Contact",
@@ -110,23 +116,26 @@ export function track(event: FunnelEvent): void {
   try {
     w.gtag?.("event", name, params);
     w.dataLayer?.push({ event: name, ...params });
-    if (w.fbq) {
-      const fbParams: Record<string, unknown> = { ...params };
+  } catch { /* A failing analytics sink must not suppress the other sinks. */ }
+  try {
+      const fbParams: Record<string, unknown> = { ...params, ...pixelPageContext() };
       // Meta requires currency alongside value (Purchase etc.); all values are INR.
       if (typeof fbParams.value === "number") fbParams.currency = "INR";
+      if (name === "view_design" || name === "checkout_started") {
+        fbParams.currency = "INR";
+        if ("slug" in event && event.slug) {
+          fbParams.content_ids = [event.slug];
+          fbParams.content_type = "product";
+        }
+      }
       const standard = META_STANDARD_EVENTS[name];
       if (name === "payment_success" && event.name === "payment_success") {
-        let storage: Storage | undefined;
-        try { storage = window.localStorage; } catch { /* memory-only fallback */ }
-        sendFirstPaidPixelOnce(event.eventId, () => w.fbq!("track", "Purchase", { value: event.value, currency: "INR" }, { eventID: event.eventId }), storage);
-      } else if (standard) w.fbq("track", standard, fbParams);
-      else w.fbq("trackCustom", name, fbParams);
-    }
-    beacon(name, params);
-    if (process.env.NODE_ENV !== "production") {
-      console.debug("[analytics]", name, params);
-    }
-  } catch {
-    /* analytics must never break the funnel */
+        sendMetaEvent("track", "Purchase", { value: event.value, currency: "INR" }, event.eventId);
+      } else if (standard) sendMetaEvent("track", standard, fbParams);
+      else sendMetaEvent("trackCustom", name, fbParams);
+  } catch { /* analytics must never break the funnel */ }
+  beacon(name, params);
+  if (process.env.NODE_ENV !== "production") {
+    console.debug("[analytics]", name, params);
   }
 }

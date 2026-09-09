@@ -350,3 +350,55 @@
         format json
     }
 }
+
+# ===========================================
+# DIRECT MEDIA (DNS-only; bypasses Cloudflare proxy)
+# ===========================================
+# Only this explicit hostname obtains a public certificate. Keep the existing
+# :80 hosts and global auto_https off unchanged for Cloudflare Flexible SSL.
+https://media.carboncraft.in {
+    tls force_automate {
+        issuer acme {
+            # Port 443 is already published; no HTTP routing changes needed.
+            disable_http_challenge
+        }
+    }
+
+    header {
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    @tutorial {
+        method GET HEAD
+        path /videos/self-transfer-v1.mp4
+    }
+    handle @tutorial {
+        # Never replace bytes at this immutable URL; publish v2 for a revision.
+        # Do not cache missing-file or upstream-error responses for a year.
+        header Cache-Control "public, max-age=31536000, immutable" {
+            match status 200 206 304
+        }
+        reverse_proxy website-next:3000 {
+            header_up Host carboncraft.in
+            # Next emits a weak ETag, unsuitable for If-Range validation.
+            # Preserve Last-Modified and byte-range responses unchanged.
+            header_down -ETag
+            # Next currently turns an unsatisfied static-file range into 500,
+            # retaining Content-Range. Restore the HTTP range status only here.
+            @unsatisfied_range {
+                status 500
+                header Content-Range "bytes */*"
+            }
+            replace_status @unsatisfied_range 416
+            transport http {
+                compression off
+                dial_timeout 5s
+                response_header_timeout 30s
+            }
+        }
+    }
+    handle {
+        respond "Not Found" 404
+    }
+}

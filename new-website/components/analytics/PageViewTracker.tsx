@@ -5,7 +5,7 @@
 
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { trackPageView } from "@/lib/analytics";
+import { track, trackPageView } from "@/lib/analytics";
 import { attributedWhatsAppUrl, getAcquisition } from "@/lib/acquisition";
 
 export function PageViewTracker() {
@@ -26,6 +26,13 @@ export function PageViewTracker() {
       const href = anchor.href;
       const attributed = attributedWhatsAppUrl(href, getAcquisition());
       if (attributed !== href) anchor.href = attributed;
+      if (event.type === "click" || (event.type === "auxclick" && (event as MouseEvent).button === 1)) {
+        const url = new URL(anchor.href);
+        if (url.protocol === "https:" && url.hostname === "wa.me" && url.pathname === "/918999010753") {
+          // Never derive analytics context from the prefill, which can contain order data.
+          track({ name: "whatsapp_click", context: anchor.dataset.whatsappContext ?? "website_help", refCode: anchor.dataset.whatsappRefCode });
+        }
+      }
     };
     const events = ["pointerdown", "click", "auxclick", "contextmenu"];
     for (const name of events) document.addEventListener(name, decorate, true);
