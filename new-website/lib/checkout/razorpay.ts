@@ -1,4 +1,6 @@
 "use client";
+import { getAcquisition, normalizeAcquisition } from "../acquisition";
+import { isVerifiedFirstPayment } from "../first-paid";
 // lib/checkout/razorpay.ts — the ported MetalExpress checkout flow (the owner's proven
 // money path), adapted to CarbonCraft's Next 16 / no-src layout and design tokens.
 //
@@ -57,7 +59,11 @@ export type CheckoutResult =
       /** Contact captured by Razorpay — prefills the details form. */
       email?: string;
       contact?: string;
+      paymentVerified: true;
+      verifiedAmount: number;
+      firstPaidEventId?: string;
     }
+  | { status: "processing"; message: string; paymentId: string }
   | { status: "dismissed" }
   | { status: "testmode"; message: string }
   | { status: "error"; message: string };
@@ -107,10 +113,12 @@ async function createServerOrder(amount: number, order: WebsiteOrderPayload) {
  */
 export async function startCheckout(params: StartParams): Promise<CheckoutResult> {
   const persistPath = params.persistPath ?? "/api/orders/create";
+  const acquisition = normalizeAcquisition(params.order.acquisition) ?? getAcquisition();
+  const cart = { ...params.order, acquisition };
 
   let order;
   try {
-    order = await createServerOrder(params.amount, params.order);
+    order = await createServerOrder(params.amount, cart);
   } catch {
     return { status: "error", message: "Could not reach the payment server." };
   }
@@ -154,7 +162,7 @@ export async function startCheckout(params: StartParams): Promise<CheckoutResult
       }) => {
         try {
           const orderPayload = {
-            ...params.order,
+            ...cart,
             razorpayPaymentId: resp.razorpay_payment_id,
             razorpayOrderId: resp.razorpay_order_id,
             razorpaySignature: resp.razorpay_signature,
@@ -165,7 +173,11 @@ export async function startCheckout(params: StartParams): Promise<CheckoutResult
             body: JSON.stringify(orderPayload),
           });
           const data = await r.json();
-          if (r.ok && data?.success) {
+          const firstPaid = isVerifiedFirstPayment(data);
+          const verified = persistPath === "/api/orders/create" ? firstPaid :
+            data?.success === true && data?.payment_verified === true &&
+            typeof data?.verified_amount === "number" && Number.isFinite(data.verified_amount) && data.verified_amount > 0;
+          if (r.ok && verified) {
             resolve({
               status: "success",
               paymentId: resp.razorpay_payment_id,
@@ -174,21 +186,26 @@ export async function startCheckout(params: StartParams): Promise<CheckoutResult
               orderToken: data.order_token,
               email: data.customer_email,
               contact: data.customer_phone,
+              paymentVerified: true,
+              verifiedAmount: data.verified_amount,
+              firstPaidEventId: firstPaid ? data.first_paid_event_id : undefined,
             });
           } else {
-            // Payment captured but persistence failed — the webhook is the backstop, so
-            // surface a calm message with the payment id for reconciliation.
+            // The browser callback alone is not verified payment evidence. Keep the
+            // order pending while the backend/webhook reconciles its actual status.
             resolve({
-              status: "error",
+              status: "processing",
+              paymentId: resp.razorpay_payment_id,
               message:
-                "Payment went through. We're finalising your order. If you don't get a WhatsApp in a few minutes, message us with your payment id.",
+                "We're checking your payment and finalising the order. Please don't pay again. Contact us if you need help confirming its status.",
             });
           }
         } catch {
           resolve({
-            status: "error",
+            status: "processing",
+            paymentId: resp.razorpay_payment_id,
             message:
-              "Payment went through. We're finalising your order. If you don't get a WhatsApp in a few minutes, message us with your payment id.",
+              "We're checking your payment and finalising the order. Please don't pay again. Contact us if you need help confirming its status.",
           });
         }
       },

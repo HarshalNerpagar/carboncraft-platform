@@ -2617,6 +2617,38 @@
     }
   },
   {
+    "slug": "ace-of-spades-feather",
+    "legacy_name": "ace_of_spades_feather_card",
+    "display_name": "Ace of Spades — Feather",
+    "category": "gaming",
+    "tags": [
+      "gaming",
+      "ace",
+      "spades",
+      "feather",
+      "black",
+      "gold"
+    ],
+    "finishes": [
+      "black"
+    ],
+    "bestseller": false,
+    "story_line": "The black and gold feather-spade design shown in our workshop Reel.",
+    "name_slot": {
+      "x": 8,
+      "y": 78,
+      "maxWidth": 60,
+      "align": "left",
+      "color": "steel"
+    },
+    "render_status": "flat-crop",
+    "production_type": "laser",
+    "images": {
+      "main": "https://carboncraft.in/images/d01/ace-of-spades-feather.jpg",
+      "variants": []
+    }
+  },
+  {
     "slug": "retro-cassette-tape",
     "legacy_name": "retro_cassette_tape_copy",
     "display_name": "Retro Cassette Tape",

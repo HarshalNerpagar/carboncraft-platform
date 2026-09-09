@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:d01": "NODE_ENV=production node --test tests/d01.test.cjs"
   },
   "dependencies": {
     "next": "16.2.10",

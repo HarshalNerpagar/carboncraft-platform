@@ -1,0 +1,153 @@
+// Isolated D01 money-path tests. TypeScript is transpiled in memory; every payment,
+// analytics and storage dependency is local. No customer, gateway or Meta requests.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ts = require("typescript");
+const root = path.resolve(__dirname, "..");
+function loader() {
+  const modules = new Map();
+  function load(file) {
+    const abs = path.resolve(root, file);
+    if (modules.has(abs)) return modules.get(abs).exports;
+    const module = { exports: {} }; modules.set(abs, module);
+    const code = ts.transpileModule(fs.readFileSync(abs, "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    }).outputText;
+    const localRequire = (name) => name.startsWith(".")
+      ? load(path.resolve(path.dirname(abs), name + ".ts"))
+      : require(name);
+    new Function("require", "module", "exports", code)(localRequire, module, module.exports);
+    return module.exports;
+  }
+  return load;
+}
+function storage() {
+  const map = new Map();
+  return { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
+}
+const query = "?experiment=D01&arm=prospecting&utm_source=meta&utm_medium=paid_social&utm_campaign=cc-web-d01&utm_content=ace-control&campaign_id=120000000000001&adset_id=120000000000002&ad_id=120000000000003";
+const eventId = "cc-first-paid-12345678-1234-1234-1234-123456789abc";
+function browser() {
+  const pixels = [];
+  global.window = { localStorage: storage(), sessionStorage: storage(), location: { search: query, pathname: "/design/ace-of-spades-feather" }, fbq: (...x) => pixels.push(x) };
+  global.document = { referrer: "" };
+  Object.defineProperty(global, "navigator", { configurable: true, value: { sendBeacon: () => true } });
+  return pixels;
+}
+
+test("first paid touch survives catalogue navigation, reload and retargeting without being overwritten", () => {
+  const a = loader()("lib/acquisition.ts"); const s = storage(); const now = Date.now();
+  const first = a.captureAcquisition(s, query, "/design/ace-of-spades-feather", now);
+  assert.equal(first.ad_id, "120000000000003"); assert.equal(first.arm, "prospecting");
+  const reload = loader()("lib/acquisition.ts");
+  assert.deepEqual(reload.captureAcquisition(s, "", "/checkout", now + 1000), first);
+  assert.deepEqual(reload.captureAcquisition(s, query.replace("prospecting", "retargeting"), "/designs", now + 2000), first);
+  assert.equal(reload.captureAcquisition(s, "", "/designs", now + a.ACQUISITION_WINDOW_MS + 1), undefined);
+  assert.equal(s.getItem(a.ACQUISITION_KEY), null);
+});
+
+test("legacy D01 links work; unresolved IDs, unknown metadata and sensitive paths are not retained", () => {
+  const a = loader()("lib/acquisition.ts");
+  const acq = a.acquisitionFromUrl("?campaign=cc-web-d01&cc_arm=retargeting&cc_ad_id=120000000000003&cc_adset_id={{adset.id}}&email=private@example.invalid&fbclid=secret", "/designs");
+  assert.equal(acq.experiment, "D01"); assert.equal(acq.arm, "retargeting"); assert.equal(acq.ad_id, "120000000000003");
+  assert.equal(acq.adset_id, undefined); assert.equal(acq.email, undefined); assert.equal(acq.fbclid, undefined);
+  assert.equal(a.acquisitionFromUrl(query, "/checkout/details/private-token"), undefined);
+  assert.equal(a.acquisitionFromUrl("?campaign=D01&arm=prospecting", "/designs"), undefined);
+  assert.equal(a.normalizeAcquisition({ ...acq, first_touch_at: "broken" }), undefined);
+  assert.equal(a.normalizeAcquisition({ ...acq, provenance: "whatsapp_native" }), undefined);
+});
+
+test("expired session UTMs rotate; empty initial attribution can capture a later tagged visit", () => {
+  const a = loader()("lib/acquisition.ts"); const s = storage(); const now = Date.now();
+  const direct = a.analyticsSession(s, "", now);
+  const paid = a.analyticsSession(s, query, now + 1000);
+  assert.equal(direct.id, paid.id); assert.equal(paid.utm.utm_campaign, "cc-web-d01");
+  const later = a.analyticsSession(s, "?utm_source=youtube&utm_medium=organic&utm_campaign=next", now + 31 * 60_000);
+  assert.notEqual(later.id, paid.id); assert.equal(later.utm.utm_campaign, "next");
+  assert.equal(later.utm.utm_content, undefined);
+});
+
+test("all canonical WhatsApp help contexts receive only the known website arm marker", () => {
+  const a = loader()("lib/acquisition.ts"); const acq = a.acquisitionFromUrl(query, "/designs");
+  for (const context of ["Need compatibility help", "Checking payment", "Finish delivery details", "Order follow-up", ""]) {
+    const original = "https://wa.me/918999010753?text=" + encodeURIComponent(context);
+    const decorated = a.attributedWhatsAppUrl(original, acq);
+    const text = new URL(decorated).searchParams.get("text");
+    assert.ok(text.endsWith("[ad:web-d01-prospecting]")); assert.ok(!text.includes(acq.ad_id));
+    assert.equal(a.attributedWhatsAppUrl(decorated, acq), decorated);
+    assert.equal(a.attributedWhatsAppUrl(original, undefined), original);
+  }
+  assert.equal(a.attributedWhatsAppUrl("https://example.invalid/help", acq), "https://example.invalid/help");
+  assert.equal(a.attributedWhatsAppUrl("https://wa.me/910000000000", acq), "https://wa.me/910000000000");
+});
+
+test("proxy validation preserves bounded acquisition in both payment requests", () => {
+  const load = loader(); const a = load("lib/acquisition.ts"); const v = load("lib/checkout/validation.ts");
+  const acquisition = a.acquisitionFromUrl(query, "/designs");
+  const order = { service: "diy", paymentOption: "advance", tier: "classic", method: "self", product: { name: "Ace", price: 2999 }, paymentDetails: { price: 2999, total: 2999, payNow: 1000 }, acquisition: { ...acquisition, customer_email: "private@example.invalid" } };
+  const stash = v.validateCreateRazorpayOrder({ amount: 100000, order });
+  const finalize = v.validateOrderCreate({ ...order, razorpayPaymentId: "pay_test", razorpayOrderId: "order_test", razorpaySignature: "mock" });
+  assert.equal(stash.ok, true); assert.equal(finalize.ok, true);
+  assert.deepEqual(stash.data.order.acquisition, acquisition); assert.deepEqual(finalize.data.acquisition, acquisition);
+  assert.equal(v.validateCreateRazorpayOrder({ amount: 100000, order: {} }).ok, false);
+});
+
+test("Razorpay success requires server payment verification and persists identical acquisition in stash/finalize", async () => {
+  for (const response of [
+    { success: true },
+    { success: false, payment_verified: false },
+    { success: true, payment_verified: true, verified_amount: 1000, first_paid_event_id: eventId, order_number: "CC-TEST" },
+  ]) {
+    browser(); const load = loader(); const calls = [];
+    global.fetch = async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, json: async () => calls.length === 1 ? { ok: true, orderId: "order_mock", keyId: "rzp_mock", amount: 100000, currency: "INR" } : response };
+    };
+    window.Razorpay = class { constructor(options) { this.options = options; } open() { void this.options.handler({ razorpay_payment_id: "pay_mock", razorpay_order_id: "order_mock", razorpay_signature: "mock" }); } };
+    const result = await load("lib/checkout/razorpay.ts").startCheckout({ amount: 100000, description: "Test", order: { kind: "catalog" } });
+    assert.equal(result.status, response.first_paid_event_id ? "success" : "processing");
+    assert.deepEqual(calls[0].body.order.acquisition, calls[1].body.acquisition);
+    assert.equal(calls[1].body.acquisition.provenance, "website_click");
+    if (result.status === "success") { assert.equal(result.verifiedAmount, 1000); assert.equal(result.firstPaidEventId, eventId); }
+  }
+});
+
+test("pending/false success never emits Purchase; verified first payment deduplicates across reload; balance stays custom", () => {
+  const calls = browser(); let load = loader(); let analytics = load("lib/analytics.ts");
+  analytics.track({ name: "payment_pending" });
+  analytics.track({ name: "payment_success", plan: "deposit", value: 1000, paymentVerified: false, eventId });
+  assert.equal(calls.filter(x => x[1] === "Purchase").length, 0);
+  analytics.track({ name: "payment_success", plan: "deposit", value: 1000, paymentVerified: true, eventId });
+  analytics.track({ name: "payment_success", plan: "deposit", value: 1000, paymentVerified: true, eventId });
+  load = loader(); analytics = load("lib/analytics.ts");
+  analytics.track({ name: "payment_success", plan: "deposit", value: 1000, paymentVerified: true, eventId });
+  analytics.track({ name: "balance_paid", value: 1999 });
+  const purchases = calls.filter(x => x[1] === "Purchase");
+  assert.equal(purchases.length, 1); assert.deepEqual(purchases[0], ["track", "Purchase", { value: 1000, currency: "INR" }, { eventID: eventId }]);
+  assert.ok(calls.some(x => x[0] === "trackCustom" && x[1] === "balance_paid"));
+});
+
+test("verified balance response succeeds without acquiring another first-paid order", async () => {
+  browser(); const load = loader(); let requests = 0;
+  global.fetch = async () => ({ ok: true, json: async () => ++requests === 1
+    ? { ok: true, orderId: "order_balance_mock", keyId: "rzp_mock", amount: 199900 }
+    : { success: true, payment_verified: true, verified_amount: 1999, order_number: "CC-TEST" } });
+  window.Razorpay = class { constructor(options) { this.options = options; } open() { void this.options.handler({ razorpay_payment_id: "pay_balance_mock", razorpay_order_id: "order_balance_mock", razorpay_signature: "mock" }); } };
+  const result = await load("lib/checkout/razorpay.ts").startCheckout({ amount: 199900, description: "Balance", order: { kind: "balance", orderNumber: "CC-TEST" }, persistPath: "/api/orders/balance" });
+  assert.equal(result.status, "success"); assert.equal(result.verifiedAmount, 1999);
+  assert.equal(result.firstPaidEventId, undefined);
+});
+
+test("corrupt or blocked storage never fabricates acquisition or prevents payment verification", () => {
+  const a = loader()("lib/acquisition.ts"); const broken = { getItem() { throw Error("blocked"); }, setItem() { throw Error("blocked"); }, removeItem() { throw Error("blocked"); } };
+  assert.equal(a.captureAcquisition(broken, query, "/designs").arm, "prospecting");
+  assert.equal(a.captureAcquisition(broken, "", "/designs"), undefined);
+  assert.equal(a.analyticsSession(broken, query).utm.utm_source, "meta");
+  const firstPaid = loader()("lib/first-paid.ts"); let sent = 0;
+  firstPaid.sendFirstPaidPixelOnce(eventId, () => sent++, broken);
+  firstPaid.sendFirstPaidPixelOnce(eventId, () => sent++, broken);
+  assert.equal(sent, 1);
+  assert.equal(firstPaid.isVerifiedFirstPayment({ success: true, payment_verified: true, verified_amount: -1, first_paid_event_id: eventId }), false);
+});

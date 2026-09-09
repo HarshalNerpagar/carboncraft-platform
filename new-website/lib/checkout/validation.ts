@@ -3,6 +3,7 @@
 // pulling a transitively-hoisted dependency: same intent (reject malformed / tampered
 // payloads before they reach the backend), tiny surface. If zod is later added to
 // package.json (see report "requests"), these can be swapped 1:1.
+import { normalizeAcquisition } from "../acquisition";
 
 export type Ok<T> = { ok: true; data: T };
 export type Err = { ok: false; errors: string[] };
@@ -46,8 +47,9 @@ export function validateCreateRazorpayOrder(body: unknown): Result<CreateOrderPa
   const errors: string[] = [];
   const amount = Math.round(Number(b.amount ?? 0));
   if (!isNum(amount) || amount < 100) errors.push("amount must be at least ₹1 (100 paise).");
-  const order = asObj(b.order);
-  if (Object.keys(order).length === 0) errors.push("order context is required.");
+  const inputOrder = asObj(b.order);
+  const order = { ...inputOrder, acquisition: normalizeAcquisition(inputOrder.acquisition) };
+  if (Object.keys(inputOrder).length === 0) errors.push("order context is required.");
   if (errors.length) return { ok: false, errors };
   return { ok: true, data: { amount, order } };
 }
@@ -91,7 +93,7 @@ export function validateOrderCreate(body: unknown): Result<Record<string, unknow
   if (!isStr(b.razorpaySignature)) errors.push("razorpaySignature is required.");
 
   if (errors.length) return { ok: false, errors };
-  return { ok: true, data: b };
+  return { ok: true, data: { ...b, acquisition: normalizeAcquisition(b.acquisition) } };
 }
 
 /* ─────────────────────────  orders/complete-details  ──────────────────────── */

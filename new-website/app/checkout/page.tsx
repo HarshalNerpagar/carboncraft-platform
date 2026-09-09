@@ -48,6 +48,7 @@ import {
   type CustomDraft,
 } from "@/lib/checkout/session";
 import { track } from "@/lib/analytics";
+import { getAcquisition } from "@/lib/acquisition";
 
 function parseTier(v: string | null): Tier {
   return v === "tapnpay" ? "tapnpay" : "classic";
@@ -120,7 +121,11 @@ function CheckoutInner() {
   // full navigation re-render.
   useEffect(() => {
     if (!slug) return;
-    const qs = new URLSearchParams({ design: slug, tier, method });
+    getAcquisition(); // Read the tagged entry before rewriting checkout selections.
+    const qs = new URLSearchParams(window.location.search);
+    qs.set("design", slug);
+    qs.set("tier", tier);
+    qs.set("method", method);
     if (isCustom) qs.set("custom", "1");
     if (campaign) qs.set("campaign", campaign);
     window.history.replaceState(null, "", `/checkout?${qs.toString()}`);
@@ -207,6 +212,7 @@ function CheckoutInner() {
       plan,
       campaign: campaign ?? null,
       ref_code: campaign ?? null,
+      acquisition: getAcquisition(),
     };
 
     markPending({ designSlug: design.slug, tier, method, plan });
@@ -222,10 +228,12 @@ function CheckoutInner() {
 
     if (res.status === "success") {
       clearPending();
-      track({ name: "payment_success", plan, value: payNow });
+      if (res.firstPaidEventId) {
+        track({ name: "payment_success", plan, value: res.verifiedAmount, paymentVerified: true, eventId: res.firstPaidEventId });
+      }
       if (isCustom) {
         clearCustomDraft();
-        track({ name: "custom_booked", value: payNow });
+        track({ name: "custom_booked", value: res.verifiedAmount });
       }
       const orderNumber = res.orderNumber ?? "";
       saveSession({
@@ -240,12 +248,13 @@ function CheckoutInner() {
         phone: res.contact ?? "",
         email: res.email,
         total: orderTotal,
-        payNow,
+        payNow: res.verifiedAmount,
         balanceBeforeDispatch: plan === "cod" ? 0 : balanceDispatch,
         codCashDue: plan === "cod" ? codCash : 0,
         pickup: pickupOn,
         pickupFee: pickupCost,
         campaign,
+        acquisition: orderContext.acquisition,
       });
       if (isCustom) {
         // Custom skips the engrave/address form (premature before the design is approved) and
@@ -259,7 +268,7 @@ function CheckoutInner() {
         // Payment ok but no order number returned — webhook will complete + WhatsApp.
         router.push(`/checkout/done?method=${method}`);
       }
-    } else if (res.status === "dismissed") {
+    } else if (res.status === "dismissed" || res.status === "processing") {
       // Modal closed without a confirmed result. In in-app WebViews this often means a
       // UPI app-switch is in flight, so we show the pending screen rather than a blank
       // form — the webhook completes the order and WhatsApps the link. The customer can
@@ -274,7 +283,7 @@ function CheckoutInner() {
       track({ name: "payment_failed", reason: res.message });
       setNote({ kind: "error", msg: res.message });
     }
-  }, [busy, design, plan, method, tier, total, orderTotal, payNow, pickupOn, pickupCost, balanceDispatch, codCash, codTot, campaign, router, isCustom, fileCount, customDraft]);
+  }, [busy, design, plan, method, tier, total, orderTotal, payNow, pickupOn, pickupCost, balanceDispatch, codCash, campaign, router, isCustom, fileCount, customDraft]);
 
   if (showPending) {
     return (
@@ -282,8 +291,8 @@ function CheckoutInner() {
         <span className="mb-6 laser-dot laser-dot--pulse" aria-hidden />
         <h1 className="display display-h2 text-ink">Payment processing</h1>
         <p className="mt-3 text-text-muted">
-          Please don&apos;t pay twice. If your payment went through, we&apos;ll WhatsApp your order
-          link in a minute. Your order is safe even if this screen didn&apos;t update.
+          Please don&apos;t pay twice. We&apos;re checking your payment. Once it is verified,
+          we&apos;ll send your order confirmation on WhatsApp. Contact us if you need help.
         </p>
         <Button
           href={waLink("Hi! I just paid on checkout and want to confirm my order")}

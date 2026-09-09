@@ -94,9 +94,9 @@ export default function TrackPage() {
     });
     setPayingBalance(false);
     if (res.status === "success") {
-      trackEvent({ name: "balance_paid", value: knownBalance });
+      trackEvent({ name: "balance_paid", value: res.verifiedAmount });
       void load();
-    } else if (res.status === "error" || res.status === "testmode") {
+    } else if (res.status === "error" || res.status === "testmode" || res.status === "processing") {
       setBalanceNote(res.message);
     }
   };

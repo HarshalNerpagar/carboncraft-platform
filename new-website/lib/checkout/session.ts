@@ -6,6 +6,7 @@
 // page degrades gracefully and points them to their WhatsApp thread.
 
 import type { Method, PaymentPlan, Tier } from "@/lib/types";
+import type { Acquisition } from "../acquisition";
 
 export type CheckoutSession = {
   orderNumber: string;
@@ -36,6 +37,7 @@ export type CheckoutSession = {
   /** The pickup fee actually charged (₹400 when taken, else 0). */
   pickupFee: number;
   campaign?: string;
+  acquisition?: Acquisition;
 };
 
 const KEY = (order: string) => `cc_checkout_${order.toUpperCase()}`;

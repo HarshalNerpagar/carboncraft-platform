@@ -3,6 +3,8 @@
  * P1 pages call track(); the GA4/Meta script wiring decides where events go.
  * Without analytics IDs configured this is a safe no-op (console.debug in dev).
  */
+import { analyticsSession, getAcquisition } from "./acquisition";
+import { sendFirstPaidPixelOnce } from "./first-paid";
 
 export type FunnelEvent =
   | { name: "view_lp"; campaign: string }
@@ -15,7 +17,7 @@ export type FunnelEvent =
   | { name: "custom_booked"; value: number }
   | { name: "pickup_toggled"; on: boolean }
   | { name: "payment_pending" }
-  | { name: "payment_success"; plan: "deposit" | "cod"; value: number }
+  | { name: "payment_success"; plan: "deposit" | "cod"; value: number; paymentVerified: true; eventId: string }
   | { name: "payment_failed"; reason?: string }
   | { name: "details_completed"; orderId: string }
   | { name: "balance_paid"; value: number }
@@ -36,68 +38,25 @@ type GtagWindow = Window & {
  * Every funnel event (plus page_view via PageViewTracker) is also beaconed to
  * our own backend through /api/track — powering the dashboard's admin-only
  * Website Analytics page. Privacy-clean: no cookies, no persistent visitor id
- * client-side (the backend derives a daily-rotating hash). Session id lives in
+ * client-side (the backend derives a daily-rotating hash). A separate bounded
+ * first-paid acquisition record preserves marketing provenance. Session id lives in
  * sessionStorage and rotates after 30 min of inactivity (Plausible model).
  */
 
 const TRACK_URL = "/api/track";
-const SESSION_KEY = "cc_s";
-const UTM_KEY = "cc_utm";
-const SESSION_GAP_MS = 30 * 60 * 1000;
-
-function sessionId(): string {
-  try {
-    const now = Date.now();
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    if (raw) {
-      const s = JSON.parse(raw) as { id?: string; t?: number };
-      if (s.id && typeof s.t === "number" && now - s.t < SESSION_GAP_MS) {
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify({ id: s.id, t: now }));
-        return s.id;
-      }
-    }
-    const id =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ id, t: now }));
-    return id;
-  } catch {
-    return "no-storage";
-  }
-}
-
-/** First-touch UTM/ref attribution, captured once per session. */
-function sessionUtm(): Record<string, string> {
-  try {
-    const raw = sessionStorage.getItem(UTM_KEY);
-    if (raw) return JSON.parse(raw) as Record<string, string>;
-    const q = new URLSearchParams(window.location.search);
-    const utm: Record<string, string> = {};
-    const src = q.get("utm_source");
-    const med = q.get("utm_medium");
-    const camp = q.get("utm_campaign") || q.get("ref");
-    if (src) utm.utm_source = src.slice(0, 100);
-    if (med) utm.utm_medium = med.slice(0, 100);
-    if (camp) utm.utm_campaign = camp.slice(0, 100);
-    sessionStorage.setItem(UTM_KEY, JSON.stringify(utm));
-    return utm;
-  } catch {
-    return {};
-  }
-}
 
 function beacon(name: string, params: Record<string, unknown>): void {
   try {
+    const session = analyticsSession(window.sessionStorage, window.location.search);
     const value = typeof params.value === "number" ? params.value : undefined;
     const payload = JSON.stringify({
       events: [
         {
           event: name,
-          session_id: sessionId(),
+          session_id: session.id,
           path: window.location.pathname,
           referrer: document.referrer ? document.referrer.slice(0, 500) : undefined,
-          ...sessionUtm(),
+          ...session.utm,
           value,
           meta: Object.keys(params).length ? params : undefined,
         },
@@ -121,21 +80,21 @@ function beacon(name: string, params: Record<string, unknown>): void {
  *  First-party only (GA4's enhanced measurement handles its own page_views). */
 export function trackPageView(): void {
   if (typeof window === "undefined") return;
+  getAcquisition();
   beacon("page_view", {});
 }
 
 /**
  * Funnel event → Meta Pixel STANDARD event mapping. Standard events feed Meta's
  * ad optimisation/attribution directly; everything unmapped goes out as a
- * trackCustom with the funnel name. Purchase fires only on money actually moving
- * (payment_success = deposit, balance_paid = balance) so ROAS reads real rupees.
+ * trackCustom with the funnel name. Purchase means one verified first payment per
+ * order. Later balance cash is a custom event, never another acquired order.
  */
 const META_STANDARD_EVENTS: Partial<Record<FunnelEvent["name"], string>> = {
   view_design: "ViewContent",
   reserve_click: "InitiateCheckout",
   custom_book_click: "InitiateCheckout",
   payment_success: "Purchase",
-  balance_paid: "Purchase",
   details_completed: "CompleteRegistration",
   whatsapp_click: "Contact",
 };
@@ -143,6 +102,9 @@ const META_STANDARD_EVENTS: Partial<Record<FunnelEvent["name"], string>> = {
 /** Fire a funnel event to every configured sink. Safe to call anywhere client-side. */
 export function track(event: FunnelEvent): void {
   if (typeof window === "undefined") return;
+  getAcquisition(); // Also covers a tagged entry on the same pathname before navigation.
+  if (event.name === "payment_success" && (event.paymentVerified !== true ||
+      !/^cc-first-paid-[a-f0-9-]{36}$/i.test(event.eventId) || !Number.isFinite(event.value) || event.value <= 0)) return;
   const w = window as GtagWindow;
   const { name, ...params } = event;
   try {
@@ -153,7 +115,11 @@ export function track(event: FunnelEvent): void {
       // Meta requires currency alongside value (Purchase etc.); all values are INR.
       if (typeof fbParams.value === "number") fbParams.currency = "INR";
       const standard = META_STANDARD_EVENTS[name];
-      if (standard) w.fbq("track", standard, fbParams);
+      if (name === "payment_success" && event.name === "payment_success") {
+        let storage: Storage | undefined;
+        try { storage = window.localStorage; } catch { /* memory-only fallback */ }
+        sendFirstPaidPixelOnce(event.eventId, () => w.fbq!("track", "Purchase", { value: event.value, currency: "INR" }, { eventID: event.eventId }), storage);
+      } else if (standard) w.fbq("track", standard, fbParams);
       else w.fbq("trackCustom", name, fbParams);
     }
     beacon(name, params);
