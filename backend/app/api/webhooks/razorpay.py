@@ -90,11 +90,9 @@ async def _capture_website_order(
         await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id).limit(1))
     ).scalars().first()
     if existing:
-        logger.info(
-            "Razorpay webhook: order already exists — skipping",
-            razorpay_order_id=razorpay_order_id, order_number=existing.order_number,
+        return await _reconcile_existing_website_order(
+            db, existing, razorpay_payment_id, razorpay_order_id
         )
-        return True
 
     if not (settings.razorpay_key_id and settings.razorpay_key_secret):
         return False
@@ -127,12 +125,17 @@ async def _capture_website_order(
     r = aioredis.from_url(settings.redis_url)
     try:
         if not await r.set(f"cc:rzp:capture:{razorpay_order_id}", "1", nx=True, ex=120):
+            if brand.slug == "carboncraft":
+                raise ValueError("Website payment reconciliation is already in progress")
             return True  # another worker/path is creating it right now
         # Re-check under the lock.
-        if (
+        existing = (
             await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id).limit(1))
-        ).scalars().first():
-            return True
+        ).scalars().first()
+        if existing:
+            return await _reconcile_existing_website_order(
+                db, existing, razorpay_payment_id, razorpay_order_id
+            )
 
         # 4. Payer context from the payment (contact/email/amount).
         try:
@@ -141,6 +144,11 @@ async def _capture_website_order(
             pay = {}
         paise = pay.get("amount") or rzp_order.get("amount") or 0
         amount = Decimal(str(paise)) / Decimal("100")
+        if brand.slug == "carboncraft" and (
+            pay.get("status") != "captured" or pay.get("order_id") != razorpay_order_id
+            or pay.get("currency") != "INR"
+        ):
+            raise ValueError("Website capture is not yet verified")
         contact = (pay.get("contact") or "").lstrip("+")
         # Indian contacts normalize to 10 digits; foreign ones keep their country
         # code (never blind-truncate — that fabricates someone else's number).
@@ -227,18 +235,25 @@ async def _capture_website_order(
                 "Razorpay webhook: order already finalized by website — skipping",
                 razorpay_order_id=razorpay_order_id, order_number=order.order_number,
             )
-            return True
+            return await _reconcile_existing_website_order(
+                db, order, razorpay_payment_id, razorpay_order_id
+            )
         oid, onum = order.id, order.order_number
 
         # 6. Record the payment (verified against Razorpay; sets advance_paid + status).
         try:
-            await PaymentService(db).record_website_payment(
+            verified_payment = await PaymentService(db).record_website_payment(
                 order_id=oid, amount=amount, payment_type=PaymentType.ADVANCE,
                 razorpay_payment_id=razorpay_payment_id, razorpay_order_id=razorpay_order_id,
                 razorpay_signature=None,
+                require_captured=brand.slug == "carboncraft",
             )
+            amount = verified_payment.amount
         except Exception as e:
             logger.error("Razorpay webhook: payment record failed", order_number=onum, error=str(e))
+            if brand.slug == "carboncraft":
+                await db.rollback()
+                raise
 
         logger.info(
             "Razorpay webhook: website order AUTO-CAPTURED",
@@ -269,6 +284,44 @@ async def _capture_website_order(
         return True
     finally:
         await r.aclose()
+
+
+async def _reconcile_existing_website_order(db, order, payment_id: str, razorpay_order_id: str) -> bool:
+    """Repair a provisional CarbonCraft order, rather than treating existence as paid."""
+    from datetime import date, timedelta
+    from sqlalchemy import select
+    from app.models.brand import Brand
+    from app.models.order import OrderSource
+    from app.models.payment import PaymentType
+    from app.services.payment_service import PaymentService
+    from app.api.website.orders import _send_order_confirmation_notification
+
+    if order.source != OrderSource.WEBSITE:
+        return False
+    brand = (await db.execute(select(Brand).where(Brand.id == order.brand_id))).scalar_one_or_none()
+    if not brand:
+        raise ValueError("Website order brand is missing")
+    if brand.slug != "carboncraft":
+        return True  # Preserve the legacy other-brand callback contract.
+
+    payment = await PaymentService(db).record_website_payment(
+        order_id=order.id, amount=order.advance_amount, payment_type=PaymentType.ADVANCE,
+        razorpay_payment_id=payment_id, razorpay_order_id=razorpay_order_id,
+        razorpay_signature=None, require_captured=True,
+    )
+    # Confirmation already has a per-Razorpay-order Redis guard. It is reached only
+    # after captured payment, including recovery when the browser request failed.
+    if order.shipping_phone:
+        await _send_order_confirmation_notification(
+            phone=order.shipping_phone, customer_name=order.shipping_name or "Customer",
+            order_number=order.order_number, product_name=order.card_design or "your metal card",
+            amount=payment.amount, payment_type="advance",
+            estimated_delivery=(date.today() + timedelta(days=7)).strftime("%d %B %Y"),
+            brand_id=brand.id, brand_name=brand.name, brand_color=brand.color,
+            brand_slug=brand.slug, email=None, send_whatsapp=True, send_email=False,
+            razorpay_order_id=razorpay_order_id,
+        )
+    return True
 
 
 @router.post("")
@@ -328,6 +381,8 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
                     razorpay_order_id=razorpay_order_id,
                     error=str(e),
                 )
+                await db.rollback()
+                raise HTTPException(status_code=503, detail="Website payment reconciliation pending") from e
         # Otherwise (balance payment-link, etc.) reconcile against an existing order.
         if not handled:
             # Website balance payments (new site's /track "pay balance") tag the

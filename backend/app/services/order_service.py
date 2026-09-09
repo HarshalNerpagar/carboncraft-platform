@@ -143,6 +143,8 @@ class OrderService:
 
         total = subtotal - discount
 
+        # A supplied provider ID alone is not proof of payment for the new website.
+        paid_on_create = bool(data.razorpay_payment_id) and not data.website_payment_unverified
         # Determine advance and balance based on payment option or explicit advance_payment
         if data.advance_payment is not None and data.advance_payment > 0:
             # Dashboard provides explicit advance payment amount (amount TO BE collected, not already paid)
@@ -153,20 +155,20 @@ class OrderService:
         elif data.payment_option == "full":
             advance_amount = total
             balance_amount = Decimal("0")
-            advance_paid = total if data.razorpay_payment_id else Decimal("0")
-            payment_status = PaymentStatus.FULLY_PAID if data.razorpay_payment_id else PaymentStatus.PENDING
+            advance_paid = total if paid_on_create else Decimal("0")
+            payment_status = PaymentStatus.FULLY_PAID if paid_on_create else PaymentStatus.PENDING
         elif data.payment_option == "cod":
             # COD still takes a compulsory online advance (the website's tier deposit
             # when provided, legacy ₹1,000 otherwise); only the remaining (surcharged)
             # balance is collected in cash on delivery.
             advance_amount = data.website_advance_amount or Decimal("1000")
             balance_amount = total - advance_amount
-            advance_paid = advance_amount if data.razorpay_payment_id else Decimal("0")
+            advance_paid = advance_amount if paid_on_create else Decimal("0")
             payment_status = PaymentStatus.COD
         else:  # advance
             advance_amount = data.website_advance_amount or Decimal("1000")
             balance_amount = total - advance_amount
-            if data.razorpay_payment_id:
+            if paid_on_create:
                 advance_paid = advance_amount
                 payment_status = PaymentStatus.ADVANCE_PAID
             else:
@@ -201,7 +203,7 @@ class OrderService:
             brand_id=data.brand_id,
             conversation_id=data.conversation_id,
             agent_id=agent_id,
-            status=OrderStatus.CONFIRMED if data.razorpay_payment_id else OrderStatus.PENDING,
+            status=OrderStatus.CONFIRMED if paid_on_create else OrderStatus.PENDING,
             service_type=data.service_type,
             payment_status=payment_status,
             subtotal=subtotal,
@@ -227,7 +229,8 @@ class OrderService:
             razorpay_payment_id=data.razorpay_payment_id,
             estimated_delivery=estimated_delivery,
             source=source,
-            confirmed_at=datetime.utcnow() if data.razorpay_payment_id else None,
+            acquisition=data.acquisition.attribution_dict() if data.acquisition else None,
+            confirmed_at=datetime.utcnow() if paid_on_create else None,
         )
 
         # --- Idempotent upsert on razorpay_order_id ---------------------------------
@@ -250,6 +253,7 @@ class OrderService:
 
         is_new_order = existing is None
         if existing is not None:
+            self._check_existing_brand(existing, data.brand_id)
             # Converge onto the existing order rather than duplicate it. Enrich only
             # when the caller has richer data (website finalize); the webhook must not
             # downgrade a real order back to a placeholder.
@@ -280,6 +284,7 @@ class OrderService:
                     ).scalars().first()
                 if existing is None:
                     raise
+                self._check_existing_brand(existing, data.brand_id)
                 is_new_order = False
                 if enrich_if_exists:
                     self._enrich_order(existing, field_values)
@@ -314,6 +319,11 @@ class OrderService:
 
         return order
 
+    @staticmethod
+    def _check_existing_brand(order: "Order", brand_id: Optional[uuid.UUID]) -> None:
+        if order.brand_id != brand_id:
+            raise ValueError("Payment order belongs to a different brand")
+
     def _enrich_order(self, order: "Order", field_values: dict) -> None:
         """
         Fill a placeholder order (created by the other finalize path — typically the
@@ -332,8 +342,18 @@ class OrderService:
         }
         for key, value in field_values.items():
             if key == "status":
-                if order.status in rewindable and value is not None:
+                if order.status in rewindable and value is not None and not (
+                    value == OrderStatus.PENDING and order.status != OrderStatus.PENDING
+                ):
                     order.status = value
+                continue
+            if key == "payment_status":
+                # A repeated provisional website payload cannot un-pay an order.
+                if (order.advance_paid or Decimal("0")) > 0 or (order.balance_paid or Decimal("0")) > 0:
+                    continue
+            if key == "acquisition":
+                if not order.acquisition and value:
+                    order.acquisition = value
                 continue
             if key == "advance_paid":
                 # Never reduce what's already recorded as paid.

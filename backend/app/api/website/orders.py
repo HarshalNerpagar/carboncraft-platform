@@ -19,6 +19,7 @@ from uuid import UUID
 import razorpay
 import structlog
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,8 +30,9 @@ from app.api.website.deps import get_website_brand, get_brand_whatsapp_channel
 from app.integrations.whatsapp_client import whatsapp_client_for
 from app.models import Brand
 from app.models.order import CardType, OrderStatus, PaymentStatus, ServiceType
-from app.models.payment import PaymentType
+from app.models.payment import PaymentType, TransactionStatus
 from app.schemas.order import OrderCreate
+from app.schemas.acquisition import WebsiteAcquisition
 from app.utils.phone import normalize_phone_for_db, to_wa_send_number
 from app.services.order_service import OrderService
 from app.services.payment_service import (
@@ -122,6 +124,7 @@ class WebsiteOrderCreate(BaseModel):
     kind: Optional[str] = Field(None, max_length=20, description="'catalog' | 'custom'")
     plan: Optional[str] = Field(None, max_length=20, description="'deposit' | 'cod' (display only)")
     campaign: Optional[str] = Field(None, max_length=64)
+    acquisition: Optional[WebsiteAcquisition] = None
     # OrderAttachment ids returned by /orders/custom-upload — linked to the order on create.
     customImageRefs: Optional[List[str]] = None
     # Catalog image of the selected design, injected SERVER-SIDE by the website proxy
@@ -138,6 +141,9 @@ class WebsiteOrderResponse(BaseModel):
     order_number: str  # CC-YYMM-NNNN format
     message: str
     delivery_date: str
+    payment_verified: bool = False
+    verified_amount: Optional[float] = None
+    first_paid_event_id: Optional[str] = None
     # Pay-first flow: a stateless token authorising the post-payment details
     # update, plus any contact captured from Razorpay (to prefill that form).
     order_token: str = ""
@@ -664,6 +670,10 @@ def _build_website_order_create(
         source="website",
         brand_id=brand.id,
         website_advance_amount=website_advance,
+        website_payment_unverified=brand.slug == "carboncraft",
+        acquisition=data.acquisition or (
+            WebsiteAcquisition(utm_campaign=data.campaign) if data.campaign else None
+        ),
     )
 
 
@@ -822,6 +832,13 @@ async def create_website_order(
     Create order from website checkout (brand resolved from the API key).
     Same request/response format as Laravel for compatibility.
     """
+    strict_payment = brand.slug == "carboncraft"
+    if strict_payment and not all((data.razorpayPaymentId, data.razorpayOrderId, data.razorpaySignature)):
+        return JSONResponse(status_code=400, content={
+            "success": False, "payment_verified": False,
+            "message": "A verified checkout payment is required to confirm this order.",
+        })
+
     logger.info(
         "Website order creation",
         customer_name=data.customerName,
@@ -865,6 +882,7 @@ async def create_website_order(
         # Catalog orders: attach the selected design's image (best-effort, never raises).
         await _attach_product_image(db, order, data.productImage)
 
+        verified_payment = None
         # Record payment if Razorpay details provided
         if data.razorpayPaymentId and data.razorpayOrderId:
             payment_service = PaymentService(db)
@@ -879,13 +897,14 @@ async def create_website_order(
             try:
                 # SECURITY: Verifies signature + validates Razorpay amount against order context
                 # Records the ACTUAL Razorpay amount (handles pickup fee automatically)
-                await payment_service.record_website_payment(
+                verified_payment = await payment_service.record_website_payment(
                     order_id=order.id,
                     amount=reference_amount,
                     payment_type=payment_type,
                     razorpay_payment_id=data.razorpayPaymentId,
                     razorpay_order_id=data.razorpayOrderId,
                     razorpay_signature=data.razorpaySignature,
+                    require_captured=strict_payment,
                 )
                 logger.info(
                     "Payment recorded for website order (Razorpay-verified)",
@@ -893,6 +912,16 @@ async def create_website_order(
                     order_number=order.order_number,
                 )
             except ValueError as e:
+                if strict_payment:
+                    # Provisional order remains for signed webhook reconciliation.
+                    # Release any row lock and never publish a paid confirmation.
+                    await db.rollback()
+                    logger.warning("Website payment verification pending", error=str(e))
+                    return JSONResponse(status_code=202, content={
+                        "success": False, "payment_verified": False,
+                        "payment_status": "processing",
+                        "message": "We are verifying your payment. Please do not pay again. Your order will be confirmed after payment verification.",
+                    })
                 # Payment verification failed — log alert but still create order
                 logger.critical(
                     "WEBSITE_PAYMENT_VERIFICATION_FAILED",
@@ -906,6 +935,14 @@ async def create_website_order(
                 order.flag_reason = f"Payment verification failed: {e}"
                 await db.commit()
             except Exception as e:
+                if strict_payment:
+                    await db.rollback()
+                    logger.warning("Website payment verification unavailable", error=str(e))
+                    return JSONResponse(status_code=202, content={
+                        "success": False, "payment_verified": False,
+                        "payment_status": "processing",
+                        "message": "We are verifying your payment. Please do not pay again. Your order will be confirmed after payment verification.",
+                    })
                 logger.warning(
                     "Payment recording failed for website order",
                     order_id=str(order.id),
@@ -937,7 +974,7 @@ async def create_website_order(
                 customer_name=resolved_name,
                 order_number=order.order_number,
                 product_name=data.product.name,
-                amount=Decimal(str(data.paymentDetails.payNow)),
+                amount=verified_payment.amount if verified_payment else Decimal(str(data.paymentDetails.payNow)),
                 payment_type=payment_option,
                 estimated_delivery=delivery_date.strftime("%d %B %Y"),
                 brand_id=brand.id,
@@ -977,6 +1014,9 @@ async def create_website_order(
             order_number=order.order_number,
             message="Order created successfully",
             delivery_date=delivery_date.strftime("%Y-%m-%d"),
+            payment_verified=verified_payment is not None,
+            verified_amount=float(verified_payment.amount) if verified_payment else None,
+            first_paid_event_id=f"cc-first-paid-{order.id}" if verified_payment else None,
             order_token=_make_order_token(order.id),
             card_link_token=_make_card_link_token(order.id),
             customer_email=resolved_email,
@@ -1618,11 +1658,32 @@ async def record_website_balance_payment(
             detail={"success": False, "message": "Could not record balance payment"},
         )
 
+    # The shared browser helper also handles this legacy balance route. Report its
+    # own verified cash, but never return an acquisition event for a balance.
+    if brand.slug == "carboncraft":
+        try:
+            if (payment.order_id != order.id or payment.brand_id != brand.id
+                    or payment.status != TransactionStatus.SUCCESS
+                    or payment.payment_type != PaymentType.BALANCE
+                    or not payment.verified_at or payment.amount <= 0):
+                raise ValueError("Balance payment verification is incomplete")
+            PaymentService._validate_captured_checkout(
+                order, PaymentType.BALANCE, data.razorpayOrderId,
+                payment.amount, payment.gateway_response or {},
+            )
+        except ValueError:
+            return JSONResponse(status_code=202, content={
+                "success": False, "payment_verified": False, "payment_status": "processing",
+                "message": "We are verifying your balance payment. Please do not pay again.",
+            })
+
     await db.refresh(order)
     return {
         "success": True,
         "order_number": order.order_number,
         "payment_status": order.payment_status.value,
+        "payment_verified": True,
+        "verified_amount": float(payment.amount),
     }
 
 

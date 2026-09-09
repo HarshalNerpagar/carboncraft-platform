@@ -492,6 +492,7 @@ class PaymentService:
         razorpay_order_id: str,
         razorpay_signature: Optional[str] = None,
         method: str = "upi",
+        require_captured: bool = False,
     ) -> Payment:
         """
         Record a payment from website checkout.
@@ -500,9 +501,50 @@ class PaymentService:
         Verifies both signature and amount directly with Razorpay API.
         The `amount` parameter is the EXPECTED amount for comparison only.
         """
+        if require_captured and razorpay_signature and not self.verify_payment_signature(
+            razorpay_order_id, razorpay_payment_id, razorpay_signature
+        ):
+            raise ValueError("Invalid payment signature")
+        # Serialize browser/webhook finalization for the same website order. Both
+        # paths hold this row lock through the payment commit before checking again.
+        order = None
+        if require_captured:
+            locked = await self.db.execute(
+                select(Order).where(Order.id == order_id).with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            order = locked.scalar_one_or_none()
+            if not order:
+                raise ValueError("Order not found")
+            if order.razorpay_order_id != razorpay_order_id:
+                raise ValueError("Payment does not belong to this checkout")
+
         # 1. Check for duplicate payment (idempotency)
         existing = await self._check_duplicate_payment(razorpay_payment_id)
         if existing:
+            if existing.order_id != order_id or existing.razorpay_order_id != razorpay_order_id:
+                raise ValueError("Payment already belongs to another order")
+            if require_captured and (existing.brand_id != order.brand_id or not existing.verified_at):
+                raise ValueError("Payment verification does not match this order")
+            if require_captured:
+                if existing.status != TransactionStatus.SUCCESS or existing.amount <= 0:
+                    raise ValueError("Payment is not successfully verified")
+                if existing.payment_type not in (PaymentType.ADVANCE, PaymentType.FULL):
+                    raise ValueError("This payment is not an initial checkout payment")
+                provider = existing.gateway_response or {}
+                if provider.get("status") != "captured":
+                    # Older successful rows may have represented authorization only.
+                    # Recheck capture rather than declaring their cash received.
+                    amount, _, provider = self._verify_razorpay_amount(razorpay_payment_id, order)
+                    self._validate_captured_checkout(order, existing.payment_type, razorpay_order_id, amount, provider)
+                    existing.gateway_response = provider
+                    await self.db.commit()
+                else:
+                    self._validate_captured_checkout(
+                        order, existing.payment_type, razorpay_order_id, existing.amount, provider
+                    )
+                # Release the read/update lock even for an idempotent replay.
+                await self.db.commit()
             logger.info(
                 "Duplicate website payment detected, returning existing",
                 razorpay_payment_id=razorpay_payment_id,
@@ -522,7 +564,7 @@ class PaymentService:
                 raise ValueError("Invalid payment signature")
 
         # 3. Get order
-        order = await self._get_order(order_id)
+        order = order or await self._get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
 
@@ -533,6 +575,10 @@ class PaymentService:
         verified_amount, payment_method, rz_response = self._verify_razorpay_amount(
             razorpay_payment_id, order
         )
+        if require_captured:
+            self._validate_captured_checkout(
+                order, payment_type, razorpay_order_id, verified_amount, rz_response
+            )
 
         # 5. Create payment record with VERIFIED amount (from Razorpay, not frontend)
         payment = Payment(
@@ -555,6 +601,10 @@ class PaymentService:
         # 6. Update order payment status
         order.razorpay_payment_id = razorpay_payment_id
         order.razorpay_order_id = razorpay_order_id
+        if require_captured and payment_type in (PaymentType.ADVANCE, PaymentType.FULL):
+            if order.status == OrderStatus.PENDING:
+                order.status = OrderStatus.CONFIRMED
+            order.confirmed_at = order.confirmed_at or datetime.utcnow()
 
         if payment_type == PaymentType.FULL:
             order.payment_status = PaymentStatus.FULLY_PAID
@@ -595,6 +645,22 @@ class PaymentService:
             logger.warning("Lead scoring failed for payment", error=str(e))
 
         return payment
+
+    @staticmethod
+    def _validate_captured_checkout(
+        order: Order, payment_type: PaymentType, razorpay_order_id: str,
+        amount: Decimal, provider: dict,
+    ) -> None:
+        """Validate the first-paid website signal against the captured provider row."""
+        if provider.get("status") != "captured":
+            raise ValueError("Payment capture is still pending")
+        if provider.get("order_id") != razorpay_order_id or provider.get("currency") != "INR":
+            raise ValueError("Captured payment does not match this checkout")
+        if Decimal(str(provider.get("amount", 0))) != amount * 100:
+            raise ValueError("Captured payment amount is inconsistent")
+        expected = order.amount if payment_type == PaymentType.FULL else order.advance_amount
+        if payment_type in (PaymentType.ADVANCE, PaymentType.FULL) and amount != expected:
+            raise ValueError("Captured amount does not match the checkout amount")
 
     async def generate_payment_link(
         self,

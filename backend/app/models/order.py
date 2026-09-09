@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text, func, text
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -447,6 +447,11 @@ class Order(Base):
     )
 
     # Internal Notes
+    acquisition: Mapped[Optional[dict]] = mapped_column(
+        JSONB, nullable=True,
+        comment="First website acquisition labels; browser-reported provenance, no customer data",
+    )
+
     internal_notes: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,

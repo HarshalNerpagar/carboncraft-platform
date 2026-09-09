@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, computed_field
 
 from app.models.order import CardType, OrderCreatedByType, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.schemas.shipment import ShipmentSummary
+from app.schemas.acquisition import WebsiteAcquisition
 
 
 # ============ Basic Nested Schemas ============
@@ -123,11 +124,14 @@ class OrderCreate(BaseModel):
     # Website checkout's actual online advance (tier deposit + upfront add-ons).
     # When set, overrides the legacy ₹1,000 default in the advance/cod math.
     website_advance_amount: Optional[Decimal] = Field(None, ge=Decimal("0"))
+    # Internal website builder sets this until the payment service verifies capture.
+    website_payment_unverified: bool = False
     razorpay_payment_id: Optional[str] = None
     razorpay_order_id: Optional[str] = None
 
     # Source
     source: str = Field(default="dashboard")
+    acquisition: Optional[WebsiteAcquisition] = None
 
     # Special instructions (from dashboard)
     special_instructions: Optional[str] = Field(None, max_length=2000)
