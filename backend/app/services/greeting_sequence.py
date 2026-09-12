@@ -22,6 +22,7 @@ from app.models.conversation import ConversationChannel, ConversationStatus
 from app.queue.client import get_arq_pool
 from app.services.catalogue import wa_welcome_for
 from app.services.greeting_click_tracking import create_tracking_url, token_from_url, record_greeting_sent
+from app.services.message_link_tracking import tracked_link
 from app.utils.phone import to_wa_send_number
 
 logger = structlog.get_logger(__name__)
@@ -150,19 +151,22 @@ async def send_greeting_designs_task(ctx, run_id):
         ))).scalars().all()
         for part,body,button,url,image,summary in cards:
             if any(m.delivery_status != "failed" and
-                   (url in m.content or summary in m.content) for m in existing):
+                   (url in m.content or summary in m.content or
+                    ((link := tracked_link(m)) is not None and link.kind == part)) for m in existing):
                 continue
             claim = f"{PREFIX}{run_id}:{part}"
             if not await pool.set(claim,"attempting",nx=True,ex=TTL):
                 continue
+            tracked_url = create_tracking_url(preview=state["preview"], run_id=run_id, kind=part)
             response = await whatsapp_client_for(channel).send_cta_url_once(
-                to=phone,body_text=body,button_text=button,url=url,header_image_url=image)
+                to=phone,body_text=body,button_text=button,url=tracked_url,header_image_url=image)
             wamid = (response.get("messages") or [{}])[0].get("id")
             if not wamid:
                 raise RuntimeError("Design greeting missing provider acceptance")
             await pool.set(claim,wamid,ex=TTL)
             await _log_and_broadcast(db,WhatsAppService(),conv,customer,
-                f"{body}\n\n[{button}] {url}\n[Greeting sequence: {run_id}; {part}]",
+                f"{body}\n\n[{button}] {tracked_url}\n[Greeting sequence: {run_id}; {part}]",
                 wa_message_id=wamid)
+            await record_greeting_sent(token_from_url(tracked_url), message_id=wamid)
         state["status"] = "complete"
         await pool.set(PREFIX+run_id,json.dumps(state),ex=TTL)

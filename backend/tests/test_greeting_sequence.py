@@ -9,6 +9,7 @@ from uuid import uuid4
 from arq import Retry
 from app.models.conversation import ConversationChannel
 from app.services import greeting_sequence as seq
+from app.services import greeting_click_tracking as tracking
 
 
 class GreetingSequenceTests(unittest.IsolatedAsyncioTestCase):
@@ -135,9 +136,18 @@ class GreetingFollowupExecutionTests(unittest.IsolatedAsyncioTestCase):
         ]))
         with patch.object(seq, "async_session_maker", return_value=context), \
              patch.object(seq, "sequence_enabled", AsyncMock(return_value=True)), \
+             patch.object(seq, "record_greeting_sent", AsyncMock()) as recorded, \
              patch.object(seq, "whatsapp_client_for", return_value=client), \
              patch("app.services.welcome_service._log_and_broadcast", AsyncMock()) as logged:
             await seq.send_greeting_designs_task({"redis": pool}, run_id)
+        self.assertEqual(recorded.await_count, client.send_cta_url_once.await_count)
+        for sent, saved, event in zip(client.send_cta_url_once.await_args_list, logged.await_args_list, recorded.await_args_list):
+            link = tracking.verify_token(tracking.token_from_url(sent.kwargs["url"]))
+            self.assertEqual(link.run_id, run_id.replace("-", ""))
+            self.assertEqual(link.preview, state["preview"])
+            self.assertIn(f"[Greeting sequence: {run_id}; {link.kind}]", saved.args[4])
+            self.assertEqual(event.args[0], tracking.token_from_url(sent.kwargs["url"]))
+            self.assertEqual(event.kwargs["message_id"], saved.kwargs["wa_message_id"])
         return client, logged, pool
 
     async def test_failed_prior_catalogue_does_not_suppress_either_card(self):
@@ -146,7 +156,7 @@ class GreetingFollowupExecutionTests(unittest.IsolatedAsyncioTestCase):
         client, logged, pool = await self.run_followup(existing=existing)
         self.assertEqual(client.send_cta_url_once.await_count, 2)
         urls = [call.kwargs["url"] for call in client.send_cta_url_once.await_args_list]
-        self.assertEqual(urls, [cfg.cat_url, cfg.extra_cards[0].url])
+        self.assertEqual([tracking.verify_token(tracking.token_from_url(url)).destination_url for url in urls], [cfg.cat_url, cfg.extra_cards[0].url])
         self.assertEqual(logged.await_count, 2)
         self.assertTrue(all(call.kwargs["to"] == seq.OWNER_PHONE
                             for call in client.send_cta_url_once.await_args_list))
@@ -157,8 +167,20 @@ class GreetingFollowupExecutionTests(unittest.IsolatedAsyncioTestCase):
         existing = [NS(content=cfg.cat_url, delivery_status="delivered")]
         client, logged, _ = await self.run_followup(existing=existing)
         self.assertEqual(client.send_cta_url_once.await_count, 1)
-        self.assertEqual(client.send_cta_url_once.await_args.kwargs["url"], cfg.extra_cards[0].url)
+        self.assertEqual(tracking.verify_token(tracking.token_from_url(client.send_cta_url_once.await_args.kwargs["url"])).destination_url, cfg.extra_cards[0].url)
         self.assertEqual(logged.await_count, 1)
+
+    async def test_delivered_tracked_catalogue_suppresses_only_matching_destination(self):
+        from app.models import SenderType
+        prior = uuid4()
+        url = tracking.create_tracking_url(run_id=prior, kind="designs")
+        existing = [NS(content=f"{url}\n[Greeting sequence: {prior}; designs]",
+                       delivery_status="delivered", sender_type=SenderType.AGENT,
+                       whatsapp_message_id="wamid.prior")]
+        client, logged, _ = await self.run_followup(existing=existing)
+        self.assertEqual(client.send_cta_url_once.await_count, 1)
+        link = tracking.verify_token(tracking.token_from_url(client.send_cta_url_once.await_args.kwargs["url"]))
+        self.assertEqual(link.kind, "amex")
 
     async def test_attempt_claims_prevent_resend_when_job_is_replayed(self):
         client, logged, _ = await self.run_followup(claimed=("designs", "amex"))
@@ -169,7 +191,7 @@ class GreetingFollowupExecutionTests(unittest.IsolatedAsyncioTestCase):
         cfg = seq.wa_welcome_for("carboncraft")
         client, logged, _ = await self.run_followup(claimed=("designs",))
         self.assertEqual(client.send_cta_url_once.await_count, 1)
-        self.assertEqual(client.send_cta_url_once.await_args.kwargs["url"], cfg.extra_cards[0].url)
+        self.assertEqual(tracking.verify_token(tracking.token_from_url(client.send_cta_url_once.await_args.kwargs["url"])).destination_url, cfg.extra_cards[0].url)
 
     async def test_closed_window_closed_conversation_and_changed_channel_never_send(self):
         for guard in ("closed_window", "closed_conversation", "wrong_channel"):

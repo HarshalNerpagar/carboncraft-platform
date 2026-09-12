@@ -1,4 +1,4 @@
-"""Best-effort first-party link-open analytics; never a video-view measurement.
+"""Best-effort first-party greeting link analytics; never a video-view measurement.
 
 Each greeting gets a random signed link, without customer data. A forwarded link
 shares the original greeting's identity. Link-preview filtering is an estimate.
@@ -25,6 +25,17 @@ logger = structlog.get_logger(__name__)
 DESTINATION_URL = "https://youtu.be/742ZIBOSYqs"
 TRACKING_URL_BASE = "https://api-dashboard.carboncraft.in/api/v1/greeting-links/"
 CAMPAIGN = "carboncraft_order_guide_742ZIBOSYqs"
+DESTINATIONS = {
+    "video": DESTINATION_URL,
+    "designs": "https://carboncraft.in/designs",
+    "amex": "https://metalexpress.in",
+}
+CAMPAIGNS = {
+    "video": CAMPAIGN,
+    "designs": "carboncraft_greeting_designs",
+    "amex": "carboncraft_greeting_amex",
+}
+TOKEN_PATTERN = r"(?:v1\.\d{1,12}\.[01]\.[0-9a-f]{32}|v2\.\d{1,12}\.[01]\.[0-9a-f]{32}\.(?:designs|amex))\.[0-9a-f]{32}"
 BRAND_ID = UUID("11111111-1111-1111-1111-111111111111")
 WRITE_TIMEOUT_SECONDS = 0.75
 REQUEST_EVENT = "wa_guide_request"
@@ -41,6 +52,15 @@ class TrackingLink:
     run_id: str
     issued_at: int
     preview: bool
+    kind: str = "video"
+
+    @property
+    def destination_url(self) -> str:
+        return DESTINATIONS[self.kind]
+
+    @property
+    def campaign(self) -> str:
+        return CAMPAIGNS[self.kind]
 
 
 def _signature(payload: str) -> str:
@@ -49,10 +69,15 @@ def _signature(payload: str) -> str:
     ).hexdigest()[:32]
 
 
-def create_tracking_url(*, preview: bool = False, run_id=None) -> str:
+def create_tracking_url(*, preview: bool = False, run_id=None, kind: str = "video") -> str:
     """Create a unique greeting URL with no database/network dependency."""
     identity = UUID(str(run_id)).hex if run_id is not None else uuid4().hex
-    payload = f"v1.{int(time.time())}.{int(preview)}.{identity}"
+    if kind not in DESTINATIONS:
+        raise ValueError("Unknown greeting link kind")
+    # Preserve every existing v1 video URL; v2 signs the catalogue destination too.
+    issued = int(time.time())
+    payload = (f"v1.{issued}.{int(preview)}.{identity}" if kind == "video"
+               else f"v2.{issued}.{int(preview)}.{identity}.{kind}")
     return TRACKING_URL_BASE + payload + "." + _signature(payload)
 
 
@@ -64,15 +89,15 @@ def token_from_url(url: str) -> str:
 
 def verify_token(token: str) -> TrackingLink:
     """Old genuine links remain usable; reject modified or malformed tokens."""
-    if not re.fullmatch(r"v1\.\d{1,12}\.[01]\.[0-9a-f]{32}\.[0-9a-f]{32}", token):
+    if not re.fullmatch(TOKEN_PATTERN, token):
         raise ValueError("Invalid tracking token")
     payload, signature = token.rsplit(".", 1)
     if not hmac.compare_digest(signature, _signature(payload)):
         raise ValueError("Invalid tracking signature")
-    _, issued, preview, identity = payload.split(".")
+    _, issued, preview, identity, *parts = payload.split(".")
     if int(issued) > time.time() + 300:
         raise ValueError("Invalid tracking timestamp")
-    return TrackingLink(identity, int(issued), preview == "1")
+    return TrackingLink(identity, int(issued), preview == "1", parts[0] if parts else "video")
 
 
 def classify_request(method: str, headers: Mapping[str, str]) -> str:
@@ -94,10 +119,10 @@ async def _insert_event(link: TrackingLink, event: str, **metadata) -> None:
     async with async_session_maker() as db:
         db.add(WebsiteEvent(
             brand_id=BRAND_ID, event=event, session_id=link.run_id,
-            visitor_id=hashlib.sha256((CAMPAIGN + link.run_id).encode()).hexdigest(),
-            path="/whatsapp/order-guide", utm_source="whatsapp", utm_medium="greeting",
-            utm_campaign=CAMPAIGN,
-            meta={"preview": link.preview, "issued_at": link.issued_at, **metadata},
+            visitor_id=hashlib.sha256((link.campaign + link.run_id).encode()).hexdigest(),
+            path="/whatsapp/order-guide" if link.kind == "video" else f"/whatsapp/{link.kind}", utm_source="whatsapp", utm_medium="greeting",
+            utm_campaign=link.campaign,
+            meta={"kind": link.kind, "preview": link.preview, "issued_at": link.issued_at, **metadata},
         ))
         await db.commit()
 
@@ -131,14 +156,15 @@ async def record_link_request(link: TrackingLink, classification: str) -> bool:
 
 
 async def aggregate_report(db, *, days: int = 30, include_preview: bool = False,
-                           run_id: str | None = None) -> dict:
+                           run_id: str | None = None, kind: str = "video") -> dict:
     """Cohort by link creation time so later clicks match their greeting cohort.
 
 No raw URLs, customer data or recipient identities are exposed in this report.
 Accepted sends are not a delivery denominator; no misleading CTR is calculated.
 """
+    campaign = CAMPAIGNS[kind]
     cutoff = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
-    filters = [WebsiteEvent.brand_id == BRAND_ID, WebsiteEvent.utm_campaign == CAMPAIGN,
+    filters = [WebsiteEvent.brand_id == BRAND_ID, WebsiteEvent.utm_campaign == campaign,
                WebsiteEvent.meta["issued_at"].as_integer() >= cutoff]
     if not include_preview:
         filters.append(WebsiteEvent.meta["preview"].as_boolean().is_(False))
@@ -154,6 +180,6 @@ Accepted sends are not a delivery denominator; no misleading CTR is calculated.
             WebsiteEvent.event == SENT_EVENT).label("accepted_greeting_links"),
     ).where(*filters)
     counts = dict((await db.execute(query)).mappings().one())
-    return {"campaign": CAMPAIGN, "cohort_days": days, "includes_preview": include_preview,
+    return {"kind": kind, "campaign": campaign, "cohort_days": days, "includes_preview": include_preview,
             **counts, "excluded_automated_or_unknown_requests": counts["raw_requests"] - counts["estimated_human_opens"],
             "measurement": "Estimated link opens, not video views or unique people. Forwarded links share one greeting identity. Writes are best-effort; accepted sends do not prove delivery."}
