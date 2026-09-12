@@ -9,6 +9,7 @@ import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { PageViewTracker } from "@/components/analytics/PageViewTracker";
+import { OrderGuideProvider } from "@/components/order-guide/OrderGuide";
 
 /**
  * Font loading strategy (typography v2 — Fraunces display upgrade)
@@ -116,6 +117,7 @@ export default function RootLayout({
       className={`${archivo.variable} ${fraunces.variable} ${splineMono.variable} h-full`}
     >
       <body className="min-h-full flex flex-col bg-paper text-ink antialiased">
+        <OrderGuideProvider>
         {/* Skip link: first focusable element, hidden until focused (keyboard/AT users). */}
         <a
           href="#content"
@@ -181,6 +183,7 @@ window.dispatchEvent(new Event('cc:meta-ready'));`}
             </noscript>
           </>
         )}
+        </OrderGuideProvider>
       </body>
     </html>
   );

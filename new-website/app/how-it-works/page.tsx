@@ -13,6 +13,7 @@ import { depositFor, formatINR, waLink } from "@/lib/constants";
 import { StepBox } from "@/components/how-it-works/StepBox";
 import { DesignMarquee } from "@/components/how-it-works/DesignMarquee";
 import { TransferSteps } from "@/components/how-it-works/TransferSteps";
+import { OrderGuideSection } from "@/components/order-guide/OrderGuide";
 
 export const metadata: Metadata = {
   title: "How it works",
@@ -91,6 +92,7 @@ export default function HowItWorksPage() {
     <PageShell>
       <div className="mx-auto w-full max-w-[900px] px-5 py-12 md:py-16">
         <h1 className="display display-h1 text-center text-ink">How it works</h1>
+        <OrderGuideSection />
 
         {/* ── Stacked STEP cards ──────────────────────────────────────────────── */}
         <div className="mt-10 space-y-3 sm:mt-12 sm:space-y-4">
