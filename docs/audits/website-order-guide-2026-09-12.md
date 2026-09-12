@@ -1,5 +1,7 @@
 # Website order guide rollout — 12 September 2026
 
+Later owner-requested revision: see [larger prompt and click-aware tracking](website-order-guide-v2-2026-09-12.md). It supersedes this release's compact invitation and seven-day suppression rule.
+
 Owner requested the existing YouTube order guide on How It Works and a delayed website invitation, with a code checkpoint before editing and a live version to review.
 
 ## Release
