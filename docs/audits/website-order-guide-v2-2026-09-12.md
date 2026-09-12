@@ -1,5 +1,7 @@
 # Larger order-guide invitation and click-aware suppression
 
+Later copy revision, 12 September around 22:09 IST: owner requested fewer words. Feature `4a7c467` removes “Before you order”, the large “Your metal card, explained.” headline and the explanatory sentence. The popup now contains a small “How to order” heading, the thumbnail and “Watch the full order process” button. How It Works and all tracking/reappearance rules remain unchanged. Production build, lint and 390px/1440px browser layout checks passed before website-only deployment. Prior runtime image: `carboncraft-website-next:before-guide-copy-20260912`.
+
 12 September 2026, owner-authorized revision. Supersedes the initial compact prompt and seven-day suppression rule. How It Works keeps its approved layout.
 
 ## What changed
