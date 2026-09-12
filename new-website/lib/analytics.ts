@@ -26,6 +26,7 @@ export type FunnelEvent =
   | { name: "cod_confirmed" }
   | { name: "whatsapp_click"; context: string; refCode?: string }
   | { name: "video_open"; id: string; context: string }
+  | { name: "order_guide_prompt_shown" | "order_guide_prompt_dismissed"; id: string; context: string }
   | { name: "video_play"; id: string; context: string }
   | { name: "faq_open"; q: string }
   | { name: "proof_video_progress"; percent: 25 | 50 | 75 | 100 }

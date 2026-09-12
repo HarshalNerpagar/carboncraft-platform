@@ -66,6 +66,8 @@ ALLOWED_EVENTS = {
     "whatsapp_click",
     "video_play",
     "video_open",
+    "order_guide_prompt_shown",
+    "order_guide_prompt_dismissed",
     "faq_open",
     "proof_video_progress",
     "ticker_pause",
