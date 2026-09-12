@@ -28,7 +28,7 @@ import {
   EyeOff,
   Trash2,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import OpenOrderChat from './OpenOrderChat';
 import clsx from 'clsx';
 import { formatDistanceToNow, format } from 'date-fns';
 import type { Order, OrderStatus, Payment, OrderTimelineEvent, OrderAttachment } from '../../types';
@@ -107,7 +107,6 @@ const formatCurrency = (amount: number): string => {
 };
 
 export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
-  const navigate = useNavigate();
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set(['details', 'customer', 'payments', 'shipping'])
   );
@@ -276,22 +275,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  onClose();
-                  // Open the customer's chat the same way website/Razorpay orders do:
-                  // search the inbox by phone (reliable for agent/QR orders too).
-                  if (order.customer?.phone) {
-                    navigate(`/inbox?search=${order.customer.phone}`);
-                  } else {
-                    navigate('/inbox');
-                  }
-                }}
-                className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
-              >
-                <MessageCircle className="w-4 h-4" />
-                Chat
-              </button>
+              <OpenOrderChat key={order.id} orderId={order.id} />
               <button
                 onClick={onClose}
                 className="p-2 hover:bg-gray-100 rounded-lg transition-colors"

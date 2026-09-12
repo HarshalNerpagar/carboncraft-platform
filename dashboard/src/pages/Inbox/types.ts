@@ -4,7 +4,7 @@
  * Centralizes all type definitions used across Inbox components.
  */
 
-import type { MessageLinkTracking } from '../../types';
+import type { MessageLinkTracking, ConversationOrderContext } from '../../types';
 
 // Inbox folder (mutually-exclusive primary view) + quick chips that narrow it
 export type InboxFolder = 'unassigned' | 'mine' | 'all' | 'resolved';
@@ -88,6 +88,7 @@ export interface TagDefinition {
 
 // Conversation (from API)
 export interface Conversation {
+  order_context?: ConversationOrderContext | null;
   id: string;
   customer?: Customer;
   channel: 'whatsapp' | 'instagram';

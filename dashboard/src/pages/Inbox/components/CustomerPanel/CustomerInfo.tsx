@@ -61,9 +61,9 @@ function CustomerInfo({ customer }: CustomerInfoProps) {
 
       {(totalOrders > 0 || totalSpent > 0) && (
         <div className="flex items-center gap-4 text-xs text-ink-muted pt-0.5">
-          <span><span className="font-semibold text-ink tabular-nums">{totalOrders}</span> orders</span>
+          <span><span className="font-semibold text-ink tabular-nums">{totalOrders}</span> {totalOrders === 1 ? 'order' : 'orders'} across brands</span>
           {totalSpent > 0 && (
-            <span><span className="font-semibold text-ink tabular-nums">₹{totalSpent.toLocaleString('en-IN')}</span> lifetime</span>
+            <span><span className="font-semibold text-ink tabular-nums">₹{totalSpent.toLocaleString('en-IN')}</span> paid across brands</span>
           )}
         </div>
       )}

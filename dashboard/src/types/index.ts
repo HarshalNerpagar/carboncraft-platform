@@ -20,10 +20,34 @@ export interface Customer {
   updated_at: string;
 }
 
+// Same-brand order context, calculated from linked customer records by the API.
+export interface ConversationOrderSummary {
+  id: string;
+  order_number: string;
+  status: string;
+  payment_status: string;
+  amount: string;
+  paid_amount: string;
+  balance_due: string;
+  needs_payment_verification: boolean;
+  created_at: string;
+}
+
+export interface ConversationOrderContext {
+  total_orders: number;
+  purchased_orders: number;
+  active_orders: number;
+  pending_orders: number;
+  latest_order: ConversationOrderSummary | null;
+  primary_order: ConversationOrderSummary | null;
+}
+
 // Conversation types
 export type ConversationStatus = 'active' | 'waiting' | 'resolved' | 'archived' | 'ai_handling' | 'unread';
 
 export interface Conversation {
+  order_context?: ConversationOrderContext | null;
+  brand?: { id: string; slug: string; name: string; color: string } | null;
   id: string;
   customer_id: string;
   customer: Customer;

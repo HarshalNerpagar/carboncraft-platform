@@ -510,11 +510,12 @@ export function useOrder(id: string) {
   });
 }
 
-export function useCustomerOrders(customerId: string) {
+export function useCustomerOrders(customerId: string, brandId?: string) {
   return useQuery({
-    queryKey: ['customer', customerId, 'orders'],
-    queryFn: () => api.getCustomerOrders(customerId),
-    enabled: !!customerId,
+    queryKey: ['customer', customerId, 'orders', brandId],
+    queryFn: () => api.getCustomerOrders(customerId, brandId),
+    enabled: !!customerId && !!brandId,
+    refetchInterval: 60000,
     staleTime: 60000, // Cache for 1 minute
   });
 }
@@ -532,6 +533,7 @@ export function useUpdateOrder() {
       queryClient.invalidateQueries({
         queryKey: ['orders'],
       });
+      invalidateOrderContext(queryClient);
     },
   });
 }
@@ -585,6 +587,7 @@ export function useShipmentStats(brandId?: string) {
 // Invalidate everything a shipment mutation can touch (orders flip to SHIPPED, etc.)
 function invalidateShipmentQueries(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['orders'] });
+  invalidateOrderContext(queryClient);
   queryClient.invalidateQueries({ queryKey: ['order'] });
   queryClient.invalidateQueries({ queryKey: ['shipments'] });
   queryClient.invalidateQueries({ queryKey: ['shipment-stats'] });
@@ -986,6 +989,7 @@ export function useCreateOrder() {
     mutationFn: api.createOrder,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
       queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
     },
   });
@@ -1000,6 +1004,7 @@ export function useUpdateOrderStatus() {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['order', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
       queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
     },
   });
@@ -1012,6 +1017,7 @@ export function useRecordQrOrder() {
     mutationFn: api.recordQrOrder,
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
       queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
       const customerId = data?.order?.customer_id;
       if (customerId) {
@@ -1029,6 +1035,7 @@ export function useVerifyOrderPayment() {
     onSuccess: (_, id) => {
       queryClient.invalidateQueries({ queryKey: ['order', id] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
       queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
     },
   });
@@ -1080,6 +1087,7 @@ export function useVerifyPayment() {
     }) => api.verifyPayment(razorpayOrderId, razorpayPaymentId, razorpaySignature),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
     },
   });
 }
@@ -1099,6 +1107,7 @@ export function useRecordManualPayment() {
       queryClient.invalidateQueries({ queryKey: ['order', variables.orderId] });
       queryClient.invalidateQueries({ queryKey: ['order', variables.orderId, 'payments'] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
     },
   });
 }
@@ -1154,6 +1163,7 @@ export function useCreateWhatsAppPaymentOrder() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['whatsapp-payments', 'orders'] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
       queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
     },
   });
@@ -1180,6 +1190,7 @@ export function useCancelWhatsAppPaymentOrder() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['whatsapp-payments', 'orders'] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
     },
   });
 }
@@ -1424,5 +1435,14 @@ export function useCreateRegionalVariant() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['learning', 'regional', 'variants'] });
     },
+  });
+}
+
+// Refresh only active detail/history queries; list refresh already coalesces server events.
+export function invalidateOrderContext(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] });
+  queryClient.invalidateQueries({ predicate: (query) =>
+    (query.queryKey[0] === 'conversation' && query.queryKey.length === 2) ||
+    (query.queryKey[0] === 'customer' && query.queryKey[2] === 'orders')
   });
 }

@@ -910,50 +910,8 @@ async def get_conversation(
             detail="Conversation not found",
         )
 
-    # Get message count
-    msg_count_query = select(func.count()).select_from(Message).where(
-        Message.conversation_id == conv.id
-    )
-    msg_count_result = await db.execute(msg_count_query)
-    message_count = msg_count_result.scalar() or 0
-
-    # Get last message
-    last_msg_query = select(Message).where(
-        Message.conversation_id == conv.id
-    ).order_by(Message.created_at.desc()).limit(1)
-    last_msg_result = await db.execute(last_msg_query)
-    last_message = last_msg_result.scalar_one_or_none()
-
-    status_map = {
-        "active": "active",
-        "closed": "resolved",
-        "escalated": "waiting",
-    }
-
-    return {
-        "id": str(conv.id),
-        "customer_id": str(conv.customer_id),
-        "customer": {
-            "id": str(conv.customer.id),
-            "name": (conv.customer.name or (f"@{conv.customer.instagram_username}" if conv.customer.instagram_username else None) or (format_phone_display(conv.customer.phone) or "Instagram user")),
-            "phone": format_phone_display(conv.customer.phone),
-            "instagram_username": conv.customer.instagram_username,
-            "profile_picture_url": conv.customer.profile_picture_url,
-            "lead_status": conv.customer.lead_status.value if conv.customer.lead_status else "new_lead",
-            "lead_score": conv.customer.lead_score or 0,
-        },
-        "status": status_map.get(conv.status.value, conv.status.value),
-        "channel": conv.channel.value,
-        "ai_enabled": conv.ai_handled,
-        "tags": conv.tags or [],
-        "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,
-        "assigned_at": conv.assigned_at.isoformat() if conv.assigned_at else None,
-        "message_count": message_count,
-        "last_message": last_message.content if last_message else None,
-        "last_message_at": last_message.created_at.isoformat() if last_message else None,
-        "created_at": conv.started_at.isoformat(),
-        "updated_at": conv.started_at.isoformat(),
-    }
+    # Use the same brand, customer and order-context contract as inbox rows.
+    return (await _format_conversations(db, [conv]))[0]
 
 
 @router.get("/{conversation_id}/messages", response_model=PaginatedResponse)
@@ -2817,6 +2775,13 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
     # Batch fetch all message data upfront (2 queries total)
     msg_counts, last_messages = await _batch_fetch_message_data(db, conversations)
 
+    # Customer + brand is the authoritative relationship for website and agent
+    # orders alike; optional Order.conversation_id is only a navigation hint.
+    from app.services.customer_order_context import batch_order_context
+    order_contexts = await batch_order_context(db, [
+        (conv.customer_id, conv.brand_id) for conv in conversations if conv.brand_id
+    ])
+
     # Batch fetch brands for these conversations (one query) so every row can show
     # its brand chip without N+1 lookups or relying on caller-side eager loading.
     brand_ids = {conv.brand_id for conv in conversations if conv.brand_id}
@@ -2905,6 +2870,7 @@ async def _format_conversations(db: AsyncSession, conversations) -> list:
             "channel_display_number": (
                 _c.display_phone_number if (_c := channels_map.get(conv.channel_id)) else None
             ),
+            "order_context": order_contexts.get((conv.customer_id, conv.brand_id)),
             "ai_enabled": conv.ai_handled,
             "tags": conv.tags or [],
             "assigned_to_id": str(conv.assigned_to_id) if conv.assigned_to_id else None,

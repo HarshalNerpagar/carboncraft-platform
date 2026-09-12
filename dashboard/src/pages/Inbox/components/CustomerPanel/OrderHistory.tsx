@@ -5,10 +5,12 @@
  * dispatch), then a compact recent-orders list.
  */
 
-import { memo } from 'react';
+import { memo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { ElementType } from 'react';
 import { Package, Truck, CheckCircle2, Clock, AlertCircle, IndianRupee } from 'lucide-react';
 import { useCustomerOrders } from '../../../../hooks/useApi';
+import { orderStatusLabel } from '../../../../components/inbox/OrderContext';
 import type { Order } from '../../../../types';
 
 // Status badge tone + icon (color = pipeline status)
@@ -23,16 +25,19 @@ const statusConfig: Record<string, { tone: string; icon: ElementType; label: str
 
 const inr = (v: string | number) => `₹${Number(v).toLocaleString('en-IN')}`;
 const balanceOf = (o: Order) =>
-  o.payment_status !== 'paid' && o.status !== 'cancelled' && o.balance_amount != null
-    ? Number(o.balance_amount)
+  !['paid', 'fully_paid', 'refunded'].includes(o.payment_status) && !['cancelled', 'refunded'].includes(o.status) && o.balance_amount != null
+    ? Math.max(0, Number(o.balance_amount))
     : 0;
 
 interface OrderHistoryProps {
   customerId: string;
+  brandId?: string;
+  brandName?: string;
 }
 
-function OrderHistory({ customerId }: OrderHistoryProps) {
-  const { data: orders, isLoading } = useCustomerOrders(customerId);
+function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
+  const { data: orders, isLoading, isError, refetch } = useCustomerOrders(customerId, brandId);
+  const [showAll, setShowAll] = useState(false);
 
   const sorted = (orders ?? []).slice().sort((a, b) =>
     new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
@@ -42,10 +47,14 @@ function OrderHistory({ customerId }: OrderHistoryProps) {
   return (
     <div>
       <p className="text-[11px] font-semibold text-ink-faint uppercase tracking-wider mb-2">
-        Orders &amp; payment{sorted.length ? ` (${sorted.length})` : ''}
+        {brandName ? `${brandName} orders` : 'Orders & payment'}{sorted.length ? ` (${sorted.length})` : ''}
       </p>
 
-      {isLoading ? (
+      {!brandId ? (
+        <p className="text-sm text-ink-faint">Order history unavailable for this channel</p>
+      ) : isError ? (
+        <button className="text-sm text-accent hover:underline" onClick={() => refetch()}>Could not load orders. Retry</button>
+      ) : isLoading ? (
         <p className="text-sm text-ink-faint">Loading…</p>
       ) : sorted.length === 0 ? (
         <p className="text-sm text-ink-faint">No orders yet</p>
@@ -65,8 +74,8 @@ function OrderHistory({ customerId }: OrderHistoryProps) {
           )}
 
           {/* Recent orders */}
-          {sorted.slice(0, 5).map((order: Order) => {
-            const config = statusConfig[order.status] || statusConfig.pending;
+          {(showAll ? sorted : sorted.slice(0, 5)).map((order: Order) => {
+            const config = statusConfig[order.status] || { tone: 'bg-surface-inset text-ink-muted', icon: Package, label: orderStatusLabel(order.status) };
             const StatusIcon = config.icon;
             const date = order.created_at
               ? new Date(order.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
@@ -74,7 +83,7 @@ function OrderHistory({ customerId }: OrderHistoryProps) {
             const bal = balanceOf(order);
 
             return (
-              <div key={order.id} className="p-2.5 bg-surface-subtle rounded-lg">
+              <Link key={order.id} to={`/orders?order=${encodeURIComponent(order.id)}`} aria-label={`Open order ${order.order_number}`} className="block p-2.5 bg-surface-subtle rounded-lg hover:bg-accent-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 min-w-0">
                     <StatusIcon className="w-3.5 h-3.5 flex-shrink-0 text-ink-faint" />
@@ -86,7 +95,7 @@ function OrderHistory({ customerId }: OrderHistoryProps) {
                 </div>
                 <div className="flex items-center justify-between gap-2 mt-1.5">
                   <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${config.tone}`}>
-                    {config.label}
+                    {order.needs_payment_verification ? 'Verify payment' : config.label}
                   </span>
                   {order.amount && <span className="text-xs font-medium text-ink tabular-nums">{inr(order.amount)}</span>}
                 </div>
@@ -95,9 +104,10 @@ function OrderHistory({ customerId }: OrderHistoryProps) {
                     {inr(bal)} due
                   </div>
                 )}
-              </div>
+              </Link>
             );
           })}
+          {!showAll && sorted.length > 5 && <button onClick={() => setShowAll(true)} className="text-xs text-accent hover:underline">View all {sorted.length} orders</button>}
         </div>
       )}
     </div>

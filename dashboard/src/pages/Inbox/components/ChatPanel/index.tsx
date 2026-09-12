@@ -1,3 +1,4 @@
+import { OrderContextBar } from '../../../../components/inbox/OrderContext';
 /**
  * CarbonCraft Inbox - Chat Panel
  *
@@ -282,6 +283,8 @@ function ChatPanel({
         onMarkUnread={handleMarkUnread}
         isResolving={updateConversationMutation.isPending}
       />
+
+      <OrderContextBar context={selectedConversation.order_context} onShowHistory={onShowCustomerPanel} />
 
       {/* Message List */}
       <MessageList

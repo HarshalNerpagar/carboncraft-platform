@@ -17,6 +17,7 @@ from app.core.database import get_db
 from app.models import Customer, LeadStatus, Agent
 from app.api.deps import get_current_agent
 from app.utils.phone import format_phone_display
+from app.services.customer_order_context import batch_customer_totals
 
 logger = structlog.get_logger(__name__)
 
@@ -106,6 +107,8 @@ async def get_customers(
     result = await db.execute(query)
     customers = result.scalars().all()
 
+    totals = await batch_customer_totals(db, [cust.id for cust in customers])
+
     # Format response
     items = []
     for cust in customers:
@@ -117,8 +120,7 @@ async def get_customers(
             "city": cust.city,
             "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
             "lead_score": cust.lead_score or 0,
-            "total_orders": 0,  # TODO: Count actual orders
-            "total_spent": "₹0",  # TODO: Sum actual order totals
+            **totals[cust.id],
             "created_at": cust.created_at.isoformat() if cust.created_at else None,
             "updated_at": cust.updated_at.isoformat() if cust.updated_at else None,
         })
@@ -159,6 +161,7 @@ async def get_customer(
             detail="Customer not found",
         )
 
+    totals = await batch_customer_totals(db, [cust.id])
     return {
         "id": str(cust.id),
         "phone": format_phone_display(cust.phone),
@@ -168,8 +171,7 @@ async def get_customer(
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
         "lead_score": cust.lead_score or 0,
         "notes": cust.notes,
-        "total_orders": 0,
-        "total_spent": "₹0",
+        **totals[cust.id],
         "created_at": cust.created_at.isoformat() if cust.created_at else None,
         "updated_at": cust.updated_at.isoformat() if cust.updated_at else None,
     }
@@ -242,6 +244,7 @@ async def update_customer(
     await db.commit()
     await db.refresh(cust)
 
+    totals = await batch_customer_totals(db, [cust.id])
     return {
         "id": str(cust.id),
         "phone": format_phone_display(cust.phone),
@@ -251,8 +254,7 @@ async def update_customer(
         "lead_status": cust.lead_status.value if cust.lead_status else "new_lead",
         "lead_score": cust.lead_score or 0,
         "notes": cust.notes,
-        "total_orders": 0,
-        "total_spent": "₹0",
+        **totals[cust.id],
         "created_at": cust.created_at.isoformat() if cust.created_at else None,
         "updated_at": cust.updated_at.isoformat() if cust.updated_at else None,
     }
@@ -273,12 +275,17 @@ async def get_customer_conversations(
 
 @router.get("/{customer_id}/orders")
 async def get_customer_orders(
-    customer_id: str,
+    customer_id: UUID,
+    brand_id: Optional[UUID] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
-    """
-    Get all orders for a customer.
-    """
-    # TODO: Replace with actual database query
-    # For now, return empty list
-    return []
+    """Return persisted orders; optionally restrict to the current inbox brand."""
+    from app.api.admin.orders import _order_to_response
+    from app.services.customer_order_context import list_customer_orders
+
+    customer = await db.execute(select(Customer.id).where(Customer.id == customer_id))
+    if customer.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    orders = await list_customer_orders(db, customer_id, brand_id)
+    return [_order_to_response(order) for order in orders]

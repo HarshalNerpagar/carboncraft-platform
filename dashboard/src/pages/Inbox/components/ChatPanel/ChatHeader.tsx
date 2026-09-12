@@ -1,3 +1,4 @@
+import { OrderCustomerBadge } from '../../../../components/inbox/OrderContext';
 /**
  * CarbonCraft Inbox - Chat Header
  *
@@ -112,9 +113,10 @@ function ChatHeader({
           className="flex-shrink-0"
         />
         <div className="min-w-0">
-          <p className="font-semibold text-ink truncate text-sm leading-tight">
-            {conversation.customer?.name || 'Unknown'}
-          </p>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <p className="font-semibold text-ink truncate text-sm leading-tight">{conversation.customer?.name || 'Unknown'}</p>
+            <OrderCustomerBadge context={conversation.order_context} compact />
+          </div>
           {/* Desktop: identifier + window. Mobile: only an urgent window pill —
               the phone/handle live one tap away in the customer sheet. */}
           {isMobile ? (

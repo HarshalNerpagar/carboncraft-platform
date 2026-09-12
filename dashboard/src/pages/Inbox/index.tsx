@@ -253,13 +253,13 @@ function InboxContent() {
     }
 
     if (conversationParam) {
-      setSelectedConversationId(conversationParam);
+      navigateToChat(conversationParam);
     }
-  }, [searchParams, setSearchQuery, setFolder, setSelectedTag, setSelectedConversationId]);
+  }, [searchParams, setSearchQuery, setFolder, setSelectedTag, navigateToChat]);
 
   // Select first conversation by default (only if no URL params)
   useEffect(() => {
-    if (filteredConversations.length > 0 && !selectedConversationId && !searchParams.get('search')) {
+    if (filteredConversations.length > 0 && !selectedConversationId && !searchParams.get('search') && !searchParams.get('conversation')) {
       setSelectedConversationId(filteredConversations[0].id);
     }
   }, [filteredConversations, selectedConversationId, searchParams, setSelectedConversationId]);

@@ -600,8 +600,8 @@ export const updateOrder = async (
   return data;
 };
 
-export const getCustomerOrders = async (customerId: string): Promise<Order[]> => {
-  const { data } = await api.get(`/orders/customer/${customerId}`);
+export const getCustomerOrders = async (customerId: string, brandId?: string): Promise<Order[]> => {
+  const { data } = await api.get(`/customers/${customerId}/orders`, { params: { brand_id: brandId } });
   return data;
 };
 
@@ -2066,3 +2066,23 @@ export const restoreQuickReply = async (quickReplyId: string): Promise<QuickRepl
 };
 
 export default api;
+
+
+export interface OrderConversationTarget {
+  conversation_id: string | null;
+  brand_slug: string | null;
+  customer_id: string;
+  order_id: string;
+  ambiguous: boolean;
+  candidates: Array<{
+    conversation_id: string;
+    channel: string;
+    channel_name: string | null;
+    last_message_at: string | null;
+  }>;
+}
+
+export const getOrderConversation = async (orderId: string): Promise<OrderConversationTarget> => {
+  const { data } = await api.get(`/orders/${orderId}/conversation`);
+  return data;
+};

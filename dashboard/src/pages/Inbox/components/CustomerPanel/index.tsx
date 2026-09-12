@@ -70,7 +70,7 @@ const CustomerPanelContent = memo(function CustomerPanelContent({
       <hr className="border-hairline" />
 
       {/* Orders & payment (balance due) */}
-      {customer?.id && <OrderHistory customerId={customer.id} />}
+      {customer?.id && <OrderHistory customerId={customer.id} brandId={conversation.brand?.id} brandName={conversation.brand?.name} />}
 
       <hr className="border-hairline" />
 

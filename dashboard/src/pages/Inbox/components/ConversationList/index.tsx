@@ -1,3 +1,4 @@
+import { OrderCustomerBadge } from '../../../../components/inbox/OrderContext';
 /**
  * CarbonCraft Inbox - Conversation List
  *
@@ -370,6 +371,7 @@ const ConversationItem = memo(function ConversationItem({
             )}>
               {conversation.customer?.name || 'Unknown'}
             </h4>
+            <OrderCustomerBadge context={conversation.order_context} compact />
             <div className="flex items-center gap-1.5 flex-shrink-0">
               {showAssignee && assigneeName && (
                 <span title={assignedToMe ? 'Assigned to you' : `Assigned to ${assigneeName}`}>

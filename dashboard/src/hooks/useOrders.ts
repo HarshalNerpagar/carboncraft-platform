@@ -4,6 +4,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
+import { invalidateOrderContext } from './useApi';
 import type { Order, OrderCreate } from '../types';
 
 // Fetch order linked to a conversation
@@ -46,6 +47,7 @@ export function useCreateOrderWithConversation() {
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
       queryClient.invalidateQueries({
         queryKey: ['conversation', variables.conversationId, 'order'],
       });
@@ -72,6 +74,7 @@ export function useLinkOrderToConversation() {
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      invalidateOrderContext(queryClient);
       queryClient.invalidateQueries({ queryKey: ['order', variables.orderId] });
       queryClient.invalidateQueries({
         queryKey: ['conversation', variables.conversationId, 'order'],

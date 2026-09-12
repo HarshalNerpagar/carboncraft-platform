@@ -160,6 +160,10 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
       queryClient.invalidateQueries({ queryKey: ['my-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['unassigned-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['conversation-counts'] });
+      queryClient.invalidateQueries({ predicate: (query) =>
+        (query.queryKey[0] === 'conversation' && query.queryKey.length === 2) ||
+        (query.queryKey[0] === 'customer' && query.queryKey[2] === 'orders')
+      });
     }, 1200);
   }, [queryClient]);
 

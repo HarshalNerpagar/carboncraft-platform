@@ -496,6 +496,24 @@ async def get_order_by_number(
     return _order_to_response(order)
 
 
+@router.get("/{order_id}/conversation")
+async def get_order_conversation(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_agent: Agent = Depends(get_current_agent),
+):
+    """Find the customer's existing, correctly routed chat for this order."""
+    from app.services.customer_order_context import order_conversation_context
+
+    result = await db.execute(select(
+        Order.id, Order.customer_id, Order.brand_id, Order.conversation_id,
+    ).where(Order.id == order_id))
+    order = result.one_or_none()
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return await order_conversation_context(db, order)
+
+
 @router.get("/{order_id}/card-details")
 async def get_order_card_details(
     order_id: UUID,
@@ -1243,12 +1261,13 @@ async def add_order_tracking(
 @router.get("/customer/{customer_id}", response_model=List[OrderResponse])
 async def get_customer_orders(
     customer_id: UUID,
+    brand_id: Optional[UUID] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
-    """Get all orders for a specific customer."""
-    service = OrderService(db)
-    orders = await service.get_orders_for_customer(customer_id)
+    """Get all orders for a specific customer, optionally scoped to one brand."""
+    from app.services.customer_order_context import list_customer_orders
+    orders = await list_customer_orders(db, customer_id, brand_id)
     return [_order_to_response(o) for o in orders]
 
 

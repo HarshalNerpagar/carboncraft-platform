@@ -17,6 +17,8 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { getConversation } from '../../../services/api';
 import type {
   InboxFolder,
   QuickChip,
@@ -335,19 +337,25 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     });
   }, [allConversations, selectedTag, activeChips]);
 
-  // Selected conversation object — search filtered list first, then all loaded conversations.
-  // This prevents the chat from going blank when an assignment/status change causes
-  // the conversation to no longer match the current filter.
-  const selectedConversation = useMemo(
-    () => conversations.find((c) => c.id === selectedConversationId)
-      || allConversations.find((c) => c.id === selectedConversationId)
-      || null,
-    [conversations, allConversations, selectedConversationId]
-  );
+  // Load the exact conversation independently of the currently loaded list page.
+  // Only the open chat refreshes in the background; no polling of the full inbox.
+  const { data: selectedDetail, error: selectedError, isLoading: selectedLoading } = useQuery({
+    queryKey: ['conversation', selectedConversationId],
+    queryFn: () => getConversation(selectedConversationId!),
+    enabled: !!selectedConversationId,
+    staleTime: 15000,
+    refetchInterval: 60000,
+  });
+  const selectedConversation = useMemo(() => {
+    const candidate = selectedDetail || allConversations.find((c) => c.id === selectedConversationId);
+    if (!candidate || candidate.id !== selectedConversationId) return null;
+    // A deep link cannot bypass the explicit brand scope in the inbox route.
+    if (lockedBrandSlug && candidate.brand?.slug !== lockedBrandSlug) return null;
+    return candidate as Conversation;
+  }, [selectedDetail, allConversations, selectedConversationId, lockedBrandSlug]);
 
-  // Loading and error state
-  const isLoading = conversationsLoading;
-  const error = conversationsError as Error | null;
+  const isLoading = conversationsLoading || (!!selectedConversationId && selectedLoading);
+  const error = (conversationsError || selectedError) as Error | null;
 
   // Infinite scroll helpers
   const hasNextPage = hasNextPageRaw ?? false;
