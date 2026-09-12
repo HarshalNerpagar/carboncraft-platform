@@ -106,18 +106,16 @@ export function OrderGuideProvider({ children }: { children: ReactNode }) {
           className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-3 z-40 max-h-[calc(100dvh-8rem)] w-[calc(100%-1.5rem)] max-w-[400px] overflow-y-auto rounded-3xl border border-steel-light bg-paper p-4 text-ink shadow-[0_16px_64px_rgba(0,0,0,0.22)] md:bottom-6 md:left-6 md:p-5"
         >
           <div className="mb-3 pr-9">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted">Before you order</p>
-            <h2 className="display mt-1 text-2xl leading-tight">Your metal card, explained.</h2>
+            <h2 className="text-base font-medium text-ink">How to order</h2>
           </div>
           <button type="button" onClick={() => showVideo("browse_prompt")}
             className="group block w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
-            aria-haspopup="dialog" aria-label="Watch the order guide">
+            aria-haspopup="dialog" aria-label="Watch the full order process">
             <span className="relative block overflow-hidden rounded-xl">
               <Image src={POSTER} alt="CarbonCraft founder holding a gold metal card" width={1280} height={720} sizes="(max-width: 440px) 90vw, 360px" className="h-auto w-full" />
               <span aria-hidden="true" className="absolute bottom-3 right-3 flex h-11 w-11 items-center justify-center rounded-full bg-paper text-lg text-ink shadow-feather-lg ring-2 ring-white/60">▶</span>
             </span>
-            <span className="mt-3 block text-sm leading-relaxed text-text-muted">See how to order, explained step by step.</span>
-            <span className="mt-3 flex min-h-12 items-center justify-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-paper group-hover:bg-ink/90">Watch the order guide <span aria-hidden="true">▶</span></span>
+            <span className="mt-3 flex min-h-12 items-center justify-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-paper group-hover:bg-ink/90">Watch the full order process <span aria-hidden="true">▶</span></span>
           </button>
           <button type="button" onClick={dismissPrompt} aria-label="Dismiss order guide suggestion"
             className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full text-2xl hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-ink">×</button>
