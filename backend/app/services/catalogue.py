@@ -110,9 +110,8 @@ def howitworks_summary_text() -> str:
 
 
 # --- WhatsApp welcome (FREE in-window: image + CTA-URL button, no templates) ----------
-# WhatsApp has no free-form carousel, so the welcome is two interactive CTA-URL messages:
-# How It Works (graphic + button → process) then the catalogue (designs montage + "Shop
-# all designs" → storefront). A Meta-native catalogue (MPM) is a planned later upgrade.
+# WhatsApp welcomes use ordered CTA-URL cards: process, catalogue, then any
+# brand-specific additional cards (CarbonCraft also links to MetalExpress designs).
 WA_CATALOGUE_IMAGE = "catalogue.jpg"        # montage grid of the 5 design cards
 WA_CATALOGUE_IMAGE_VERSION = "wa1"
 
@@ -133,37 +132,28 @@ WA_CATALOGUE_BUTTON = "Shop all designs"
 
 
 # --- CarbonCraft WhatsApp welcome copy ----------------------------------------
-# CarbonCraft is the premium metal-card brand. Same two-message WhatsApp first-touch
-# shape as MetalExpress (How It Works image+button, then catalogue image+button), but
-# its own copy, images, and links. Images are hosted on the CC storefront (carboncraft.in).
+# CarbonCraft's approved three-card welcome: process, all designs, AmEx designs.
+# Keep its copy separate from MetalExpress's own two-card greeting.
 CC_IMAGE_VERSION = "cc3"  # bump when howitworks.jpg / catalogue.jpg change (busts caches)
 
-# The "How It Works" graphic is brand-neutral and hosted on carboncraft.in. The
-# MetalExpress storefront runs on separate infra we can't deploy to from here, but
-# Meta fetches header images server-side (the customer never sees the URL), so BOTH
-# brands' WhatsApp welcome share this one image. (ME's Instagram How-It-Works card
-# still uses its own storefront image — see build_howitworks_card.)
+# MetalExpress retains the original brand-neutral process graphic.
 SHARED_HOWITWORKS_IMAGE_URL = f"{CC_SITE}/images/howitworks.jpg?v={CC_IMAGE_VERSION}"
 
-# Copy is kept in VERY simple English with clear pointers — most of the audience
-# is not highly literate, so short words + numbered/bulleted steps read best.
+# Approved video greeting preview, 2026-09-12.
+CC_HOWITWORKS_IMAGE_URL = "https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"
 CC_HOWITWORKS_BODY = (
-    "*How it works*\n\n"
-    "Simple and easy:\n\n"
-    "1. You keep your same card, number and bank\n"
-    "2. We make it into a premium metal card\n"
-    "3. We deliver it to your home\n"
-    "4. Pay only *₹1,000* to book, rest later\n\n"
-    "_Tap below to see all the steps._"
+    "*Welcome to CarbonCraft!* 👋\n\n"
+    "Thinking about your own metal card? 💳\n"
+    "Watch our step-by-step video to see exactly how to place your order.\n\n"
+    "👇 *Tap below to watch the full guide on YouTube.*"
 )
-CC_HOWITWORKS_BUTTON = "See how it works"
-# The new site (2026-07-17) has a real how-it-works page — was /faq on the old site.
-CC_HOWITWORKS_URL = f"{CC_SITE}/how-it-works"
+CC_HOWITWORKS_BUTTON = "Watch Order Process"
+CC_HOWITWORKS_URL = "https://youtu.be/742ZIBOSYqs"
 
-# Owner (2026-07-17): the catalogue message is image + button ONLY, no copy.
-# Meta requires interactive.body to be non-empty, so send a lone left-to-right
-# mark (U+200E) — it renders as nothing in the chat.
-CC_CATALOGUE_BODY = "‎"
+CC_CATALOGUE_BODY = (
+    "Explore *216+ card designs*.\n\n"
+    "Choose your favourite and order online."
+)
 CC_CATALOGUE_BUTTON = "View all designs"
 # /designs is the new site's catalogue (the old /products URL 308s there anyway).
 CC_CATALOGUE_URL = f"{CC_SITE}/designs"
@@ -171,8 +161,18 @@ CC_CATALOGUE_URL = f"{CC_SITE}/designs"
 
 # --- Per-brand WhatsApp welcome registry --------------------------------------
 @dataclass(frozen=True)
+class WaWelcomeCard:
+    """An additional image + link card sent after the brand's main catalogue."""
+    image_url: str
+    body: str
+    button: str
+    url: str
+    summary: str
+
+
+@dataclass(frozen=True)
 class WaWelcome:
-    """All assets/copy for one brand's two-message WhatsApp first-touch welcome."""
+    """Assets/copy for a brand's WhatsApp first-touch welcome."""
     hiw_image_url: str
     hiw_body: str
     hiw_button: str
@@ -183,6 +183,8 @@ class WaWelcome:
     cat_url: str
     hiw_summary: str   # inbox summary line for the How-It-Works message
     cat_summary: str   # inbox summary line for the catalogue message
+    extra_cards: tuple[WaWelcomeCard, ...] = ()
+    hiw_footer: Optional[str] = None
 
 
 # Brands with a WhatsApp first-touch welcome. Add a brand here (+ host its images)
@@ -201,7 +203,7 @@ WA_WELCOME: Dict[str, WaWelcome] = {
         cat_summary=catalogue_summary_text(),
     ),
     "carboncraft": WaWelcome(
-        hiw_image_url=SHARED_HOWITWORKS_IMAGE_URL,
+        hiw_image_url=CC_HOWITWORKS_IMAGE_URL,
         hiw_body=CC_HOWITWORKS_BODY,
         hiw_button=CC_HOWITWORKS_BUTTON,
         hiw_url=CC_HOWITWORKS_URL,
@@ -209,8 +211,18 @@ WA_WELCOME: Dict[str, WaWelcome] = {
         cat_body=CC_CATALOGUE_BODY,
         cat_button=CC_CATALOGUE_BUTTON,
         cat_url=CC_CATALOGUE_URL,
-        hiw_summary=howitworks_summary_text(),
+        hiw_summary=f"{CC_HOWITWORKS_BODY}\n\n[{CC_HOWITWORKS_BUTTON}] {CC_HOWITWORKS_URL}",
+        hiw_footer="CarbonCraft",
         cat_summary="Sent the CarbonCraft catalogue",
+        extra_cards=(
+            WaWelcomeCard(
+                image_url=f"{ME_SITE}/images/{WA_CATALOGUE_IMAGE}?v={WA_CATALOGUE_IMAGE_VERSION}",
+                body="Tap below to browse AmEx designs and order online.",
+                button="View AmEx designs",
+                url=ME_SITE,
+                summary="Sent the MetalExpress catalogue (AmEx designs)",
+            ),
+        ),
     ),
 }
 

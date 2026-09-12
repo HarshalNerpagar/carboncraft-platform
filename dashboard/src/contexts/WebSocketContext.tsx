@@ -10,12 +10,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './AuthContext';
 import { config } from '../config';
 import api from '../services/api';
+import type { MessageLinkTracking } from '../types';
 
 // Event types (matching backend)
 export const EventType = {
   NEW_MESSAGE: 'new_message',
   MESSAGE_STATUS: 'message_status',
   MESSAGE_STATUS_UPDATE: 'message_status_update',
+  MESSAGE_LINK_CLICK: 'message_link_click',
   MESSAGE_REACTION: 'message_reaction',
   CONVERSATION_UPDATE: 'conversation_update',
   CONVERSATION_ASSIGNED: 'conversation_assigned',
@@ -235,6 +237,7 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
               delivered_at: data.data.delivered_at ?? null,
               read_at: data.data.read_at ?? null,
               failed_at: data.data.failed_at ?? null,
+              link_tracking: data.data.link_tracking ?? null,
             };
 
             // 1. Add message to the conversation's message cache (instant update)
@@ -322,6 +325,46 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
             );
           }
           break;
+
+        case EventType.MESSAGE_LINK_CLICK: {
+          const tracking = data.data.link_tracking as MessageLinkTracking | undefined;
+          if (!data.data.conversation_id || !data.data.message_id || !tracking) break;
+          const queryKey = ['conversation', data.data.conversation_id, 'messages'];
+          let matched = false;
+          queryClient.setQueriesData({ queryKey }, (oldData: any) => {
+            if (!oldData?.pages) return oldData;
+            return {
+              ...oldData,
+              pages: oldData.pages.map((page: any) => ({
+                ...page,
+                items: page.items.map((msg: any) => {
+                  if (msg.id !== data.data.message_id) return msg;
+                  matched = true;
+                  // Association and click events can arrive out of order. A
+                  // delayed initial association must never erase a real click.
+                  const previous = msg.link_tracking as MessageLinkTracking | null | undefined;
+                  const firstTimes = [previous?.first_clicked_at, tracking.first_clicked_at]
+                    .filter((time): time is string => !!time)
+                    .sort((a, b) => Date.parse(a) - Date.parse(b));
+                  const lastTimes = [previous?.last_clicked_at, tracking.last_clicked_at]
+                    .filter((time): time is string => !!time)
+                    .sort((a, b) => Date.parse(b) - Date.parse(a));
+                  return {
+                    ...msg,
+                    link_tracking: {
+                      status: previous?.status === 'clicked' ? 'clicked' : tracking.status,
+                      click_count: Math.max(previous?.click_count ?? 0, tracking.click_count),
+                      first_clicked_at: firstTimes[0] ?? null,
+                      last_clicked_at: lastTimes[0] ?? null,
+                    },
+                  };
+                }),
+              })),
+            };
+          });
+          if (!matched) void queryClient.invalidateQueries({ queryKey });
+          break;
+        }
 
         case EventType.MESSAGE_STATUS: {
           // WhatsApp delivery receipt (delivered / read / failed) — patch the

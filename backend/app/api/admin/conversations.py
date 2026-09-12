@@ -1011,6 +1011,13 @@ async def get_conversation_messages(
     messages = result.scalars().all()
 
     # Format messages for frontend
+    from app.services.message_link_tracking import tracking_for_messages
+    try:
+        link_states = await tracking_for_messages(db, messages)
+    except Exception as exc:
+        # Analytics availability must never prevent reading the conversation.
+        logger.warning("message_link_indicators_unavailable", error_type=type(exc).__name__)
+        link_states = {}
     items = []
     for msg in messages:
         # Map sender_type to direction
@@ -1048,6 +1055,7 @@ async def get_conversation_messages(
             "failed_at": msg.failed_at.isoformat() if msg.failed_at else None,
             "failure_reason": msg.failure_reason,
             "delivery_status": msg.delivery_status,
+            "link_tracking": link_states.get(str(msg.id)),
         })
 
     return PaginatedResponse(

@@ -76,7 +76,7 @@ async def _capture_website_order(
     from app.services.payment_service import PaymentService
     from app.api.website.orders import (
         WebsiteOrderCreate,
-        send_card_details_link,
+        schedule_card_details_request,
         _attach_product_image,
         _build_website_order_create,
         _link_custom_uploads,
@@ -275,12 +275,7 @@ async def _capture_website_order(
                 )
             except Exception as e:
                 logger.warning("Razorpay webhook: order_confirm send failed", order_number=onum, error=str(e))
-            try:
-                # force=False: respect the per-order guard so a card_details link the
-                # website path already sent for this order isn't duplicated.
-                await send_card_details_link(db, await svc.get_order(oid), force=False)
-            except Exception as e:
-                logger.warning("Razorpay webhook: card_details send failed", order_number=onum, error=str(e))
+        await schedule_card_details_request(order, brand_slug=brand.slug)
         return True
     finally:
         await r.aclose()
@@ -294,7 +289,9 @@ async def _reconcile_existing_website_order(db, order, payment_id: str, razorpay
     from app.models.order import OrderSource
     from app.models.payment import PaymentType
     from app.services.payment_service import PaymentService
-    from app.api.website.orders import _send_order_confirmation_notification
+    from app.api.website.orders import (
+        _send_order_confirmation_notification, schedule_card_details_request,
+    )
 
     if order.source != OrderSource.WEBSITE:
         return False
@@ -321,6 +318,7 @@ async def _reconcile_existing_website_order(db, order, payment_id: str, razorpay
             brand_slug=brand.slug, email=None, send_whatsapp=True, send_email=False,
             razorpay_order_id=razorpay_order_id,
         )
+    await schedule_card_details_request(order, brand_slug=brand.slug)
     return True
 
 

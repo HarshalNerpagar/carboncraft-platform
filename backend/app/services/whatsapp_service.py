@@ -496,35 +496,42 @@ class WhatsAppService:
             logger.warning("log_outbound_message: customer not found; message not logged")
             return None
 
-        # Existing conversation for this customer on the target channel.
+        # An explicit sending brand must never reuse another brand's newer
+        # conversation, including a row whose denormalized brand is inconsistent
+        # with its channel. The channel is the actual sending identity.
+        conversation_query = select(Conversation).where(
+            Conversation.customer_id == customer.id,
+            Conversation.channel == channel_type,
+        )
+        if brand_id is not None:
+            conversation_query = conversation_query.join(
+                Channel, Channel.id == Conversation.channel_id,
+            ).where(
+                Conversation.brand_id == brand_id,
+                Channel.brand_id == brand_id,
+                Channel.channel_type == channel_type,
+                Channel.is_active.is_(True),
+            )
         conversation = (
             await db.execute(
-                select(Conversation)
-                .where(
-                    Conversation.customer_id == customer.id,
-                    Conversation.channel == channel_type,
-                )
-                .order_by(Conversation.started_at.desc())
-                .limit(1)
+                conversation_query.order_by(Conversation.started_at.desc()).limit(1)
             )
         ).scalar_one_or_none()
 
-        # Otherwise create a valid brand-tagged conversation via a connected channel.
+        # Otherwise create a conversation on an active channel of the sending
+        # brand. Only legacy callers without a brand may use any active channel.
         if conversation is None:
             chan_query = select(Channel).where(
                 Channel.channel_type == channel_type, Channel.is_active.is_(True)
             )
-            channel = None
             if brand_id is not None:
-                channel = (
-                    await db.execute(chan_query.where(Channel.brand_id == brand_id).limit(1))
-                ).scalar_one_or_none()
+                chan_query = chan_query.where(Channel.brand_id == brand_id)
+            channel = (
+                await db.execute(chan_query.order_by(Channel.created_at).limit(1))
+            ).scalar_one_or_none()
             if channel is None:
-                channel = (
-                    await db.execute(chan_query.order_by(Channel.created_at).limit(1))
-                ).scalar_one_or_none()
-            if channel is None:
-                logger.error("log_outbound_message: no active channel to attach conversation")
+                logger.error("log_outbound_message: no active channel for sending brand",
+                             brand_id=str(brand_id) if brand_id is not None else None)
                 return None
             conversation = Conversation(
                 customer_id=customer.id,

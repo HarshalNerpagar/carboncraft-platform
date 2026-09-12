@@ -1016,6 +1016,21 @@ class WhatsAppClient:
         header_image_url: Optional[str] = None,
         footer_text: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Compatibility sender with transport retries for existing callers."""
+        return await self.send_cta_url_once(
+            to=to, body_text=body_text, button_text=button_text, url=url,
+            header_image_url=header_image_url, footer_text=footer_text,
+        )
+
+    async def send_cta_url_once(
+        self,
+        to: str,
+        body_text: str,
+        button_text: str,
+        url: str,
+        header_image_url: Optional[str] = None,
+        footer_text: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Send an interactive CTA-URL message: body text + a button that opens a URL, with
         an optional image header. FREE as a service message within the 24h window (no

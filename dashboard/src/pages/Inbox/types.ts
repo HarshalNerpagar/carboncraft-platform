@@ -4,6 +4,8 @@
  * Centralizes all type definitions used across Inbox components.
  */
 
+import type { MessageLinkTracking } from '../../types';
+
 // Inbox folder (mutually-exclusive primary view) + quick chips that narrow it
 export type InboxFolder = 'unassigned' | 'mine' | 'all' | 'resolved';
 export type QuickChip = 'unreplied' | 'expiring';
@@ -161,6 +163,7 @@ export interface Message {
   delivered_at?: string | null;
   read_at?: string | null;
   failed_at?: string | null;
+  link_tracking?: MessageLinkTracking | null;
 }
 
 // Agent (from API)

@@ -12,6 +12,7 @@ import clsx from 'clsx';
 import type { Message } from '../../types';
 import { getMediaUrl } from '../../../../services/api';
 import MessageStatusTicks from './MessageStatusTicks';
+import MessageLinkStatus from './MessageLinkStatus';
 
 interface MessageListProps {
   messages: Message[];
@@ -286,11 +287,12 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
         {/* Timestamp */}
         <div
           className={clsx(
-            'flex items-center gap-1.5 mt-1.5',
+            'flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-1.5',
             isOutbound ? 'justify-end' : 'justify-start',
             isMedia && 'px-4 pb-2'
           )}
         >
+          {isOutbound && <MessageLinkStatus tracking={message.link_tracking} />}
           <span className="text-xs text-ink-faint">
             {message.created_at
               ? new Date(message.created_at).toLocaleTimeString([], {

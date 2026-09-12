@@ -18,6 +18,7 @@ class EventType(str, Enum):
     NEW_MESSAGE = "new_message"
     MESSAGE_STATUS = "message_status"
     MESSAGE_STATUS_UPDATE = "message_status_update"
+    MESSAGE_LINK_CLICK = "message_link_click"
     MESSAGE_REACTION = "message_reaction"
 
     # Conversation events

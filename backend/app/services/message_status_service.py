@@ -20,6 +20,7 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.models.message import Message
 from app.schemas.message import WhatsAppStatusUpdate
+from app.services.order_confirmation_delivery import record_confirmation_receipt
 from app.websocket.events import MessageStatusEvent
 from app.websocket.manager import connection_manager
 
@@ -96,6 +97,9 @@ async def process_message_statuses(statuses: List[WhatsAppStatusUpdate]) -> None
     async with async_session_maker() as db:
         for status in statuses:
             try:
+                # Correlate before looking up the inbox row: Meta may deliver a
+                # callback before the sender has finished saving that row.
+                await record_confirmation_receipt(status.id, status.status)
                 if status.status == "sent":
                     logger.debug(
                         "WhatsApp status 'sent' — no-op",
@@ -141,11 +145,18 @@ async def process_message_statuses(statuses: List[WhatsAppStatusUpdate]) -> None
                         message.delivered_at = status_time
                         changed = True
                 elif status.status == "failed":
-                    if message.failed_at is None:
+                    if message.delivered_at is None and message.read_at is None and message.failed_at is None:
                         message.failed_at = status_time
                         message.failure_reason = _failure_reason_from_status(status)
                         changed = True
                     failure_reason = message.failure_reason
+
+                # Positive delivery evidence outranks an earlier failure, and a
+                # late failure must never turn a delivered/read message red.
+                if status.status in ("delivered", "read") and message.failed_at is not None:
+                    message.failed_at = None
+                    message.failure_reason = None
+                    changed = True
 
                 if not changed:
                     # Duplicate receipt (webhook retries / arq at-least-once):

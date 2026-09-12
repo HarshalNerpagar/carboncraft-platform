@@ -164,23 +164,16 @@ async def send_shipment_tracking_task(ctx, shipment_id: str) -> None:
 
 
 async def send_card_details_request_task(ctx, order_id: str) -> None:
-    """
-    Deferred: a while after a SELF-TRANSFER order, send the approved
-    'card_details_request' WhatsApp template (a tap-button to the card-details
-    page) — but ONLY if the customer hasn't already submitted their engraving
-    details. So on-site fillers are never pestered; only those who skipped it get
-    the nudge. Self-transfer only (the studio reads done-for-you cards directly).
-
-    Scheduled at order creation via `_defer_by`. The actual send (+ at-most-once
-    Redis guard) lives in `send_card_details_link`; this task just owns the gating.
-    """
+    """Recheck the paid order after the checkout grace period before requesting details."""
     from uuid import UUID
 
+    from arq import Retry
     from sqlalchemy import select
 
     from app.core.database import async_session_maker
-    from app.models.order import Order, OrderStatus, ServiceType
-    from app.api.website.orders import send_card_details_link
+    from app.models.brand import Brand
+    from app.models.order import Order
+    from app.api.website.orders import needs_card_details_request, send_card_details_link
 
     async with async_session_maker() as db:
         order = (
@@ -188,16 +181,18 @@ async def send_card_details_request_task(ctx, order_id: str) -> None:
         ).scalar_one_or_none()
         if order is None:
             return
-        # Only self-transfer, still un-submitted, not in fulfilment.
-        if order.service_type != ServiceType.DIY:
+        brand_slug = (
+            await db.execute(select(Brand.slug).where(Brand.id == order.brand_id))
+        ).scalar_one_or_none()
+        if not needs_card_details_request(order, brand_slug=brand_slug):
             return
-        if order.card_details_submitted_at is not None:
-            logger.info("card_details_request skipped — already submitted", order=order.order_number)
-            return
-        if order.status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED):
-            return
-
-        await send_card_details_link(db, order)
+        try:
+            await send_card_details_link(db, order, raise_on_failure=True)
+        except Exception:
+            attempt = ctx.get("job_try", 1)
+            if attempt >= 3:
+                raise
+            raise Retry(defer=60 * attempt)
 
 
 async def send_ig_whatsapp_redirect_task(ctx, conversation_id: str) -> None:

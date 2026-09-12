@@ -50,6 +50,14 @@ export type MessageDirection = 'inbound' | 'outbound';
 // null for customer (inbound) messages and for Instagram conversations.
 export type DeliveryStatus = 'sent' | 'delivered' | 'read' | 'failed';
 
+// Present only when this message has a server-associated tracked link.
+export interface MessageLinkTracking {
+  status: 'not_clicked' | 'clicked';
+  click_count: number;
+  first_clicked_at: string | null;
+  last_clicked_at: string | null;
+}
+
 export interface Message {
   id: string;
   conversation_id: string;
@@ -66,6 +74,7 @@ export interface Message {
   delivered_at?: string | null;
   read_at?: string | null;
   failed_at?: string | null;
+  link_tracking?: MessageLinkTracking | null;
 }
 
 // Order types

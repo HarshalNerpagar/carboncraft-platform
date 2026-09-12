@@ -287,7 +287,7 @@
     @growth host growth.carboncraft.in
     handle @growth {
         basic_auth {
-            carboncraft $2a$14$5Y3cusWOb1fdPlyoeELfE.8fKm5zprGlIVJ2Eofjgqu9wZMZHSfH.
+            admin $2a$14$IrCMSEWwGHLM6xXKm0HAyOyW.mXrOMOoCfqIX78Lu3Ct77iq.KO22
         }
 
         encode zstd gzip {

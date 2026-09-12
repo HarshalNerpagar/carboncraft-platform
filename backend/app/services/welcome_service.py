@@ -5,8 +5,8 @@ Decides and delivers the first-touch auto-response when a customer messages — 
 deterministic CATALOGUE WELCOME ("How it works" FIRST, then the catalogue), NOT AI:
   - Instagram: a generic-template carousel (How It Works card + 5-design carousel).
     Enabled per brand via IG_WELCOME_BRAND_SLUGS (currently MetalExpress).
-  - WhatsApp: two free in-window CTA-URL messages (How It Works image+button, then
-    the catalogue image + shop button). No paid templates. Enabled per brand via the
+  - WhatsApp: free in-window CTA-URL cards (process, catalogue, then any additional
+    brand-specific cards). No paid templates. Enabled per brand via the
     catalogue.WA_WELCOME registry (currently MetalExpress + CarbonCraft).
 Every other channel falls back to the existing per-channel text greeting.
 
@@ -180,9 +180,11 @@ async def _send_ig_welcome(db, service, channel, customer, conversation, brand) 
 
 
 async def _send_wa_welcome(db, service, channel, customer, conversation, brand) -> None:
-    """WhatsApp: How It Works (image + button), then the catalogue (image + Shop button),
-    using the brand's WA_WELCOME config. Both are free CTA-URL messages within the 24h
-    window — no paid templates."""
+    """Send the brand's process, catalogue and optional additional cards in order.
+
+    All cards use the conversation's sending channel and are logged individually.
+    These are free CTA-URL messages within the 24h window, not paid templates.
+    """
     cfg = wa_welcome_for(brand.slug)
     if cfg is None:
         return
@@ -190,10 +192,16 @@ async def _send_wa_welcome(db, service, channel, customer, conversation, brand) 
     phone = to_wa_send_number(customer.phone or "")
     if not phone:
         return
+    if brand.slug == "carboncraft":
+        from app.services.greeting_sequence import sequence_enabled, start_sequence
+        if await sequence_enabled():
+            await start_sequence(db, service, channel, customer, conversation, brand)
+            return
     try:
         resp = await client.send_cta_url(
             to=phone, body_text=cfg.hiw_body, button_text=cfg.hiw_button,
             url=cfg.hiw_url, header_image_url=cfg.hiw_image_url,
+            footer_text=cfg.hiw_footer,
         )
         await _log_and_broadcast(db, service, conversation, customer, cfg.hiw_summary,
                                  wa_message_id=(resp.get("messages") or [{}])[0].get("id"))
@@ -208,6 +216,17 @@ async def _send_wa_welcome(db, service, channel, customer, conversation, brand) 
                                  wa_message_id=(resp.get("messages") or [{}])[0].get("id"))
     except Exception as e:
         logger.error("First-touch catalogue failed (WA)", conversation_id=str(conversation.id), error=str(e))
+    for card in cfg.extra_cards:
+        try:
+            resp = await client.send_cta_url(
+                to=phone, body_text=card.body, button_text=card.button,
+                url=card.url, header_image_url=card.image_url,
+            )
+            await _log_and_broadcast(db, service, conversation, customer, card.summary,
+                                     wa_message_id=(resp.get("messages") or [{}])[0].get("id"))
+        except Exception as e:
+            logger.error("First-touch additional card failed (WA)",
+                         conversation_id=str(conversation.id), card=card.summary, error=str(e))
 
 
 async def send_first_touch(conversation_id: UUID, channel_id: UUID, customer_id: UUID) -> None:

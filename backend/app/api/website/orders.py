@@ -14,22 +14,23 @@ import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Union
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import razorpay
 import structlog
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.crypto import encrypt_field
 from app.core.database import get_db, async_session_maker
 from app.api.website.deps import get_website_brand, get_brand_whatsapp_channel
-from app.integrations.whatsapp_client import whatsapp_client_for
+from app.integrations.whatsapp_client import WhatsAppAPIError, whatsapp_client_for
 from app.models import Brand
-from app.models.order import CardType, OrderStatus, PaymentStatus, ServiceType
+from app.models.order import CardType, Order, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import PaymentType, TransactionStatus
 from app.schemas.order import OrderCreate
 from app.schemas.acquisition import WebsiteAcquisition
@@ -41,6 +42,7 @@ from app.services.payment_service import (
     get_advance_deposits,
     get_pickup_fee,
 )
+from app.services.order_message_templates import CARD_DETAILS_TEMPLATE_NAME, card_details_summary
 from app.services.notification_service import notification_service
 from app.services.email_service import email_service
 
@@ -349,17 +351,67 @@ CARD_DETAILS_TEMPLATES = {
 }
 
 
-async def send_card_details_link(db: AsyncSession, order, *, force: bool = False) -> bool:
+def needs_card_details_request(order, *, brand_slug: Optional[str] = None) -> bool:
+    """Whether a paid order still needs the deferred engraving-details reminder."""
+    # CarbonCraft's immediate combined confirmation already contains this link.
+    # Rechecked by the worker too, so pre-deployment jobs cannot send a second message.
+    if brand_slug == "carboncraft":
+        return False
+    if brand_slug != "carboncraft" and order.service_type != ServiceType.DIY:
+        return False
+    if order.card_details_submitted_at is not None:
+        return False
+    if order.status not in (
+        OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.ADVANCE_RECEIVED,
+        OrderStatus.DESIGN_PENDING, OrderStatus.DESIGN_APPROVED,
+    ):
+        return False
+    # A COD order still pays an advance online. COD alone is not proof of payment.
+    return (
+        order.payment_status in (
+            PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID, PaymentStatus.COD,
+        )
+        and (order.advance_paid or Decimal("0")) + (order.balance_paid or Decimal("0")) > 0
+    )
+
+
+async def schedule_card_details_request(order, *, brand_slug: Optional[str] = None) -> bool:
+    """Use the same delayed, conditional reminder for checkout and payment recovery."""
+    if not needs_card_details_request(order, brand_slug=brand_slug):
+        return False
+    try:
+        from app.queue.client import enqueue
+
+        await enqueue(
+            "send_card_details_request_task",
+            str(order.id),
+            _defer_by=settings.card_details_request_delay_seconds,
+            _job_id=f"cardreq:{order.id}",
+        )
+        return True
+    except Exception as e:
+        logger.warning("Failed to schedule card_details_request",
+                       order_number=order.order_number, error=str(e))
+        return False
+
+
+async def send_card_details_link(
+    db: AsyncSession, order, *, force: bool = False, raise_on_failure: bool = False,
+    template_name: Optional[str] = None,
+) -> bool:
     """
     Send the approved `card_details_request` WhatsApp template — a tap-button to the
     self-serve "complete your order" page — to an order's customer, from that order's
     BRAND number. At-most-once per order via a Redis NX guard (so an arq retry or a
     later nudge never double-sends); pass force=True to bypass the guard (manual resend).
+    Definitive API rejections release the claim so the next attempt can retry;
+    ambiguous transport failures retain it to avoid duplicate accepted messages.
 
     This is a PURE send: callers own the gating. The deferred website nudge only fires
-    for un-submitted self-transfer orders; the agent QR-order endpoint sends for any
-    agent-created order (the customer just chatted, so the 24h window is open).
-    Returns True if a message was sent.
+    for paid CarbonCraft orders missing details (other brands remain self-transfer
+    only); the agent QR-order endpoint can send for any agent-created order.
+    Returns True only when Meta accepted a message. The queue uses
+    raise_on_failure=True to retry synchronous send failures.
     """
     import redis.asyncio as aioredis
     from sqlalchemy import select as _select
@@ -375,7 +427,15 @@ async def send_card_details_link(db: AsyncSession, order, *, force: bool = False
 
     # Pick the brand's approved template name (see CARD_DETAILS_TEMPLATES).
     brand = (await db.execute(_select(Brand).where(Brand.id == order.brand_id))).scalar_one_or_none()
-    template_name = CARD_DETAILS_TEMPLATES.get(brand.slug if brand else None, DEFAULT_CARD_DETAILS_TEMPLATE)
+    configured_template = CARD_DETAILS_TEMPLATES.get(
+        brand.slug if brand else None, DEFAULT_CARD_DETAILS_TEMPLATE,
+    )
+    allowed_templates = {configured_template}
+    if brand and brand.slug == "carboncraft":
+        allowed_templates.add(CARD_DETAILS_TEMPLATE_NAME)
+    if template_name is not None and template_name not in allowed_templates:
+        raise ValueError("Unsupported card-details template for this brand")
+    template_name = template_name or configured_template
 
     customer = (
         await db.execute(_select(Customer).where(Customer.id == order.customer_id))
@@ -386,17 +446,23 @@ async def send_card_details_link(db: AsyncSession, order, *, force: bool = False
         return False
     digits = to_wa_send_number(normalize_phone_for_db(str(phone)))
     name = (customer.name if customer and customer.name else None) or order.shipping_name or "there"
+    if name.strip().lower() == "customer":
+        name = "there"
 
-    # At-most-once: claim the send before doing it so a retry can't double-send.
+    # Claim before sending; a unique value lets failures release only their own
+    # claim (including when an explicit resend overlaps an earlier attempt).
+    guard_key = f"cc:cardreq:sent:{order.id}"
+    claim = str(uuid4())
     r = aioredis.from_url(settings.redis_url)
     try:
-        fresh = await r.set(f"cc:cardreq:sent:{order.id}", "1", nx=True, ex=86400)
+        fresh = await r.set(guard_key, claim, nx=True, ex=86400)
     finally:
         await r.aclose()
     if not fresh and not force:
         return False
 
     token = _make_card_link_token(order.id)
+    definitive_failure = False
     try:
         res = await whatsapp_client_for(channel).send_template_message(
             to=digits,
@@ -418,11 +484,25 @@ async def send_card_details_link(db: AsyncSession, order, *, force: bool = False
                 },
             ],
         )
-        wamid = res.get("messages", [{}])[0].get("id") if res else None
+        messages = res.get("messages") if isinstance(res, dict) else None
+        wamid = messages[0].get("id") if messages else None
+        if not wamid:
+            definitive_failure = True
+            raise ValueError("WhatsApp did not return an accepted message ID")
+        if fresh:
+            from app.services.order_confirmation_delivery import register_card_details_message
+
+            try:
+                await register_card_details_message(str(order.id), wamid, claim)
+            except Exception as tracking_error:
+                logger.warning("card_details_request accepted but delivery tracking unavailable",
+                               order=order.order_number, error=str(tracking_error))
         try:
             await WhatsAppService().log_outbound_message(
                 db,
-                content="📝 Card details request sent\n\n[Template: card_details_request]",
+                content=(card_details_summary(name, order.order_number)
+                         if template_name == CARD_DETAILS_TEMPLATE_NAME
+                         else f"📝 Card details request sent\n\n[Template: {template_name}]"),
                 phone=digits,
                 whatsapp_message_id=wamid,
                 brand_id=order.brand_id,
@@ -432,7 +512,26 @@ async def send_card_details_link(db: AsyncSession, order, *, force: bool = False
         logger.info("card_details_request sent", order=order.order_number)
         return True
     except Exception as e:
+        definitive_failure = definitive_failure or isinstance(e, WhatsAppAPIError)
+        if fresh and definitive_failure:
+            r = aioredis.from_url(settings.redis_url)
+            try:
+                await r.eval(
+                    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+                    "return redis.call('del', KEYS[1]) else return 0 end",
+                    1, guard_key, claim,
+                )
+            except Exception as guard_error:
+                logger.warning("card_details_request claim release failed",
+                               order=order.order_number, error=str(guard_error))
+            finally:
+                await r.aclose()
         logger.warning("card_details_request send failed", order=order.order_number, error=str(e))
+        if not definitive_failure:
+            logger.warning("card_details_request outcome uncertain; claim retained for review",
+                           order=order.order_number)
+        if raise_on_failure and definitive_failure:
+            raise
         return False
 
 
@@ -533,7 +632,7 @@ async def _send_order_confirmation_notification(
         )
         return
 
-    whatsapp_sent = False
+    whatsapp_sent: Optional[bool] = False
     track_url_base = BRAND_TRACK_URL.get(brand_slug)
     track_url = f"{track_url_base}{order_number}" if track_url_base else None
 
@@ -542,7 +641,17 @@ async def _send_order_confirmation_notification(
         try:
             async with async_session_maker() as db:
                 channel = await get_brand_whatsapp_channel(db, brand_id)
-                client = whatsapp_client_for(channel) if channel else None
+                if channel is None:
+                    raise ValueError("Brand has no WhatsApp channel; confirmation was not sent")
+                client = whatsapp_client_for(channel)
+                card_link_token = None
+                if brand_slug == "carboncraft":
+                    linked_order = (await db.execute(select(Order).where(
+                        Order.brand_id == brand_id, Order.order_number == order_number,
+                    ))).scalar_one_or_none()
+                    if linked_order is None:
+                        raise ValueError("Confirmation order not found for this brand")
+                    card_link_token = _make_card_link_token(linked_order.id)
                 success = await notification_service.send_order_confirmation(
                     phone=phone,
                     customer_name=customer_name,
@@ -557,8 +666,10 @@ async def _send_order_confirmation_notification(
                     client=client,
                     brand_id=brand_id,
                     brand_slug=brand_slug,
+                    confirmation_payment_id=razorpay_order_id,
+                    card_link_token=card_link_token,
                 )
-                whatsapp_sent = bool(success)
+                whatsapp_sent = success
                 logger.info(
                     "WhatsApp order confirmation processed",
                     order_number=order_number,
@@ -592,9 +703,9 @@ async def _send_order_confirmation_notification(
                 error=str(e),
             )
 
-    # We claimed the once-per-payment guard but the WhatsApp confirmation didn't go out —
-    # release it so the other finalize path (or a retry) can still reach the customer.
-    if razorpay_order_id and not whatsapp_sent:
+    # Only a known rejection/no-send releases the claim. None means the response
+    # was lost or uncertain; another finalize attempt could duplicate an accepted send.
+    if razorpay_order_id and whatsapp_sent is False:
         await release_order_confirmation(razorpay_order_id)
 
 
@@ -988,25 +1099,9 @@ async def create_website_order(
             )
         )
 
-        # Self-transfer: the studio never sees the physical card, so nudge the
-        # customer (after a delay) to submit the engraving details — but only if
-        # they haven't already done it on-site. Deferred + conditional via arq.
-        if service_type == ServiceType.DIY:
-            try:
-                from app.queue.client import enqueue
-
-                await enqueue(
-                    "send_card_details_request_task",
-                    str(order.id),
-                    _defer_by=settings.card_details_request_delay_seconds,
-                    _job_id=f"cardreq:{order.id}",
-                )
-            except Exception as e:
-                logger.warning(
-                    "Failed to schedule card_details_request",
-                    order_number=order.order_number,
-                    error=str(e),
-                )
+        # Checkout and Razorpay recovery use the same deferred reminder; the worker
+        # rechecks payment, completion and fulfilment state immediately before send.
+        await schedule_card_details_request(order, brand_slug=brand.slug)
 
         return WebsiteOrderResponse(
             success=True,

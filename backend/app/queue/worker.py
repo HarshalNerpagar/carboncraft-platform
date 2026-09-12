@@ -11,6 +11,7 @@ import structlog
 from arq.connections import RedisSettings
 
 from app.core.config import settings
+from app.services.greeting_sequence import send_greeting_designs_task
 from app.queue.tasks import (
     ping_task,
     process_whatsapp_webhook_task,
@@ -65,6 +66,7 @@ async def on_shutdown(ctx) -> None:
 
 class WorkerSettings:
     functions = [
+        send_greeting_designs_task,
         ping_task,
         process_whatsapp_webhook_task,
         process_instagram_webhook_task,
