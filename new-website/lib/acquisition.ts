@@ -19,6 +19,13 @@ export const ACQUISITION_KEY = "cc_acquisition_v1";
 export const ACQUISITION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const SESSION_GAP_MS = 30 * 60 * 1000;
 const UTM_FIELDS = ["utm_source", "utm_medium", "utm_campaign", "utm_content"] as const;
+// Explicit launch identities; unknown experiments retain only generic paid UTMs/IDs.
+// Creative labels are browser-reported context, never a replacement for the raw ad ID.
+const EXPERIMENTS = {
+  D01: ["prospecting", "retargeting"],
+  D02: ["prospecting"],
+} as const;
+const D02_CREATIVES = new Set(["ace-control", "trader-challenger"]);
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const label = (v: unknown, max = 100): string | undefined =>
   typeof v === "string" && /^[A-Za-z0-9_. -]+$/.test(v) ? v.trim().slice(0, max) || undefined : undefined;
@@ -38,8 +45,13 @@ export function normalizeAcquisition(value: unknown, now = Date.now()): Acquisit
   const out: Acquisition = {
     first_touch_at: new Date(timestamp).toISOString(), landing_path: path, provenance: "website_click",
   };
-  if (v.experiment === "D01" || v.experiment === "CC-202609-D01") out.experiment = "D01";
-  if (out.experiment && (v.arm === "prospecting" || v.arm === "retargeting")) out.arm = v.arm;
+  for (const [experiment, arms] of Object.entries(EXPERIMENTS)) {
+    if ((v.experiment === experiment || v.experiment === `CC-202609-${experiment}`) &&
+        typeof v.arm === "string" && (arms as readonly string[]).includes(v.arm)) {
+      out.experiment = experiment;
+      out.arm = v.arm as Acquisition["arm"];
+    }
+  }
   for (const key of ["campaign_id", "adset_id", "ad_id"] as const) {
     const id = metaId(v[key]); if (id) out[key] = id;
   }
@@ -54,7 +66,7 @@ export function acquisitionFromUrl(search: string, pathname: string, now = Date.
   const q = new URLSearchParams(search);
   return normalizeAcquisition({
     ...Object.fromEntries([...UTM_FIELDS, "experiment", "arm", "campaign_id", "adset_id", "ad_id"].map(k => [k, q.get(k)])),
-    experiment: q.get("experiment") ?? (q.get("campaign") === "cc-web-d01" ? "D01" : undefined),
+    experiment: q.get("experiment") ?? ({ "cc-web-d01": "D01", "cc-web-d02": "D02" } as Record<string, string>)[q.get("campaign") ?? ""],
     arm: q.get("arm") ?? q.get("cc_arm"),
     campaign_id: q.get("campaign_id") ?? q.get("cc_campaign_id"),
     adset_id: q.get("adset_id") ?? q.get("cc_adset_id"),
@@ -115,12 +127,17 @@ export function analyticsSession(storage: StorageLike, search: string, now = Dat
 }
 
 export function attributedWhatsAppUrl(href: string, acquisition: Acquisition | undefined): string {
-  if (acquisition?.experiment !== "D01" || !acquisition.arm) return href;
+  if (!acquisition?.arm) return href;
+  const experiment = acquisition.experiment;
+  if (!(experiment === "D01" && EXPERIMENTS.D01.includes(acquisition.arm)) &&
+      !(experiment === "D02" && acquisition.arm === "prospecting")) return href;
   try {
     const url = new URL(href);
     if (url.protocol !== "https:" || url.hostname !== "wa.me" || url.pathname !== "/918999010753") return href;
-    const marker = `[ad:web-d01-${acquisition.arm}]`;
-    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-d01-(?:prospecting|retargeting)\]/g, "");
+    const creative = experiment === "D02" && D02_CREATIVES.has(acquisition.utm_content ?? "")
+      ? `-${acquisition.utm_content}` : "";
+    const marker = `[ad:web-${experiment.toLowerCase()}-${acquisition.arm}${creative}]`;
+    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-(?:d01-(?:prospecting|retargeting)|d02-prospecting(?:-(?:ace-control|trader-challenger))?)\]/g, "");
     url.searchParams.set("text", `${context.trim()} ${marker}`.trim());
     return url.toString();
   } catch { return href; }
