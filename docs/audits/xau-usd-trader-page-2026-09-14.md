@@ -48,3 +48,13 @@ This page preserves the existing paid-UTM/raw-Meta-ID acquisition contract. The 
 ## Rollback
 
 Previous running website image is tagged `carboncraft-website-next:before-trader-20260914` (`sha256:5fd10c6b7beff46cce195ae6bae1623d8617245edaa074636e2696a9563cf2b7`). From `/opt/carboncraft`, restoring that image tag as `carboncraft-website-next:latest` and recreating only `website-next` with `--no-deps --no-build` restores the prior runtime. Revert `67b3772` separately if reverting source. Do not revert the owner's unrelated Caddy changes. No rollback was needed.
+
+## Product-specific proof correction, 14 September around 03:27 IST
+
+Final visual review identified two inherited product-template elements needing a narrower treatment on the new Trader page. The displayed `4.99 · 136 reviews` was computed from the brand-wide review file; all 136 records have no design identifier, and none is a verified Trader-specific review. The struck ₹5,999 came from a shared Classic MRP constant with a historical owner-declared-MRP comment. No product-specific MRP or previous selling-price evidence was established for this newly published catalogue entry.
+
+Optional catalogue flags now suppress the review summary and struck price on `xau-usd-trader` only. The actual ₹2,999 self-transfer/₹3,499 full-service prices, ₹1,000 advance and refund/compatibility explanation remain visible. Defaults preserve existing products; no site-wide review or price policy was rewritten. Product JSON-LD continues to contain the current offer and no aggregateRating.
+
+The correction passed a fresh production build, TypeScript and targeted lint. Candidate and live browser checks at 390px/1440px covered both Classic methods: no review count/rating/struck anchor, correct current prices and ₹1,000 reservation links, loaded product image, no overflow or JavaScript errors. The Ace reference retained its prior default presentation. The unchanged payment implementation was not re-tested in full; its earlier isolated checkout checks above remain applicable.
+
+Core correction commit: `98aa6cc` (isolated source commit `dd3cc2b`). Only `website-next` was redeployed. Latest image: `sha256:ff6a209c2d5f06a11ca0283d10d5846d5080e43bd091ed62ddf5c7d8610b6b26`. The immediately previous Trader release is retained as `carboncraft-website-next:before-trader-proof-20260914`; the original pre-Trader rollback remains available separately. Temporary proof-preview container was removed. Final corrected screenshots and outcomes: `/tmp/cc-trader-browser/proof-live-390-self-pdp.png`, `proof-live-1440-self-pdp.png` and `proof-live-result.json`.
