@@ -1,0 +1,158 @@
+"""Read-only PostgreSQL fixture checks for commercial first-paid evidence.
+
+Set CARBONCRAFT_GROWTH_SQL_TESTS=1 on the VPS to execute fixture-only CTEs. No
+application startup, table creation, customer rows, credentials or writes.
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import unittest
+from datetime import datetime
+
+SPEC = importlib.util.spec_from_file_location(
+    "growth_measurement", Path(__file__).parents[1] / "app/services/growth_measurement.py"
+)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+START = datetime.fromisoformat("2026-09-14T00:00:00+00:00")
+END = datetime.fromisoformat("2026-09-15T00:00:00+00:00")
+
+
+def fixture_order(**changes):
+    o = dict(id="o1",brand_id="b1",customer_id="c1",order_number="TEST-1",
+             created_at="2026-09-14T01:00:00Z",source="website",amount=2999,
+             advance_amount=1000,advance_paid=1000,balance_paid=0,
+             status="confirmed",payment_status="advance_paid",service_type="diy",
+             card_type="matte_black",razorpay_order_id="rp1",verified_by_agent_id=None,
+             awaiting_payment_verification=False,acquisition={"experiment":"D02",
+               "arm":"prospecting","campaign_id":"100","adset_id":"200","ad_id":"300",
+               "utm_content":"ace-control","provenance":"website_click",
+               "first_touch_at":"2026-09-14T01:30:00Z"})
+    o.update(changes)
+    return o
+
+
+def fixture_payment(**changes):
+    p=dict(id="p1",order_id="o1",brand_id="b1",amount=1000,currency="INR",
+           payment_type="advance",status="success",created_at="2026-09-14T02:00:00Z",
+           verified_at="2026-09-14T02:00:00Z",verified_amount=1000,refunded_at=None,
+           razorpay_payment_id="pay1",razorpay_order_id="rp1",
+           gateway_response={"status":"captured","currency":"INR","amount":100000,
+                             "order_id":"rp1","id":"pay1"})
+    p.update(changes)
+    return p
+
+
+SCHEMAS={
+ "brands":"id text, slug text",
+ "agents":"id text",
+ "orders":"id text,brand_id text,customer_id text,order_number text,created_at timestamptz,source text,amount numeric,advance_amount numeric,advance_paid numeric,balance_paid numeric,status text,payment_status text,service_type text,card_type text,razorpay_order_id text,verified_by_agent_id text,awaiting_payment_verification boolean,acquisition jsonb",
+ "payments":"id text,order_id text,brand_id text,amount numeric,currency text,payment_type text,status text,created_at timestamptz,verified_at timestamptz,verified_amount numeric,refunded_at timestamptz,razorpay_payment_id text,razorpay_order_id text,gateway_response jsonb",
+ "ad_referrals":"conversation_id text,customer_id text,brand_id text,received_at timestamptz,channel text,source_type text,source_id text,ad_slug text",
+ "conversations":"id text,brand_id text,channel text,status text,last_customer_message_at timestamptz,last_agent_reply_at timestamptz",
+ "messages":"conversation_id text,sender_type text,agent_id text,created_at timestamptz",
+}
+
+
+def read_fixture(orders, payments, touches=(), start=START):
+    values={"brands":[{"id":"b1","slug":"carboncraft"},{"id":"b2","slug":"other"}],
+            "agents":[{"id":"a1"}],"orders":orders,"payments":payments,"ad_referrals":list(touches)}
+    return read_sql_fixture(MODULE.booking_evidence_sql(start, END),values)
+
+
+def read_sql_fixture(query,values):
+    ctes=[]
+    for table, rows in values.items():
+        payload=json.dumps(rows).replace("'","''")
+        ctes.append(f"{table} AS (SELECT * FROM jsonb_to_recordset('{payload}'::jsonb) AS t({SCHEMAS[table]}))")
+    sql="WITH "+",\n".join(ctes)+",\n"+query.strip()[5:]
+    proc=subprocess.run(["docker","exec","-i","carboncraft_postgres","psql","-U","carboncraft",
+       "-d","carboncraft_db","-X","-q","-t","-A","-v","ON_ERROR_STOP=1"],
+       input="BEGIN READ ONLY; SET LOCAL statement_timeout='10s';\n"+sql+";\nROLLBACK;",text=True,capture_output=True,timeout=20)
+    if proc.returncode:
+        raise AssertionError("fixture_query_failed: "+proc.stderr)
+    return json.loads(proc.stdout)
+
+
+class WindowTests(unittest.TestCase):
+    def test_invalid_windows_rejected(self):
+        for a,b in [(datetime(2026,9,14),END),(END,START)]:
+            with self.assertRaises(ValueError):MODULE.booking_evidence_sql(a,b)
+
+    def test_string_adapter_and_workload_require_timezone(self):
+        self.assertEqual(MODULE.build_growth_measurement_sql(START.isoformat(),END.isoformat()),MODULE.booking_evidence_sql(START,END))
+        with self.assertRaises(ValueError):MODULE.build_workload_sql("2026-09-14T10:00:00")
+
+
+@unittest.skipUnless(os.environ.get("CARBONCRAFT_GROWTH_SQL_TESTS")=="1","opt-in PostgreSQL fixture check")
+class EvidenceSQLTests(unittest.TestCase):
+    def test_provider_capture_once_despite_balance_and_repeat(self):
+        payments=[fixture_payment(),fixture_payment(id="p2",payment_type="balance",amount=1999),
+                  fixture_payment(id="p3",verified_at="2026-09-14T03:00:00Z")]
+        r=read_fixture([fixture_order()],payments)
+        self.assertEqual(len(r["orders"]),1)
+        self.assertEqual(r["orders"][0]["payment_evidence"],"provider_captured")
+        self.assertEqual(r["orders"][0]["verified_upfront_inr"],1000)
+
+    def test_manual_requires_verifier_expected_amount_and_verification(self):
+        o=fixture_order(source="dashboard",verified_by_agent_id="a1",razorpay_order_id=None)
+        p=fixture_payment(razorpay_payment_id=None,razorpay_order_id=None,gateway_response=None)
+        r=read_fixture([o],[p]);self.assertEqual(r["orders"][0]["payment_evidence"],"staff_verified")
+        for oc,pc in [({"verified_by_agent_id":None},{}),({}, {"verified_at":None}),
+                      ({},{"status":"pending"}),({},{"amount":500}),
+                      ({"awaiting_payment_verification":True},{}),({}, {"verified_amount":None})]:
+            with self.subTest(oc=oc,pc=pc):
+                self.assertEqual(read_fixture([{**o,**oc}],[{**p,**pc}])["orders"],[])
+
+    def test_authorized_or_malformed_gateway_never_becomes_manual(self):
+        for response in [{"status":"authorized"},{"status":"captured","amount":"not-money"}]:
+            r=read_fixture([fixture_order(verified_by_agent_id="a1")],[fixture_payment(gateway_response=response)])
+            self.assertEqual(r["orders"],[])
+            self.assertEqual(r["diagnostics"]["unverified_success"],1)
+
+    def test_refund_and_cross_brand_do_not_count(self):
+        for p in [fixture_payment(refunded_at="2026-09-14T05:00:00Z"),fixture_payment(brand_id="b2")]:
+            self.assertEqual(read_fixture([fixture_order()],[p])["orders"],[])
+        self.assertEqual(read_fixture([fixture_order()],[fixture_payment(refunded_at="2026-09-14T05:00:00Z")])["diagnostics"]["refund_review"],1)
+
+    def test_earlier_paid_order_cannot_be_reacquired(self):
+        r=read_fixture([fixture_order(created_at="2026-09-13T00:00:00Z")],
+          [fixture_payment(id="p0",created_at="2026-09-13T02:00:00Z",verified_at="2026-09-13T02:00:00Z"),fixture_payment()])
+        self.assertEqual(r["orders"],[])
+
+    def test_touch_window_identity_and_acquisition_survive_without_customer_export(self):
+        touch=dict(customer_id="c1",brand_id="b1",received_at="2026-09-14T01:40:00Z",
+                   channel="whatsapp",source_type="ad",source_id="123",ad_slug="w02-trader")
+        touches=[touch,{**touch,"brand_id":"b2"},{**touch,"customer_id":"another"},
+                 {**touch,"received_at":"2026-09-14T03:00:00Z"},{**touch,"received_at":"2026-09-01T01:00:00Z"}]
+        row=read_fixture([fixture_order()],[fixture_payment()],touches)["orders"][0]
+        self.assertEqual(len(row["touches"]),1)
+        self.assertEqual(row["touches"][0]["ad_id"],"123")
+        self.assertEqual(row["acquisition"]["first_touch_at"],"2026-09-14T01:30:00Z")
+        self.assertNotIn("customer_id",row)
+        self.assertNotIn("brand_id",row)
+
+    def test_workload_uses_staffed_time_and_first_waiting_message(self):
+        def conv(id,**kw):
+            v=dict(id=id,brand_id="b1",channel="whatsapp",status="waiting",last_agent_reply_at=None,
+                   last_customer_message_at="2026-09-13T17:00:00Z");v.update(kw);return v
+        values={"brands":[{"id":"b1","slug":"carboncraft"}],
+            "conversations":[conv("old",last_agent_reply_at="2026-09-13T10:00:00Z",last_customer_message_at="2026-09-14T00:00:00Z"),
+              conv("new"),conv("done",last_agent_reply_at="2026-09-13T19:00:00Z"),conv("closed",status="closed")],
+            "messages":[{"conversation_id":"old","sender_type":"customer","created_at":"2026-09-13T12:00:00Z"},
+              {"conversation_id":"old","sender_type":"customer","created_at":"2026-09-14T00:00:00Z"},
+              {"conversation_id":"new","sender_type":"customer","created_at":"2026-09-13T17:00:00Z"},
+              {"conversation_id":"done","sender_type":"agent","agent_id":"a1","created_at":"2026-09-13T19:00:00Z"}],
+            "ad_referrals":[]}
+        r=read_sql_fixture(MODULE.build_workload_sql("2026-09-14T04:00:00Z"),values)
+        self.assertFalse(r["within_service_hours"])
+        self.assertEqual(r["active_conversations_24h"],3)
+        self.assertEqual(r["unanswered_24h"],2)
+        self.assertEqual(r["unanswered_over_30_staffed_minutes"],1)
+        self.assertEqual(r["oldest_unanswered_staffed_minutes"],150)
+        self.assertEqual(r["humans_responding_24h"],1)
+
+
+if __name__=="__main__":unittest.main()

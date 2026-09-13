@@ -93,6 +93,17 @@ class AttributionTests(unittest.TestCase):
         other = api._build_website_order_create(payload(), brand("metalexpress"), "Test", None, None)
         self.assertFalse(other.website_payment_unverified)
 
+    def test_d02_content_and_exact_identity_survive_stash_roundtrip(self):
+        for content in ("ace-control", "trader-challenger"):
+            acquisition={"experiment":"D02","arm":"prospecting","campaign_id":"100",
+                "adset_id":"200","ad_id":"300","utm_campaign":"cc-web-d02",
+                "utm_content":content,"first_touch_at":"2026-09-14T02:00:00Z",
+                "provenance":"website_click"}
+            data=payload(acquisition=acquisition)
+            restored=api.WebsiteOrderCreate.model_validate_json(data.model_dump_json())
+            built=api._build_website_order_create(restored,brand(),"Test",None,None)
+            self.assertEqual(built.acquisition.attribution_dict(),acquisition)
+
     def test_enrichment_preserves_first_touch_and_paid_state(self):
         o = order()
         o.acquisition = {"experiment": "D01", "ad_id": "original"}
