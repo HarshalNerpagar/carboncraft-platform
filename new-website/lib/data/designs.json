@@ -10,6 +10,8 @@
     "story_line": "Gold-tone charts and mountain artwork on a black metal card.",
     "description": "Gold-tone charts, mountain peaks and gold-bar artwork on a black metal card.",
     "image_note": "Image 1: design illustration. Image 2: actual workshop card.",
+    "show_review_summary": false,
+    "show_price_anchor": false,
     "name_slot": {
       "x": 8,
       "y": 78,

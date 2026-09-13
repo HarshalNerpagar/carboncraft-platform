@@ -18,6 +18,8 @@ interface RawDesign {
   story_line: string;
   description?: string;
   image_note?: string;
+  show_review_summary?: boolean;
+  show_price_anchor?: boolean;
   name_slot: {
     x: number;
     y: number;
@@ -37,6 +39,8 @@ export interface CatalogDesign {
   name: string;
   description?: string;
   imageNote?: string;
+  showReviewSummary?: boolean;
+  showPriceAnchor?: boolean;
   /** Internal category key (e.g. "signature"). */
   category: string;
   /** Display label (e.g. "Pop Culture"). */
@@ -174,6 +178,8 @@ const ALL: CatalogDesign[] = (designsJson as unknown as RawDesign[]).map((d) => 
   name: d.display_name,
   description: d.description,
   imageNote: d.image_note,
+  showReviewSummary: d.show_review_summary,
+  showPriceAnchor: d.show_price_anchor,
   category: d.category,
   categoryLabel: labelFor(d.category),
   categorySlug: slugForCategory(d.category),

@@ -311,18 +311,20 @@ export function ProductConfigurator({
           <PriceLockup
             className="mt-3"
             price={formatINR(total)}
-            anchor={formatINR(PRICING[tier].anchor)}
+            anchor={design.showPriceAnchor === false ? undefined : formatINR(PRICING[tier].anchor)}
             size="lg"
           />
 
-          <div className="mt-2 inline-flex items-center gap-1.5 text-sm text-text-muted">
-            <span className="text-laser-ink" aria-hidden>
-              ★
-            </span>
-            <span className="price-lockup text-ink">{rating.average}</span>
-            <span aria-hidden>·</span>
-            <span>{rating.count} reviews</span>
-          </div>
+          {design.showReviewSummary !== false && (
+            <div className="mt-2 inline-flex items-center gap-1.5 text-sm text-text-muted">
+              <span className="text-laser-ink" aria-hidden>
+                ★
+              </span>
+              <span className="price-lockup text-ink">{rating.average}</span>
+              <span aria-hidden>·</span>
+              <span>{rating.count} reviews</span>
+            </div>
+          )}
 
           {/* Tier — slim segmented control + one switching context line */}
           <div className="mt-6">
