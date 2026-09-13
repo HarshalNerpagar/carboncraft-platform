@@ -29,9 +29,9 @@ function storage() {
 }
 const query = "?experiment=D01&arm=prospecting&utm_source=meta&utm_medium=paid_social&utm_campaign=cc-web-d01&utm_content=ace-control&campaign_id=120000000000001&adset_id=120000000000002&ad_id=120000000000003";
 const eventId = "cc-first-paid-12345678-1234-1234-1234-123456789abc";
-function browser() {
+function browser(search = query) {
   const pixels = [];
-  global.window = { localStorage: storage(), sessionStorage: storage(), location: { search: query, pathname: "/design/ace-of-spades-feather" }, fbq: (...x) => pixels.push(x) };
+  global.window = { localStorage: storage(), sessionStorage: storage(), location: { search, pathname: "/design/ace-of-spades-feather" }, fbq: (...x) => pixels.push(x) };
   global.document = { referrer: "" };
   Object.defineProperty(global, "navigator", { configurable: true, value: { sendBeacon: () => true } });
   return pixels;
@@ -191,4 +191,70 @@ test("a broken GA sink cannot drop Meta, and absent bootstrap buffering is bound
   for (let i = 0; i < 110; i++) analytics.track({ name: "view_design", slug: "ace-of-spades-feather" });
   const drained = []; window.fbq = (...args) => drained.push(args); meta.flushMetaEvents();
   assert.equal(drained.length, 100); assert.equal(drained.filter(x => x[1] === "Purchase").length, 1);
+});
+
+
+const d02Query = query.replaceAll("D01", "D02").replaceAll("cc-web-d01", "cc-web-d02");
+test("D02 preserves creative and raw identity without reassigning an earlier D01 paid touch", () => {
+  const a = loader()("lib/acquisition.ts"); const now = Date.now();
+  for (const creative of ["ace-control", "trader-challenger"]) {
+    const search = d02Query.replace("ace-control", creative);
+    const s = storage(); const first = a.captureAcquisition(s, search, "/design/xau-usd-trader", now);
+    assert.equal(first.experiment, "D02"); assert.equal(first.arm, "prospecting");
+    assert.equal(first.utm_content, creative); assert.equal(first.ad_id, "120000000000003");
+    assert.deepEqual(a.captureAcquisition(s, d02Query, "/designs", now + 1000), first);
+    assert.deepEqual(a.captureAcquisition(s, "", "/checkout", now + 2000), first);
+    assert.equal(a.acquisitionFromUrl(search.replace("experiment=D02", "campaign=cc-web-d02"), "/designs").experiment, "D02");
+    assert.equal(a.acquisitionFromUrl(search.replace("experiment=D02", "experiment=CC-202609-D02"), "/designs").experiment, "D02");
+  }
+  const prior = storage(); const d01 = a.captureAcquisition(prior, query, "/designs", now);
+  assert.deepEqual(a.captureAcquisition(prior, d02Query, "/design/xau-usd-trader", now + 1000), d01);
+  assert.equal(a.captureAcquisition(prior, d02Query, "/design/xau-usd-trader", now + a.ACQUISITION_WINDOW_MS + 1).experiment, "D02");
+  assert.equal(a.acquisitionFromUrl("?experiment=D02&arm=retargeting", "/designs"), undefined);
+  assert.equal(a.acquisitionFromUrl("?experiment=D03&arm=prospecting", "/designs"), undefined);
+  const generic = a.acquisitionFromUrl(d02Query.replace("D02", "D03"), "/designs");
+  assert.equal(generic.experiment, undefined); assert.equal(generic.arm, undefined);
+  assert.equal(generic.ad_id, "120000000000003");
+});
+
+test("D02 WhatsApp help tags distinguish known creative labels without claiming native referrals", () => {
+  const a = loader()("lib/acquisition.ts");
+  const original = "https://wa.me/918999010753?text=" + encodeURIComponent("Help with my card [ad:web-d01-retargeting]");
+  for (const creative of ["ace-control", "trader-challenger", "unknown-creative", "private@example.invalid"]) {
+    const acq = a.acquisitionFromUrl(d02Query.replace("ace-control", encodeURIComponent(creative)), "/designs");
+    const decorated = a.attributedWhatsAppUrl(original, acq);
+    const text = new URL(decorated).searchParams.get("text");
+    const suffix = ["ace-control", "trader-challenger"].includes(creative) ? "-" + creative : "";
+    assert.equal(text, `Help with my card [ad:web-d02-prospecting${suffix}]`);
+    assert.equal(a.attributedWhatsAppUrl(decorated, acq), decorated);
+    assert.ok(!text.includes(acq.ad_id)); assert.equal(acq.provenance, "website_click");
+    assert.equal(a.attributedWhatsAppUrl("https://wa.me/910000000000", acq), "https://wa.me/910000000000");
+    assert.equal(a.attributedWhatsAppUrl(original, { ...acq, arm: "retargeting" }), original);
+  }
+});
+
+test("D02 gateway stash and finalization retain the same validated creative, first touch and raw ad IDs", () => {
+  const load = loader(); const a = load("lib/acquisition.ts"); const v = load("lib/checkout/validation.ts");
+  for (const creative of ["ace-control", "trader-challenger"]) {
+    const acquisition = a.acquisitionFromUrl(d02Query.replace("ace-control", creative), "/design/xau-usd-trader");
+    const order = { service: "diy", paymentOption: "advance", tier: "classic", method: "self", product: { name: "Trader", price: 2999 }, paymentDetails: { price: 2999, total: 2999, payNow: 1000 }, acquisition };
+    const stash = v.validateCreateRazorpayOrder({ amount: 100000, order });
+    const finalize = v.validateOrderCreate({ ...order, razorpayPaymentId: "pay_test", razorpayOrderId: "order_test", razorpaySignature: "mock" });
+    assert.equal(stash.ok, true); assert.equal(finalize.ok, true);
+    assert.deepEqual(stash.data.order.acquisition, acquisition); assert.deepEqual(finalize.data.acquisition, acquisition);
+  }
+});
+
+test("D02 dismissal makes no finalization request and cannot report a verified payment", async () => {
+  const pixels = browser(d02Query); const load = loader(); const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    return { ok: true, json: async () => ({ ok: true, orderId: "order_mock", keyId: "rzp_mock", amount: 100000 }) };
+  };
+  window.Razorpay = class { constructor(options) { this.options = options; } open() { this.options.modal.ondismiss(); } };
+  const result = await load("lib/checkout/razorpay.ts").startCheckout({ amount: 100000, description: "Test", order: { kind: "catalog" } });
+  assert.deepEqual(result, { status: "dismissed" }); assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.order.acquisition.experiment, "D02");
+  load("lib/analytics.ts").track({ name: "payment_pending" });
+  assert.equal(pixels.filter(x => x[1] === "Purchase").length, 0);
 });

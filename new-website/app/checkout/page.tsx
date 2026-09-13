@@ -295,13 +295,14 @@ function CheckoutInner() {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-5 py-16 text-center">
         <span className="mb-6 laser-dot laser-dot--pulse" aria-hidden />
-        <h1 className="display display-h2 text-ink">Payment processing</h1>
+        <h1 className="display display-h2 text-ink">Payment not confirmed</h1>
         <p className="mt-3 text-text-muted">
-          Please don&apos;t pay twice. We&apos;re checking your payment. Once it is verified,
-          we&apos;ll send your order confirmation on WhatsApp. Contact us if you need help.
+          We haven&apos;t confirmed a payment for this attempt. If you completed a payment,
+          please don&apos;t pay again. Contact us on WhatsApp to check its status.
+          If you didn&apos;t pay, you can return to checkout below.
         </p>
         <Button
-          href={waLink("Hi! I just paid on checkout and want to confirm my order")}
+          href={waLink("Hi! I need help checking the status of my checkout payment")}
           className="mt-8 w-full"
         >
           Check on WhatsApp ({WHATSAPP_DISPLAY})
