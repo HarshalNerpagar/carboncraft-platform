@@ -16,6 +16,8 @@ interface RawDesign {
   finishes: string[];
   bestseller: boolean;
   story_line: string;
+  description?: string;
+  image_note?: string;
   name_slot: {
     x: number;
     y: number;
@@ -33,6 +35,8 @@ export type ProductionType = "laser" | "color";
 export interface CatalogDesign {
   slug: string;
   name: string;
+  description?: string;
+  imageNote?: string;
   /** Internal category key (e.g. "signature"). */
   category: string;
   /** Display label (e.g. "Pop Culture"). */
@@ -168,6 +172,8 @@ function slugForCategory(key: string): string {
 const ALL: CatalogDesign[] = (designsJson as unknown as RawDesign[]).map((d) => ({
   slug: d.slug,
   name: d.display_name,
+  description: d.description,
+  imageNote: d.image_note,
   category: d.category,
   categoryLabel: labelFor(d.category),
   categorySlug: slugForCategory(d.category),
