@@ -296,11 +296,17 @@ export function ProductConfigurator({
               ))}
             </div>
           )}
+          {design.imageNote && (
+            <p className="mt-3 text-xs text-text-muted">{design.imageNote}</p>
+          )}
         </div>
 
         {/* ── BEAT 1 title/price/rating + BEAT 2 the choice (buy box) ── */}
         <div className="min-w-0">
           <h1 className="display display-h2 text-ink">{design.name}</h1>
+          {design.description && (
+            <p className="mt-3 text-base text-text-muted">{design.description}</p>
+          )}
 
           <PriceLockup
             className="mt-3"

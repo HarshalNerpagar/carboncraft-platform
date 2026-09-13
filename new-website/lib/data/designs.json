@@ -1,5 +1,30 @@
 [
   {
+    "slug": "xau-usd-trader",
+    "legacy_name": "xau_usd_trader",
+    "display_name": "XAU/USD Trader",
+    "category": "crypto",
+    "tags": ["trader", "xau", "usd", "gold", "chart", "black"],
+    "finishes": ["matte black"],
+    "bestseller": false,
+    "story_line": "Gold-tone charts and mountain artwork on a black metal card.",
+    "description": "Gold-tone charts, mountain peaks and gold-bar artwork on a black metal card.",
+    "image_note": "Image 1: design illustration. Image 2: actual workshop card.",
+    "name_slot": {
+      "x": 8,
+      "y": 78,
+      "maxWidth": 30,
+      "align": "left",
+      "color": "steel"
+    },
+    "render_status": "flat-crop",
+    "production_type": "laser",
+    "images": {
+      "main": "https://carboncraft.in/images/designs/xau-usd-trader/preview.webp",
+      "variants": ["https://carboncraft.in/images/designs/xau-usd-trader/workshop.webp"]
+    }
+  },
+  {
     "slug": "taurus-zodiac",
     "legacy_name": "taurus_zodiac_collection",
     "display_name": "Taurus Zodiac",
