@@ -197,7 +197,7 @@ test("a broken GA sink cannot drop Meta, and absent bootstrap buffering is bound
 const d02Query = query.replaceAll("D01", "D02").replaceAll("cc-web-d01", "cc-web-d02");
 test("D02 preserves creative and raw identity without reassigning an earlier D01 paid touch", () => {
   const a = loader()("lib/acquisition.ts"); const now = Date.now();
-  for (const creative of ["ace-control", "trader-challenger"]) {
+  for (const creative of ["ace-control", "trader-challenger", "lucky-number"]) {
     const search = d02Query.replace("ace-control", creative);
     const s = storage(); const first = a.captureAcquisition(s, search, "/design/xau-usd-trader", now);
     assert.equal(first.experiment, "D02"); assert.equal(first.arm, "prospecting");
@@ -220,11 +220,11 @@ test("D02 preserves creative and raw identity without reassigning an earlier D01
 test("D02 WhatsApp help tags distinguish known creative labels without claiming native referrals", () => {
   const a = loader()("lib/acquisition.ts");
   const original = "https://wa.me/918999010753?text=" + encodeURIComponent("Help with my card [ad:web-d01-retargeting]");
-  for (const creative of ["ace-control", "trader-challenger", "unknown-creative", "private@example.invalid"]) {
+  for (const creative of ["ace-control", "trader-challenger", "lucky-number", "unknown-creative", "private@example.invalid"]) {
     const acq = a.acquisitionFromUrl(d02Query.replace("ace-control", encodeURIComponent(creative)), "/designs");
     const decorated = a.attributedWhatsAppUrl(original, acq);
     const text = new URL(decorated).searchParams.get("text");
-    const suffix = ["ace-control", "trader-challenger"].includes(creative) ? "-" + creative : "";
+    const suffix = ["ace-control", "trader-challenger", "lucky-number"].includes(creative) ? "-" + creative : "";
     assert.equal(text, `Help with my card [ad:web-d02-prospecting${suffix}]`);
     assert.equal(a.attributedWhatsAppUrl(decorated, acq), decorated);
     assert.ok(!text.includes(acq.ad_id)); assert.equal(acq.provenance, "website_click");
@@ -235,7 +235,7 @@ test("D02 WhatsApp help tags distinguish known creative labels without claiming 
 
 test("D02 gateway stash and finalization retain the same validated creative, first touch and raw ad IDs", () => {
   const load = loader(); const a = load("lib/acquisition.ts"); const v = load("lib/checkout/validation.ts");
-  for (const creative of ["ace-control", "trader-challenger"]) {
+  for (const creative of ["ace-control", "trader-challenger", "lucky-number"]) {
     const acquisition = a.acquisitionFromUrl(d02Query.replace("ace-control", creative), "/design/xau-usd-trader");
     const order = { service: "diy", paymentOption: "advance", tier: "classic", method: "self", product: { name: "Trader", price: 2999 }, paymentDetails: { price: 2999, total: 2999, payNow: 1000 }, acquisition };
     const stash = v.validateCreateRazorpayOrder({ amount: 100000, order });
