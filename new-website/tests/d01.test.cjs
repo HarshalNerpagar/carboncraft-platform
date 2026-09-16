@@ -195,9 +195,10 @@ test("a broken GA sink cannot drop Meta, and absent bootstrap buffering is bound
 
 
 const d02Query = query.replaceAll("D01", "D02").replaceAll("cc-web-d01", "cc-web-d02");
+const d02Creatives = ["ace-control", "trader-challenger", "lucky-number", "ace-discovery", "crown-discovery", "zodiac-cancer"];
 test("D02 preserves creative and raw identity without reassigning an earlier D01 paid touch", () => {
   const a = loader()("lib/acquisition.ts"); const now = Date.now();
-  for (const creative of ["ace-control", "trader-challenger", "lucky-number"]) {
+  for (const creative of d02Creatives) {
     const search = d02Query.replace("ace-control", creative);
     const s = storage(); const first = a.captureAcquisition(s, search, "/design/xau-usd-trader", now);
     assert.equal(first.experiment, "D02"); assert.equal(first.arm, "prospecting");
@@ -220,11 +221,11 @@ test("D02 preserves creative and raw identity without reassigning an earlier D01
 test("D02 WhatsApp help tags distinguish known creative labels without claiming native referrals", () => {
   const a = loader()("lib/acquisition.ts");
   const original = "https://wa.me/918999010753?text=" + encodeURIComponent("Help with my card [ad:web-d01-retargeting]");
-  for (const creative of ["ace-control", "trader-challenger", "lucky-number", "unknown-creative", "private@example.invalid"]) {
+  for (const creative of [...d02Creatives, "unknown-creative", "private@example.invalid"]) {
     const acq = a.acquisitionFromUrl(d02Query.replace("ace-control", encodeURIComponent(creative)), "/designs");
     const decorated = a.attributedWhatsAppUrl(original, acq);
     const text = new URL(decorated).searchParams.get("text");
-    const suffix = ["ace-control", "trader-challenger", "lucky-number"].includes(creative) ? "-" + creative : "";
+    const suffix = d02Creatives.includes(creative) ? "-" + creative : "";
     assert.equal(text, `Help with my card [ad:web-d02-prospecting${suffix}]`);
     assert.equal(a.attributedWhatsAppUrl(decorated, acq), decorated);
     assert.ok(!text.includes(acq.ad_id)); assert.equal(acq.provenance, "website_click");
@@ -235,13 +236,35 @@ test("D02 WhatsApp help tags distinguish known creative labels without claiming 
 
 test("D02 gateway stash and finalization retain the same validated creative, first touch and raw ad IDs", () => {
   const load = loader(); const a = load("lib/acquisition.ts"); const v = load("lib/checkout/validation.ts");
-  for (const creative of ["ace-control", "trader-challenger", "lucky-number"]) {
+  for (const creative of d02Creatives) {
     const acquisition = a.acquisitionFromUrl(d02Query.replace("ace-control", creative), "/design/xau-usd-trader");
     const order = { service: "diy", paymentOption: "advance", tier: "classic", method: "self", product: { name: "Trader", price: 2999 }, paymentDetails: { price: 2999, total: 2999, payNow: 1000 }, acquisition };
     const stash = v.validateCreateRazorpayOrder({ amount: 100000, order });
     const finalize = v.validateOrderCreate({ ...order, razorpayPaymentId: "pay_test", razorpayOrderId: "order_test", razorpaySignature: "mock" });
     assert.equal(stash.ok, true); assert.equal(finalize.ok, true);
     assert.deepEqual(stash.data.order.acquisition, acquisition); assert.deepEqual(finalize.data.acquisition, acquisition);
+  }
+});
+
+test("D02 discovery cells keep distinct first ad-set identities and replace old WhatsApp markers", () => {
+  const a = loader()("lib/acquisition.ts"); const now = Date.now();
+  const creatives = ["ace-discovery", "crown-discovery", "zodiac-cancer"];
+  for (const [index, creative] of creatives.entries()) {
+    const adset = String(120000000000100 + index); const ad = String(120000000000200 + index);
+    const search = d02Query.replace("ace-control", creative).replace("120000000000002", adset).replace("120000000000003", ad);
+    const s = storage(); const first = a.captureAcquisition(s, search, "/designs", now);
+    assert.equal(first.adset_id, adset); assert.equal(first.ad_id, ad);
+    assert.deepEqual(a.captureAcquisition(s, d02Query, "/design/cancer", now + 1000), first);
+    assert.deepEqual(a.captureAcquisition(s, "", "/checkout", now + 2000), first);
+    for (const previous of d02Creatives) {
+      const original = "https://wa.me/918999010753?text=" + encodeURIComponent(`Help choosing [ad:web-d02-prospecting-${previous}]`);
+      const decorated = a.attributedWhatsAppUrl(original, first);
+      assert.equal(new URL(decorated).searchParams.get("text"), `Help choosing [ad:web-d02-prospecting-${creative}]`);
+      assert.equal(a.attributedWhatsAppUrl(decorated, first), decorated);
+    }
+    const oldStorage = storage(); const oldTouch = a.captureAcquisition(oldStorage, d02Query, "/designs", now);
+    assert.deepEqual(a.captureAcquisition(oldStorage, search, "/designs", now + 1000), oldTouch);
+    assert.equal(a.captureAcquisition(oldStorage, search, "/designs", now + a.ACQUISITION_WINDOW_MS + 1).utm_content, creative);
   }
 });
 

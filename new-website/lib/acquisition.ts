@@ -26,7 +26,10 @@ const EXPERIMENTS = {
   D02: ["prospecting"],
   P03: ["prospecting"],
 } as const;
-const D02_CREATIVES = new Set(["ace-control", "trader-challenger", "lucky-number"]);
+const D02_CREATIVES = new Set([
+  "ace-control", "trader-challenger", "lucky-number",
+  "ace-discovery", "crown-discovery", "zodiac-cancer",
+]);
 const P03_CREATIVES = new Set(["ace-control", "trader-reference", "lucky-number"]);
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const label = (v: unknown, max = 100): string | undefined =>
@@ -139,7 +142,7 @@ export function attributedWhatsAppUrl(href: string, acquisition: Acquisition | u
     const creatives = experiment === "D02" ? D02_CREATIVES : experiment === "P03" ? P03_CREATIVES : undefined;
     const creative = creatives?.has(acquisition.utm_content ?? "") ? `-${acquisition.utm_content}` : "";
     const marker = `[ad:web-${experiment.toLowerCase()}-${acquisition.arm}${creative}]`;
-    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-(?:d01-(?:prospecting|retargeting)|d02-prospecting(?:-(?:ace-control|trader-challenger|lucky-number))?|p03-prospecting(?:-(?:ace-control|trader-reference|lucky-number))?)\]/g, "");
+    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-(?:d01-(?:prospecting|retargeting)|d02-prospecting(?:-(?:ace-control|trader-challenger|lucky-number|ace-discovery|crown-discovery|zodiac-cancer))?|p03-prospecting(?:-(?:ace-control|trader-reference|lucky-number))?)\]/g, "");
     url.searchParams.set("text", `${context.trim()} ${marker}`.trim());
     return url.toString();
   } catch { return href; }
