@@ -17,7 +17,7 @@
     "bestseller": false,
     "story_line": "A bold number 7 topped with a crown on gold-tone metal.",
     "description": "The crowned number 7 design from our workshop Reel, on a gold-tone metal card.",
-    "image_note": "Actual workshop card, shown after and before chip transfer. This design features the number 7.",
+    "image_note": "Design illustration · Crown 7.",
     "show_review_summary": false,
     "show_price_anchor": false,
     "name_slot": {
@@ -30,10 +30,8 @@
     "render_status": "flat-crop",
     "production_type": "laser",
     "images": {
-      "main": "https://carboncraft.in/images/designs/crown-7/finished.webp",
-      "variants": [
-        "https://carboncraft.in/images/designs/crown-7/workshop.webp"
-      ]
+      "main": "https://carboncraft.in/images/designs/crown-7/catalogue-v1.webp",
+      "variants": []
     }
   },
   {

@@ -20,3 +20,17 @@ Images are authentic frames extracted from the already stored CarbonCraft video 
 - Private local smoke script/result: `/tmp/cc-d02-crown-browser.cjs`, `/tmp/cc-d02-crown-browser-results.json`; build log `/tmp/carboncraft-d02-crown-website-build.log`.
 
 Unrelated `config/Caddyfile` working changes were preserved. No backend deployment, CAPI change or scheduler action.
+
+## 01:55 IST — founder-requested clean catalogue illustration
+
+The founder requested a clean generated Crown 7 catalogue image instead of workshop screenshots. This supersedes the earlier displayed-gallery description above; previous deployment observations remain historical.
+
+Root generated and visually approved the illustration with the built-in image tool using exact product and catalogue references. [Generation prompt, references and review](/opt/carboncraft-ads/docs/creative/2026-09-17-crown-catalogue-image.md). Original output: `/root/.codex/generated_images/01a090fd-377d-7e41-9fbb-e379378530f0/exec-e39b389f-8f5c-496f-853c-b5892e5f8924.png`.
+
+The source was visually inspected, then encoded to `new-website/public/images/designs/crown-7/catalogue-v1.webp` at quality 92 without resizing, cropping or visual edits (about 100KB). Crown's main image now uses this versioned static asset, `variants=[]` removes workshop screenshots from the displayed gallery, and the note reads **“Design illustration · Crown 7.”** Historic image files remain for traceback. Product prices, acquisition tracking, checkout and payment behavior were unchanged.
+
+Full production build passed. Deployed only website-next; image `sha256:0144dc3cb83f1551f87d85ba0b8f27b1605f2b4aff9a670d833471a035ca47f3`. Container and public health check verified healthy. Previous image `sha256:830938380c3c32ce56a48964fcc079302ae1842b947491bba36337b18cd75d3d` is the rollback reference.
+
+Live Chromium checks completed **17 September 01:55:16 IST** at mobile 390×844 and desktop 1440×1000: catalogue tile and Crown PDP load `catalogue-v1.webp`; no old workshop images or thumbnail buttons are displayed; illustration label and both Classic prices verified; zero page errors and zero order/payment requests. The first smoke counter incorrectly counted blocked third-party analytics POST attempts as writes; the rerun counted payment/order attempts separately while continuing to block all non-GET requests. No production mutation occurred in either browser test. Desktop and mobile screenshots were visually reviewed. Local artifacts: `/tmp/cc-crown-image-live-results.json`, `/tmp/cc-crown-clean-mobile.png`, `/tmp/cc-crown-clean-desktop.png`; build log `/tmp/carboncraft-crown-catalogue-image-build.log`.
+
+No Meta change, backend deployment, CAPI change, customer send or scheduler action. Unrelated Caddyfile changes remain preserved.
