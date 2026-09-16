@@ -24,8 +24,10 @@ const UTM_FIELDS = ["utm_source", "utm_medium", "utm_campaign", "utm_content"] a
 const EXPERIMENTS = {
   D01: ["prospecting", "retargeting"],
   D02: ["prospecting"],
+  P03: ["prospecting"],
 } as const;
 const D02_CREATIVES = new Set(["ace-control", "trader-challenger"]);
+const P03_CREATIVES = new Set(["ace-control", "trader-reference", "lucky-number"]);
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const label = (v: unknown, max = 100): string | undefined =>
   typeof v === "string" && /^[A-Za-z0-9_. -]+$/.test(v) ? v.trim().slice(0, max) || undefined : undefined;
@@ -66,7 +68,7 @@ export function acquisitionFromUrl(search: string, pathname: string, now = Date.
   const q = new URLSearchParams(search);
   return normalizeAcquisition({
     ...Object.fromEntries([...UTM_FIELDS, "experiment", "arm", "campaign_id", "adset_id", "ad_id"].map(k => [k, q.get(k)])),
-    experiment: q.get("experiment") ?? ({ "cc-web-d01": "D01", "cc-web-d02": "D02" } as Record<string, string>)[q.get("campaign") ?? ""],
+    experiment: q.get("experiment") ?? ({ "cc-web-d01": "D01", "cc-web-d02": "D02", "cc-web-p03": "P03" } as Record<string, string>)[q.get("campaign") ?? ""],
     arm: q.get("arm") ?? q.get("cc_arm"),
     campaign_id: q.get("campaign_id") ?? q.get("cc_campaign_id"),
     adset_id: q.get("adset_id") ?? q.get("cc_adset_id"),
@@ -130,14 +132,14 @@ export function attributedWhatsAppUrl(href: string, acquisition: Acquisition | u
   if (!acquisition?.arm) return href;
   const experiment = acquisition.experiment;
   if (!(experiment === "D01" && EXPERIMENTS.D01.includes(acquisition.arm)) &&
-      !(experiment === "D02" && acquisition.arm === "prospecting")) return href;
+      !((experiment === "D02" || experiment === "P03") && acquisition.arm === "prospecting")) return href;
   try {
     const url = new URL(href);
     if (url.protocol !== "https:" || url.hostname !== "wa.me" || url.pathname !== "/918999010753") return href;
-    const creative = experiment === "D02" && D02_CREATIVES.has(acquisition.utm_content ?? "")
-      ? `-${acquisition.utm_content}` : "";
+    const creatives = experiment === "D02" ? D02_CREATIVES : experiment === "P03" ? P03_CREATIVES : undefined;
+    const creative = creatives?.has(acquisition.utm_content ?? "") ? `-${acquisition.utm_content}` : "";
     const marker = `[ad:web-${experiment.toLowerCase()}-${acquisition.arm}${creative}]`;
-    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-(?:d01-(?:prospecting|retargeting)|d02-prospecting(?:-(?:ace-control|trader-challenger))?)\]/g, "");
+    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-(?:d01-(?:prospecting|retargeting)|d02-prospecting(?:-(?:ace-control|trader-challenger))?|p03-prospecting(?:-(?:ace-control|trader-reference|lucky-number))?)\]/g, "");
     url.searchParams.set("text", `${context.trim()} ${marker}`.trim());
     return url.toString();
   } catch { return href; }

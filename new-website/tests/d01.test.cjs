@@ -258,3 +258,54 @@ test("D02 dismissal makes no finalization request and cannot report a verified p
   load("lib/analytics.ts").track({ name: "payment_pending" });
   assert.equal(pixels.filter(x => x[1] === "Purchase").length, 0);
 });
+
+
+const p03Query = query.replaceAll("D01", "P03").replaceAll("cc-web-d01", "cc-web-p03");
+test("P03 catalogue acquisition survives another design and checkout without taking over an earlier paid touch", () => {
+  const a = loader()("lib/acquisition.ts"); const now = Date.now();
+  for (const creative of ["ace-control", "trader-reference", "lucky-number"]) {
+    const search = p03Query.replace("ace-control", creative);
+    const s = storage(); const first = a.captureAcquisition(s, search, "/designs", now);
+    assert.equal(first.experiment, "P03"); assert.equal(first.arm, "prospecting");
+    assert.equal(first.utm_campaign, "cc-web-p03"); assert.equal(first.utm_content, creative);
+    assert.equal(first.ad_id, "120000000000003"); assert.equal(first.landing_path, "/designs");
+    const reload = loader()("lib/acquisition.ts");
+    assert.deepEqual(reload.captureAcquisition(s, "", "/design/audi-sport", now + 1000), first);
+    assert.deepEqual(reload.captureAcquisition(s, "", "/checkout", now + 2000), first);
+    assert.equal(a.acquisitionFromUrl(search.replace("experiment=P03", "campaign=cc-web-p03"), "/designs").experiment, "P03");
+    assert.equal(a.acquisitionFromUrl(search.replace("experiment=P03", "experiment=CC-202609-P03"), "/designs").experiment, "P03");
+  }
+  const prior = storage(); const d02 = a.captureAcquisition(prior, d02Query, "/design/xau-usd-trader", now);
+  assert.deepEqual(a.captureAcquisition(prior, p03Query, "/designs", now + 1000), d02);
+  assert.equal(a.captureAcquisition(prior, p03Query, "/designs", now + a.ACQUISITION_WINDOW_MS + 1).experiment, "P03");
+  assert.equal(a.acquisitionFromUrl("?experiment=P03&arm=retargeting", "/designs"), undefined);
+});
+
+test("P03 WhatsApp help keeps only a single bounded creative tag and never invents an ad referral", () => {
+  const a = loader()("lib/acquisition.ts");
+  for (const creative of ["ace-control", "trader-reference", "lucky-number", "unknown-creative"]) {
+    const acq = a.acquisitionFromUrl(p03Query.replace("ace-control", creative), "/designs");
+    const original = "https://wa.me/918999010753?text=" + encodeURIComponent("Help choosing a design [ad:web-d02-prospecting-ace-control]");
+    const decorated = a.attributedWhatsAppUrl(original, acq);
+    const suffix = creative === "unknown-creative" ? "" : `-${creative}`;
+    assert.equal(new URL(decorated).searchParams.get("text"), `Help choosing a design [ad:web-p03-prospecting${suffix}]`);
+    assert.equal(a.attributedWhatsAppUrl(decorated, acq), decorated);
+    assert.equal(acq.provenance, "website_click");
+    assert.ok(!new URL(decorated).searchParams.get("text").includes(acq.ad_id));
+    assert.equal(a.attributedWhatsAppUrl("https://wa.me/910000000000", acq), "https://wa.me/910000000000");
+  }
+});
+
+test("P03 gateway stash and finalization preserve catalogue origin when a different design is purchased", () => {
+  const load = loader(); const a = load("lib/acquisition.ts"); const v = load("lib/checkout/validation.ts");
+  for (const creative of ["ace-control", "trader-reference", "lucky-number"]) {
+    const acquisition = a.acquisitionFromUrl(p03Query.replace("ace-control", creative), "/designs");
+    const order = { service: "diy", paymentOption: "advance", tier: "classic", method: "self", product: { name: "Audi Sport", price: 2999 }, paymentDetails: { price: 2999, total: 2999, payNow: 1000 }, acquisition };
+    const stash = v.validateCreateRazorpayOrder({ amount: 100000, order });
+    const finalize = v.validateOrderCreate({ ...order, razorpayPaymentId: "pay_test", razorpayOrderId: "order_test", razorpaySignature: "mock" });
+    assert.equal(stash.ok, true); assert.equal(finalize.ok, true);
+    assert.deepEqual(stash.data.order.acquisition, acquisition); assert.deepEqual(finalize.data.acquisition, acquisition);
+    assert.equal(finalize.data.product.name, "Audi Sport");
+    assert.equal(finalize.data.acquisition.landing_path, "/designs");
+  }
+});
