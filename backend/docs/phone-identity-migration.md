@@ -37,7 +37,7 @@ introduce prefix heuristics to choose between them.
 5. Stop all three writers: backend, queue-worker, scheduler. Incoming WhatsApp
    webhook requests during downtime receive an error and are eligible for Meta retry;
    queued jobs remain in Redis. Keep this cutover brief.
-6. Run `alembic upgrade head` using the new backend image. It locks the customers
+6. Run `python -m alembic upgrade head` using the new backend image. It locks the customers
    table, derives identities from every inbound message, rejects conflicting or
    unrecognized evidence, updates in place, widens phone storage, and adds the
    constraint in one transaction. No customers are merged or messages replayed.
@@ -89,3 +89,32 @@ identity conflicts, maximum length, nullable phones, and constraint enforcement.
 Pre-deployment validation on 2026-09-17: 116 unit/flow/database checks passed;
 14 optional Redis integration cases were skipped because no disposable Redis
 socket was configured. Backend image and dashboard TypeScript/Vite builds passed.
+
+## Production result
+
+Deployed 2026-09-17 at approximately 07:04 UTC (12:34 IST), application commit
+`0819bab`. Baseline rollback commit: `9a656ee`. The fresh cutover audit covered
+21,391 phone-bearing contacts; all were normalized, including the 13 previously
+misrouted contacts. The 8,544 customers without phones were preserved. No identity
+conflicts were found. Post-deployment audit: zero planned updates and zero
+misrouted identities. The migration also corrected 25 misleading failure labels
+without altering delivery status/timestamps.
+
+The actual CRM conversation serializer now returns Varun's phone as `+6591919195`;
+outbound conversion produces `6591919195`. His existing conversation ID and
+message history were preserved. No test messages were sent to customers. Delivery
+of a new reply still requires an actual send and its WhatsApp delivery receipt.
+
+Backend, queue-worker, and scheduler run the same image:
+`sha256:ca8efd9e9921fb4483d47396517f5f5f79f48dec52089073905cb91d714928b1`.
+All four redeployed services, including the dashboard, passed health checks.
+No application errors appeared in the initial post-deployment log inspection.
+
+Backups (private, excluded from Git):
+- `database-before.dump`: full PostgreSQL custom-format backup; archive listing verified.
+- `phone-evidence-before.json`: first read-only identity audit.
+- `phone-evidence-cutover.json`: exact identity evidence after writers stopped;
+  use this version for a targeted identity rollback.
+
+Use `python -m alembic ...` from `/app` so the application package is available to
+Alembic, consistent with the application's existing migration environment.
