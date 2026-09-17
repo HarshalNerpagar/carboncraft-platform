@@ -48,6 +48,9 @@ function ChatPanel({
   const {
     selectedConversation,
     selectedConversationId,
+    isChatLoading,
+    chatError,
+    retryChat,
     agents,
     agent,
     isAdmin,
@@ -257,7 +260,12 @@ function ChatPanel({
     return (
       <div className="flex-1 flex flex-col bg-gray-50 overscroll-contain">
         <div className="flex items-center justify-center h-full text-gray-500">
-          Select a conversation to start chatting
+          <div role={chatError ? 'alert' : 'status'}>
+            {chatError ? 'Could not load this conversation.' :
+              isChatLoading ? 'Loading conversation…' : 'Select a conversation to start chatting'}
+            {chatError && <button onClick={() => retryChat()} className="ml-2 underline">Retry chat</button>}
+            {onBack && <button onClick={onBack} className="block mt-3 underline">Back to inbox</button>}
+          </div>
         </div>
       </div>
     );
@@ -265,6 +273,12 @@ function ChatPanel({
 
   return (
     <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-gray-50 overscroll-contain overflow-hidden">
+      {chatError && (
+        <div role="alert" className="px-4 py-2 text-sm text-status-urgent bg-status-urgent-tint">
+          Could not refresh this conversation.{' '}
+          <button onClick={() => retryChat()} className="underline">Retry chat</button>
+        </div>
+      )}
       {/* Chat Header */}
       <ChatHeader
         conversation={selectedConversation}

@@ -9,7 +9,7 @@ import { OrderCustomerBadge } from '../../../../components/inbox/OrderContext';
  * - Full-width on mobile with touch-optimized items
  */
 
-import { memo, useCallback, useRef, useEffect } from 'react';
+import { memo, useCallback, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Search, Loader2, Instagram, Clock, AlertTriangle, Megaphone } from 'lucide-react';
 import clsx from 'clsx';
@@ -72,7 +72,9 @@ function ConversationList() {
     setSearchQuery,
     filteredConversations,
     selectedConversationId,
-    isLoading,
+    isListLoading,
+    listError,
+    retryList,
     agents,
     agent,
     // View scope (drives which contextual signals the card shows)
@@ -106,6 +108,10 @@ function ConversationList() {
     getScrollElement: () => parentRef.current,
     estimateSize: () => ITEM_HEIGHT,
     overscan: 6,
+    // Initialize the virtualizer itself at the saved position on mobile remount.
+    // A later DOM-only scroll restoration races its initial offset of zero.
+    initialOffset: () => isMobile ? listScrollTopRef.current : 0,
+    getItemKey: useCallback((index: number) => filteredConversations[index].id, [filteredConversations]),
   });
 
   const handleSelect = useCallback(
@@ -117,23 +123,13 @@ function ConversationList() {
   );
 
   // --- Mobile: preserve list scroll position across the chat<->list cycle ---
-  // Capture on scroll (a detached node reads scrollTop=0 at unmount, so we can't
-  // rely on a cleanup) and restore once after returning from a chat.
+  // Capture on scroll; a detached node reads zero during unmount. The
+  // virtualizer restores this offset when the mobile list mounts again.
   const handleListScroll = useCallback(() => {
     if (isMobile && parentRef.current) {
       listScrollTopRef.current = parentRef.current.scrollTop;
     }
   }, [isMobile, listScrollTopRef]);
-
-  const didRestoreScrollRef = useRef(false);
-  useEffect(() => {
-    if (!isMobile || didRestoreScrollRef.current) return;
-    const el = parentRef.current;
-    if (el && filteredConversations.length > 0 && listScrollTopRef.current > 0) {
-      el.scrollTop = listScrollTopRef.current;
-      didRestoreScrollRef.current = true;
-    }
-  }, [isMobile, filteredConversations.length, listScrollTopRef]);
 
   return (
     <div className={clsx(
@@ -189,14 +185,22 @@ function ConversationList() {
         </div>
       </div>
 
-      {/* Conversation List */}
-      <div ref={parentRef} onScroll={handleListScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum">
-        {isLoading ? (
+      {/* A refresh failure keeps the already-loaded list and its scroll height. */}
+      {listError && (
+        <div role="alert" className="px-3 py-2 text-sm text-status-urgent bg-status-urgent-tint">
+          Could not refresh conversations.{' '}
+          <button onClick={() => retryList()} className="underline">Retry list</button>
+        </div>
+      )}
+
+      {/* Keep this viewport and its rows intact while the selected chat loads. */}
+      <div ref={parentRef} data-testid="conversation-list-scroll" onScroll={handleListScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum">
+        {isListLoading && filteredConversations.length === 0 ? (
           <div className="flex items-center justify-center h-48">
             <Loader2 className="w-6 h-6 text-ink-faint animate-spin" />
           </div>
         ) : filteredConversations.length === 0 ? (
-          <div className="p-8 text-center text-ink-muted text-sm">No conversations found</div>
+          <div className="p-8 text-center text-ink-muted text-sm">{listError ? 'Conversations are unavailable' : 'No conversations found'}</div>
         ) : (
           <>
             <div

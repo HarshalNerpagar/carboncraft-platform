@@ -20,7 +20,7 @@
 
 import { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
-import { Loader2, AlertCircle, PanelRightOpen } from 'lucide-react';
+import { Loader2, PanelRightOpen } from 'lucide-react';
 import { InboxProvider, useInbox, useBackDismiss } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
@@ -55,7 +55,6 @@ function InboxContent() {
     filteredConversations,
     allConversations,
     agents,
-    error,
     searchQuery,
     setSearchQuery,
     setFolder,
@@ -270,21 +269,6 @@ function InboxContent() {
       setSelectedConversationId(filteredConversations[0].id);
     }
   }, [filteredConversations.length, searchQuery, searchParams, setSelectedConversationId]);
-
-  // Error state
-  if (error) {
-    return (
-      <div className="h-screen flex items-center justify-center">
-        <div className="text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <p className="text-gray-600">Failed to load conversations</p>
-          <p className="text-sm text-gray-400 mt-1">
-            Make sure the backend server is running
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="h-dvh flex relative overflow-hidden">

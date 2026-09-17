@@ -101,8 +101,12 @@ interface InboxContextState {
   allConversations: Conversation[];
   filteredConversations: Conversation[];
   agents: Agent[];
-  isLoading: boolean;
-  error: Error | null;
+  isListLoading: boolean;
+  listError: Error | null;
+  retryList: () => void;
+  isChatLoading: boolean;
+  chatError: Error | null;
+  retryChat: () => void;
 
   // Infinite Scroll
   hasNextPage: boolean;
@@ -275,6 +279,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     data: infiniteData,
     isLoading: conversationsLoading,
     error: conversationsError,
+    refetch: retryList,
     hasNextPage: hasNextPageRaw,
     isFetchingNextPage,
     fetchNextPage: fetchNextPageRaw,
@@ -339,7 +344,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
 
   // Load the exact conversation independently of the currently loaded list page.
   // Only the open chat refreshes in the background; no polling of the full inbox.
-  const { data: selectedDetail, error: selectedError, isLoading: selectedLoading } = useQuery({
+  const { data: selectedDetail, error: selectedError, isLoading: selectedLoading, refetch: retryChat } = useQuery({
     queryKey: ['conversation', selectedConversationId],
     queryFn: () => getConversation(selectedConversationId!),
     enabled: !!selectedConversationId,
@@ -354,8 +359,12 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
     return candidate as Conversation;
   }, [selectedDetail, allConversations, selectedConversationId, lockedBrandSlug]);
 
-  const isLoading = conversationsLoading || (!!selectedConversationId && selectedLoading);
-  const error = (conversationsError || selectedError) as Error | null;
+  // Loading a chat must never collapse the list's scrollable content. Each
+  // independently fetched resource owns its loading and error presentation.
+  const isListLoading = conversationsLoading;
+  const listError = conversationsError as Error | null;
+  const isChatLoading = !!selectedConversationId && selectedLoading;
+  const chatError = selectedError as Error | null;
 
   // Infinite scroll helpers
   const hasNextPage = hasNextPageRaw ?? false;
@@ -535,8 +544,12 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       allConversations,
       filteredConversations,
       agents,
-      isLoading,
-      error,
+      isListLoading,
+      listError,
+      retryList,
+      isChatLoading,
+      chatError,
+      retryChat,
       // Infinite scroll
       hasNextPage,
       isFetchingNextPage,
@@ -590,8 +603,12 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
       allConversations,
       filteredConversations,
       agents,
-      isLoading,
-      error,
+      isListLoading,
+      listError,
+      retryList,
+      isChatLoading,
+      chatError,
+      retryChat,
       hasNextPage,
       isFetchingNextPage,
       fetchNextPage,
