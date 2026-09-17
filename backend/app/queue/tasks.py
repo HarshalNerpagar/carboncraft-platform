@@ -107,11 +107,10 @@ async def send_shipment_tracking_task(ctx, shipment_id: str) -> None:
         cust = next((o.customer for o in orders if o.customer), None)
         phone = (cust.phone if cust else None) or shipment.ship_to_phone
         from app.utils.phone import normalize_phone_for_db, to_wa_send_number
-        stored = normalize_phone_for_db(phone or "")
-        if len(stored) < 10:
+        if not phone:
             logger.warning("tracking notify: no usable phone", shipment=shipment.shipment_number)
             return
-        digits = to_wa_send_number(stored)
+        digits = to_wa_send_number(normalize_phone_for_db(phone))
 
         channel = await get_brand_whatsapp_channel(db, shipment.brand_id)
         if channel is None:

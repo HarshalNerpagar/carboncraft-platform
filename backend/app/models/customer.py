@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, Integer, String, Text, func
+from sqlalchemy import CheckConstraint, Boolean, DateTime, Enum, Float, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -51,6 +51,9 @@ class Customer(Base):
     """
 
     __tablename__ = "customers"
+    __table_args__ = (
+        CheckConstraint("phone IS NULL OR phone ~ '^\\+[1-9][0-9]{6,14}$'", name="ck_customers_phone_international"),
+    )
 
     # Primary Key
     id: Mapped[UUID] = mapped_column(
@@ -64,7 +67,7 @@ class Customer(Base):
     # IGSID) can exist. UNIQUE is kept — Postgres allows many NULLs, so WhatsApp
     # de-duplication by phone still holds.
     phone: Mapped[Optional[str]] = mapped_column(
-        String(15),
+        String(16),
         unique=True,
         index=True,
         nullable=True,

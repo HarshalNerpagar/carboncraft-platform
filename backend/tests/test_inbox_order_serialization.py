@@ -11,7 +11,7 @@ from app.services.customer_order_context import empty_order_context
 
 
 def conversation(customer_id,brand_id):
-    customer=NS(id=customer_id,phone="9000000000",name="Example",instagram_username=None,
+    customer=NS(id=customer_id,phone="+919000000000",name="Example",instagram_username=None,
                 profile_picture_url=None,lead_status=None,lead_score=0)
     return NS(id=uuid4(),customer_id=customer_id,brand_id=brand_id,channel_id=None,customer=customer,
               channel=ConversationChannel.WHATSAPP,status=ConversationStatus.WAITING,

@@ -17,7 +17,7 @@ class GreetingSequenceTests(unittest.IsolatedAsyncioTestCase):
         brand=NS(id=uuid4(),slug="carboncraft")
         channel=NS(id=uuid4(),brand_id=brand.id,is_active=True,greeting_enabled=True,
                    channel_type=ConversationChannel.WHATSAPP,phone_number_id="905436155992099")
-        customer=NS(id=uuid4(),phone="8149804558")
+        customer=NS(id=uuid4(),phone="+918149804558")
         conv=NS(id=uuid4(),channel_id=channel.id,customer_id=customer.id,
                 last_customer_message_at=datetime.now(timezone.utc),last_greeted_at=datetime.now(timezone.utc))
         return channel,customer,conv,brand
@@ -53,7 +53,7 @@ class GreetingSequenceTests(unittest.IsolatedAsyncioTestCase):
         for wrong_phone in (True,False):
             channel,customer,conv,brand=self.setup_objects()
             if wrong_phone:
-                customer.phone="9000000000"
+                customer.phone="+919000000000"
             else:
                 conv.last_customer_message_at-=timedelta(hours=25)
             with patch.object(seq,"get_arq_pool",AsyncMock()) as pool:

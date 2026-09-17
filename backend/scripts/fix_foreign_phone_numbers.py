@@ -273,4 +273,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit("Retired: use scripts/audit_phone_identities.py and the canonical_customer_phones_001 migration. Legacy normalization can conflate different people.")

@@ -57,7 +57,7 @@ class NotificationService:
             return await WhatsAppService().log_outbound_message(
                 db,
                 content=content,
-                phone=phone,
+                phone=normalize_phone_for_db(phone),
                 whatsapp_message_id=whatsapp_message_id,
                 brand_id=brand_id,
             )
@@ -105,7 +105,7 @@ class NotificationService:
         # the approved template, and return failure if Meta does not accept it.
         # payment_type / estimated_delivery / track_url remain accepted for
         # callers, but cannot add fields absent from the approved template.
-        phone = to_wa_send_number(normalize_phone_for_db(phone))
+        phone = normalize_phone_for_db(phone)
         customer_name = self._confirmation_name(customer_name)
         product_name = (product_name or "").strip() or "Metal Card"
         wa = client or self.whatsapp
@@ -315,7 +315,7 @@ Track your order: carboncraft.in/track?order={order_number}"""
 
         try:
             result = await self.whatsapp.send_text_message(
-                to=phone,
+                to=to_wa_send_number(normalize_phone_for_db(phone)),
                 message=message,
                 preview_url=True,
             )
@@ -392,7 +392,7 @@ _CarbonCraft - Premium Metal Cards_ ✨"""
             # Try template message first
             try:
                 result = await self.whatsapp.send_tracking_notification(
-                    to=phone,
+                    to=to_wa_send_number(normalize_phone_for_db(phone)),
                     customer_name=customer_name,
                     order_number=order_number,
                     tracking_number=tracking_number,
@@ -431,7 +431,7 @@ Tracking #: {tracking_number}
 
             # Fallback to text message
             result = await self.whatsapp.send_text_message(
-                to=phone,
+                to=to_wa_send_number(normalize_phone_for_db(phone)),
                 message=message,
                 preview_url=True,
             )
@@ -512,7 +512,7 @@ Track anytime: carboncraft.in/track?order={order_number}"""
 
         try:
             result = await self.whatsapp.send_text_message(
-                to=phone,
+                to=to_wa_send_number(normalize_phone_for_db(phone)),
                 message=message,
                 preview_url=True,
             )

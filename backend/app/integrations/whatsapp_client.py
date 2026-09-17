@@ -17,6 +17,7 @@ from tenacity import (
 )
 
 from app.core.config import settings
+from app.utils.phone import normalize_whatsapp_id
 
 logger = structlog.get_logger(__name__)
 
@@ -142,7 +143,7 @@ class WhatsAppClient:
             WhatsAppAPIError: If sending fails
         """
         # Ensure phone number format (remove + if present)
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         payload = {
             "messaging_product": "whatsapp",
@@ -213,7 +214,7 @@ class WhatsAppClient:
         Returns:
             API response with message ID
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         payload = {
             "messaging_product": "whatsapp",
@@ -428,7 +429,7 @@ class WhatsAppClient:
         Returns:
             API response with message ID
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         image_payload: Dict[str, Any] = {"link": image_url}
         if caption:
@@ -490,7 +491,7 @@ class WhatsAppClient:
         Returns:
             API response with message ID
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         document_payload: Dict[str, Any] = {
             "link": document_url,
@@ -545,7 +546,7 @@ class WhatsAppClient:
         Returns:
             API response
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         payload = {
             "messaging_product": "whatsapp",
@@ -586,7 +587,7 @@ class WhatsAppClient:
         Returns:
             API response
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         payload = {
             "messaging_product": "whatsapp",
@@ -907,7 +908,7 @@ class WhatsAppClient:
         Returns:
             API response with message ID
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         media_payload: Dict[str, Any] = {"id": media_id}
         if caption:
@@ -960,7 +961,7 @@ class WhatsAppClient:
         Returns:
             API response with message ID
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
 
         interactive_payload: Dict[str, Any] = {
             "type": "button",
@@ -1036,7 +1037,7 @@ class WhatsAppClient:
         an optional image header. FREE as a service message within the 24h window (no
         template, no per-message charge). button_text <= 20 chars.
         """
-        to = to.lstrip("+")
+        to = normalize_whatsapp_id(to)[1:]
         interactive: Dict[str, Any] = {
             "type": "cta_url",
             "body": {"text": body_text},

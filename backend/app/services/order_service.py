@@ -95,7 +95,7 @@ class OrderService:
         if data.customer_id:
             customer_id = data.customer_id
         else:
-            # Normalize phone number to 10-digit format for consistent lookup
+            # Normalize human input to explicit international format for exact lookup
             normalized_phone = normalize_phone_for_db(data.customer_phone) if data.customer_phone else None
 
             # Find existing customer by phone or create new. Only dedupe when we
@@ -465,7 +465,7 @@ class OrderService:
             cust_conds = [Customer.name.ilike(like)]
             digits = "".join(c for c in search if c.isdigit())
             if digits:
-                # Customer.phone is stored 10-digit; match on the trailing digits so
+                # Search on trailing digits so
                 # "+91…"/"91…"/"0…" inputs still find the customer.
                 cust_conds.append(Customer.phone.ilike(f"%{digits[-10:]}%"))
             search_terms.append(

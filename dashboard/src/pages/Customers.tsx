@@ -57,15 +57,9 @@ export default function Customers() {
     { label: 'Converted', value: leadDistribution?.converted || 0, color: 'bg-purple-500' },
   ];
 
-  // Format phone number for display. Storage convention: 10 digits = Indian
-  // (needs +91), anything longer already includes its own country code.
-  const formatPhone = (phone: string) => {
-    if (!phone) return '';
-    if (phone.startsWith('+')) {
-      return phone;
-    }
-    return phone.length === 10 ? `+91 ${phone}` : `+${phone}`;
-  };
+  // The API supplies the full international identity; never guess a country.
+  const formatPhone = (phone: string) => phone || '';
+
 
   // Get display status from backend status
   const getDisplayStatus = (leadStatus: string) => {

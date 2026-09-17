@@ -71,7 +71,7 @@ class RoutingDatabase:
 class OutboundBrandRoutingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.cc, self.mx = uuid4(), uuid4()
-        self.customer = Customer(id=uuid4(), phone="8149804558")
+        self.customer = Customer(id=uuid4(), phone="+918149804558")
         self.cc_channel = Channel(id=uuid4(), brand_id=self.cc, is_active=True,
                                   channel_type=ConversationChannel.WHATSAPP,
                                   created_at=datetime(2026, 1, 1))

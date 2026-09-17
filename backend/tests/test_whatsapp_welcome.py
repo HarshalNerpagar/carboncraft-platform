@@ -19,7 +19,7 @@ class WhatsAppWelcomeTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(welcome_service, "whatsapp_client_for", return_value=client) as factory, \
              patch.object(welcome_service, "_log_and_broadcast", new_callable=AsyncMock) as log:
             await welcome_service._send_wa_welcome(
-                None, None, channel, SimpleNamespace(phone="9000000000"),
+                None, None, channel, SimpleNamespace(phone="+919000000000"),
                 SimpleNamespace(id="conversation"), SimpleNamespace(slug=slug),
             )
             factory.assert_called_once_with(channel)

@@ -24,7 +24,7 @@ from app.models import (
     SenderType,
 )
 from app.schemas.message import WhatsAppMessage
-from app.utils.phone import is_indian_mobile, normalize_phone_for_db
+from app.utils.phone import normalize_whatsapp_id
 
 logger = structlog.get_logger(__name__)
 
@@ -129,56 +129,13 @@ class WhatsAppService:
         Returns:
             Tuple of (Customer model instance, is_new_customer: bool)
         """
-        # Normalize phone number to consistent 10-digit Indian format
-        normalized_phone = self._normalize_indian_phone(phone)
-
-        # Try to find existing customer with normalized phone
+        # The webhook sender is already international, even when only 10 digits.
+        # Match the complete identity; suffix/legacy matching can join two people.
+        normalized_phone = normalize_whatsapp_id(phone)
         result = await db.execute(
             select(Customer).where(Customer.phone == normalized_phone)
         )
         customer = result.scalar_one_or_none()
-
-        # If not found, also try searching with alternative formats
-        # This handles legacy data that may have been stored differently
-        if not customer:
-            # Try with 91 prefix
-            result = await db.execute(
-                select(Customer).where(Customer.phone == f"91{normalized_phone}")
-            )
-            customer = result.scalar_one_or_none()
-
-            # If found with wrong format, update to normalized format
-            if customer:
-                logger.info(
-                    "Found customer with legacy phone format, normalizing",
-                    old_phone=customer.phone,
-                    new_phone=normalized_phone,
-                )
-                customer.phone = normalized_phone
-                await db.commit()
-
-        # Legacy mangled rows: the old normalizer truncated foreign numbers to
-        # their last 10 digits, so this person's history may live under that
-        # truncated phone. Heal the row to the full number — but only when the
-        # stored value cannot be a real Indian mobile, so a digit coincidence
-        # can never hijack an Indian customer's row. (Indian-looking truncations
-        # are repaired from message wamids by scripts/fix_foreign_phone_numbers.py.)
-        if not customer and len(normalized_phone) > 10:
-            truncated = normalized_phone[-10:]
-            if not is_indian_mobile(truncated):
-                result = await db.execute(
-                    select(Customer).where(Customer.phone == truncated)
-                )
-                customer = result.scalar_one_or_none()
-                if customer:
-                    logger.info(
-                        "Healing legacy truncated foreign phone",
-                        old_phone=truncated,
-                        new_phone=normalized_phone,
-                        customer_id=str(customer.id),
-                    )
-                    customer.phone = normalized_phone
-                    await db.commit()
 
         if customer:
             # Update name if provided and not already set
@@ -279,15 +236,6 @@ class WhatsAppService:
         await db.refresh(customer)
         logger.info("Created new Instagram customer", customer_id=str(customer.id), igsid=igsid[-6:])
         return customer, True
-
-    def _normalize_indian_phone(self, phone: str) -> str:
-        """
-        Normalize a raw phone number / wa_id to the storage format.
-
-        Indian numbers are stored as 10 digits; non-Indian numbers keep
-        their full international form. See app.utils.phone for the rules.
-        """
-        return normalize_phone_for_db(phone)
 
     async def get_channel_by_phone_number_id(
         self,
@@ -483,11 +431,11 @@ class WhatsAppService:
                 await db.execute(select(Customer).where(Customer.id == customer_id))
             ).scalar_one_or_none()
         elif phone:
-            norm = self._normalize_indian_phone(phone)
+            norm = normalize_whatsapp_id(phone)
             customer = (
                 await db.execute(
                     select(Customer)
-                    .where((Customer.phone == norm) | (Customer.phone == f"91{norm}"))
+                    .where(Customer.phone == norm)
                     .order_by(Customer.created_at.desc())
                     .limit(1)
                 )

@@ -149,10 +149,9 @@ async def _capture_website_order(
             or pay.get("currency") != "INR"
         ):
             raise ValueError("Website capture is not yet verified")
-        contact = (pay.get("contact") or "").lstrip("+")
-        # Indian contacts normalize to 10 digits; foreign ones keep their country
-        # code (never blind-truncate — that fabricates someone else's number).
-        phone10 = normalize_phone_for_db(contact) if contact else None
+        contact = pay.get("contact") or ""
+        # Preserve an explicit international prefix from the payment provider.
+        customer_phone = normalize_phone_for_db(contact) if contact else None
         email = pay.get("email") or None
         if email in ("", "void@razorpay.com"):
             email = None
@@ -181,7 +180,7 @@ async def _capture_website_order(
                 wdata.razorpayPaymentId = razorpay_payment_id
                 wdata.razorpaySignature = None
                 notify_name = wdata.customerName or "Customer"
-                notify_phone = wdata.whatsappNumber or phone10
+                notify_phone = wdata.whatsappNumber or customer_phone
                 notify_email = wdata.email or email
                 notify_product = wdata.product.name
                 order = await svc.create_order(
@@ -208,11 +207,11 @@ async def _capture_website_order(
         # Fall back to a minimal, FLAGGED placeholder (no usable stash). enrich_if_exists
         # =False so a race never downgrades a real order the website already finalized.
         if order is None:
-            notify_name, notify_phone, notify_email = "there", phone10, email
+            notify_name, notify_phone, notify_email = "there", customer_phone, email
             notify_product = "your metal card"
             order = await svc.create_order(
                 OrderCreate(
-                    customer_phone=phone10, customer_email=email, brand_id=brand.id,
+                    customer_phone=customer_phone, customer_email=email, brand_id=brand.id,
                     card_type=CardType.CUSTOM_DESIGN, card_design="Website order — details pending",
                     service_type=ServiceType.DIY, subtotal=amount,
                     payment_option="advance", advance_payment=amount, source="website",

@@ -10,11 +10,12 @@ from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, field_validator
 
 from app.models.order import CardType, OrderCreatedByType, OrderSource, OrderStatus, PaymentStatus, ServiceType
 from app.schemas.shipment import ShipmentSummary
 from app.schemas.acquisition import WebsiteAcquisition
+from app.utils.phone import normalize_phone_for_db
 
 
 # ============ Basic Nested Schemas ============
@@ -79,7 +80,13 @@ class OrderCreate(BaseModel):
     # Customer (either existing ID or new customer info)
     customer_id: Optional[UUID] = None
     customer_name: Optional[str] = Field(None, max_length=100)
-    customer_phone: Optional[str] = Field(None, max_length=15)
+    customer_phone: Optional[str] = Field(None, max_length=32)
+
+    @field_validator("customer_phone")
+    @classmethod
+    def validate_customer_phone(cls, value: Optional[str]) -> Optional[str]:
+        return normalize_phone_for_db(value) if value else None
+
     customer_email: Optional[str] = Field(None, max_length=255)
 
     # Link to conversation (for WhatsApp orders)

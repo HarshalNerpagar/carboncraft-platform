@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.models.customer import CustomerSource, LeadStatus
+from app.utils.phone import normalize_phone_for_db
 
 
 class CustomerBase(BaseModel):
@@ -27,10 +28,10 @@ class CustomerCreate(CustomerBase):
 
     phone: str = Field(
         ...,
-        min_length=10,
-        max_length=15,
+        min_length=7,
+        max_length=32,
         examples=["9876543210"],
-        description="Indian phone number (10 digits)",
+        description="Phone with country code; Indian national numbers are also accepted",
     )
     source: CustomerSource = Field(
         default=CustomerSource.WHATSAPP,
@@ -40,20 +41,7 @@ class CustomerCreate(CustomerBase):
     @field_validator("phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
-        """Validate Indian phone number format."""
-        # Remove any spaces or dashes
-        cleaned = v.replace(" ", "").replace("-", "")
-        # Remove country code if present
-        if cleaned.startswith("+91"):
-            cleaned = cleaned[3:]
-        elif cleaned.startswith("91") and len(cleaned) > 10:
-            cleaned = cleaned[2:]
-        # Validate length and starting digit
-        if len(cleaned) != 10:
-            raise ValueError("Phone number must be 10 digits")
-        if cleaned[0] not in "6789":
-            raise ValueError("Phone number must start with 6, 7, 8, or 9")
-        return cleaned
+        return normalize_phone_for_db(v)
 
 
 class CustomerUpdate(BaseModel):

@@ -29,7 +29,7 @@ logger = structlog.get_logger(__name__)
 # Meta error code -> SHORT human text an agent understands.
 # Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes
 FAILURE_REASONS: Dict[int, str] = {
-    131026: "Not delivered — number may not be on WhatsApp",
+    131026: "Not delivered — WhatsApp could not deliver (131026)",
     131047: "Not delivered — 24-hour window closed, template needed",
     131048: "Not delivered — WhatsApp limited messages to this user",
     131049: "Not delivered — WhatsApp limited messages to this user",

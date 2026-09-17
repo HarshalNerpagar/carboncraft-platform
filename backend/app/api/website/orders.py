@@ -20,7 +20,7 @@ import razorpay
 import structlog
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,6 +95,12 @@ class WebsiteOrderCreate(BaseModel):
     # payment and the rest is collected later via /orders/complete-details.
     customerName: Optional[str] = Field(None, max_length=100)
     whatsappNumber: Optional[str] = Field(None, max_length=20)
+
+    @field_validator("whatsappNumber")
+    @classmethod
+    def validate_whatsapp_number(cls, value: Optional[str]) -> Optional[str]:
+        return normalize_phone_for_db(value) if value else None
+
     email: Optional[str] = Field(None, max_length=255)
 
     service: str = Field(default="diy", description="'diy' or 'full-service'")
@@ -1408,15 +1414,12 @@ async def track_order(
     if not order:
         return OrderTrackResponse(success=False, message="Order not found")
 
-    # Verify phone number matches (normalize and check last 10 digits)
-    order_phone = (order.shipping_phone or "").replace(" ", "").replace("-", "")
-    input_phone = data.phone.replace(" ", "").replace("-", "")
-
-    # Get last 10 digits for comparison
-    order_phone_last10 = order_phone[-10:] if len(order_phone) >= 10 else order_phone
-    input_phone_last10 = input_phone[-10:] if len(input_phone) >= 10 else input_phone
-
-    if order_phone_last10 != input_phone_last10:
+    # Compare complete identities; suffix matching can equate different countries.
+    try:
+        matches = normalize_phone_for_db(order.shipping_phone or "") == normalize_phone_for_db(data.phone)
+    except ValueError:
+        matches = False
+    if not matches:
         return OrderTrackResponse(
             success=False,
             message="Phone number does not match order",

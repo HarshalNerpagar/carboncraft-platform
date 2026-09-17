@@ -25,6 +25,8 @@ from app.services.whatsapp_payment_service import (
     get_product_catalog,
 )
 
+from app.utils.phone import normalize_phone_for_db
+
 logger = structlog.get_logger(__name__)
 
 # =============================================================================
@@ -58,7 +60,7 @@ class CreatePaymentOrderRequest(BaseModel):
 
     customer_phone: str = Field(
         ...,
-        description="Customer phone number (10 digits, with or without country code)",
+        description="Phone with country code; Indian national numbers are also accepted",
         examples=["9876543210", "919876543210"],
     )
     customer_name: str = Field(
@@ -95,19 +97,7 @@ class CreatePaymentOrderRequest(BaseModel):
     @field_validator("customer_phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
-        """Validate Indian phone number format."""
-        cleaned = "".join(filter(str.isdigit, v))
-        if len(cleaned) == 10:
-            if not cleaned[0] in "6789":
-                raise ValueError("Indian mobile numbers must start with 6, 7, 8, or 9")
-            return cleaned
-        elif len(cleaned) == 12 and cleaned.startswith("91"):
-            if not cleaned[2] in "6789":
-                raise ValueError("Indian mobile numbers must start with 6, 7, 8, or 9")
-            return cleaned
-        else:
-            raise ValueError("Phone number must be 10 digits (or 12 with 91 prefix)")
-        return cleaned
+        return normalize_phone_for_db(v)
 
 
 class PaymentOrderResponse(BaseModel):
@@ -445,7 +435,7 @@ class CreateAdvancePaymentRequest(BaseModel):
 
     customer_phone: str = Field(
         ...,
-        description="Customer phone number (10 digits)",
+        description="Phone with country code; Indian national numbers are also accepted",
         examples=["9876543210"],
     )
     customer_name: str = Field(
@@ -486,18 +476,7 @@ class CreateAdvancePaymentRequest(BaseModel):
     @field_validator("customer_phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
-        """Validate Indian phone number format."""
-        cleaned = "".join(filter(str.isdigit, v))
-        if len(cleaned) == 10:
-            if not cleaned[0] in "6789":
-                raise ValueError("Indian mobile numbers must start with 6, 7, 8, or 9")
-            return cleaned
-        elif len(cleaned) == 12 and cleaned.startswith("91"):
-            if not cleaned[2] in "6789":
-                raise ValueError("Indian mobile numbers must start with 6, 7, 8, or 9")
-            return cleaned
-        else:
-            raise ValueError("Phone number must be 10 digits (or 12 with 91 prefix)")
+        return normalize_phone_for_db(v)
 
 
 @router.post("/create-advance", response_model=PaymentOrderResponse, status_code=status.HTTP_201_CREATED)

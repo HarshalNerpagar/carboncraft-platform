@@ -428,7 +428,7 @@ Please click "Review and Pay" to complete your order.""".strip()
     ) -> Customer:
         """Get existing customer or create new one."""
         # Use 10-digit normalized format for database consistency
-        # This matches WhatsAppService._normalize_indian_phone()
+        # Human input is normalized once; stored identities retain their country.
         normalized_phone = normalize_phone_for_db(phone)
 
         result = await self.db.execute(
@@ -621,7 +621,7 @@ Please click "Review and Pay" to complete your order.""".strip()
             "amount": float(amount),
             "currency": "INR",
             "product": product["name"],
-            "customer_phone": format_phone_number(customer_phone),
+            "customer_phone": normalize_phone_for_db(customer_phone),
             "customer_name": customer_name,
             "expires_at": expires_at.isoformat(),
             "payment_id": str(payment.id),
