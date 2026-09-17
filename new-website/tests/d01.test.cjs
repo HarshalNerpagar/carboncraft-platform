@@ -332,3 +332,21 @@ test("P03 gateway stash and finalization preserve catalogue origin when a differ
     assert.equal(finalize.data.acquisition.landing_path, "/designs");
   }
 });
+
+
+test("T01 cells preserve payment identity and distinct assistance tags without overwriting earlier touches", () => {
+  const load = loader(); const a = load("lib/acquisition.ts"); const v = load("lib/checkout/validation.ts");
+  for (const [i, creative] of ["ace", "trader", "crown", "cancer"].entries()) {
+    const q = `?experiment=T01&arm=prospecting&utm_source=instagram&utm_medium=paid_social&utm_campaign=cc-web-t01&utm_content=${creative}&campaign_id=120000000000001&adset_id=${120000000000100+i}&ad_id=${120000000000200+i}`;
+    const acq = a.acquisitionFromUrl(q, "/designs");
+    assert.equal(acq.experiment, "T01"); assert.equal(acq.ad_id, String(120000000000200+i));
+    const order = { service: "diy", paymentOption: "advance", tier: "classic", method: "self", product: { name: "Cancer", price: 2999 }, paymentDetails: { price: 2999, total: 2999, payNow: 1000 }, acquisition: acq };
+    assert.deepEqual(v.validateCreateRazorpayOrder({ amount: 100000, order }).data.order.acquisition, acq);
+    assert.deepEqual(v.validateOrderCreate({ ...order, razorpayPaymentId: "pay_test", razorpayOrderId: "order_test", razorpaySignature: "mock" }).data.acquisition, acq);
+    const url = a.attributedWhatsAppUrl("https://wa.me/918999010753?text="+encodeURIComponent("Help [ad:web-d02-prospecting-zodiac-cancer]"), acq);
+    assert.equal(new URL(url).searchParams.get("text"), `Help [ad:web-t01-prospecting-${creative}]`);
+    assert.equal(a.attributedWhatsAppUrl(url, acq), url);
+    const st = storage(); const prior = a.captureAcquisition(st, query, "/designs");
+    assert.deepEqual(a.captureAcquisition(st, q, "/designs"), prior);
+  }
+});
