@@ -350,3 +350,13 @@ test("T01 cells preserve payment identity and distinct assistance tags without o
     assert.deepEqual(a.captureAcquisition(st, q, "/designs"), prior);
   }
 });
+
+test("T01 creative label survives the supported first-party event metadata contract", async () => {
+  browser(query.replaceAll('D01','T01').replaceAll('d01','t01').replace('ace-control','trader'));
+  const blobs = [];
+  Object.defineProperty(global, 'navigator', { configurable:true, value:{ sendBeacon:(_url,blob)=>{blobs.push(blob);return true;} } });
+  const analytics=loader()('lib/analytics.ts');
+  analytics.trackPageView();analytics.track({name:'checkout_started',plan:'deposit',slug:'cancer'});
+  for(const blob of blobs){const row=JSON.parse(await blob.text()).events[0];assert.equal(row.utm_campaign,'cc-web-t01');assert.equal(row.meta.utm_content,'trader');}
+  assert.equal(blobs.length,2);
+});

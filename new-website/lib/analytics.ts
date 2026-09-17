@@ -53,6 +53,9 @@ function beacon(name: string, params: Record<string, unknown>): void {
   try {
     const session = analyticsSession(window.sessionStorage, window.location.search);
     const value = typeof params.value === "number" ? params.value : undefined;
+    // The event store has campaign columns but no utm_content column. Keep the
+    // bounded creative label in its supported metadata field for cell reporting.
+    const meta = { ...params, ...(session.utm.utm_content ? { utm_content: session.utm.utm_content } : {}) };
     const payload = JSON.stringify({
       events: [
         {
@@ -62,7 +65,7 @@ function beacon(name: string, params: Record<string, unknown>): void {
           referrer: document.referrer ? document.referrer.slice(0, 500) : undefined,
           ...session.utm,
           value,
-          meta: Object.keys(params).length ? params : undefined,
+          meta: Object.keys(meta).length ? meta : undefined,
         },
       ],
     });

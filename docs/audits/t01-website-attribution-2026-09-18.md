@@ -9,3 +9,7 @@ Validation: 21 isolated money-path tests, TypeScript check and production Docker
 Live mobile Chromium at 2026-09-17T22:07:28.938Z (18 September03:37 IST) tested all four exact prepared T01 ad identities from catalogue to Cancer product and ₹1,000 checkout. First attribution, distinct assistance marker, offer and tagged checkout event all verified; no page errors. Analytics and all payment writes were intercepted/blocked. No customer messages, live orders or test payments were created. This does not verify a real Instagram-app-to-UPI-app switch; keep that limitation explicit. Script/result `/tmp/cc-t01-browser.cjs`, `/tmp/cc-t01-browser-results.json`.
 
 The ads repository owns the exact Meta launch receipt and current expiry; this audit does not itself certify delivery.
+
+## Pre-activation reporting correction
+
+The first launch check caught that website events have no `utm_content` column; the browser previously sent it as an ignored top-level field. No T01 ad was activated. Added the bounded creative label to supported event metadata (`meta.utm_content`), and the ads collector now reads that field. Historical events are not backfilled or relabelled. Twenty-two money-path tests and typecheck/focused lint passed, including a regression checking the beacon contract. Rebuilt/redeployed only `website-next`; all four live mobile journeys passed again with metadata asserted (`/tmp/cc-t01-browser-results-v2.json`). This correction does not change payment handling or event definitions.
