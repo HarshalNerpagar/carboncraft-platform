@@ -186,7 +186,7 @@ export function InboxProvider({ children, lockedBrandSlug }: InboxProviderProps)
   const [activeChips, setActiveChips] = useState<Set<QuickChip>>(() => new Set());
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
-  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
+  const [selectedChannel, setSelectedChannel] = useState<string | null>('whatsapp');
   // Acquisition scope. Unlike the tag + quick chips (which narrow the already
   // fetched page, below), these are sent to the server: `first_ad_at IS NOT NULL`
   // cannot be evaluated client-side, and narrowing a page would show a wrong,
