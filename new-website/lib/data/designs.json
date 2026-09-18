@@ -30,7 +30,7 @@
     "render_status": "flat-crop",
     "production_type": "laser",
     "images": {
-      "main": "https://carboncraft.in/images/designs/crown-7/catalogue-horizontal-v2.webp",
+      "main": "/images/designs/crown-7/catalogue-horizontal-v2.webp",
       "variants": []
     }
   },
@@ -57,8 +57,8 @@
     "render_status": "flat-crop",
     "production_type": "laser",
     "images": {
-      "main": "https://carboncraft.in/images/designs/xau-usd-trader/preview.webp",
-      "variants": ["https://carboncraft.in/images/designs/xau-usd-trader/workshop.webp"]
+      "main": "/images/designs/xau-usd-trader/preview.webp",
+      "variants": ["/images/designs/xau-usd-trader/workshop.webp"]
     }
   },
   {
@@ -2706,7 +2706,7 @@
     "render_status": "flat-crop",
     "production_type": "laser",
     "images": {
-      "main": "https://carboncraft.in/images/d01/ace-of-spades-feather.jpg",
+      "main": "/images/d01/ace-of-spades-feather.jpg",
       "variants": []
     }
   },
