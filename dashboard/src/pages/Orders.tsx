@@ -43,6 +43,28 @@ const serviceTypeDisplay: Record<string, string> = {
   full_service: 'Full Service',
 };
 
+const orderDateFormatter = new Intl.DateTimeFormat('en-IN', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'Asia/Kolkata',
+});
+
+function OrderDate({ createdAt }: { createdAt: string }) {
+  const date = new Date(createdAt);
+  if (!createdAt || Number.isNaN(date.getTime())) return null;
+
+  return (
+    <time
+      dateTime={createdAt}
+      title="Order date (India time)"
+      className="block text-xs text-gray-500 mt-0.5 whitespace-nowrap"
+    >
+      Ordered {orderDateFormatter.format(date)}
+    </time>
+  );
+}
+
 // Map the per-brand order-number prefix to a brand for orders that predate the
 // brand_id column (legacy rows return brand: null). The prefix is authoritative —
 // each brand has its own numbering (CC-…, ME-…).
@@ -518,6 +540,7 @@ export default function Orders() {
                           <span className="text-sm font-semibold text-primary-600">
                             #{order.order_number || order.id.slice(0, 8)}
                           </span>
+                          <OrderDate createdAt={order.created_at} />
                           <p className="text-sm font-medium text-gray-900 mt-1">
                             {order.customer?.name || 'Unknown'}
                           </p>
@@ -653,6 +676,7 @@ export default function Orders() {
                                   {serviceTypeDisplay[order.service_type] || order.service_type}
                                 </p>
                               )}
+                              <OrderDate createdAt={order.created_at} />
                             </div>
                           </div>
                         </td>
