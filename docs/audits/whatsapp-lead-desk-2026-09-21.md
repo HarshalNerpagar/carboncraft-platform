@@ -36,4 +36,17 @@ Meta's [official Cloud API collection](https://www.postman.com/meta/whatsapp-bus
 
 ## Verification and deployment
 
-Pending final build and read-back receipt below.
+- Core commits: `614a868` dashboard, `ee776eb` API/tracking, `7cec385` production worker, `65ff003` payment-evidence regression, `254f6a2` public redirect middleware.
+- **179 combined backend checks passed**, plus an isolated PostgreSQL lifecycle/concurrency scenario with mocked provider sends and the desktop/mobile browser suite. The public-link middleware regression was also rerun independently (4 passed). Captured-payment tests reject authorized/unverified/balance-only rows and deduplicate repeat receipts.
+- Production schema-only backup: `/opt/carboncraft/backups/qualification-live-20260921/schema-before.sql` (private). Migration `qualification_live_001` applied additively from `canonical_customer_phones_001`. Rollout remained disabled through migration and deployment.
+- All four configured Meta image assets returned HTTP200/image/png on read-only metadata preflight.
+- Deployment check exposed a frontend build missing its production API address. Previous dashboard was promptly restored, then rebuilt with explicit `VITE_API_URL=https://api-dashboard.carboncraft.in/admin` and `VITE_ENVIRONMENT=production`. No production-flow admissions were enabled during this correction. A separate public-link check found the website-key middleware needed a signed-link exemption; fixed and regression-tested before activation.
+- Final backend/worker image `carboncraft-backend:qualification-live-links-20260921`, manifest `2c625b1dc61bb427ade9ca1684e346cb94e16477f2dbc1b8d5788abc6dc9c68a`.
+- Final dashboard image `carboncraft-dashboard:lead-desk-20260921`, manifest `a641d7a214c9644026eb4a29198757ece3d66aa03bc543fb6bf666ec989addcc`.
+- Recreated only backend, queue-worker and dashboard. All healthy. Storefront, scheduler, campaigns and ad guards unchanged. Three private listeners stopped for service maintenance and resumed afterward with existing histories/deadlines; all running and excluded from live analytics.
+- Public verification: healthy API; unauthenticated Lead desk401; authenticated overview/leads200; signed fixed redirect302 and invalid signature404; browser loads production dashboard and redirects unauthenticated staff to login without JavaScript errors.
+- **Enabled at 21 September 2026, 21:35:52 IST** (`2026-09-21T16:05:52.294618+00:00`). Exact read-back enabled=true, live-v1, one configured CarbonCraft channel, three private testers excluded. Receipt/config backup remain in the private runtime directory. Initial production sessions/outbox/events all zero; no synthetic rows or test customer sends inserted into production analytics.
+
+### Runtime rollback
+
+Set `SystemSettings(id=1).qualification_flow_live.enabled=false` through an authenticated operator database session; do not print its private exclusions. Existing evidence remains. Previous backend/worker image: `carboncraft-backend:before-live-flow-20260921`; previous dashboard: `carboncraft-dashboard:before-lead-desk-20260921`. Retag those to the relevant Compose image names and recreate only backend/queue-worker/dashboard with `--no-deps --no-build` if a code rollback is necessary. No table downgrade is needed. Rollback would stop temporary private processes; resume only valid original private configurations if testing should continue.
