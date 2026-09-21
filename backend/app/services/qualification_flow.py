@@ -1,67 +1,106 @@
-"""Deterministic founder-preview conversation. No I/O or payment verification.
+"""Deterministic bilingual founder preview; no sends, payment verification or AI.
 
-Only the external preview runner may enrol a recipient and dispatch these drafts.
-Human ownership is deliberately sticky; a runner must explicitly start a new run
-after an agent releases a test conversation. Button revisions fence old menus.
+The runner owns recipient admission, reply provenance and delivery. Journey stage,
+FAQ view, buying readiness and human ownership are deliberately separate.
 """
 from __future__ import annotations
 
 import copy
 import re
 from datetime import datetime, timezone
-
+from urllib.parse import urlsplit
 
 VIDEO = "https://www.youtube.com/watch?v=742ZIBOSYqs"
 CATALOGUE = "https://carboncraft.in/designs"
+VIDEO_IMAGE = "https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"
+CATALOGUE_IMAGE = "https://carboncraft.in/images/catalogue.jpg?v=cc3"
 
 
 def initial_state(run_id: str) -> dict:
     if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
         raise ValueError("run_id must be 1–64 URL-safe ASCII characters")
-    return {
-        "run_id": run_id, "rev": 0, "lang": None, "stage": "start",
-        "design": None, "service": None, "owner": "bot", "handled": [],
-        "suppression": False, "first_intent": None, "first_question": None,
-        "reason": None, "shown_total": None, "price_accepted": False,
-        "payment_verified": False, "nudge_count": 0,
-        "available_actions": [],
-    }
-
-
-def _hi(s):
-    return s["lang"] == "hi"
+    return dict(run_id=run_id, rev=0, lang=None, stage="start", view="main", design=None,
+                service=None, owner="bot", handled=[], suppression=False, first_intent=None,
+                first_question=None, reason=None, shown_total=None, price_accepted=False,
+                payment_verified=False, nudge_count=0, available_actions=[],
+                buying_readiness="unknown", blocker=None, handoff_reason=None,
+                human_requested=False, clarification_count=0, design_confirmed=False)
 
 
 def _pick(s, en, hi):
-    return hi if _hi(s) else en
+    return hi if s.get("lang") == "hi" else en
 
 
 def _message(s, body, buttons=()):
     result = {"body": body, "buttons": [
-        {"id": f"qf:{s['run_id']}:{s['rev']}:{action}", "title": _pick(s, en, hi)}
-        for action, en, hi in buttons
-    ]}
+        {"id": f"qf:{s['run_id']}:{s['rev']}:{a}", "title": _pick(s, en, hi)}
+        for a, en, hi in buttons]}
     if len(result["buttons"]) > 3 or any(len(b["title"]) > 20 for b in result["buttons"]):
         raise ValueError("invalid reply buttons")
-    if result["buttons"] and len(body) > 1024:
-        raise ValueError("interactive body too long")
-    if len(body) > 4096:
-        raise ValueError("text body too long")
+    if len(body) > (1024 if buttons else 4096):
+        raise ValueError("message body too long")
     for action, _, _ in buttons:
         if action not in s.setdefault("available_actions", []):
             s["available_actions"].append(action)
     return result
 
 
-MENU = (("price", "Price & process", "कीमत और तरीका"),
-        ("design", "Choose a design", "डिज़ाइन चुनें"),
-        ("order", "Ready to order", "ऑर्डर करना है"))
-NEXT = (("order", "Help me order", "ऑर्डर में मदद"),
-        ("question", "I have a question", "एक सवाल है"),
-        ("browse", "Just browsing", "अभी देख रहा हूँ"))
-SERVICES = (("self", "Self-transfer", "खुद transfer"),
-            ("full", "Full service", "टीम से transfer"),
-            ("tap", "Need tap-to-pay", "Tap-to-pay चाहिए"))
+def _cta(s, body, url, en_label, hi_label, image):
+    if len(body) > 1024 or max(len(en_label), len(hi_label)) > 20:
+        raise ValueError("CTA envelope exceeded")
+    return dict(kind="cta", body=body, buttons=[], url=url,
+                button_text=_pick(s, en_label, hi_label), image_url=image)
+
+
+HUMAN = ("human", "Talk to team", "टीम से बात")
+MAIN = (("options", "Explore options", "विकल्प देखें"), ("faq", "Questions / FAQ", "सवाल / FAQ"), HUMAN)
+OPTIONS = (("price", "Prices & services", "कीमत और सर्विस"), ("design", "Choose a design", "डिज़ाइन चुनें"),
+           ("order", "Ready to order", "ऑर्डर करना है"))
+NEXT = (("order", "Help me order", "ऑर्डर में मदद"), ("faq", "I have a question", "एक सवाल है"), HUMAN)
+SERVICES = (("self", "Self-transfer", "खुद transfer"), ("full", "Full service", "टीम से transfer"), HUMAN)
+FAQ_RETURN = (("back", "Back to my options", "मेरे विकल्प"), ("faq", "More questions", "और सवाल"), HUMAN)
+
+FAQ = {
+ "process": (
+  "*How ordering works*\nChoose a design and service → review the total → book with the advance.\n\n*Self-transfer:* your existing card stays with you; the kit and guide explain chip transfer.\n*Full service:* send your card to our workshop; our team handles the transfer.\n\nAsk before paying if compatibility is unclear.",
+  "*ऑर्डर कैसे होता है*\nडिज़ाइन और सर्विस चुनें → कुल कीमत देखें → एडवांस से बुक करें।\n\n*Self-transfer:* पुराना कार्ड आपके पास रहता है; kit और वीडियो से chip transfer करते हैं।\n*Full service:* कार्ड workshop भेजते हैं; टीम transfer करती है।\n\nCompatibility का doubt हो तो payment से पहले पूछें।"),
+ "tap": (
+  "*Tap-to-pay*\nClassic does *not* retain tap-to-pay.\n\nThe website lists *TapNpay at ₹6,999*, with a *₹2,000 advance*, full service only. Your chip needs checking before we confirm this option.\n\nWant the team to check your card? Use *Talk to team*. Do not send card numbers, CVV, PIN or OTP.",
+  "*Tap-to-pay*\nClassic में tap-to-pay *नहीं* रहता।\n\nवेबसाइट पर *TapNpay ₹6,999*, *₹2,000 एडवांस* और केवल full service है। यह विकल्प confirm करने से पहले chip की जाँच चाहिए।\n\nअपने कार्ड के लिए पूछना है? *टीम से बात* चुनें। Card number, CVV, PIN या OTP न भेजें।"),
+ "refund": (
+  "*Advance & refunds*\nFor Classic, the ₹1,000 advance is *part of the total*, not an extra fee. It is refundable *until engraving starts*.\n\nIf you already have an order or want a refund, the team needs to check its current production/payment status. No refund is confirmed by this bot.",
+  "*एडवांस और रिफंड*\nClassic का ₹1,000 एडवांस *कुल कीमत का हिस्सा* है, extra charge नहीं। *Engraving शुरू होने तक* refundable है।\n\nपहले से ऑर्डर है या refund चाहिए तो टीम production/payment status जाँचेगी। यह bot refund confirm नहीं करता।"),
+ "cod": (
+  "*Balance payment / COD*\nAn advance is still needed to book. The balance can be paid before dispatch or by COD.\n\nThe published COD policy adds *20% on the balance*. Ask the team for the final payable total before choosing COD. No payment is collected in this private test.",
+  "*बाकी payment / COD*\nबुकिंग के लिए एडवांस ज़रूरी है। बाकी रकम dispatch से पहले या COD से दे सकते हैं।\n\nप्रकाशित COD policy में *बाकी रकम पर 20%* extra है। COD चुनने से पहले टीम से final payable total पूछें। इस निजी टेस्ट में payment नहीं लेना है।"),
+ "delivery": (
+  "*Delivery & shipping* 🚚\nTiming depends on your service and pincode. Full service also needs time for your card to reach our workshop.\n\nThe website lists *free standard shipping* and optional *₹400 doorstep pickup* for full service. Ask the team for the current estimate and final quote.",
+  "*डिलीवरी और shipping* 🚚\nसमय आपकी सर्विस और pincode पर निर्भर है। Full service में कार्ड workshop पहुँचने का समय भी लगता है।\n\nवेबसाइट पर *standard shipping free* और full service में optional *doorstep pickup ₹400* है। टीम से मौजूदा समय और final quote पूछें।"),
+ "trust": (
+  "*Worried about sending your card?* 💬\nWith self-transfer, your original card stays with you. Full service means sending it to our workshop. The video above shows the process.\n\nWe never need your PIN, OTP or banking password. Tell our team your concern before you decide.",
+  "*कार्ड भेजने को लेकर doubt है?* 💬\nSelf-transfer में पुराना कार्ड आपके पास रहता है। Full service में workshop भेजना होता है। ऊपर वीडियो में तरीका देख सकते हैं।\n\nPIN, OTP या banking password की ज़रूरत नहीं है। फैसला करने से पहले टीम से अपना doubt पूछें।"),
+ "compatibility": (
+  "*Card compatibility*\nIt depends on your card/chip and the service you choose. We cannot confirm a particular bank or card just from its name. Classic has no tap-to-pay.\n\nFor ATM, swipe, expiry or a specific card, the team should confirm the relevant limitations *before payment*. Please don't send a full card photo or card details.",
+  "*कार्ड compatibility*\nयह आपके कार्ड/chip और चुनी हुई सर्विस पर निर्भर है। सिर्फ बैंक या कार्ड के नाम से confirm नहीं कर सकते। Classic में tap-to-pay नहीं है।\n\nATM, swipe, expiry या अपने कार्ड के बारे में *payment से पहले* टीम से limitations पूछें। पूरी card photo या card details न भेजें।"),
+ "custom": (
+  "*Your own design*\nYou can discuss custom artwork with our team. Share an artwork idea or a non-sensitive reference; engraving feasibility and the final quote need checking.\n\nThe ₹2,999 / ₹3,499 Classic catalogue prices are not a confirmed custom-artwork quote.",
+  "*अपना डिज़ाइन*\nCustom artwork के लिए टीम से बात कर सकते हैं। Idea या बिना निजी जानकारी का reference भेजें; engraving संभव है या नहीं और final quote जाँचना होगा।\n\n₹2,999 / ₹3,499 Classic कैटलॉग के दाम हैं, custom artwork का confirmed quote नहीं।"),
+ "privacy": (
+  "*What details do we need?* 🔒\nYou can browse and ask questions without sharing bank-card details. Contact and delivery details go through the official order process.\n\nNever send your full card number, CVV, PIN, OTP or bank login here. Ask the team about any engraving-detail request.",
+  "*कौन-सी details चाहिए?* 🔒\nदेखने और सवाल पूछने के लिए बैंक कार्ड की details नहीं चाहिए। Contact और delivery की जानकारी official order process में ली जाती है।\n\nपूरा card number, CVV, PIN, OTP या bank login यहाँ न भेजें। Engraving की जानकारी टीम से पूछें।"),
+ "damage": (
+  "*If chip transfer goes wrong*\nStop and ask our team before trying again. The website describes transfer help and replacement options; the team needs to check your case and the terms.\n\nIf your card is already damaged, tell the team what happened—without sharing card details.",
+  "*Chip transfer में परेशानी हो तो*\nआगे कोशिश करने से पहले रुकें और टीम से पूछें। वेबसाइट पर transfer help और replacement के विकल्प हैं; टीम आपके case और terms जाँचेगी।\n\nकार्ड damage हुआ है तो क्या हुआ बताएँ—card details न भेजें।"),
+ "expiry": (
+  "*When your card expires*\nThe website lists chip re-transfer into your existing metal card at *₹499*.\n\nBefore you go ahead, the team checks the new chip's fit, your metal card's condition and the full service/shipping quote.",
+  "*कार्ड expire होने पर*\nवेबसाइट पर पुराने metal card में नई chip re-transfer का दाम *₹499* है।\n\nआगे बढ़ने से पहले टीम नई chip का fit, metal card की हालत और पूरा service/shipping quote जाँचेगी।"),
+ "legal": (
+  "*What about my bank?*\nWe customise your existing card; we don't issue a bank account or credit limit. Your bank's cardholder terms still apply.\n\nWe can't promise bank approval. Check your bank's rules before proceeding; our team can explain our process.",
+  "*बैंक के नियमों का क्या?*\nहम मौजूदा कार्ड customise करते हैं; नया account या credit limit नहीं देते। आपके बैंक के cardholder terms लागू रहते हैं।\n\nBank approval का वादा नहीं कर सकते। आगे बढ़ने से पहले बैंक के नियम जाँच लें; टीम प्रक्रिया बता सकती है।"),
+ "kit": (
+  "*What's in self-transfer?* 🛠️\nThe metal card, transfer tools and a step-by-step guide. The tutorial shows the process.\n\nNot comfortable doing it yourself? Ask our team before ordering, or explore full service.",
+  "*Self-transfer में क्या मिलता है?* 🛠️\nMetal card, transfer tools और step-by-step guide। Tutorial में तरीका देख सकते हैं।\n\nखुद करने में doubt है? ऑर्डर से पहले टीम से पूछें या full service देखें।"),
+}
 
 
 def _normal(text):
@@ -69,161 +108,240 @@ def _normal(text):
 
 
 def _contains(text, phrases):
-    # Word edges prevent 'hi' in 'this', 'paid' in 'unpaid', etc.
     return any(re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", text) for p in phrases)
 
 
 def _intent(text):
     t = _normal(text)
-    if not t or t == "flow test":
+    if not t or t in ("flow test", "flow test v2", "hi", "hello", "hey", "नमस्ते", "namaste"):
         return "greet"
-    if _contains(t, ("stop", "unsubscribe", "not interested", "don't message", "do not message",
-                     "मत भेजो", "नहीं चाहिए", "band karo", "nahi chahiye")):
+    # Opt-out commands are deliberate; product questions containing 'stop' are not.
+    if t in ("stop", "unsubscribe", "not interested", "नहीं चाहिए", "nahi chahiye", "band karo", "मत भेजो") or re.fullmatch(
+            r"(?:please )?(?:stop|don't|do not) (?:messaging(?: me)?|messages|message me|sending messages|sales messages|follow ups|follow-ups)(?: please)?", t):
         return "stop"
-    if _contains(t, ("payment failed", "payment done", "i paid", "already paid", "paid already",
-                     "payment kiya", "payment kar diya", "paisa bhej", "पैसे भेज", "पेमेंट कर दिया",
-                     "payment ho gaya", "भुगतान कर दिया", "money deducted", "पैसे कट")):
+    if _contains(t, ("payment failed", "payment done", "i paid", "already paid", "payment kar diya", "payment kiya", "payment ho gaya", "money deducted", "पैसे कट", "पेमेंट कर दिया")) or t == "paid":
         return "payment"
-    if t in ("paid", "payment failed", "payment done"):
-        return "payment"
-    if _contains(t, ("refund", "cancel", "complaint", "damaged", "order status", "track order",
-                     "my order", "delivery status", "रिफंड", "रद्द", "मेरा ऑर्डर", "शिकायत")):
+    if _contains(t, ("my order", "existing order", "order status", "track order", "cancel my order", "refund my", "i want a refund", "refund please", "complaint", "my chip broke", "my card is damaged", "card stuck", "मेरा कार्ड खराब", "मेरा ऑर्डर", "शिकायत", "refund chahiye")):
         return "support"
-    if _contains(t, ("agent", "human", "call me", "call karo", "phone karo", "team se baat",
-                     "कॉल", "फोन करो", "टीम से बात", "इंसान")):
+    if _contains(t, ("agent", "human", "call me", "call karo", "talk to someone", "talk to team", "talk to a person", "support please", "team se baat", "टीम से बात", "कॉल करो")):
         return "human"
     if t in ("english", "en", "अंग्रेजी", "अंग्रेज़ी"):
         return "lang_en"
-    if t in ("hindi", "hi", "हिंदी", "हिन्दी", "hinglish", "hindi please", "hindi mein"):
-        return "lang_hi" if t != "hi" else "greet"
-    if t == "order" or _contains(t, ("buy", "ready to order", "place order", "how to order", "want to order", "order now", "order please", "order karna",
-                     "order kaise", "book karna", "ऑर्डर करना", "ऑर्डर कैसे", "खरीदना", "payment link")):
+    if t in ("hindi", "hi please", "हिंदी", "हिन्दी", "hinglish", "hindi please", "hindi mein"):
+        return "lang_hi"
+    if _contains(t, ("not ready", "don't want to buy", "do not want to buy", "don't want to order", "do not want to order", "not buying", "not ordering", "order nahi", "abhi nahi", "अभी नहीं")):
+        return "later"
+    if _contains(t, ("how to order", "order kaise", "ऑर्डर कैसे", "how does it work", "how it works", "process", "kaise hota", "तरीका")):
+        return "faq_process"
+    if t == "order" or _contains(t, ("ready to order", "place my order", "want to order", "order now", "buy now", "want to buy", "order karna hai", "ऑर्डर करना है", "payment link")):
         return "order"
+    if _contains(t, ("check my card", "check compatibility for", "check my compatibility")):
+        return "compatibility_check"
+    if _contains(t, ("privacy", "what details", "what information", "card details", "कौन सी जानकारी", "कौन सी details")):
+        return "faq_privacy"
+    if _contains(t, ("legal", "bank approval", "bank permission", "allowed", "कानूनी", "बैंक की अनुमति")):
+        return "faq_legal"
+    if _contains(t, ("damage", "damaged", "break", "guarantee", "warranty", "टूट", "खराब हो")):
+        return "faq_damage"
+    if _contains(t, ("expire", "expires", "expired", "expiry", "renew", "renewal", "एक्सपायर", "expire hone")):
+        return "faq_expiry"
+    if _contains(t, ("kit", "tools", "किट", "क्या मिलेगा")):
+        return "faq_kit"
+    if _contains(t, ("refund", "refundable", "cancel", "रिफंड", "वापस")):
+        return "faq_refund"
+    if _contains(t, ("cod", "cash on delivery")):
+        return "faq_cod"
+    if _contains(t, ("delivery", "shipping", "dispatch", "डिलीवरी", "कितने दिन", "kitne din")):
+        return "faq_delivery"
+    if _contains(t, ("safe", "safety", "trust", "scam", "bank approval", "सुरक्षित", "fraud", "security")):
+        return "faq_trust"
+    if _contains(t, ("compatibility", "compatible", "swipe", "atm", "my card", "मेरे कार्ड")):
+        return "faq_compatibility"
     if _contains(t, ("tap", "tap-to-pay", "tapnpay", "nfc", "टैप")):
-        return "tap"
-    if _contains(t, ("custom", "own artwork", "own design", "my design", "अपना डिज़ाइन", "कस्टम")):
-        return "custom"
-    if _contains(t, ("cod", "delivery", "shipping", "safe", "trust", "scam", "compatibility",
-                     "compatible", "swipe", "atm", "expired", "expiry", "डिलीवरी", "सुरक्षित")):
-        return "advice"
+        return "faq_tap"
+    if _contains(t, ("custom", "my own artwork", "own artwork", "own design", "अपना डिज़ाइन", "कस्टम")):
+        return "faq_custom"
+    if _contains(t, ("self transfer", "self-transfer", "full service", "full-service")) and re.search(r"\b(?:how|what|kya|kaise)\b", t):
+        return "faq_process"
     if _contains(t, ("self transfer", "self-transfer", "खुद transfer", "खुद ट्रांसफर")):
         return "self"
     if _contains(t, ("full service", "full-service", "फुल सर्विस")):
         return "full"
-    if _contains(t, ("price", "cost", "rate", "kitna", "kitne", "paisa", "कीमत", "दाम",
-                     "कितना", "कितने", "process", "transfer", "कैसे", "kaise", "advance", "balance")):
+    if _contains(t, ("price", "pricing", "how much", "charges", "cost", "rate", "kitna", "kitne", "कीमत", "दाम", "कितना", "advance", "balance", "transfer")):
         return "price"
     if _contains(t, ("later", "baad mein", "baad me", "बाद में")):
         return "later"
-    if _contains(t, ("browsing", "just looking", "browse", "अभी देख", "dekh raha")):
+    if _contains(t, ("browsing", "just looking", "browse", "अभी देख")):
         return "browse"
+    if t in ("faq", "questions", "question", "सवाल"):
+        return "faq"
     if _contains(t, ("design", "designs", "catalogue", "catalog", "डिज़ाइन", "डिजाइन")):
         return "design"
-    if t in ("hi", "hello", "hey", "namaste", "नमस्ते", "नमस्कार", "interested", "details", "more details"):
-        return "greet"
     return "unknown"
 
 
-def _resources(s):
-    return _message(s, _pick(s,
-        f"Order video: {VIDEO}\nDesign catalogue: {CATALOGUE}\nWatch or browse whenever you like. What would help now? Type AGENT for our team, or send your question/voice note.",
-        f"ऑर्डर का वीडियो: {VIDEO}\nडिज़ाइन कैटलॉग: {CATALOGUE}\nअपनी सुविधा से देखें। अभी किस बारे में मदद चाहिए? टीम के लिए AGENT लिखें, सवाल या voice note भेजें।"), MENU)
+def _main(s, *, reset=False):
+    if reset:
+        s.update(stage="menu", view="main")
+    return _message(s, _pick(s, "*What would help you now?*\nBrowse at your pace, ask a question, or speak to our team.",
+                            "*अभी किस बारे में मदद चाहिए?*\nआराम से देखें, सवाल पूछें या टीम से बात करें।"), MAIN)
 
 
-def _greeting(s):
-    return _pick(s,
-        "Hi! I'm CarbonCraft's automated assistant. We customise your existing bank card into a metal card; we don't issue a new account or credit limit. Classic starts at ₹2,999 total. The ₹1,000 advance is part of that total and is refundable until engraving starts.",
-        "नमस्ते! मैं CarbonCraft का ऑटोमेटेड असिस्टेंट हूँ। हम आपके मौजूदा बैंक कार्ड को मेटल कार्ड में कस्टमाइज़ करते हैं। नया बैंक अकाउंट या क्रेडिट लिमिट नहीं देते। Classic की कुल कीमत ₹2,999 से शुरू है। ₹1,000 एडवांस इसी कीमत का हिस्सा है और engraving शुरू होने तक refundable है।")
+def _welcome(s):
+    s.update(stage="menu", view="main", buying_readiness="exploring")
+    return [
+        _cta(s, _pick(s,
+            "*Welcome to CarbonCraft* 👋\nI'm your automated assistant. We customise your *existing bank card into metal*—no new account or credit limit.\n\nClassic starts at *₹2,999*. The *₹1,000 advance is included* and refundable until engraving starts.\n\n*See how your order works ↓*",
+            "*CarbonCraft में स्वागत है* 👋\nमैं आपका ऑटोमेटेड असिस्टेंट हूँ। हम *आपका मौजूदा बैंक कार्ड metal में customise* करते हैं—नया account या credit limit नहीं।\n\nClassic *₹2,999 से*। *₹1,000 एडवांस इसी में शामिल* है और engraving शुरू होने तक refundable है।\n\n*ऑर्डर का तरीका देखें ↓*"), VIDEO, "Watch process", "वीडियो देखें", VIDEO_IMAGE),
+        _cta(s, _pick(s, "*Find your design* ✨\nExplore the catalogue. You can choose a design beyond the one you saw in the ad.",
+                     "*अपना डिज़ाइन चुनें* ✨\nकैटलॉग देखें। Ad में दिखे डिज़ाइन के अलावा भी चुन सकते हैं।"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
+        _main(s),
+    ]
+
+
+def _process_image(s):
+    if s.get("process_image_shown"):
+        return []
+    s["process_image_shown"] = True
+    return [dict(kind="image", asset_key="transfer_options", buttons=[], body=_pick(s,
+        "Two ways to get your metal card 🛠️\n*Illustration of the process—not a photo of the exact kit.*",
+        "Metal card पाने के दो तरीके 🛠️\n*तरीका समझाने का चित्र—असली kit की photo नहीं।*"))]
 
 
 def _price(s):
-    s["stage"] = "service_choice"
+    s.update(stage="service_choice", view="main", buying_readiness="considering", blocker="price_or_service")
     return _message(s, _pick(s,
-        "Catalogue Classic prices:\nSelf-transfer: ₹2,999 total = ₹1,000 advance + ₹1,999 balance. Your original card stays with you; you transfer its chip with the kit and guide.\nFull service: ₹3,499 total = ₹1,000 advance + ₹2,499 balance. You send your card to our workshop for transfer.\nClassic has no tap-to-pay. These totals use online balance payment; COD and optional services can add charges. Which option would you like to understand? Type AGENT for help.",
-        "कैटलॉग Classic की कीमत:\nSelf-transfer: कुल ₹2,999 = ₹1,000 एडवांस + ₹1,999 बाकी। पुराना कार्ड आपके पास रहता है; kit और वीडियो से chip आप transfer करते हैं।\nFull service: कुल ₹3,499 = ₹1,000 एडवांस + ₹2,499 बाकी। Transfer के लिए कार्ड हमारे workshop भेजते हैं।\nClassic में tap-to-pay नहीं है। ये ऑनलाइन balance payment के कुल दाम हैं; COD और extra services से रकम बदल सकती है। कौन-सा तरीका समझना चाहेंगे? मदद के लिए AGENT लिखें।"), SERVICES)
+        "*Classic prices*\n*Self-transfer · ₹2,999*\n₹1,000 advance + ₹1,999 balance. Your card stays with you; transfer the chip using our kit and video.\n\n*Full service · ₹3,499*\n₹1,000 advance + ₹2,499 balance. Send your card to our workshop for transfer.\n\nClassic has *no tap-to-pay*. These are online-balance totals; COD/extras may change the quote.\nWhich service would you like to explore?",
+        "*Classic की कीमत*\n*Self-transfer · ₹2,999*\n₹1,000 एडवांस + ₹1,999 बाकी। Kit और वीडियो से chip transfer करें; कार्ड आपके पास रहता है।\n\n*Full service · ₹3,499*\n₹1,000 एडवांस + ₹2,499 बाकी। Transfer के लिए कार्ड workshop भेजें।\n\nClassic में *tap-to-pay नहीं* है। ये ऑनलाइन balance के दाम हैं; COD/extras से quote बदल सकता है।\nकौन-सी सर्विस समझना चाहेंगे?"), SERVICES)
+
+
+def _faq(s, topic):
+    s.update(view="faq_answer", blocker=topic, last_faq=topic, clarification_count=0)
+    # Do not move the purchase stage or erase chosen design/service.
+    return _message(s, _pick(s, *FAQ[topic]), FAQ_RETURN)
+
+
+def _faq_hub(s, page="faq"):
+    s["view"] = page
+    pages = {
+      "faq": (("faq_process", "Process & transfer", "तरीका और transfer"), ("faq_more", "More topics", "और विषय"), HUMAN),
+      "faq_more": (("faq_tap", "Tap / compatibility", "Tap / compatibility"), ("faq_payment", "Payment / delivery", "Payment / delivery"), HUMAN),
+      "faq_payment": (("faq_refund", "Advance & refunds", "एडवांस और रिफंड"), ("faq_fulfilment", "COD / delivery", "COD / delivery"), HUMAN),
+      "faq_fulfilment": (("faq_cod", "COD charges", "COD charges"), ("faq_delivery", "Delivery timing", "डिलीवरी का समय"), HUMAN),
+    }
+    return _message(s, _pick(s,
+        "*What would you like to know?*\nChoose below, or type your question—price, safety, ATM/swipe, custom design, refunds, COD or delivery.\nYour earlier choices are saved.",
+        "*आप क्या जानना चाहेंगे?*\nनीचे चुनें या सवाल लिखें—कीमत, सुरक्षा, ATM/swipe, custom design, refund, COD या delivery।\nआपके पहले चुने विकल्प सुरक्षित हैं।"), pages[page])
 
 
 def _handoff(s, stage, reason):
-    s.update(stage=stage, owner="human", reason=reason, suppression=True)
+    s.update(stage=stage, owner="human", reason=reason, handoff_reason=reason, suppression=True, view="handoff")
+    s["human_requested"] = stage == "human_requested"
+    if stage == "ready_order":
+        s["buying_readiness"] = "ready_to_order"
     if stage == "payment_support":
+        s["blocker"] = "payment_verification"
         body = _pick(s,
-            "I'll flag your payment for the team to check. This is not payment confirmation. Please don't pay again while it is being checked. Send an order reference if you have one; never send a card number, CVV, PIN or OTP. Team hours: 10 AM–8 PM IST.",
-            "Payment जाँचने के लिए टीम को बता रहा हूँ। यह payment confirmation नहीं है। जाँच होने तक दोबारा payment न करें। ऑर्डर नंबर हो तो भेजें; card number, CVV, PIN या OTP कभी न भेजें। टीम का समय सुबह 10 से रात 8 बजे IST है।")
+            "*Payment help requested*\nOur team needs to check the payment; this is *not confirmation*. Please don't pay again while it is checked.\n\nSend an order reference if available—never a card number, CVV, PIN or OTP.\n*Team hours: 10 AM–8 PM IST.*",
+            "*Payment जाँचने का अनुरोध*\nटीम payment जाँचेगी; यह *confirmation नहीं* है। जाँच होने तक दोबारा payment न करें।\n\nऑर्डर नंबर हो तो भेजें—card number, CVV, PIN या OTP नहीं।\n*टीम: सुबह 10 से रात 8 बजे IST।*")
     else:
         body = _pick(s,
-            "I'll pass your question and choices to our team, so you won't need to repeat them. Team hours: 10 AM–8 PM IST. This private test collects no real payment.",
-            "आपका सवाल और चुने हुए विकल्प टीम को दे रहा हूँ, ताकि दोबारा बताना न पड़े। टीम का समय सुबह 10 से रात 8 बजे IST है। इस निजी टेस्ट में कोई असली payment नहीं लेना है।")
+            "*I'll pass this to our team* 🙋\nYour question and choices stay with the conversation, so you needn't repeat them.\n\nIf useful, tell us what you need: *placing an order / a question / an existing order*. This is optional—your request is already recorded.\n\n*Team hours: 10 AM–8 PM IST.*\nPrivate test: no real payment.",
+            "*यह बातचीत टीम को दे रहा हूँ* 🙋\nआपका सवाल और चुने विकल्प साथ रहेंगे; सब दोबारा बताने की ज़रूरत नहीं।\n\nचाहें तो वजह बताएँ: *नया ऑर्डर / एक सवाल / पुराना ऑर्डर*। यह optional है—आपका अनुरोध दर्ज है।\n\n*टीम: सुबह 10 से रात 8 बजे IST।*\nनिजी टेस्ट: असली payment नहीं।")
         if stage == "ready_order" and s.get("design") and s.get("service") in ("self", "full"):
             total = 2999 if s["service"] == "self" else 3499
             s["shown_total"] = total
-            body += _pick(s,
-                f"\nSelection: {s['design']} · Classic {s['service']} · ₹{total:,} catalogue total with online balance payment. Optional extras need a final quote; ₹1,000 is the advance, not an extra charge.",
-                f"\nचुना गया: {s['design']} · Classic {s['service']} · ऑनलाइन balance पर कैटलॉग कुल ₹{total:,}। Extra services का अंतिम quote चाहिए; ₹1,000 एडवांस कुल का हिस्सा है।")
+            body += _pick(s, f"\n\n*Your selection:* {s['design']} · Classic {s['service']} · ₹{total:,} catalogue total with online balance. ₹1,000 advance is included; extras need a final quote.",
+                          f"\n\n*आपकी पसंद:* {s['design']} · Classic {s['service']} · ऑनलाइन balance पर कैटलॉग कुल ₹{total:,}। ₹1,000 एडवांस शामिल है; extras का final quote चाहिए।")
     return _message(s, body)
 
 
+def _back(s):
+    s["view"] = "main"
+    if s["stage"] == "service_choice":
+        return [_price(s)]
+    if s["stage"] == "collect_design":
+        return _route(s, "design")
+    if s["stage"] == "next_step":
+        return [_message(s, _pick(s, "*Your choices are saved.* What would you like to do next?",
+                                 "*आपके चुने विकल्प सुरक्षित हैं।* अब क्या करना चाहेंगे?"), NEXT)]
+    return [_main(s)]
+
+
 def _route(s, intent, text=""):
-    if intent in ("human", "order", "payment", "support", "custom", "advice", "unknown", "media"):
-        stage = {"order": "ready_order", "payment": "payment_support", "support": "order_support",
-                 "human": "human_requested"}.get(intent, "needs_advice")
-        return [_handoff(s, stage, text or intent)]
+    if intent in ("human", "order", "payment", "support", "media", "compatibility_check"):
+        stage = {"human":"human_requested", "order":"ready_order", "payment":"payment_support", "support":"order_support", "media":"needs_advice", "compatibility_check":"needs_advice"}[intent]
+        return [_handoff(s, stage, text or s.get("blocker") or intent)]
+    if intent.startswith("faq_") and intent[4:] in FAQ:
+        return [*_process_image(s)] + [_faq(s, intent[4:])] if intent == "faq_process" else [_faq(s, intent[4:])]
+    if intent in ("faq", "question", "faq_more", "faq_payment", "faq_fulfilment"):
+        return [_faq_hub(s, "faq" if intent == "question" else intent)]
+    if intent == "faq_price":
+        stage = s["stage"]
+        body = _price(s)["body"]
+        s.update(stage=stage, view="faq_answer", last_faq="price", available_actions=[])
+        return [_message(s, body, FAQ_RETURN)]
     if intent == "price":
         return [_price(s)]
-    if intent == "tap":
-        s["service"] = "tap"
-        msg = _handoff(s, "needs_advice", "TapNpay compatibility and quote")
-        msg["body"] = _pick(s,
-            "The website lists TapNpay at ₹6,999 with a ₹2,000 advance, full-service only. Chip compatibility needs checking before payment. I'll pass this to our team. Do not send a full card photo, card number, CVV, PIN or OTP. Team hours: 10 AM–8 PM IST.",
-            "वेबसाइट पर TapNpay ₹6,999 और एडवांस ₹2,000 है; केवल full service मिलता है। Payment से पहले chip compatibility जाँचना ज़रूरी है। टीम को बता रहा हूँ। पूरी card photo, card number, CVV, PIN या OTP न भेजें। टीम का समय सुबह 10 से रात 8 बजे IST है।")
-        return [msg]
+    if intent in ("tap", "custom", "advice"):
+        return [_faq(s, {"tap":"tap", "custom":"custom", "advice":"compatibility"}[intent])]
+    if intent == "back":
+        return _back(s)
+    if intent == "options":
+        s["view"] = "options"
+        return [_message(s, _pick(s, "*Explore CarbonCraft*\nChoose where to begin. You can type *AGENT* for a person at any time.",
+                                 "*CarbonCraft के विकल्प*\nकहाँ से शुरू करना चाहेंगे? किसी भी समय *AGENT* लिखकर टीम से बात करें।"), OPTIONS)]
     if intent in ("self", "full"):
-        s.update(service=intent, shown_total=2999 if intent == "self" else 3499, stage="next_step")
-        explanation = _pick(s,
-            "Self-transfer keeps your original card with you. You move the chip with the kit and guide.",
-            "Self-transfer में पुराना कार्ड आपके पास रहता है। Kit और वीडियो से chip आप transfer करते हैं।") if intent == "self" else _pick(s,
-            "Full service means sending your card to our workshop for transfer.",
-            "Full service में transfer के लिए कार्ड हमारे workshop भेजते हैं।")
-        return [_message(s, explanation + _pick(s,
-            f"\nClassic catalogue total: ₹{s['shown_total']:,} with online balance; ₹1,000 advance is included. No tap-to-pay. COD/extras can change the total. What next? Type AGENT for help.",
-            f"\nClassic कैटलॉग कुल ₹{s['shown_total']:,}, ऑनलाइन balance पर; ₹1,000 एडवांस इसी में है। Tap-to-pay नहीं है। COD/extras से रकम बदल सकती है। आगे क्या करना चाहेंगे? मदद के लिए AGENT लिखें।"), NEXT)]
+        s.update(service=intent, shown_total=2999 if intent == "self" else 3499, stage="next_step", view="main", buying_readiness="considering")
+        return [*_process_image(s), _message(s, _pick(s,
+            f"*Classic {'self-transfer' if intent == 'self' else 'full service'}*\nCatalogue total: *₹{s['shown_total']:,}* with online balance; *₹1,000 advance included*.\n\n" + ("Your card stays with you; the kit/video explain chip transfer." if intent == "self" else "Send your card to our workshop; our team handles transfer.") + "\n\nNo tap-to-pay. COD/extras can change the total. What next?",
+            f"*Classic {'self-transfer' if intent == 'self' else 'full service'}*\nऑनलाइन balance पर कैटलॉग कुल *₹{s['shown_total']:,}*; *₹1,000 एडवांस शामिल*।\n\n" + ("कार्ड आपके पास रहता है; kit और वीडियो से chip transfer करते हैं।" if intent == "self" else "कार्ड workshop भेजें; transfer टीम करती है।") + "\n\nTap-to-pay नहीं। COD/extras से कुल बदल सकता है। आगे क्या करना चाहेंगे?"), NEXT)]
     if intent in ("design", "select_design"):
-        s["stage"] = "collect_design"
-        return [_message(s, _pick(s,
-            f"Send the catalogue name or link of the design you like: {CATALOGUE}. A screenshot can be checked by our team. For suggestions, tell us your style. No bank-card details, please. Type AGENT for help.",
-            f"पसंदीदा डिज़ाइन का कैटलॉग नाम या लिंक भेजें: {CATALOGUE}। Screenshot टीम देख सकती है। सुझाव के लिए अपनी पसंद बताएँ। बैंक कार्ड की details न भेजें। मदद के लिए AGENT लिखें।"),
-            (("custom", "My own artwork", "अपना डिज़ाइन"), ("suggest", "Help me choose", "चुनने में मदद")))]
+        s.update(stage="collect_design", view="main", buying_readiness="considering")
+        return [_cta(s, _pick(s, "*Choose a design*\nSend the catalogue design name or its product link. You can also write *design: [name]*. A selection is a preference; the team confirms the exact match.\nNo bank-card details, please.",
+                             "*डिज़ाइन चुनें*\nकैटलॉग का नाम या product link भेजें। *design: [नाम]* भी लिख सकते हैं। टीम सही match confirm करेगी।\nबैंक कार्ड की details न भेजें।"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
+                _message(s, _pick(s, "Need help choosing, or have a question?", "चुनने में मदद या कोई सवाल है?"),
+                         (("suggest","Help me choose","चुनने में मदद"),("faq","Ask a question","सवाल पूछें"),HUMAN))]
     if intent == "suggest":
-        s["stage"] = "collect_style"
-        return [_message(s, _pick(s, "What style do you prefer?", "कैसा डिज़ाइन पसंद है?"),
-                         (("minimal", "Minimal", "सादा"), ("detailed", "Detailed", "बारीक डिज़ाइन"), ("human", "Talk to team", "टीम से बात")))]
+        s.update(stage="collect_style", view="main")
+        return [_message(s, _pick(s, "*What style do you like?*", "*कैसा style पसंद है?*"),
+                         (("minimal","Minimal","सादा"),("detailed","Detailed","बारीक डिज़ाइन"),HUMAN))]
     if intent in ("minimal", "detailed"):
         s["style"] = intent
         return [_handoff(s, "needs_advice", f"Requests {intent} design shortlist")]
-    if intent == "question":
-        s["stage"] = "question"
-        return [_message(s, _pick(s, "Please type your question, or send a voice note for our team. You can also type AGENT.",
-                                 "अपना सवाल लिखें, या टीम के लिए voice note भेजें। AGENT भी लिख सकते हैं।"))]
     if intent == "later":
-        s["stage"] = "later"
+        s.update(stage="later", view="main", blocker="timing")
         return [_message(s, _pick(s,
-            "Take your time. If you would like one reminder, tell us your preferred date and time. We will pass your request to the team; no reminder is scheduled automatically in this test.",
-            "आराम से देखें। एक reminder चाहिए तो तारीख और समय बताएँ। आपका अनुरोध टीम को देंगे; इस टेस्ट में अपने आप reminder schedule नहीं होगा।"),
-            (("browse", "No reminder", "याद न दिलाएँ"), ("human", "Ask the team", "टीम से बात")))]
+            "*Take your time.*\nYou can return whenever you want. If you'd like a reminder, tell us a date/time and the team can review the request. *No reminder is scheduled automatically in this test.*",
+            "*आराम से देखें।*\nजब चाहें वापस message करें। Reminder चाहिए तो तारीख/समय बताएँ; टीम अनुरोध देख सकती है। *इस टेस्ट में अपने आप reminder schedule नहीं होगा।*"),
+                         (("browse","No reminder","Reminder नहीं"),("faq","A question first","पहले एक सवाल"),HUMAN))]
     if intent == "browse":
-        s["stage"] = "browsing"
+        s.update(stage="browsing", view="main")
+        return [_message(s, _pick(s, "*Browse at your pace.* Your choices are saved. Message whenever you need help.",
+                                 "*आराम से देखें।* आपके विकल्प सुरक्षित हैं। मदद चाहिए तो message करें।"), MAIN)]
+    if intent == "unknown":
+        s["clarification_count"] = s.get("clarification_count", 0) + 1
+        s.update(blocker="unclear_request", view="clarification")
         return [_message(s, _pick(s,
-            f"Take your time. The catalogue is here: {CATALOGUE}. Message whenever you want help.",
-            f"आराम से देखें। कैटलॉग यहाँ है: {CATALOGUE}। मदद चाहिए तो यहीं message करें।"))]
-    s["stage"] = "menu"
-    return [_resources(s)]
+            "I haven't understood that yet. *Is it a product question or help choosing?* You can pick below or speak to our team." if s["clarification_count"] == 1 else "I still don't have a clear answer for that. *Our team can help.* Use the button below, or browse the common questions—your choices are saved.",
+            "यह बात अभी समझ नहीं आई। *प्रोडक्ट का सवाल है या चुनने में मदद चाहिए?* नीचे चुनें या टीम से बात करें।" if s["clarification_count"] == 1 else "इसका स्पष्ट जवाब मेरे पास नहीं है। *टीम मदद कर सकती है।* नीचे चुनें या आम सवाल देखें—आपके विकल्प सुरक्षित हैं।"), MAIN)]
+    return [_main(s, reset=True)]
+
+
+def _design_candidate(text):
+    if not text or len(text) > 160 or "?" in text or re.search(r"\b(?:how|what|why|can|does|is|will|kya|kaise|safe|price|refund|delivery)\b", text, re.I):
+        return None
+    if re.search(r"https?://|www\.", text, re.I):
+        parsed = urlsplit(text)
+        return text if parsed.scheme == "https" and parsed.netloc == "carboncraft.in" and parsed.path.startswith("/design/") and not parsed.query and not parsed.fragment else None
+    match = re.fullmatch(r"(?:design|डिज़ाइन)\s*:\s*(.{1,80})", text, re.I)
+    if match:
+        return match[1].strip()
+    known = {"ace", "ace feather", "ace of spades", "xau/usd trader", "trader", "crown 7", "cancer", "scorpio"}
+    return text if _normal(text) in known else None
 
 
 def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
-    """Consume one authentic inbound event; caller persists the result atomically.
-
-    Event: id (required), text, reply_id, message_type (or kind), context_id.
-    context_id is transport provenance; the caller validates it against sent IDs.
-    """
     s = copy.deepcopy(state)
     event_id = event.get("id")
     if not isinstance(event_id, str) or not event_id:
@@ -232,57 +350,45 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         return s, []
     s["handled"].append(event_id)
     text = str(event.get("text") or "").strip()
-    reply_id = event.get("reply_id")
     intent = _intent(text)
-    sensitive = bool(re.search(r"(?:\d[ -]?){12,19}", text) or re.search(
-        r"(?i)\b(?:cvv|pin|otp)\s*[:=]?\s*\d{3,8}\b", text))
+    sensitive = bool(re.search(r"(?:\d[ -]?){12,19}", text) or re.search(r"(?i)\b(?:cvv|pin|otp)\s*[:=]?\s*\d{3,8}\b", text))
     if sensitive:
         text = "Potential sensitive card/payment data received; review privately"
         s["sensitive_input_received"] = True
-    is_button = bool(reply_id)
-    if is_button:
+    reply = event.get("reply_id")
+    if reply:
         prefix = f"qf:{s['run_id']}:{s['rev']}:"
-        if not isinstance(reply_id, str) or not reply_id.startswith(prefix):
+        if not isinstance(reply, str) or not reply.startswith(prefix) or reply[len(prefix):] not in s.get("available_actions", []):
             return s, []
-        intent = reply_id[len(prefix):]
-        if intent not in s.get("available_actions", []):
-            return s, []
-        if intent not in {a[0] for a in MENU + NEXT + SERVICES} | {
-            "lang_en", "lang_hi", "custom", "suggest", "minimal", "detailed", "human", "select_design"}:
-            return s, []
-    # A stop is honoured even after handoff; all other automatic replies yield.
+        intent = reply[len(prefix):]
     if intent == "stop":
         already = s["stage"] == "stopped"
-        s.update(stage="stopped", suppression=True, reason="customer_opt_out")
+        s.update(stage="stopped", suppression=True, reason="customer_opt_out", blocker="opt_out", available_actions=[])
         s["rev"] += 1
-        return s, [] if already else [_message(s, _pick(s,
-            "Understood. We won't send sales follow-ups. You can still message us for order support.",
-            "ठीक है। Sales follow-ups नहीं भेजेंगे। ऑर्डर की मदद के लिए कभी भी message कर सकते हैं।"))]
+        return s, [] if already else [_message(s, _pick(s, "Understood. *Sales follow-ups are stopped.* You can still message us for order support.",
+                                                     "ठीक है। *Sales follow-ups बंद हैं।* ऑर्डर की मदद के लिए message कर सकते हैं।"))]
     if s["owner"] == "human" or s["suppression"]:
         if intent in ("payment", "support", "order", "human"):
-            s["stage"] = {"payment": "payment_support", "support": "order_support", "order": "ready_order", "human": "human_requested"}[intent]
-            s["reason"] = text
-            s["owner"] = "human"
+            s["stage"] = {"payment":"payment_support","support":"order_support","order":"ready_order","human":"human_requested", "compatibility_check":"needs_advice"}[intent]
+            s.update(reason=text, handoff_reason=text, owner="human")
+            if intent == "order": s["buying_readiness"] = "ready_to_order"
+        elif text and not sensitive:
+            s["handoff_detail"] = text[:240]
         return s, []
     s["rev"] += 1
     s["available_actions"] = []
-    if not s["lang"] and re.search(r"[\u0900-\u097f]", text):
-        inferred_lang = "hi"
-    else:
-        inferred_lang = "en"
-    # Never copy likely card credentials into state summaries or outgoing text.
-    # A long numeric order reference can also hit this cautious human-review path.
+    inferred = "hi" if re.search(r"[\u0900-\u097f]", text) else "en"
     if sensitive:
-        s["lang"] = s["lang"] or inferred_lang
-        s["sensitive_input_received"] = True
-        return s, _route(s, "advice", "Potential sensitive card/payment data received; review privately")
-    # Order intent is itself sufficient for a human; never force qualification.
+        s["lang"] = s["lang"] or inferred
+        s["blocker"] = "sensitive_input"
+        return s, [_handoff(s, "needs_advice", text)]
     kind = event.get("message_type", event.get("kind", "text"))
     if kind in ("audio", "voice", "image", "video", "document", "unknown"):
-        s["lang"] = s["lang"] or inferred_lang
-        return s, _route(s, "media", f"Uninterpreted {kind}; {text}".strip())
-    if intent in ("human", "payment", "support", "order"):
-        s["lang"] = s["lang"] or inferred_lang
+        s["lang"] = s["lang"] or inferred
+        s["blocker"] = "media_needs_review"
+        return s, _route(s, "media", f"Uninterpreted {kind}; human review needed")
+    if intent in ("human", "payment", "support", "order", "compatibility_check"):
+        s["lang"] = s["lang"] or inferred
         return s, _route(s, intent, text)
     if intent in ("lang_en", "lang_hi"):
         first_language = s["lang"] is None
@@ -290,63 +396,79 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         if first_language:
             first = s.get("first_intent")
             if first and first not in ("greet", "unknown"):
-                msgs = _route(s, first, s.get("first_question") or "")
-                return s, [_message(s, _greeting(s)), *msgs][:2]
-            if first == "unknown":
-                return s, [_message(s, _greeting(s)), *_route(s, "unknown", s.get("first_question") or "")]
-            s["stage"] = "menu"
-            return s, [_message(s, _greeting(s)), _resources(s)]
-        return s, [_message(s, _pick(s, "Language changed to English. Your previous choices are saved.",
-                                    "भाषा हिन्दी कर दी है। आपके पहले चुने हुए विकल्प सुरक्षित हैं।")), _language_menu(s)]
+                return s, _route(s, first, s.get("first_question") or "")
+            return s, _welcome(s)
+        return s, [_message(s, _pick(s, "*Language changed to English.* Your choices are saved.",
+                                    "*भाषा हिन्दी कर दी है।* आपके विकल्प सुरक्षित हैं।")), *_back(s)]
     if s["stage"] == "start":
         s.update(stage="language", first_intent=intent, first_question=text)
-        return s, [_message(s,
-            "Welcome to CarbonCraft. Choose your language.\nCarbonCraft में आपका स्वागत है। अपनी भाषा चुनें।\nFor our team type AGENT. टीम के लिए AGENT लिखें।\nPrivate founder test · No real payment.",
-            (("lang_en", "English", "English"), ("lang_hi", "हिन्दी", "हिन्दी")))]
+        return s, [_message(s, "*Welcome to CarbonCraft* 👋\nChoose your language / अपनी भाषा चुनें।\n\nPrivate founder test · No real payment.\nFor a person, type *AGENT* / टीम के लिए *AGENT* लिखें।",
+                           (("lang_en","English","English"),("lang_hi","हिन्दी","हिन्दी")))]
     if s["stage"] == "language":
-        # A customer who ignores the menu gets help, not an endless language loop.
-        s["lang"] = inferred_lang
-    if s["stage"] == "collect_design" and not is_button and intent in ("unknown", "design"):
-        if not text or len(text) > 160:
-            return s, _route(s, "unknown", "Design input needs review")
-        if re.search(r"https?://|www\.", text, re.I):
-            from urllib.parse import urlsplit
-            parsed = urlsplit(text)
-            if parsed.scheme != "https" or parsed.netloc != "carboncraft.in" or not parsed.path.startswith("/design/"):
-                return s, _route(s, "advice", "Non-catalogue design link needs human review")
-        s.update(design=text, stage="next_step")
-        return s, [_message(s, _pick(s,
-            f"Saved your design choice: {text}. The team will confirm the exact catalogue match. What next? Type AGENT for help.",
-            f"आपकी डिज़ाइन पसंद रख ली है: {text}। टीम कैटलॉग से सही मिलान करेगी। आगे क्या करना चाहेंगे? मदद के लिए AGENT लिखें।"), NEXT)]
-    if s["stage"] in ("collect_style", "later") and intent == "unknown":
-        s["style" if s["stage"] == "collect_style" else "reminder_request"] = text
-        return s, _route(s, "advice", text)
+        s["lang"] = inferred
+        s["stage"] = "menu"
+    if s["stage"] == "collect_design" and not reply:
+        candidate = _design_candidate(text)
+        if candidate is not None and intent in ("unknown", "design"):
+            s.update(design=candidate, design_confirmed=False, stage="next_step", view="main", clarification_count=0)
+            return s, [_message(s, _pick(s, f"*Design preference saved:* {candidate}\nThe team will confirm the exact catalogue match. What next?",
+                                         f"*डिज़ाइन पसंद रख ली:* {candidate}\nटीम कैटलॉग से सही match confirm करेगी। अब क्या करना चाहेंगे?"), NEXT)]
+        if intent == "unknown":
+            # Never turn an arbitrary question or unknown URL into an order selection.
+            s["blocker"] = "design_reference_unclear"
+    if s["stage"] == "later" and intent == "unknown" and re.search(r"\b(?:tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|am|pm|next|कल)\b|\d", text, re.I):
+        s["reminder_request"] = text[:160]
+        return s, [_handoff(s, "needs_advice", "Reminder requested; no automatic schedule")]
+    if intent == "price" and not reply and s["stage"] in ("collect_design", "next_step", "collect_style"):
+        intent = "faq_price"
+    if intent != "unknown":
+        s["clarification_count"] = 0
     return s, _route(s, intent, text)
 
 
-def _language_menu(s):
-    s["stage"] = "menu"
-    return _resources(s)
+def classification(state: dict) -> dict:
+    """PII-free stage summary for a founder-only CRM note; never a paid verdict."""
+    stage = state.get("stage", "start")
+    queue = ("payment_support" if stage == "payment_support" else
+             "order_support" if stage == "order_support" else
+             "ready_to_order" if stage == "ready_order" else
+             "human_help" if state.get("owner") == "human" else
+             "suppressed" if state.get("suppression") else "self_service")
+    raw_blocker = state.get("blocker")
+    blocker = {"price_or_service":"price", "payment_verification":"payment", "process":"process",
+               "trust":"trust", "legal":"trust", "privacy":"trust", "compatibility":"compatibility",
+               "tap":"compatibility", "expiry":"compatibility", "damage":"compatibility",
+               "custom":"custom", "delivery":"delivery", "refund":"refund", "cod":"payment",
+               "kit":"process", "unclear_request":"unknown", "design_reference_unclear":"design",
+               "media_needs_review":"unknown", "sensitive_input":"unknown", "timing":"timing",
+               "opt_out":"opt_out"}.get(raw_blocker, raw_blocker if raw_blocker in (None,"design") else "unknown")
+    handoff_reason = {"human_requested":"explicit_human_request", "ready_order":"explicit_order_request",
+                      "payment_support":"payment_verification", "order_support":"existing_order_support"}.get(stage)
+    if state.get("owner") == "human" and not handoff_reason:
+        handoff_reason = "sensitive_input" if state.get("sensitive_input_received") else "media_review" if raw_blocker == "media_needs_review" else "reminder_request" if state.get("reminder_request") else "advice_requested"
+    evidence = []
+    for present, name in ((state.get("design"),"design_preference"), (state.get("service"),"service_preference"),
+                           (state.get("shown_total"),"quote_shown"), (state.get("last_faq"),"faq_requested"),
+                           (state.get("human_requested"),"human_requested"), (stage=="ready_order","order_requested"),
+                           (stage=="payment_support","payment_reported_unverified")):
+        if present: evidence.append(name)
+    return {"queue":queue,"stage":stage,"buying_readiness":state.get("buying_readiness","unknown"),
+            "blocker":blocker,"handoff_reason":handoff_reason,"owner":state.get("owner","bot"),
+            "human_requested":bool(state.get("human_requested")),"evidence":evidence,
+            "payment_verified":False,"price_accepted":bool(state.get("price_accepted",False))}
 
 
 def followup_eligible(state: dict, *, now: datetime, last_inbound: datetime,
                       last_bot_reply: datetime, pending_human=False) -> bool:
-    """Pure virtual-clock eligibility only; never schedules/sends or resets quotas.
-
-    V1 permits one nudge 4–6 hours after a useful bot reply, inside the authentic
-    service window and 10:00–20:00 IST. Missing/naive timestamps are ineligible.
-    """
+    """Virtual-clock check only; the founder runner never schedules these nudges."""
     if any(t.tzinfo is None for t in (now, last_inbound, last_bot_reply)):
         return False
     if state.get("owner") != "bot" or state.get("suppression") or pending_human or state.get("nudge_count", 0):
         return False
     if state.get("stage") not in ("menu", "service_choice", "next_step", "collect_design"):
         return False
-    inbound_age = (now - last_inbound).total_seconds()
-    reply_age = (now - last_bot_reply).total_seconds()
-    # A later customer reply invalidates the old bot answer's pending nudge.
-    if last_inbound > last_bot_reply or not (0 <= inbound_age < 24 * 3600 and 4 * 3600 <= reply_age <= 6 * 3600):
+    inbound_age, reply_age = (now-last_inbound).total_seconds(), (now-last_bot_reply).total_seconds()
+    if last_inbound > last_bot_reply or not (0 <= inbound_age < 86400 and 14400 <= reply_age <= 21600):
         return False
     from datetime import timedelta
-    hour = now.astimezone(timezone(timedelta(hours=5, minutes=30))).hour
-    return 10 <= hour < 20
+    return 10 <= now.astimezone(timezone(timedelta(hours=5, minutes=30))).hour < 20

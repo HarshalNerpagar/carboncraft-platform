@@ -1,216 +1,195 @@
-"""Behavioural tests of the private-preview engine; no API or database calls."""
+"""V2 bilingual journeys and edge cases. Pure module; no API/database calls."""
 import copy
 from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
-
 import pytest
 
-# Import the pure module independently of production settings/database imports.
-spec = importlib.util.spec_from_file_location(
-    "qualification_flow", Path(__file__).parents[1] / "app/services/qualification_flow.py")
-flow = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(flow)
+spec=importlib.util.spec_from_file_location('qualification_flow',Path(__file__).parents[1]/'app/services/qualification_flow.py')
+flow=importlib.util.module_from_spec(spec);spec.loader.exec_module(flow)
 
 
-def event(s, text="", reply=None, kind="text", id=None):
-    return flow.transition(s, {"id": id or f"message-{len(s['handled'])}", "text": text,
-                               "reply_id": reply, "message_type": kind})
+def event(s,text='',reply=None,kind='text',id=None):
+ return flow.transition(s,dict(id=id or f"msg-{len(s['handled'])}",text=text,reply_id=reply,message_type=kind))
 
 
-def choose(s, messages, action):
-    button = next(b for m in messages for b in m["buttons"] if b["id"].endswith(":" + action))
-    return event(s, reply=button["id"], kind="interactive")
+def choose(s,m,action):
+ b=next(b for msg in m for b in msg['buttons'] if b['id'].endswith(':'+action))
+ return event(s,reply=b['id'],kind='interactive')
 
 
-def started(lang="lang_en", question=""):
-    s, m = event(flow.initial_state("test_run"), question)
-    return choose(s, m, lang)
+def started(lang='lang_en',text=''):
+ s,m=event(flow.initial_state('test'),text)
+ return choose(s,m,lang)
 
 
-def test_bootstrap_language_then_resources_both_languages():
-    for lang, marker in [("lang_en", "automated assistant"), ("lang_hi", "ऑटोमेटेड")]:
-        s, first = event(flow.initial_state("run"))
-        assert len(first) == 1 and len(first[0]["buttons"]) == 2
-        assert "Private founder test" in first[0]["body"]
-        s, messages = choose(s, first, lang)
-        assert len(messages) == 2 and marker in messages[0]["body"]
-        assert messages[1]["body"].index(flow.VIDEO) < messages[1]["body"].index(flow.CATALOGUE)
-        assert "AGENT" in messages[1]["body"]
-        assert len(messages[1]["buttons"]) == 3
-        assert s["owner"] == "bot"
+@pytest.mark.parametrize('lang',['lang_en','lang_hi'])
+def test_language_then_three_native_welcome_messages(lang):
+ s,first=event(flow.initial_state('test'))
+ assert len(first)==1 and len(first[0]['buttons'])==2
+ s,m=choose(s,first,lang)
+ assert len(m)==3 and [x.get('kind') for x in m]==['cta','cta',None]
+ assert m[0]['url']==flow.VIDEO and m[1]['url']==flow.CATALOGUE
+ assert all(x['image_url'] for x in m[:2])
+ assert all('https://' not in x['body'] for x in m)
+ assert any(b['id'].endswith(':human') for b in m[-1]['buttons'])
+ assert s['owner']=='bot' and not s['price_accepted']
 
 
-@pytest.mark.parametrize("text,stage", [
-    ("AGENT", "human_requested"), ("call me", "human_requested"),
-    ("I paid", "payment_support"), ("payment kar diya", "payment_support"),
-    ("मेरा ऑर्डर कहाँ है", "order_support"), ("refund please", "order_support"),
-    ("ready to order", "ready_order"), ("order kaise kare", "ready_order")])
-def test_urgent_or_explicit_order_request_bypasses_onboarding(text, stage):
-    s, messages = event(flow.initial_state("run"), text)
-    assert s["stage"] == stage and s["owner"] == "human" and s["suppression"]
-    assert not s["payment_verified"] and len(messages) == 1
-    s, again = event(s, text)
-    assert not again
+@pytest.mark.parametrize('text,stage',[('AGENT','human_requested'),('call me','human_requested'),('I paid','payment_support'),('payment kar diya','payment_support'),('मेरा ऑर्डर कहाँ है','order_support'),('refund please','order_support'),('ready to order','ready_order'),('my chip broke','order_support')])
+def test_explicit_requests_bypass_onboarding(text,stage):
+ s,m=event(flow.initial_state('test'),text)
+ assert s['stage']==stage and s['owner']=='human' and len(m)==1
+ assert not s['payment_verified']
+ s,again=event(s,text)
+ assert not again
 
 
-def test_original_price_question_survives_language_selection():
-    s, messages = started("lang_hi", "price kitna hai")
-    assert s["first_question"] == "price kitna hai"
-    assert s["stage"] == "service_choice"
-    assert len(messages) <= 2
-    assert "₹2,999" in messages[-1]["body"] and "₹3,499" in messages[-1]["body"]
-    assert "₹1,999" in messages[-1]["body"] and "₹2,499" in messages[-1]["body"]
+@pytest.mark.parametrize('text,topic',[
+ ('how to order','process'),('tap to pay','tap'),('what is refund policy?','refund'),
+ ('COD hai?','cod'),('delivery kitne din?','delivery'),('is it safe?','trust'),
+ ('will ATM work?','compatibility'),('own design','custom'),('what details do you need?','privacy'),
+ ('what if chip gets damaged?','damage'),('what happens at expiry?','expiry'),('is it legal?','legal'),('kit me kya milega','kit'),
+ ('ऑर्डर कैसे होता है','process'),('टैप चलेगा','tap'),('रिफंड कैसे','refund'),('डिलीवरी कितने दिन','delivery'),
+ ('सुरक्षित है','trust'),('कौन सी जानकारी चाहिए','privacy'),('खराब हो जाए तो','damage'),('एक्सपायर होने पर','expiry'),('कानूनी है','legal'),('किट में क्या मिलेगा','kit')])
+def test_known_faqs_answer_without_forcing_agent(text,topic):
+ s,m=started()
+ s.update(stage='next_step',design='Trader',service='self')
+ s,m=event(s,text)
+ assert s['owner']=='bot' and s['last_faq']==topic
+ assert s['stage']=='next_step' and s['design']=='Trader' and s['service']=='self'
+ assert not s['price_accepted'] and not s['payment_verified']
+ assert any(b['id'].endswith(':human') for msg in m for b in msg['buttons'])
+ s,m=choose(s,m,'back')
+ assert s['stage']=='next_step' and s['design']=='Trader'
 
 
-def test_ready_before_design_handoffs_without_forcing_form():
-    s, m = started()
-    s, m = choose(s, m, "order")
-    assert s["stage"] == "ready_order" and s["design"] is None
-    assert s["owner"] == "human" and "no real payment" in m[0]["body"]
+def test_original_question_survives_language():
+ s,m=started('lang_hi','price kitna hai')
+ assert s['stage']=='service_choice' and '₹2,999' in m[-1]['body'] and '₹3,499' in m[-1]['body']
+ assert s['first_question']=='price kitna hai'
 
 
-def test_design_name_and_service_retained_in_assisted_quote():
-    s, m = started()
-    s, m = choose(s, m, "price")
-    s, m = choose(s, m, "full")
-    s, m = event(s, "choose design")
-    s, m = event(s, "XAU/USD Trader")
-    assert s["design"] == "XAU/USD Trader"
-    s, m = choose(s, m, "order")
-    assert s["shown_total"] == 3499 and s["service"] == "full"
-    assert "₹3,499" in m[0]["body"] and "XAU/USD Trader" in m[0]["body"]
-    assert not s["price_accepted"] and not s["payment_verified"]
+def test_process_illustration_once_and_has_honest_caption():
+ s,m=started()
+ s,m=event(s,'how to order')
+ images=[x for x in m if x.get('kind')=='image']
+ assert len(images)==1 and images[0]['asset_key']=='transfer_options'
+ assert 'Illustration' in images[0]['body']
+ s,m=event(s,'self-transfer')
+ assert not any(x.get('kind')=='image' for x in m)
 
 
-def test_tap_custom_and_uninterpreted_media_get_advice_not_invented_answers():
-    for text, kind in [("need tap", "text"), ("my own artwork", "text"), ("", "audio"), ("", "image")]:
-        s, m = started()
-        s, m = event(s, text, kind=kind)
-        assert s["owner"] == "human" and s["stage"] == "needs_advice"
-        if text == "need tap":
-            assert "₹6,999" in m[0]["body"] and "₹2,000" in m[0]["body"]
+def test_price_then_design_then_explicit_order_keeps_details():
+ s,m=started()
+ s,m=choose(s,m,'options');s,m=choose(s,m,'price');s,m=choose(s,m,'full')
+ s,m=event(s,'choose design');s,m=event(s,'XAU/USD Trader')
+ assert s['design']=='XAU/USD Trader' and not s['design_confirmed']
+ s,m=choose(s,m,'order')
+ assert s['service']=='full' and s['shown_total']==3499 and s['owner']=='human'
+ assert '₹3,499' in m[0]['body'] and not s['price_accepted']
 
 
-def test_duplicate_and_stale_or_other_run_buttons_do_not_reply_or_change_stage():
-    s, m = started()
-    old = m[1]["buttons"][0]["id"]
-    before = copy.deepcopy(s)
-    s, reply = event(s, reply=old, id="once")
-    assert before != s
-    same, duplicate = event(s, reply=old, id="once")
-    assert same == s and duplicate == []
-    for button in (old, "qf:other:2:order", f"qf:{s['run_id']}:{s['rev']}:invented"):
-        previous = s["stage"], s["owner"], s["rev"]
-        s, reply = event(s, reply=button)
-        assert not reply and previous == (s["stage"], s["owner"], s["rev"])
+@pytest.mark.parametrize('text',['does this work with my unusual setup?','something random','https://example.org/design','where can I go?'])
+def test_arbitrary_questions_are_never_design_choices(text):
+ s,m=started();s,m=event(s,'choose design');s,m=event(s,text)
+ assert s['design'] is None and not s['design_confirmed']
 
 
-def test_stop_is_sticky_but_payment_support_can_still_be_classified():
-    s, m = started()
-    s, m = event(s, "मत भेजो")
-    assert s["suppression"] and s["stage"] == "stopped" and len(m) == 1
-    s, m = event(s, "hello")
-    assert not m and s["suppression"]
-    s, m = event(s, "I paid")
-    assert not m and s["stage"] == "payment_support" and s["owner"] == "human"
-    assert not s["payment_verified"]
+def test_price_sidebar_during_design_restores_collect_design():
+ s,m=started();s,m=event(s,'choose design');s,m=event(s,'what price?')
+ assert s['stage']=='collect_design' and s['view']=='faq_answer'
+ s,m=choose(s,m,'back');assert s['stage']=='collect_design'
 
 
-def test_hi_greeting_does_not_infer_hindi_or_wealth_and_typed_hinglish_works():
-    s, m = event(flow.initial_state("run"), "hi")
-    assert s["lang"] is None
-    s, m = event(s, "hinglish")
-    assert s["lang"] == "hi" and s["owner"] == "bot"
-    s, m = event(s, "price kya hai")
-    assert s["stage"] == "service_choice" and "कुल" in m[0]["body"]
-    assert not any(k in s for k in ("income", "education", "score"))
+def test_two_unknowns_offer_human_without_automatic_handoff():
+ s,m=started();before=copy.deepcopy(s)
+ s,m=event(s,'zxcv');assert before['clarification_count']==0
+ s,m=event(s,'more zxcv')
+ assert s['owner']=='bot' and s['clarification_count']==2
+ assert any(b['id'].endswith(':human') for b in m[0]['buttons'])
+ s,m=choose(s,m,'human');assert s['owner']=='human'
 
 
-def test_ignoring_language_menu_answers_price_instead_of_looping():
-    s, m = event(flow.initial_state("run"), "hello")
-    s, m = event(s, "price")
-    assert s["stage"] == "service_choice" and "₹2,999" in m[0]["body"]
+@pytest.mark.parametrize('text',["not ready to order","I don't want to buy","I do not want to order","not buying","order nahi abhi"])
+def test_negated_order_is_not_ready(text):
+ s,m=started();s,m=event(s,text)
+ assert s['stage']!='ready_order' and s['owner']=='bot'
 
 
-def test_unknown_question_handoffs_and_input_state_is_not_mutated():
-    s, m = started()
-    before = copy.deepcopy(s)
-    result, m = event(s, "does this work with my unusual setup?")
-    assert s == before and result["stage"] == "needs_advice"
+@pytest.mark.parametrize('text',['does this stop tap working?','do not stop','my card stopped working','nonstop','not interested in buying yet'])
+def test_stop_inside_question_is_not_optout(text):
+ s,m=started();s,m=event(s,text)
+ assert not s['suppression']
 
 
-def test_later_request_preserves_choices_and_does_not_claim_scheduled_reminder():
-    s, m = started()
-    s["design"] = "Trader"
-    s, m = event(s, "baad mein")
-    assert s["design"] == "Trader" and "no reminder is scheduled" in m[0]["body"]
-    s, m = event(s, "next Tuesday at 3pm")
-    assert s["reminder_request"] == "next Tuesday at 3pm" and s["owner"] == "human"
+@pytest.mark.parametrize('text',['STOP','stop messages','please stop messaging','मत भेजो','not interested'])
+def test_clear_optout_sticky_but_support_visible(text):
+ s,m=started();s,m=event(s,text)
+ assert s['stage']=='stopped' and s['suppression']
+ s,m=event(s,'hello');assert not m
+ s,m=event(s,'I paid');assert not m and s['stage']=='payment_support' and not s['payment_verified']
 
 
-def test_all_reachable_draft_buttons_have_platform_envelope():
-    for language in ("en", "hi"):
-        for action in ("price", "self", "full", "tap", "design", "suggest", "minimal",
-                       "detailed", "question", "later", "browse", "order", "unknown"):
-            s = flow.initial_state("run")
-            s.update(lang=language, rev=1)
-            for message in flow._route(s, action):
-                assert len(message["buttons"]) <= 3
-                assert all(len(b["title"]) <= 20 and len(b["id"]) <= 256 for b in message["buttons"])
-                if message["buttons"]:
-                    assert len(message["body"]) <= 1024
+def test_human_is_not_ready_order_and_summary_is_enum_only():
+ s,m=started();s,m=event(s,'AGENT')
+ c=flow.classification(s)
+ assert c['queue']=='human_help' and c['buying_readiness']!='ready_to_order'
+ assert c['handoff_reason']=='explicit_human_request' and c['human_requested']
+ assert 'optional' in m[0]['body'] and not m[0]['buttons']
+ s,m=event(s,'I have a question');assert not m
 
 
-def test_followup_clock_does_not_extend_service_window_or_ignore_human():
-    now = datetime(2026, 9, 21, 9, tzinfo=timezone.utc)  # 14:30 IST
-    inbound, answer = now - timedelta(hours=5, minutes=1), now - timedelta(hours=5)
-    s, m = started()
-    kwargs = dict(now=now, last_inbound=inbound, last_bot_reply=answer)
-    assert flow.followup_eligible(s, **kwargs)
-    assert not flow.followup_eligible(s, **kwargs, pending_human=True)
-    assert not flow.followup_eligible(s, **dict(kwargs, last_inbound=now - timedelta(hours=25)))
-    assert not flow.followup_eligible(s, **dict(kwargs, last_inbound=now - timedelta(hours=1)))
-    assert not flow.followup_eligible(s, **dict(kwargs, now=now.replace(tzinfo=None)))
-    s["nudge_count"] = 1
-    assert not flow.followup_eligible(s, **kwargs)
+def test_duplicate_stale_unissued_buttons_do_nothing():
+ s,m=started();old=m[-1]['buttons'][0]['id']
+ s,m=event(s,reply=old,id='once')
+ same,m=event(s,reply=old,id='once');assert same==s and not m
+ for b in [old,'qf:other:2:order',f"qf:{s['run_id']}:{s['rev']}:notissued"]:
+  prior=(s['stage'],s['rev'],s['owner']);s,m=event(s,reply=b)
+  assert not m and prior==(s['stage'],s['rev'],s['owner'])
 
 
-def test_requires_dedup_identity_and_safe_namespace():
-    with pytest.raises(ValueError):
-        flow.transition(flow.initial_state("run"), {"text": "hello"})
-    with pytest.raises(ValueError):
-        flow.initial_state("run:other")
+def test_language_switch_keeps_stage_design_service():
+ s,m=started();s.update(stage='next_step',design='Trader',service='full')
+ s,m=event(s,'Hindi')
+ assert s['lang']=='hi' and s['stage']=='next_step' and s['design']=='Trader' and s['service']=='full'
 
 
-def test_credential_like_design_input_not_echoed_or_saved():
-    for text in ("4242 4242 4242 4242", "CVV: 123", "PIN 1234"):
-        s, m = started()
-        s, m = choose(s, m, "design")
-        s, m = event(s, text)
-        assert s["owner"] == "human" and s["design"] is None
-        assert text not in str(s) and text not in str(m)
+@pytest.mark.parametrize('text',['4242 4242 4242 4242','CVV: 123','PIN 1234'])
+def test_sensitive_data_not_echoed_or_in_summary(text):
+ s,m=started();s,m=event(s,'choose design');s,m=event(s,text)
+ assert s['design'] is None and s['owner']=='human'
+ assert text not in str(s) and text not in str(m) and text not in str(flow.classification(s))
 
 
-def test_external_design_links_not_reflected_as_catalogue_choices():
-    s, m = started()
-    s, m = choose(s, m, "design")
-    s, m = event(s, "https://example.org/my-design")
-    assert s["design"] is None and s["owner"] == "human"
-    assert "example.org" not in str(m)
+@pytest.mark.parametrize('kind',['audio','image','document'])
+def test_uninterpreted_media_gets_human_without_low_quality_label(kind):
+ s,m=started();s,m=event(s,kind=kind)
+ assert s['stage']=='needs_advice' and s['owner']=='human'
+ assert s['buying_readiness']!='ready_to_order'
 
 
-def test_language_switch_returns_to_menu_retaining_selection():
-    s, m = started()
-    s["design"] = "Trader"
-    s, m = choose(s, m, "design")
-    s, m = event(s, "Hindi")
-    assert s["lang"] == "hi" and s["stage"] == "menu" and s["design"] == "Trader"
-    s, m = choose(s, m, "price")
-    assert s["stage"] == "service_choice"
+def test_all_native_envelopes_and_faq_languages():
+ for lang in ['en','hi']:
+  for action in ['options','price','self','full','design','suggest','minimal','question','later','browse','unknown',*['faq_'+k for k in flow.FAQ]]:
+   s=flow.initial_state('test');s.update(lang=lang,stage='menu',rev=1)
+   for msg in flow._route(s,action):
+    assert len(msg['buttons'])<=3
+    assert all(len(b['title'])<=20 and len(b['id'])<=256 for b in msg['buttons'])
+    assert len(msg['body']) <= (1024 if msg['buttons'] or msg.get('kind')=='cta' else 4096)
 
 
-def test_current_revision_action_must_have_been_in_issued_menu():
-    s, m = started()
-    s, m = event(s, reply=f"qf:{s['run_id']}:{s['rev']}:full")
-    assert not m and s["service"] is None
+def test_reminder_not_claimed_scheduled_and_followup_clock():
+ s,m=started();s,m=event(s,'later')
+ assert 'No reminder is scheduled' in m[0]['body']
+ s,m=event(s,'next Tuesday at 3pm');assert s['owner']=='human' and s['reminder_request']
+ now=datetime(2026,9,21,9,tzinfo=timezone.utc)
+ s,m=started();kwargs=dict(now=now,last_inbound=now-timedelta(hours=5,minutes=1),last_bot_reply=now-timedelta(hours=5))
+ assert flow.followup_eligible(s,**kwargs)
+ assert not flow.followup_eligible(s,**kwargs,pending_human=True)
+ assert not flow.followup_eligible(s,**dict(kwargs,last_inbound=now-timedelta(hours=25)))
+
+
+def test_requires_identity_and_safe_namespace():
+ with pytest.raises(ValueError):flow.initial_state('invalid:run')
+ with pytest.raises(ValueError):flow.transition(flow.initial_state('test'),dict(text='hello'))

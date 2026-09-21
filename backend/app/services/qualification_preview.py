@@ -21,6 +21,76 @@ class PreviewError(RuntimeError):
     pass
 
 
+def message_payload(recipient, message, media_assets=None):
+    """Build the reviewed private-test formats without transport or retries."""
+    from urllib.parse import urlsplit
+    body = message.get("body")
+    if not isinstance(body, str) or not body or len(body) > 4096:
+        raise PreviewError("Invalid message body")
+    payload = {"messaging_product": "whatsapp", "recipient_type": "individual",
+               "to": recipient.removeprefix("+")}
+    buttons = message.get("buttons", [])
+    if message.get("kind") == "image":
+        media_id = (media_assets or {}).get(message.get("asset_key"))
+        if buttons or len(body) > 1024 or not isinstance(media_id, str) or not media_id.isdecimal():
+            raise PreviewError("Unconfigured preview image")
+        payload.update(type="image", image={"id": media_id, "caption": body})
+    elif message.get("kind") == "cta":
+        if buttons or len(body) > 1024:
+            raise PreviewError("CTA must have its own link action")
+        label, url, image = message.get("button_text"), message.get("url"), message.get("image_url")
+        if not isinstance(label, str) or not 1 <= len(label) <= 20:
+            raise PreviewError("Invalid CTA label")
+        allowed_links = {"https://www.youtube.com/watch?v=742ZIBOSYqs",
+                         "https://youtu.be/742ZIBOSYqs", "https://carboncraft.in/designs"}
+        if url not in allowed_links:
+            raise PreviewError("Unreviewed CTA destination")
+        interactive = {"type": "cta_url", "body": {"text": body},
+            "action": {"name": "cta_url", "parameters": {"display_text": label, "url": url}}}
+        if image:
+            parsed = urlsplit(image)
+            if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.fragment or
+                not ((parsed.netloc == "i.ytimg.com" and parsed.path == "/vi/742ZIBOSYqs/maxresdefault.jpg") or
+                     (parsed.netloc == "carboncraft.in" and parsed.path == "/images/catalogue.jpg"))):
+                raise PreviewError("Unreviewed image source")
+            interactive["header"] = {"type": "image", "image": {"link": image}}
+        payload.update(type="interactive", interactive=interactive)
+    elif buttons:
+        if (len(body) > 1024 or len(buttons) > 3 or
+            any(not isinstance(b.get("title"), str) or not 1 <= len(b["title"]) <= 20 or
+                not isinstance(b.get("id"), str) or not 1 <= len(b["id"]) <= 256 for b in buttons)):
+            raise PreviewError("Invalid interactive reply buttons")
+        payload.update(type="interactive", interactive={"type": "button",
+            "body": {"text": body}, "action": {"buttons": [
+            {"type": "reply", "reply": {"id": b["id"], "title": b["title"]}} for b in buttons]}})
+    else:
+        payload.update(type="text", text={"body": body, "preview_url": False})
+    return payload
+
+
+def handoff_summary(state):
+    """Small structured agent context; never include arbitrary message text."""
+    from app.services.qualification_flow import classification
+    lead = classification(state)
+    def label(key, allowed, fallback="unknown"):
+        value = state.get(key)
+        return value if value in allowed else fallback
+    return {
+        "language": label("lang", {"en", "hi"}),
+        "stage": label("stage", {"ready_order", "payment_support", "order_support", "human_requested", "needs_advice"}),
+        "readiness": lead["buying_readiness"],
+        "queue": lead["queue"],
+        "handoff_reason": lead["handoff_reason"],
+        "evidence": lead["evidence"],
+        "service": label("service", {"self", "full", "tap"}),
+        "design_recorded": bool(state.get("design")),
+        "quote_shown": state.get("shown_total") if state.get("shown_total") in (2999,3499,6999) else None,
+        "price_accepted": state.get("price_accepted") is True,
+        "payment_verified": False,
+        "blocker": lead["blocker"],
+    }
+
+
 def load_config(path):
     path = Path(path)
     if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode) or path.stat().st_mode & 0o077:
@@ -39,6 +109,11 @@ def load_config(path):
     cfg["max_messages"] = int(cfg.get("max_messages", 80))
     if not 1 <= cfg["max_messages"] <= 100:
         raise PreviewError("Preview message limit must be between 1 and 100")
+    if "media_assets" in cfg:
+        assets = cfg["media_assets"]
+        if (not isinstance(assets, dict) or set(assets) - {"transfer_options"} or
+            any(not isinstance(value, str) or not value.isdecimal() for value in assets.values())):
+            raise PreviewError("Invalid private media binding")
     return cfg
 
 
@@ -98,13 +173,31 @@ class PreviewStore:
         if self.get("binding_digest") != digest:
             raise PreviewError("Private binding differs from prepared configuration")
 
+    def reset(self, cfg, now):
+        """Explicit operator-only restart; keep history and original time budget."""
+        self.check_config(cfg)
+        if self.get("status") == "running":
+            raise PreviewError("Stop the previous runner before resetting")
+        if self.db.execute("SELECT 1 FROM outbox WHERE status IN ('attempted','unknown') LIMIT 1").fetchone():
+            raise PreviewError("Reconcile uncertain sends before reset")
+        if self.get("deadline") is not None and now >= self.get("deadline"):
+            raise PreviewError("Expired preview needs a fresh inbound and enrollment")
+        from app.services.qualification_flow import initial_state
+        with self.db:
+            self.put("state", initial_state(uuid4().hex[:12]))
+            self.put("reset_at", now)
+            self.put("status", "prepared")
+            self.db.execute("UPDATE outbox SET status='cancelled' WHERE status='pending'")
+        return self.status()
+
     def start(self, cfg, now, trigger_at):
         self.check_config(cfg)
         if self.get("status") == "prepared":
             with self.db:
                 self.put("started", now)
-                self.put("input_since", trigger_at)
-                self.put("deadline", min(now + cfg["max_seconds"], trigger_at + 7200))
+                self.put("input_since", self.get("reset_at", trigger_at))
+                deadline = min(now + cfg["max_seconds"], trigger_at + 7200)
+                self.put("deadline", min(deadline, self.get("deadline", deadline)))
                 self.put("status", "running")
         if self.get("status") != "running":
             raise PreviewError("This run cannot start; prepare a new private state file")
@@ -161,7 +254,8 @@ class PreviewStore:
         return {"status": self.get("status", "unprepared"), "run_id": state.get("run_id"),
                 "stage": state.get("stage"), "language": state.get("lang"),
                 "owner": state.get("owner"), "suppressed": state.get("suppression"),
-                "messages": counts, "deadline": self.get("deadline")}
+                "messages": counts, "deadline": self.get("deadline"),
+                "classification": handoff_summary(state)}
 
     def lock(self):
         lock_path = str(self.path) + ".lock"
@@ -237,17 +331,7 @@ class CrmAdapter:
                 "channel_type": channel.channel_type.value,
                 "brand_consistent": conv.brand_id == channel.brand_id})
             client = whatsapp_client_for(channel)
-            payload = {"messaging_product": "whatsapp", "recipient_type": "individual",
-                       "to": self.cfg["recipient"][1:]}
-            buttons = message.get("buttons", [])
-            if buttons:
-                if len(buttons) > 3 or any(len(b["title"]) > 20 for b in buttons):
-                    raise PreviewError("Invalid interactive reply buttons")
-                payload.update(type="interactive", interactive={"type": "button",
-                    "body": {"text": message["body"]}, "action": {"buttons": [
-                    {"type": "reply", "reply": {"id": b["id"], "title": b["title"]}} for b in buttons]}})
-            else:
-                payload.update(type="text", text={"body": message["body"], "preview_url": True})
+            payload = message_payload(self.cfg["recipient"], message, self.cfg.get("media_assets"))
             async with pooled_client(timeout=20.0) as http:
                 response = await http.post(f"{client.base_url}/messages", headers=client._get_headers(), json=payload)
             if response.status_code >= 400:
@@ -271,8 +355,45 @@ class CrmAdapter:
             customer = await db.get(Customer, conv.customer_id)
             buttons = message.get("buttons", [])
             body = message["body"] + ("\n\n" + " | ".join(b["title"] for b in buttons) if buttons else "")
+            if message.get("kind") == "cta":
+                body += f"\n[{message['button_text']}] {message['url']}"
+            elif message.get("kind") == "image":
+                body += "\n[Process illustration]"
             body += f"\n[Founder qualification preview: {run_id}]"
             await _log_and_broadcast(db, WhatsAppService(), conv, customer, body, wa_message_id=wamid)
+
+    async def record_handoff(self, state):
+        """Append a private note for this founder test only; never a WA send."""
+        from sqlalchemy import select
+        from app.core.database import async_session_maker
+        from app.models import Brand, Channel, Conversation, Customer
+        async with async_session_maker() as db:
+            conv = (await db.execute(select(Conversation).where(
+                Conversation.id == UUID(self.cfg["conversation_id"])).with_for_update())).scalar_one_or_none()
+            channel = await db.get(Channel, UUID(self.cfg["channel_id"]))
+            if not conv or not channel:
+                raise PreviewError("Handoff binding missing")
+            customer = (await db.execute(select(Customer).where(Customer.id == conv.customer_id).with_for_update())).scalar_one()
+            brand = await db.get(Brand, channel.brand_id)
+            validate_binding(self.cfg, {"recipient": customer.phone,
+                "conversation_id": str(conv.id), "channel_id": str(conv.channel_id),
+                "brand": brand.slug if brand else None, "active": channel.is_active,
+                "channel_type": channel.channel_type.value,
+                "brand_consistent": conv.brand_id == channel.brand_id})
+            marker = f"[Private flow test {state['run_id']}: handoff]"
+            if marker not in (customer.notes or ""):
+                summary = handoff_summary(state)
+                lines = [marker, "Test only — not a real sales lead.",
+                    f"Route: {summary['queue']}; reason: {summary['handoff_reason']}.",
+                    f"Language: {summary['language']}; stage: {summary['stage']}; readiness: {summary['readiness']}.",
+                    f"Service: {summary['service']}; design recorded: {summary['design_recorded']}; blocker: {summary['blocker']}.",
+                    f"Price shown: {summary['quote_shown'] or 'unknown'}; acceptance: {summary['price_accepted']}. Payment not verified.",
+                    "Review the preceding conversation for the exact customer question. Automation has yielded."]
+                customer.notes = ((customer.notes or "").rstrip() + "\n\n" + "\n".join(lines)).lstrip()
+                conv.needs_attention = True
+                test_tag = "preview_" + summary["stage"]
+                conv.tags = list(dict.fromkeys([*(conv.tags or []), test_tag]))
+                await db.commit()
 
 
 def eligible_window(snapshot, now):
@@ -356,6 +477,17 @@ async def run_preview(store, cfg, adapter, *, now=time.time, sleep=asyncio.sleep
                 run_id = store.get("state")["run_id"]
                 store.apply({"id": f"bootstrap:{run_id}", "text": "", "message_type": "text"})
             await dispatch_pending(store, cfg, adapter, now=now)
+            state = store.get("state")
+            if (store.get("status") == "running" and state.get("owner") == "human"
+                    and state.get("stage") in {"human_requested", "ready_order", "payment_support", "order_support", "needs_advice"}
+                    and store.get("handoff_recorded") != state["run_id"]):
+                try:
+                    await adapter.record_handoff(state)
+                    with store.db:
+                        store.put("handoff_recorded", state["run_id"])
+                except Exception:
+                    store.halt("handoff_note_failed")
+                    break
             await sleep(2)
     except BaseException:
         store.halt("interrupted")

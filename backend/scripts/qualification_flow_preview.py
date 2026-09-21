@@ -35,6 +35,8 @@ async def main(args):
         await adapter.snapshot(__import__("time").time())  # identity verification only; never sends
         if args.prepare:
             print(json.dumps(store.prepare(cfg)), flush=True)
+        elif args.reset:
+            print(json.dumps(store.reset(cfg, __import__("time").time())), flush=True)
         else:
             await run_preview(store, cfg, adapter)
             print(json.dumps(store.status()), flush=True)
@@ -47,7 +49,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Path to owner-only private JSON; never a recipient value")
     action = parser.add_mutually_exclusive_group(required=True)
-    for name in ("prepare", "start", "status", "stop"):
+    for name in ("prepare", "start", "status", "stop", "reset"):
         action.add_argument(f"--{name}", action="store_true")
     try:
         asyncio.run(main(parser.parse_args()))

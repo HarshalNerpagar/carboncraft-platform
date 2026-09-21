@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from app.services.qualification_preview import (
     PreviewError, PreviewStore, dispatch_pending, load_config, run_preview,
+    message_payload, handoff_summary,
 )
 
 
@@ -178,6 +179,72 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
         with self.store.db:self.store.db.execute("UPDATE outbox SET status='attempted'")
         with self.assertRaises(PreviewError):self.store.start(self.cfg,self.now,self.now)
         self.assertEqual(self.store.get("status"),"unknown_attempt")
+
+    def test_media_cta_has_separate_url_and_real_header(self):
+        message={"kind":"cta","body":"*Watch the guide* 🎥", "buttons":[],
+            "button_text":"Watch video", "url":"https://www.youtube.com/watch?v=742ZIBOSYqs",
+            "image_url":"https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"}
+        p=message_payload(self.cfg['recipient'],message)
+        self.assertEqual(p['interactive']['type'],'cta_url')
+        self.assertEqual(p['interactive']['header']['type'],'image')
+        self.assertEqual(p['interactive']['action']['parameters']['url'],message['url'])
+        for key,value in [('url','https://evil.example'),('image_url','https://i.ytimg.com.evil.example/photo'),('buttons',[{'title':'Extra','id':'x'}])]:
+            with self.assertRaises(PreviewError):message_payload(self.cfg['recipient'],{**message,key:value})
+
+    def test_generated_image_requires_private_media_id(self):
+        message={'kind':'image','body':'Process illustration','asset_key':'transfer_options','buttons':[]}
+        with self.assertRaises(PreviewError):message_payload(self.cfg['recipient'],message)
+        p=message_payload(self.cfg['recipient'],message,{'transfer_options':'123456'})
+        self.assertEqual(p['image'],{'id':'123456','caption':'Process illustration'})
+
+    def test_human_request_is_not_a_verified_or_ready_buyer(self):
+        result=handoff_summary({'lang':'hi','stage':'human_requested','owner':'human',
+            'reason':'arbitrary private text','buying_readiness':'unknown','shown_total':2999})
+        self.assertEqual(result['readiness'],'unknown')
+        self.assertFalse(result['payment_verified'])
+        self.assertNotIn('arbitrary private text',json.dumps(result))
+
+    def test_reset_requires_stopped_run_and_preserves_old_history(self):
+        self.store.apply({'id':'old-trigger','text':'FLOW TEST'})
+        old_id=self.store.get('state')['run_id']
+        with self.assertRaises(PreviewError):self.store.reset(self.cfg,self.now+1)
+        self.store.halt('stopped')
+        self.store.reset(self.cfg,self.now+2)
+        self.store.start(self.cfg,self.now+3,self.now)
+        self.assertNotEqual(self.store.get('state')['run_id'],old_id)
+        self.assertEqual(self.store.get('input_since'),self.now+2)
+        self.assertEqual(self.store.get('deadline'),self.now+7200)
+        self.assertFalse(self.store.apply({'id':'old-trigger','text':'FLOW TEST'}))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM outbox WHERE status='cancelled'").fetchone()[0],1)
+
+    def test_reset_cannot_extend_a_short_original_deadline(self):
+        with self.store.db:
+            self.store.put('deadline', self.now + 600)
+        self.store.halt('stopped')
+        self.store.reset(self.cfg, self.now + 300)
+        self.store.start(self.cfg, self.now + 301, self.now)
+        self.assertEqual(self.store.get('deadline'), self.now + 600)
+
+    async def test_stop_after_handoff_does_not_create_attention_note(self):
+        self.adapter.record_handoff = AsyncMock()
+        self.snapshot['events'] = [{'id':'human-request','text':'talk to agent'},
+                                   {'id':'opt-out','text':'STOP'}]
+        async def sleep(_): self.store.halt('stopped')
+        await run_preview(self.store, self.cfg, self.adapter, sleep=sleep)
+        self.assertTrue(self.store.get('state')['suppression'])
+        self.adapter.record_handoff.assert_not_awaited()
+
+    async def test_actual_handoff_records_private_context_once(self):
+        self.adapter.record_handoff = AsyncMock()
+        self.snapshot['events'] = [{'id':'human-request','text':'talk to agent'}]
+        sleeps = 0
+        async def sleep(_):
+            nonlocal sleeps
+            sleeps += 1
+            if sleeps == 2: self.store.halt('stopped')
+        await run_preview(self.store, self.cfg, self.adapter, sleep=sleep)
+        self.adapter.record_handoff.assert_awaited_once()
+        self.assertEqual(self.adapter.record_handoff.await_args.args[0]['owner'],'human')
 
 
 if __name__ == "__main__": unittest.main()
