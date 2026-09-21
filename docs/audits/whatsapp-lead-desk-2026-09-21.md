@@ -50,3 +50,8 @@ Meta's [official Cloud API collection](https://www.postman.com/meta/whatsapp-bus
 ### Runtime rollback
 
 Set `SystemSettings(id=1).qualification_flow_live.enabled=false` through an authenticated operator database session; do not print its private exclusions. Existing evidence remains. Previous backend/worker image: `carboncraft-backend:before-live-flow-20260921`; previous dashboard: `carboncraft-dashboard:before-lead-desk-20260921`. Retag those to the relevant Compose image names and recreate only backend/queue-worker/dashboard with `--no-deps --no-build` if a code rollback is necessary. No table downgrade is needed. Rollback would stop temporary private processes; resume only valid original private configurations if testing should continue.
+
+
+### First live observation - 21 September, 21:38:35 IST
+
+Authenticated production read-back: **2 real enrolled customers, 1 confirmed button selection, 7 accepted and 7 delivered flow messages, 1 read receipt, 0 failed message receipts**. The first language selection progressed into the five-part approved welcome; source-stage analytics show language2reached/1selected and menu1reached. No link opens or captured advances recorded at this early observation. Actual non-empty lead detail returned200 with its existing conversation context. These are operational checks, not conversion-effectiveness evidence. No synthetic/private events were included.
