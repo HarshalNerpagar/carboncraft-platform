@@ -206,11 +206,22 @@ class WhatsAppMessage(BaseModel):
     audio: Optional[WhatsAppAudioMessage] = None
     video: Optional[WhatsAppVideoMessage] = None
     document: Optional[WhatsAppDocumentMessage] = None
+    # Preserve interactive payloads without making new/unknown Meta shapes fail
+    # validation of the entire webhook. The service handles supported replies.
+    interactive: Optional[Dict[str, Any]] = None
+    button: Optional[Dict[str, Any]] = None
     context: Optional[WhatsAppContext] = Field(None, description="Reply context - present when message is a reply")
     reaction: Optional[WhatsAppReaction] = Field(None, description="Reaction payload - present when type is 'reaction'")
     referral: Optional[WhatsAppReferral] = Field(
         None, description="Click-to-WhatsApp ad referral - present on the first message of an ad thread"
     )
+
+    @field_validator("interactive", "button", mode="before")
+    @classmethod
+    def preserve_reply_object(cls, value: Any) -> Optional[Dict[str, Any]]:
+        # Unknown payloads still become a visible review message; one malformed
+        # optional reply must not reject every message in the webhook envelope.
+        return value if isinstance(value, dict) else None
 
     model_config = {"populate_by_name": True}
 

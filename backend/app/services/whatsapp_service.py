@@ -49,10 +49,27 @@ class WhatsAppService:
         content = ""
         message_type = MessageType.TEXT
         media_id = None
+        reply_id = None
 
         if message.type == "text" and message.text:
             content = message.text.body
             message_type = MessageType.TEXT
+
+        elif message.type == "interactive":
+            interactive = message.interactive or {}
+            kind = interactive.get("type")
+            reply = interactive.get(kind, {}) if kind in ("button_reply", "list_reply") else {}
+            if isinstance(reply, dict) and isinstance(reply.get("title"), str) and reply["title"].strip():
+                content = reply["title"]
+                reply_id = reply.get("id") if isinstance(reply.get("id"), str) else None
+            else:
+                content = "[Interactive reply: needs review]"
+
+        elif message.type == "button":
+            reply = message.button or {}
+            content = reply.get("text") if isinstance(reply.get("text"), str) else None
+            content = content if content and content.strip() else "[Button reply: needs review]"
+            reply_id = reply.get("payload") if isinstance(reply.get("payload"), str) else None
 
         elif message.type == "image" and message.image:
             content = message.image.caption or "[Image]"
@@ -110,6 +127,7 @@ class WhatsAppService:
             "media_id": media_id,
             "whatsapp_message_id": message.id,
             "timestamp": message.timestamp,
+            "reply_id": reply_id,
         }
 
     async def get_or_create_customer(
