@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:inbox-scroll": "node tests/inbox-scroll.mjs"
+    "test:inbox-scroll": "node tests/inbox-scroll.mjs",
+    "test:lead-desk": "node tests/lead-desk.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.9",

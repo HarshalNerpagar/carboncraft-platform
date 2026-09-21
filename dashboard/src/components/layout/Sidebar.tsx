@@ -24,6 +24,7 @@ import {
   Wrench,
   Truck,
   Shield,
+  ListFilter,
 } from 'lucide-react';
 import clsx from 'clsx';
 import BrandLogo from '../BrandLogo';
@@ -41,6 +42,7 @@ interface SidebarProps {
 const adminNavItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/' },
   { icon: MessageSquare, label: 'Inbox', path: '/inbox' },
+  { icon: ListFilter, label: 'Lead desk', path: '/lead-desk' },
   { icon: Users, label: 'Customers', path: '/customers' },
   { icon: ShoppingBag, label: 'Orders', path: '/orders' },
   { icon: Truck, label: 'Logistics', path: '/logistics' },
@@ -57,6 +59,7 @@ const adminNavItems = [
 // Agent navigation items (limited access)
 const agentNavItems = [
   { icon: MessageSquare, label: 'Inbox', path: '/inbox' },
+  { icon: ListFilter, label: 'Lead desk', path: '/lead-desk' },
   { icon: Trophy, label: 'My Performance', path: '/my-performance' },
   { icon: Wrench, label: 'Tools', path: '/tools' },
 ];

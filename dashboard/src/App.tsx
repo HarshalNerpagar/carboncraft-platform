@@ -21,6 +21,7 @@ import Performance from './pages/Performance';
 import AgentPerformance from './pages/AgentPerformance';
 import Tools from './pages/Tools';
 import CommentModeration from './pages/CommentModeration';
+import LeadDesk from './pages/LeadDesk';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -49,6 +50,7 @@ function App() {
               <Route element={<Layout />}>
                 <Route path="/inbox" element={<Inbox />} />
                 <Route path="/inbox/:brandSlug" element={<Inbox />} />
+                <Route path="/lead-desk" element={<LeadDesk />} />
                 <Route path="/my-performance" element={<MyPerformance />} />
                 <Route path="/tools" element={<Tools />} />
               </Route>
