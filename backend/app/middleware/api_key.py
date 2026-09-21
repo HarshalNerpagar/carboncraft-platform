@@ -51,6 +51,8 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         # Signed order-guide links are public redirects; reports have their own
         # administrator authentication. Browsers cannot send a website API key.
         "/api/v1/greeting-links/",
+        # Live qualification links validate their own signature and fixed target.
+        "/api/v1/flow-links/",
         "/uploads/",
     )
 

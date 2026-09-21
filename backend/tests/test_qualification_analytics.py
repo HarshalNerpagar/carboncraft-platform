@@ -46,6 +46,8 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_preview_separation_and_redirect(self):
         app = FastAPI()
+        from app.middleware.api_key import APIKeyMiddleware
+        app.add_middleware(APIKeyMiddleware)
         app.include_router(router, prefix="/api/v1")
         url = tracked_message_url(uuid4(), uuid4(), DESTINATIONS["designs"])
         with patch("app.api.website.qualification_links.record_request", new_callable=AsyncMock) as record:
