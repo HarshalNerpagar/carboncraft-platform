@@ -24,13 +24,14 @@ def started(lang='lang_en',text=''):
 
 
 @pytest.mark.parametrize('lang',['lang_en','lang_hi'])
-def test_language_then_three_native_welcome_messages(lang):
+def test_language_then_video_and_both_catalogues(lang):
  s,first=event(flow.initial_state('test'))
  assert len(first)==1 and len(first[0]['buttons'])==2
  s,m=choose(s,first,lang)
- assert len(m)==3 and [x.get('kind') for x in m]==['cta','cta',None]
+ assert len(m)==4 and [x.get('kind') for x in m]==['cta','cta','cta',None]
  assert m[0]['url']==flow.VIDEO and m[1]['url']==flow.CATALOGUE
- assert all(x['image_url'] for x in m[:2])
+ assert m[2]['url']==flow.AMEX_CATALOGUE
+ assert all(x['image_url'] for x in m[:3])
  assert all('https://' not in x['body'] for x in m)
  assert any(b['id'].endswith(':human') for b in m[-1]['buttons'])
  assert s['owner']=='bot' and not s['price_accepted']
@@ -75,7 +76,7 @@ def test_process_illustration_once_and_has_honest_caption():
  s,m=event(s,'how to order')
  images=[x for x in m if x.get('kind')=='image']
  assert len(images)==1 and images[0]['asset_key']=='transfer_options'
- assert 'Illustration' in images[0]['body']
+ assert 'illustration' in images[0]['body'].lower()
  s,m=event(s,'self-transfer')
  assert not any(x.get('kind')=='image' for x in m)
 

@@ -42,7 +42,7 @@ def message_payload(recipient, message, media_assets=None):
         if not isinstance(label, str) or not 1 <= len(label) <= 20:
             raise PreviewError("Invalid CTA label")
         allowed_links = {"https://www.youtube.com/watch?v=742ZIBOSYqs",
-                         "https://youtu.be/742ZIBOSYqs", "https://carboncraft.in/designs"}
+                         "https://youtu.be/742ZIBOSYqs", "https://carboncraft.in/designs", "https://metalexpress.in"}
         if url not in allowed_links:
             raise PreviewError("Unreviewed CTA destination")
         interactive = {"type": "cta_url", "body": {"text": body},
@@ -51,7 +51,7 @@ def message_payload(recipient, message, media_assets=None):
             parsed = urlsplit(image)
             if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.fragment or
                 not ((parsed.netloc == "i.ytimg.com" and parsed.path == "/vi/742ZIBOSYqs/maxresdefault.jpg") or
-                     (parsed.netloc == "carboncraft.in" and parsed.path == "/images/catalogue.jpg"))):
+                     (parsed.netloc in {"carboncraft.in", "metalexpress.in"} and parsed.path == "/images/catalogue.jpg"))):
                 raise PreviewError("Unreviewed image source")
             interactive["header"] = {"type": "image", "image": {"link": image}}
         payload.update(type="interactive", interactive=interactive)

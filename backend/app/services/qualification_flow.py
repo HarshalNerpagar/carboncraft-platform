@@ -14,6 +14,8 @@ VIDEO = "https://www.youtube.com/watch?v=742ZIBOSYqs"
 CATALOGUE = "https://carboncraft.in/designs"
 VIDEO_IMAGE = "https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"
 CATALOGUE_IMAGE = "https://carboncraft.in/images/catalogue.jpg?v=cc3"
+AMEX_CATALOGUE = "https://metalexpress.in"
+AMEX_IMAGE = "https://metalexpress.in/images/catalogue.jpg?v=wa1"
 
 
 def initial_state(run_id: str) -> dict:
@@ -68,8 +70,8 @@ FAQ = {
   "*Tap-to-pay*\nClassic does *not* retain tap-to-pay.\n\nThe website lists *TapNpay at ₹6,999*, with a *₹2,000 advance*, full service only. Your chip needs checking before we confirm this option.\n\nWant the team to check your card? Use *Talk to team*. Do not send card numbers, CVV, PIN or OTP.",
   "*Tap-to-pay*\nClassic में tap-to-pay *नहीं* रहता।\n\nवेबसाइट पर *TapNpay ₹6,999*, *₹2,000 एडवांस* और केवल full service है। यह विकल्प confirm करने से पहले chip की जाँच चाहिए।\n\nअपने कार्ड के लिए पूछना है? *टीम से बात* चुनें। Card number, CVV, PIN या OTP न भेजें।"),
  "refund": (
-  "*Advance & refunds*\nFor Classic, the ₹1,000 advance is *part of the total*, not an extra fee. It is refundable *until engraving starts*.\n\nIf you already have an order or want a refund, the team needs to check its current production/payment status. No refund is confirmed by this bot.",
-  "*एडवांस और रिफंड*\nClassic का ₹1,000 एडवांस *कुल कीमत का हिस्सा* है, extra charge नहीं। *Engraving शुरू होने तक* refundable है।\n\nपहले से ऑर्डर है या refund चाहिए तो टीम production/payment status जाँचेगी। यह bot refund confirm नहीं करता।"),
+  "*Advance & refunds*\nFor Classic, the ₹1,000 advance is *part of the total*, not an extra fee. It is refundable *until engraving starts*.\n\nIf you already have an order or want a refund, the team needs to check its current production/payment status. Our team will confirm the refund after checking.",
+  "*एडवांस और रिफंड*\nClassic का ₹1,000 एडवांस *कुल कीमत का हिस्सा* है, extra charge नहीं। *Engraving शुरू होने तक* refundable है।\n\nपहले से ऑर्डर है या refund चाहिए तो टीम production/payment status जाँचेगी। जाँच के बाद टीम refund confirm करेगी।"),
  "cod": (
   "*Balance payment / COD*\nAn advance is still needed to book. The balance can be paid before dispatch or by COD.\n\nThe published COD policy adds *20% on the balance*. Ask the team for the final payable total before choosing COD. No payment is collected in this private test.",
   "*बाकी payment / COD*\nबुकिंग के लिए एडवांस ज़रूरी है। बाकी रकम dispatch से पहले या COD से दे सकते हैं।\n\nप्रकाशित COD policy में *बाकी रकम पर 20%* extra है। COD चुनने से पहले टीम से final payable total पूछें। इस निजी टेस्ट में payment नहीं लेना है।"),
@@ -137,6 +139,8 @@ def _intent(text):
         return "order"
     if _contains(t, ("check my card", "check compatibility for", "check my compatibility")):
         return "compatibility_check"
+    if _contains(t, ("amex", "american express", "अमेरिकन एक्सप्रेस")):
+        return "amex"
     if _contains(t, ("privacy", "what details", "what information", "card details", "कौन सी जानकारी", "कौन सी details")):
         return "faq_privacy"
     if _contains(t, ("legal", "bank approval", "bank permission", "allowed", "कानूनी", "बैंक की अनुमति")):
@@ -183,20 +187,28 @@ def _intent(text):
 def _main(s, *, reset=False):
     if reset:
         s.update(stage="menu", view="main")
-    return _message(s, _pick(s, "*What would help you now?*\nBrowse at your pace, ask a question, or speak to our team.",
-                            "*अभी किस बारे में मदद चाहिए?*\nआराम से देखें, सवाल पूछें या टीम से बात करें।"), MAIN)
+    return _message(s, _pick(s, "*What would you like to explore?* 💬\nTap an option below, or type your question.",
+                            "*आप क्या जानना चाहेंगे?* 💬\nनीचे चुनें या अपना सवाल लिखें।"), MAIN)
 
 
 def _welcome(s):
     s.update(stage="menu", view="main", buying_readiness="exploring")
     return [
         _cta(s, _pick(s,
-            "*Welcome to CarbonCraft* 👋\nI'm your automated assistant. We customise your *existing bank card into metal*—no new account or credit limit.\n\nClassic starts at *₹2,999*. The *₹1,000 advance is included* and refundable until engraving starts.\n\n*See how your order works ↓*",
-            "*CarbonCraft में स्वागत है* 👋\nमैं आपका ऑटोमेटेड असिस्टेंट हूँ। हम *आपका मौजूदा बैंक कार्ड metal में customise* करते हैं—नया account या credit limit नहीं।\n\nClassic *₹2,999 से*। *₹1,000 एडवांस इसी में शामिल* है और engraving शुरू होने तक refundable है।\n\n*ऑर्डर का तरीका देखें ↓*"), VIDEO, "Watch process", "वीडियो देखें", VIDEO_IMAGE),
-        _cta(s, _pick(s, "*Find your design* ✨\nExplore the catalogue. You can choose a design beyond the one you saw in the ad.",
-                     "*अपना डिज़ाइन चुनें* ✨\nकैटलॉग देखें। Ad में दिखे डिज़ाइन के अलावा भी चुन सकते हैं।"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
+            "🎥 Watch this video to learn about *CarbonCraft* and *how to place your order*.",
+            "🎥 *CarbonCraft* और *ऑर्डर करने का तरीका* जानने के लिए यह वीडियो देखें।"), VIDEO, "Watch video", "वीडियो देखें", VIDEO_IMAGE),
+        _cta(s, _pick(s, "*Find your favourite design* ✨\nTap below to explore our catalogue.",
+                     "*अपना पसंदीदा डिज़ाइन चुनें* ✨\nकैटलॉग देखने के लिए नीचे टैप करें।"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
+        _amex_card(s),
         _main(s),
     ]
+
+
+def _amex_card(s):
+    return _cta(s, _pick(s,
+        "*American Express designs* 💳\nExplore the collection on MetalExpress.",
+        "*American Express डिज़ाइन* 💳\nMetalExpress पर यह कलेक्शन देखें।"),
+        AMEX_CATALOGUE, "View AmEx designs", "AmEx डिज़ाइन देखें", AMEX_IMAGE)
 
 
 def _process_image(s):
@@ -204,8 +216,8 @@ def _process_image(s):
         return []
     s["process_image_shown"] = True
     return [dict(kind="image", asset_key="transfer_options", buttons=[], body=_pick(s,
-        "Two ways to get your metal card 🛠️\n*Illustration of the process—not a photo of the exact kit.*",
-        "Metal card पाने के दो तरीके 🛠️\n*तरीका समझाने का चित्र—असली kit की photo नहीं।*"))]
+        "*Self-transfer or full service?* 🛠️\nHere’s how each option works.\n\nProcess illustration.",
+        "*खुद ट्रांसफर करें या टीम से करवाएँ?* 🛠️\nइस चित्र में दोनों तरीके देखें।"))]
 
 
 def _price(s):
@@ -283,6 +295,8 @@ def _route(s, intent, text=""):
         return [_message(s, body, FAQ_RETURN)]
     if intent == "price":
         return [_price(s)]
+    if intent == "amex":
+        return [_amex_card(s), _main(s)]
     if intent in ("tap", "custom", "advice"):
         return [_faq(s, {"tap":"tap", "custom":"custom", "advice":"compatibility"}[intent])]
     if intent == "back":
@@ -402,7 +416,7 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
                                     "*भाषा हिन्दी कर दी है।* आपके विकल्प सुरक्षित हैं।")), *_back(s)]
     if s["stage"] == "start":
         s.update(stage="language", first_intent=intent, first_question=text)
-        return s, [_message(s, "*Welcome to CarbonCraft* 👋\nChoose your language / अपनी भाषा चुनें।\n\nPrivate founder test · No real payment.\nFor a person, type *AGENT* / टीम के लिए *AGENT* लिखें।",
+        return s, [_message(s, "*Welcome to CarbonCraft* 👋\n\nChoose your language 👇",
                            (("lang_en","English","English"),("lang_hi","हिन्दी","हिन्दी")))]
     if s["stage"] == "language":
         s["lang"] = inferred
