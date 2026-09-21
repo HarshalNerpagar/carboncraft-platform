@@ -229,6 +229,18 @@ class PreviewStore:
             self.db.execute("UPDATE outbox SET status='cancelled' WHERE status='pending'")
         return self.status()
 
+    def resume(self, cfg, now):
+        """Explicit operator maintenance resume, preserving the existing journey."""
+        self.check_config(cfg)
+        if self.get("status") != "stopped":
+            raise PreviewError("Only an explicitly stopped preview can resume")
+        if self.get("deadline") is None or now >= self.get("deadline"):
+            raise PreviewError("Expired preview needs a fresh inbound and enrollment")
+        if self.db.execute("SELECT 1 FROM outbox WHERE status IN ('attempted','unknown') LIMIT 1").fetchone():
+            raise PreviewError("Reconcile uncertain sends before resume")
+        with self.db:
+            self.put("status", "running")
+
     def start(self, cfg, now, trigger_at):
         self.check_config(cfg)
         if self.get("status") == "prepared":
@@ -271,6 +283,7 @@ class PreviewStore:
 
     def decode(self, event):
         """Only bind a saved label to a reply ID through its exact sent context."""
+        event = {k: v for k, v in event.items() if k != "verified_reply_id"}
         text = event.get("text", "")
         context = event.get("context_id")
         if not context and text.strip().casefold() in ("restart", "restart test", "टेस्ट फिर शुरू"):
@@ -285,7 +298,8 @@ class PreviewStore:
                 if text == button["title"]:
                     known_title = True
                     if context and context == row["wamid"]:
-                        return {**event, "reply_id": button["id"], "message_type": "interactive"}
+                        return {**event, "reply_id": button["id"],
+                                "verified_reply_id": button["id"], "message_type": "interactive"}
         if known_title:
             # Context may have been lost because a very fast reply preceded CRM log.
             # We refuse to invent an ID from a label or another message's context.
@@ -467,7 +481,7 @@ async def dispatch_pending(store, cfg, adapter, *, now=time.time):
         if not eligible_window(snapshot, now()):
             store.halt("window_closed")
             return
-        count = store.db.execute("SELECT count(*) FROM outbox WHERE id > ? AND status IN ('sent','attempted','unknown')",
+        count = store.db.execute("SELECT count(*) FROM outbox WHERE id > ? AND status IN ('sent','attempted','unknown','abandoned_unknown')",
                                 (store.get("run_start_outbox_id", 0),)).fetchone()[0]
         if count >= cfg["max_messages"]:
             store.halt("message_limit")
@@ -482,9 +496,11 @@ async def dispatch_pending(store, cfg, adapter, *, now=time.time):
         message = json.loads(row["payload"])
         try:
             wamid = await adapter.send_once(message)
-        except Exception:
+        except Exception as error:
             with store.db:
                 store.db.execute("UPDATE outbox SET status='unknown' WHERE id=?", (row["id"],))
+                # Never save exception text: HTTP exceptions can contain credentials.
+                store.put("last_send_error", {"outbox_id": row["id"], "type": type(error).__name__})
             store.halt("unknown_attempt")
             return
         with store.db:

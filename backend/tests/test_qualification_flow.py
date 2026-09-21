@@ -150,6 +150,14 @@ def test_duplicate_stale_unissued_buttons_do_nothing():
   assert not m and prior==(s['stage'],s['rev'],s['owner'])
 
 
+def test_verified_previous_reply_still_requires_same_run_and_past_revision():
+ s,m=started()
+ for reply in ('qf:other:1:price',f"qf:{s['run_id']}:{s['rev']+1}:price"):
+  prior=copy.deepcopy(s)
+  s,m=flow.transition(s,{'id':reply,'reply_id':reply,'verified_reply_id':reply})
+  assert not m and s['stage']==prior['stage'] and s['rev']==prior['rev']
+
+
 def test_language_switch_keeps_stage_design_service():
  s,m=started();s.update(stage='next_step',design='Trader',service='full')
  s,m=event(s,'Hindi')

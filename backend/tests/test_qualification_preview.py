@@ -217,6 +217,58 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
         wrong=self.store.decode({"id":"wrong","text":b["title"],"context_id":"wamid.other"})
         self.assertEqual(wrong["reply_id"],"invalid-context")
 
+    def test_old_explore_buttons_and_faq_rows_still_work(self):
+        def sent_cards():
+            with self.store.db:
+                self.store.db.execute("UPDATE outbox SET status='sent',wamid='sent-' || id WHERE status='pending'")
+            return self.store.db.execute("SELECT * FROM outbox WHERE status='sent' ORDER BY id").fetchall()
+        def click(action, event_id):
+            for row in reversed(sent_cards()):
+                payload=json.loads(row['payload'])
+                for b in [*payload.get('buttons',[]),*payload.get('rows',[])]:
+                    if b['id'].endswith(':'+action):
+                        event=self.store.decode({'id':event_id,'text':b['title'],'context_id':row['wamid']})
+                        self.store.apply(event)
+                        return event
+            self.fail('Missing action '+action)
+        self.store.apply({'id':'begin','text':'hello'})
+        click('lang_en','en'); click('options','explore'); click('design','design')
+        self.assertEqual(self.store.get('state')['stage'],'collect_design')
+        price=click('price','old-price')
+        self.assertEqual(self.store.get('state')['stage'],'service_choice')
+        self.assertTrue(self.store.get('state')['rev']>int(price['reply_id'].split(':')[2]))
+        self.assertFalse(self.store.apply(price))
+        click('faq','questions');click('faq_refund','refund');click('faq_delivery','old-delivery')
+        self.assertEqual(self.store.get('state')['last_faq'],'delivery')
+        for text in ('STOP','AGENT'):
+            self.store.apply({'id':text,'text':text})
+            click('price','suppressed-'+text)
+            self.assertTrue(self.store.get('state')['suppression'])
+            self.assertEqual(self.store.db.execute("SELECT count(*) FROM outbox WHERE status='pending'").fetchone()[0],0)
+
+    def test_decoder_does_not_trust_external_verification(self):
+        event={'id':'forged','text':'unknown','context_id':'missing','verified_reply_id':'qf:test:1:price'}
+        self.assertNotIn('verified_reply_id',self.store.decode(event))
+
+    def test_maintenance_resume_preserves_journey_and_boundaries(self):
+        self.store.apply({'id':'hello','text':'hello'})
+        self.store.halt('stopped')
+        before=dict(self.store.db.execute('SELECT key,value FROM meta'))
+        self.store.resume(self.cfg,self.now+1)
+        after=dict(self.store.db.execute('SELECT key,value FROM meta'))
+        self.assertEqual({k:v for k,v in before.items() if k!='status'},
+                         {k:v for k,v in after.items() if k!='status'})
+        self.assertEqual(self.store.get('status'),'running')
+        self.assertFalse(self.store.apply({'id':'hello','text':'hello'}))
+        for status in ('running','human_takeover','unknown_attempt','expired'):
+            self.store.halt(status)
+            with self.assertRaises(PreviewError):self.store.resume(self.cfg,self.now+1)
+        self.store.halt('stopped')
+        with self.assertRaises(PreviewError):self.store.resume(self.cfg,self.now+7201)
+        self.queue()
+        with self.store.db:self.store.db.execute("UPDATE outbox SET status='unknown' WHERE status='pending'")
+        with self.assertRaises(PreviewError):self.store.resume(self.cfg,self.now+1)
+
     def test_quoted_free_text_preserved_including_stop(self):
         for text in ("STOP", "price kya hai", "please help"):
             event={"id":text,"text":text,"context_id":"wamid.quoted"}

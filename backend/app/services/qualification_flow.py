@@ -218,8 +218,8 @@ def _welcome(s):
         _cta(s, _pick(s,
             "🎥 Watch this video to learn about *CarbonCraft* and *how to place your order*.",
             "🎥 *CarbonCraft* और *ऑर्डर करने का तरीका* जानने के लिए यह वीडियो देखें।"), VIDEO, "Watch video", "वीडियो देखें", VIDEO_IMAGE),
-        _cta(s, _pick(s, "*Find your favourite design* ✨\nTap below to explore our catalogue.",
-                     "*अपना पसंदीदा डिज़ाइन चुनें* ✨\nकैटलॉग देखने के लिए नीचे टैप करें।"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
+        _cta(s, _pick(s, "*Find your favourite design* ✨\n\n👇 Tap *Browse designs* below to open the catalogue.",
+                     "*अपना पसंदीदा डिज़ाइन चुनें* ✨\n\n👇 कैटलॉग खोलने के लिए नीचे *डिज़ाइन देखें* पर टैप करें।"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
         _amex_card(s),
         _main(s),
     ]
@@ -378,8 +378,8 @@ def _route(s, intent, text=""):
 
     if intent in ("design", "select_design"):
         s.update(stage="collect_design", view="main", buying_readiness="considering")
-        return [_cta(s, _pick(s, "*Choose a design*\nSend the catalogue design name or its product link. You can also write *design: [name]*. A selection is a preference; the team confirms the exact match.\nNo bank-card details, please.",
-                             "*डिज़ाइन चुनें*\nकैटलॉग का नाम या product link भेजें। *design: [नाम]* भी लिख सकते हैं। टीम सही match confirm करेगी।\nबैंक कार्ड की details न भेजें।"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
+        return [_cta(s, _pick(s, "*Find your favourite design* ✨\n\n👇 Tap *Browse designs* below to open the catalogue.\n\nLike a design? Send its link here 💬",
+                             "*अपना पसंदीदा डिज़ाइन चुनें* ✨\n\n👇 कैटलॉग खोलने के लिए नीचे *डिज़ाइन देखें* पर टैप करें।\n\nडिज़ाइन पसंद आया? उसका लिंक यहाँ भेजें 💬"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
                 _message(s, _pick(s, "Need help choosing, or have a question?", "चुनने में मदद या कोई सवाल है?"),
                          (("suggest","Help me choose","चुनने में मदद"),("faq","Ask a question","सवाल पूछें"),HUMAN))]
     if intent == "suggest":
@@ -449,9 +449,15 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         return fresh, [_language_card(fresh)]
     if reply:
         prefix = f"qf:{s['run_id']}:{s['rev']}:"
-        if not isinstance(reply, str) or not reply.startswith(prefix) or reply[len(prefix):] not in s.get("available_actions", []):
+        current = (isinstance(reply, str) and reply.startswith(prefix)
+                   and reply[len(prefix):] in s.get("available_actions", []))
+        # A genuine older card is still a menu. Only the runner can establish
+        # this proof by matching its sent message ID and exact button/list label.
+        previous = (re.fullmatch(r"qf:" + re.escape(s["run_id"]) + r":(\d+):([a-z_]+)", reply)
+                    if isinstance(reply, str) and event.get("verified_reply_id") == reply else None)
+        if not current and not (previous and 0 < int(previous[1]) <= s["rev"]):
             return s, []
-        intent = reply[len(prefix):]
+        intent = reply.rsplit(":", 1)[1]
     if intent == "stop":
         already = s["stage"] == "stopped"
         s.update(stage="stopped", suppression=True, reason="customer_opt_out", blocker="opt_out", available_actions=[])

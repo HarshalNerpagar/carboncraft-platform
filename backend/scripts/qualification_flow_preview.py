@@ -38,7 +38,14 @@ async def main(args):
         elif args.reset:
             print(json.dumps(store.reset(cfg, __import__("time").time())), flush=True)
         else:
-            await run_preview(store, cfg, adapter)
+            if args.resume:
+                store.resume(cfg, __import__("time").time())
+            try:
+                await run_preview(store, cfg, adapter)
+            except BaseException:
+                if store.get("status") == "running":
+                    store.halt("interrupted")
+                raise
             print(json.dumps(store.status()), flush=True)
     finally:
         os.close(lock)
@@ -49,7 +56,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Path to owner-only private JSON; never a recipient value")
     action = parser.add_mutually_exclusive_group(required=True)
-    for name in ("prepare", "start", "status", "stop", "reset"):
+    for name in ("prepare", "start", "status", "stop", "reset", "resume"):
         action.add_argument(f"--{name}", action="store_true")
     try:
         asyncio.run(main(parser.parse_args()))
