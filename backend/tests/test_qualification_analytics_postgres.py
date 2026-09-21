@@ -111,3 +111,26 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         await manage(conv.id, "resolve", self.db, self.agent)
         with self.assertRaises(HTTPException):
             await manage(conv.id, "release", self.db, self.agent)
+
+    async def test_captured_advances_exclude_unverified_balance_and_repeat_payments(self):
+        from app.models.order import Order, CardType
+        from app.models.payment import Payment, PaymentType, TransactionStatus
+        session, conv, customer = await self.lead()
+        order = Order(id=uuid4(), customer_id=customer.id, conversation_id=conv.id, brand_id=BRAND_ID, amount=2999, card_type=CardType.MATTE_BLACK)
+        self.db.add(order)
+        await self.db.flush()
+        stamp = datetime.now(timezone.utc)
+        for kind, provider, verified in [(PaymentType.ADVANCE, "authorized", stamp),
+                                          (PaymentType.ADVANCE, "captured", None),
+                                          (PaymentType.BALANCE, "captured", stamp)]:
+            self.db.add(Payment(order_id=order.id, brand_id=BRAND_ID, amount=1000, payment_type=kind,
+                status=TransactionStatus.SUCCESS, verified_at=verified, gateway_response={"status":provider}, created_at=stamp))
+        await self.db.flush()
+        result = await overview(0, "all", "all", self.db, self.agent)
+        self.assertEqual(result["totals"]["verified_advance_people"], 0)
+        for _ in range(2):
+            self.db.add(Payment(order_id=order.id, brand_id=BRAND_ID, amount=1000, payment_type=PaymentType.ADVANCE,
+                status=TransactionStatus.SUCCESS, verified_at=stamp, gateway_response={"status":"captured"}, created_at=stamp))
+        await self.db.flush()
+        result = await overview(0, "all", "all", self.db, self.agent)
+        self.assertEqual(result["totals"]["verified_advance_people"], 1)
