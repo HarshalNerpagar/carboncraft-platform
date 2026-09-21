@@ -6,6 +6,7 @@ FAQ view, buying readiness and human ownership are deliberately separate.
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ VIDEO_IMAGE = "https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"
 CATALOGUE_IMAGE = "https://carboncraft.in/images/catalogue.jpg?v=cc3"
 AMEX_CATALOGUE = "https://metalexpress.in"
 AMEX_IMAGE = "https://metalexpress.in/images/catalogue.jpg?v=wa1"
+RESTART = ("restart", "Restart test", "टेस्ट फिर शुरू")
 
 
 def initial_state(run_id: str) -> dict:
@@ -44,7 +46,16 @@ def _message(s, body, buttons=()):
     for action, _, _ in buttons:
         if action not in s.setdefault("available_actions", []):
             s["available_actions"].append(action)
+    if buttons:
+        result["footer"] = _pick(s, "Test only · Type RESTART to start again",
+                                "टेस्ट फिर शुरू करने के लिए RESTART लिखें")
     return result
+
+
+def _language_card(s):
+    s["stage"] = "language"
+    return _message(s, "*Welcome to CarbonCraft* 👋\n\nChoose your language 👇",
+                    (("lang_en", "English", "English"), ("lang_hi", "हिन्दी", "हिन्दी"), RESTART))
 
 
 def _cta(s, body, url, en_label, hi_label, image):
@@ -265,7 +276,7 @@ def _handoff(s, stage, reason):
             s["shown_total"] = total
             body += _pick(s, f"\n\n*Your selection:* {s['design']} · Classic {s['service']} · ₹{total:,} catalogue total with online balance. ₹1,000 advance is included; extras need a final quote.",
                           f"\n\n*आपकी पसंद:* {s['design']} · Classic {s['service']} · ऑनलाइन balance पर कैटलॉग कुल ₹{total:,}। ₹1,000 एडवांस शामिल है; extras का final quote चाहिए।")
-    return _message(s, body)
+    return _message(s, body, (RESTART,))
 
 
 def _back(s):
@@ -370,6 +381,17 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         text = "Potential sensitive card/payment data received; review privately"
         s["sensitive_input_received"] = True
     reply = event.get("reply_id")
+    # This module is used only by explicitly enrolled private test sessions.
+    # A restart button may come from an older card in this run, but never a prior run.
+    restart_reply = (isinstance(reply, str) and
+                     re.fullmatch(r"qf:" + re.escape(s["run_id"]) + r":\d+:restart", reply))
+    restart_text = not reply and _normal(text) in {"restart", "restart test", "टेस्ट फिर शुरू"}
+    if not sensitive and (restart_reply or restart_text):
+        new_id = hashlib.sha256((s["run_id"] + ":" + event_id).encode()).hexdigest()[:12]
+        fresh = initial_state(new_id)
+        fresh["handled"] = s["handled"]
+        fresh["rev"] = 1
+        return fresh, [_language_card(fresh)]
     if reply:
         prefix = f"qf:{s['run_id']}:{s['rev']}:"
         if not isinstance(reply, str) or not reply.startswith(prefix) or reply[len(prefix):] not in s.get("available_actions", []):
@@ -380,7 +402,7 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         s.update(stage="stopped", suppression=True, reason="customer_opt_out", blocker="opt_out", available_actions=[])
         s["rev"] += 1
         return s, [] if already else [_message(s, _pick(s, "Understood. *Sales follow-ups are stopped.* You can still message us for order support.",
-                                                     "ठीक है। *Sales follow-ups बंद हैं।* ऑर्डर की मदद के लिए message कर सकते हैं।"))]
+                                                     "ठीक है। *Sales follow-ups बंद हैं।* ऑर्डर की मदद के लिए message कर सकते हैं।"), (RESTART,))]
     if s["owner"] == "human" or s["suppression"]:
         if intent in ("payment", "support", "order", "human"):
             s["stage"] = {"payment":"payment_support","support":"order_support","order":"ready_order","human":"human_requested", "compatibility_check":"needs_advice"}[intent]
@@ -416,8 +438,7 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
                                     "*भाषा हिन्दी कर दी है।* आपके विकल्प सुरक्षित हैं।")), *_back(s)]
     if s["stage"] == "start":
         s.update(stage="language", first_intent=intent, first_question=text)
-        return s, [_message(s, "*Welcome to CarbonCraft* 👋\n\nChoose your language 👇",
-                           (("lang_en","English","English"),("lang_hi","हिन्दी","हिन्दी")))]
+        return s, [_language_card(s)]
     if s["stage"] == "language":
         s["lang"] = inferred
         s["stage"] = "menu"

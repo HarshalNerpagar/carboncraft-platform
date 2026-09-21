@@ -21,6 +21,49 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(trigger_text_allowed({'operator_enrolled':True}, 'hello'))
         self.assertTrue(trigger_text_allowed({}, ' FLOW TEST '))
 
+    def test_restart_footer_has_native_payload_and_length_limit(self):
+        message = {'body':'Choose your language','buttons':[{'id':'test','title':'English'}],
+                   'footer':'Test only · Type RESTART to start again'}
+        self.assertEqual(message_payload('+919000000001',message)['interactive']['footer']['text'],message['footer'])
+        with self.assertRaises(PreviewError):
+            message_payload('+919000000001',{**message,'footer':'x'*61})
+
+    async def test_restart_cancels_old_drafts_and_starts_new_message_budget(self):
+        self.store.apply({'id':'start','text':'hello'})
+        with self.store.db:
+            self.store.db.execute("UPDATE outbox SET status='sent',wamid='old-language'")
+        self.queue('Obsolete queued card')
+        before=self.store.get('state')['run_id'];deadline=self.store.get('deadline')
+        self.store.apply({'id':'restart-request','text':'RESTART'})
+        self.assertNotEqual(self.store.get('state')['run_id'],before)
+        self.assertEqual(self.store.get('deadline'),deadline)
+        self.assertEqual(self.store.db.execute("SELECT status FROM outbox WHERE id=2").fetchone()[0],'cancelled')
+        await dispatch_pending(self.store,{**self.cfg,'max_messages':1},self.adapter)
+        self.adapter.send_once.assert_awaited_once()
+        self.assertEqual(self.store.get('status'),'running')
+        self.assertFalse(self.store.apply({'id':'restart-request','text':'RESTART'}))
+
+    def test_typed_restart_is_not_mistaken_for_lost_button_context(self):
+        self.queue(buttons=[{'id':'qf:old:1:restart','title':'Restart test'}])
+        with self.store.db:
+            self.store.db.execute("UPDATE outbox SET status='sent',wamid='old'")
+        event={'id':'typed','text':'Restart test'}
+        self.assertEqual(self.store.decode(event),event)
+
+    def test_day_long_session_stays_bounded_across_restart(self):
+        cfg={**self.cfg,'max_seconds':86400}
+        path=Path(self.tmp.name)/'day.json';path.write_text(json.dumps(cfg));path.chmod(0o600)
+        self.assertEqual(load_config(path)['max_seconds'],86400)
+        store=PreviewStore(Path(self.tmp.name)/'day.sqlite')
+        try:
+            store.prepare(cfg);store.start(cfg,self.now,self.now)
+            store.apply({'id':'begin','text':'hello'})
+            store.apply({'id':'again','text':'RESTART'})
+            self.assertEqual(store.get('deadline'),self.now+86400)
+        finally:store.db.close()
+        path.write_text(json.dumps({**cfg,'max_seconds':86401}))
+        with self.assertRaises(PreviewError):load_config(path)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

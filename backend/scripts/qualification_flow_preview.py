@@ -1,6 +1,6 @@
 """Founder-only preview: private config binds recipient/channel/conversation.
 
-Prepare never sends. Start runs at most two hours and sends only in-window.
+Prepare never sends. Start runs at most 24 hours and sends only in-window.
 No scheduler is created. Do not place config/state inside the source repository.
 """
 import argparse

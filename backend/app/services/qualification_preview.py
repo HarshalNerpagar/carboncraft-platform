@@ -73,6 +73,11 @@ def message_payload(recipient, message, media_assets=None):
         payload.update(type="interactive", interactive={"type": "button",
             "body": {"text": body}, "action": {"buttons": [
             {"type": "reply", "reply": {"id": b["id"], "title": b["title"]}} for b in buttons]}})
+        if message.get("footer"):
+            footer = message["footer"]
+            if not isinstance(footer, str) or len(footer) > 60:
+                raise PreviewError("Invalid private test footer")
+            payload["interactive"]["footer"] = {"text": footer}
     else:
         payload.update(type="text", text={"body": body, "preview_url": False})
     return payload
@@ -114,8 +119,8 @@ def load_config(path):
     for key in ("conversation_id", "channel_id", "trigger_message_id"):
         cfg[key] = str(UUID(cfg[key]))
     cfg["max_seconds"] = int(cfg.get("max_seconds", 7200))
-    if not 1 <= cfg["max_seconds"] <= 7200:
-        raise PreviewError("Preview duration must be between 1 and 7200 seconds")
+    if not 1 <= cfg["max_seconds"] <= 86400:
+        raise PreviewError("Preview duration must be between 1 and 86400 seconds")
     cfg["max_messages"] = int(cfg.get("max_messages", 80))
     if not 1 <= cfg["max_messages"] <= 100:
         raise PreviewError("Preview message limit must be between 1 and 100")
@@ -197,6 +202,7 @@ class PreviewStore:
         from app.services.qualification_flow import initial_state
         with self.db:
             self.put("state", initial_state(uuid4().hex[:12]))
+            self.put("run_start_outbox_id", self.db.execute("SELECT COALESCE(MAX(id),0) FROM outbox").fetchone()[0])
             self.put("reset_at", now)
             self.put("status", "prepared")
             self.db.execute("UPDATE outbox SET status='cancelled' WHERE status='pending'")
@@ -208,7 +214,7 @@ class PreviewStore:
             with self.db:
                 self.put("started", now)
                 self.put("input_since", self.get("reset_at", trigger_at))
-                deadline = min(now + cfg["max_seconds"], trigger_at + 7200)
+                deadline = min(now + cfg["max_seconds"], trigger_at + cfg["max_seconds"])
                 self.put("deadline", min(deadline, self.get("deadline", deadline)))
                 self.put("status", "running")
         if self.get("status") != "running":
@@ -231,6 +237,8 @@ class PreviewStore:
                 return False
             prior = self.get("state")
             state, messages = transition(prior, event)
+            if state["run_id"] != prior["run_id"]:
+                self.put("run_start_outbox_id", self.db.execute("SELECT COALESCE(MAX(id),0) FROM outbox").fetchone()[0])
             if messages or state.get("owner") != prior.get("owner") or state.get("suppression") != prior.get("suppression"):
                 self.db.execute("UPDATE outbox SET status='cancelled' WHERE status='pending'")
             self.put("state", state)
@@ -244,6 +252,8 @@ class PreviewStore:
         """Only bind a saved label to a reply ID through its exact sent context."""
         text = event.get("text", "")
         context = event.get("context_id")
+        if not context and text.strip().casefold() in ("restart", "restart test", "टेस्ट फिर शुरू"):
+            return event
         if not context and text.strip().casefold() in ("english", "hindi", "हिन्दी", "हिंदी"):
             return event
         rows = self.db.execute("SELECT wamid,payload FROM outbox WHERE status='sent'").fetchall()
@@ -435,7 +445,8 @@ async def dispatch_pending(store, cfg, adapter, *, now=time.time):
         if not eligible_window(snapshot, now()):
             store.halt("window_closed")
             return
-        count = store.db.execute("SELECT count(*) FROM outbox WHERE status IN ('sent','attempted','unknown')").fetchone()[0]
+        count = store.db.execute("SELECT count(*) FROM outbox WHERE id > ? AND status IN ('sent','attempted','unknown')",
+                                (store.get("run_start_outbox_id", 0),)).fetchone()[0]
         if count >= cfg["max_messages"]:
             store.halt("message_limit")
             return

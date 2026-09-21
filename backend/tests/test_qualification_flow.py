@@ -26,7 +26,7 @@ def started(lang='lang_en',text=''):
 @pytest.mark.parametrize('lang',['lang_en','lang_hi'])
 def test_language_then_video_and_both_catalogues(lang):
  s,first=event(flow.initial_state('test'))
- assert len(first)==1 and len(first[0]['buttons'])==2
+ assert len(first)==1 and len(first[0]['buttons'])==3
  s,m=choose(s,first,lang)
  assert len(m)==4 and [x.get('kind') for x in m]==['cta','cta','cta',None]
  assert m[0]['url']==flow.VIDEO and m[1]['url']==flow.CATALOGUE
@@ -137,7 +137,7 @@ def test_human_is_not_ready_order_and_summary_is_enum_only():
  c=flow.classification(s)
  assert c['queue']=='human_help' and c['buying_readiness']!='ready_to_order'
  assert c['handoff_reason']=='explicit_human_request' and c['human_requested']
- assert 'optional' in m[0]['body'] and not m[0]['buttons']
+ assert 'optional' in m[0]['body'] and all(b['id'].endswith(':restart') for b in m[0]['buttons'])
  s,m=event(s,'I have a question');assert not m
 
 
@@ -194,3 +194,39 @@ def test_reminder_not_claimed_scheduled_and_followup_clock():
 def test_requires_identity_and_safe_namespace():
  with pytest.raises(ValueError):flow.initial_state('invalid:run')
  with pytest.raises(ValueError):flow.transition(flow.initial_state('test'),dict(text='hello'))
+
+@pytest.mark.parametrize('end',['AGENT','STOP','ready to order','price'])
+def test_private_restart_clears_journey_even_after_handoff_or_stop(end):
+ s,m=started()
+ s,m=event(s,'self transfer')
+ s,m=event(s,end)
+ old_run=s['run_id']
+ fresh,m=event(s,'RESTART',id='explicit-restart')
+ assert fresh['run_id']!=old_run and fresh['stage']=='language'
+ assert fresh['lang'] is None and fresh['service'] is None and fresh['design'] is None
+ assert fresh['owner']=='bot' and not fresh['suppression']
+ assert fresh['buying_readiness']=='unknown' and not fresh['price_accepted']
+ assert any(b['id'].endswith(':restart') for b in m[0]['buttons'])
+ same,again=event(fresh,'RESTART',id='explicit-restart')
+ assert same==fresh and again==[]
+
+
+def test_current_run_restart_button_survives_revision_but_old_run_buttons_do_not():
+ s,opening=event(flow.initial_state('test'))
+ restart=next(b['id'] for b in opening[0]['buttons'] if b['id'].endswith(':restart'))
+ english=opening[0]['buttons'][0]['id']
+ s,m=choose(s,opening,'lang_en')
+ s,m=event(s,'AGENT')
+ assert any(b['id'].endswith(':restart') for b in m[0]['buttons'])
+ fresh,m=event(s,reply=restart,id='restart-button')
+ assert fresh['stage']=='language' and fresh['run_id']!='test'
+ for old in [restart,english]:
+  fresh,ignored=event(fresh,reply=old)
+  assert ignored==[] and fresh['stage']=='language'
+
+
+def test_restart_words_inside_question_do_not_reset():
+ s,m=started()
+ prior=s['run_id']
+ s,m=event(s,'Should I restart my phone?')
+ assert s['run_id']==prior
