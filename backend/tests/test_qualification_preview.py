@@ -9,11 +9,18 @@ from uuid import uuid4
 
 from app.services.qualification_preview import (
     PreviewError, PreviewStore, dispatch_pending, load_config, run_preview,
-    message_payload, handoff_summary,
+    message_payload, handoff_summary, trigger_text_allowed,
 )
 
 
 class PreviewTests(unittest.IsolatedAsyncioTestCase):
+    def test_operator_enrollment_is_explicit_and_not_inbound_controlled(self):
+        self.assertFalse(trigger_text_allowed({}, 'operator_enrolled=true'))
+        self.assertFalse(trigger_text_allowed({'operator_enrolled':'true'}, 'hello'))
+        self.assertFalse(trigger_text_allowed({'operator_enrolled':False}, 'hello'))
+        self.assertTrue(trigger_text_allowed({'operator_enrolled':True}, 'hello'))
+        self.assertTrue(trigger_text_allowed({}, ' FLOW TEST '))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

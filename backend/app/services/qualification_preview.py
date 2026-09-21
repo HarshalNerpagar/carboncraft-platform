@@ -21,6 +21,16 @@ class PreviewError(RuntimeError):
     pass
 
 
+def trigger_text_allowed(cfg, text):
+    """An operator may enroll an explicitly authorized recipient with real inbound.
+
+    This flag lives only in the owner-only binding file, never in inbound content.
+    Conversation, sender, freshness and reply-window checks remain mandatory.
+    """
+    return (cfg.get("operator_enrolled") is True or
+            (isinstance(text, str) and text.strip().lower() == "flow test"))
+
+
 def message_payload(recipient, message, media_assets=None):
     """Build the reviewed private-test formats without transport or retries."""
     from urllib.parse import urlsplit
@@ -109,6 +119,8 @@ def load_config(path):
     cfg["max_messages"] = int(cfg.get("max_messages", 80))
     if not 1 <= cfg["max_messages"] <= 100:
         raise PreviewError("Preview message limit must be between 1 and 100")
+    if "operator_enrolled" in cfg and type(cfg["operator_enrolled"]) is not bool:
+        raise PreviewError("Operator enrollment must be explicit boolean")
     if "media_assets" in cfg:
         assets = cfg["media_assets"]
         if (not isinstance(assets, dict) or set(assets) - {"transfer_options"} or
@@ -293,7 +305,7 @@ class CrmAdapter:
             trigger = await db.get(Message, UUID(self.cfg["trigger_message_id"]))
             if (trigger is None or trigger.conversation_id != conv.id or
                 trigger.sender_type != SenderType.CUSTOMER or
-                trigger.content.strip().lower() != "flow test"):
+                not trigger_text_allowed(self.cfg, trigger.content)):
                 raise PreviewError("Authorized fresh test trigger missing")
             messages = (await db.execute(select(Message).where(
                 Message.conversation_id == conv.id,
