@@ -17,6 +17,8 @@ VIDEO_IMAGE = "https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"
 CATALOGUE_IMAGE = "https://carboncraft.in/images/catalogue.jpg?v=cc3"
 AMEX_CATALOGUE = "https://metalexpress.in"
 AMEX_IMAGE = "https://metalexpress.in/images/catalogue.jpg?v=wa1"
+FAQ_URL = "https://carboncraft.in/faq"
+SELF_VIDEO = "https://drive.google.com/file/d/14HNEfLAgZu2K-xHaTpue_uG5suqdKLiN/view"
 RESTART = ("restart", "Restart test", "टेस्ट फिर शुरू")
 
 
@@ -36,6 +38,7 @@ def _pick(s, en, hi):
 
 
 def _message(s, body, buttons=()):
+    body = re.sub(r"^([^\n]+)\n(?!\n)", r"\1\n\n", body)
     result = {"body": body, "buttons": [
         {"id": f"qf:{s['run_id']}:{s['rev']}:{a}", "title": _pick(s, en, hi)}
         for a, en, hi in buttons]}
@@ -102,8 +105,8 @@ FAQ = {
   "*What details do we need?* 🔒\nYou can browse and ask questions without sharing bank-card details. Contact and delivery details go through the official order process.\n\nNever send your full card number, CVV, PIN, OTP or bank login here. Ask the team about any engraving-detail request.",
   "*कौन-सी details चाहिए?* 🔒\nदेखने और सवाल पूछने के लिए बैंक कार्ड की details नहीं चाहिए। Contact और delivery की जानकारी official order process में ली जाती है।\n\nपूरा card number, CVV, PIN, OTP या bank login यहाँ न भेजें। Engraving की जानकारी टीम से पूछें।"),
  "damage": (
-  "*If chip transfer goes wrong*\nStop and ask our team before trying again. The website describes transfer help and replacement options; the team needs to check your case and the terms.\n\nIf your card is already damaged, tell the team what happened—without sharing card details.",
-  "*Chip transfer में परेशानी हो तो*\nआगे कोशिश करने से पहले रुकें और टीम से पूछें। वेबसाइट पर transfer help और replacement के विकल्प हैं; टीम आपके case और terms जाँचेगी।\n\nकार्ड damage हुआ है तो क्या हुआ बताएँ—card details न भेजें।"),
+  "*If chip transfer goes wrong*\nStop and ask our team before trying again. The website describes transfer help and replacement options; the team needs to check your case and the terms.\n\nIf your card is already damaged, tell the team what happened - without sharing card details.",
+  "*Chip transfer में परेशानी हो तो*\nआगे कोशिश करने से पहले रुकें और टीम से पूछें। वेबसाइट पर transfer help और replacement के विकल्प हैं; टीम आपके case और terms जाँचेगी।\n\nकार्ड damage हुआ है तो क्या हुआ बताएँ - card details न भेजें।"),
  "expiry": (
   "*When your card expires*\nThe website lists chip re-transfer into your existing metal card at *₹499*.\n\nBefore you go ahead, the team checks the new chip's fit, your metal card's condition and the full service/shipping quote.",
   "*कार्ड expire होने पर*\nवेबसाइट पर पुराने metal card में नई chip re-transfer का दाम *₹499* है।\n\nआगे बढ़ने से पहले टीम नई chip का fit, metal card की हालत और पूरा service/shipping quote जाँचेगी।"),
@@ -176,6 +179,8 @@ def _intent(text):
         return "faq_tap"
     if _contains(t, ("custom", "my own artwork", "own artwork", "own design", "अपना डिज़ाइन", "कस्टम")):
         return "faq_custom"
+    if _contains(t, ("self transfer", "self-transfer", "self transfer video", "खुद ट्रांसफर", "खुद transfer", "ट्रांसफर वीडियो")) and _contains(t, ("video", "tutorial", "guide", "how", "kaise", "वीडियो", "कैसे")):
+        return "self_video"
     if _contains(t, ("self transfer", "self-transfer", "full service", "full-service")) and re.search(r"\b(?:how|what|kya|kaise)\b", t):
         return "faq_process"
     if _contains(t, ("self transfer", "self-transfer", "खुद transfer", "खुद ट्रांसफर")):
@@ -188,6 +193,8 @@ def _intent(text):
         return "later"
     if _contains(t, ("browsing", "just looking", "browse", "अभी देख")):
         return "browse"
+    if _contains(t, ("self transfer video", "tutorial video", "transfer tutorial", "video bhejo")) or t in ("video", "tutorial", "वीडियो"):
+        return "self_video"
     if t in ("faq", "questions", "question", "सवाल"):
         return "faq"
     if _contains(t, ("design", "designs", "catalogue", "catalog", "डिज़ाइन", "डिजाइन")):
@@ -204,7 +211,10 @@ def _main(s, *, reset=False):
 
 def _welcome(s):
     s.update(stage="menu", view="main", buying_readiness="exploring")
+    prices = _price_card(s, ())
+    prices.update(kind="image", asset_key=prices.pop("header_asset_key"))
     return [
+        prices,
         _cta(s, _pick(s,
             "🎥 Watch this video to learn about *CarbonCraft* and *how to place your order*.",
             "🎥 *CarbonCraft* और *ऑर्डर करने का तरीका* जानने के लिए यह वीडियो देखें।"), VIDEO, "Watch video", "वीडियो देखें", VIDEO_IMAGE),
@@ -231,11 +241,23 @@ def _process_image(s):
         "*खुद ट्रांसफर करें या टीम से करवाएँ?* 🛠️\nइस चित्र में दोनों तरीके देखें।"))]
 
 
+def _price_card(s, buttons=SERVICES):
+    result = _message(s, _pick(s,
+        "*Classic Metal prices* 💳\n\n🛠️ *Self-transfer - ₹2,999*\nYour card stays with you. Kit + video guide included.\n₹1,000 advance + ₹1,999 balance.\n\n📦 *Full service - ₹3,499*\nSend your card to our team. We handle the chip transfer.\n₹1,000 advance + ₹2,499 balance.\n\nThe advance is *part of the total* and refundable until engraving starts.\n\nClassic has no tap-to-pay. COD and optional extras cost more.\n\nWhat would you like to explore? 👇",
+        "*Classic मेटल कार्ड की कीमत* 💳\n\n🛠️ *खुद ट्रांसफर करें - ₹2,999*\nकार्ड आपके पास रहेगा। किट और वीडियो गाइड साथ मिलेंगे।\n₹1,000 एडवांस + ₹1,999 बाकी।\n\n📦 *टीम से करवाएँ - ₹3,499*\nअपना कार्ड टीम को भेजें। चिप ट्रांसफर हम करेंगे।\n₹1,000 एडवांस + ₹2,499 बाकी।\n\nएडवांस *कुल कीमत में शामिल* है। Engraving शुरू होने तक refundable है।\n\nClassic में tap-to-pay नहीं है। COD और अतिरिक्त सेवाओं का खर्च अलग है।\n\nक्या जानना चाहेंगे? 👇"), buttons)
+    result["header_asset_key"] = "price_hi" if s.get("lang") == "hi" else "price_en"
+    return result
+
+
 def _price(s):
     s.update(stage="service_choice", view="main", buying_readiness="considering", blocker="price_or_service")
-    return _message(s, _pick(s,
-        "*Classic prices*\n*Self-transfer · ₹2,999*\n₹1,000 advance + ₹1,999 balance. Your card stays with you; transfer the chip using our kit and video.\n\n*Full service · ₹3,499*\n₹1,000 advance + ₹2,499 balance. Send your card to our workshop for transfer.\n\nClassic has *no tap-to-pay*. These are online-balance totals; COD/extras may change the quote.\nWhich service would you like to explore?",
-        "*Classic की कीमत*\n*Self-transfer · ₹2,999*\n₹1,000 एडवांस + ₹1,999 बाकी। Kit और वीडियो से chip transfer करें; कार्ड आपके पास रहता है।\n\n*Full service · ₹3,499*\n₹1,000 एडवांस + ₹2,499 बाकी। Transfer के लिए कार्ड workshop भेजें।\n\nClassic में *tap-to-pay नहीं* है। ये ऑनलाइन balance के दाम हैं; COD/extras से quote बदल सकता है।\nकौन-सी सर्विस समझना चाहेंगे?"), SERVICES)
+    return _price_card(s)
+
+
+def _self_video(s):
+    return _cta(s, _pick(s,
+        "*Self-transfer video* 🎥\n\nSee how to move the chip using the kit. Your original card stays with you.\n\nTap below to watch 👇",
+        "*खुद चिप ट्रांसफर करने का वीडियो* 🎥\n\nकिट से चिप ट्रांसफर करने का तरीका देखें। आपका पुराना कार्ड आपके पास रहता है।\n\nवीडियो देखने के लिए नीचे टैप करें 👇"), SELF_VIDEO, "Watch self-transfer", "वीडियो देखें", None)
 
 
 def _faq(s, topic):
@@ -245,16 +267,35 @@ def _faq(s, topic):
 
 
 def _faq_hub(s, page="faq"):
-    s["view"] = page
-    pages = {
-      "faq": (("faq_process", "Process & transfer", "तरीका और transfer"), ("faq_more", "More topics", "और विषय"), HUMAN),
-      "faq_more": (("faq_tap", "Tap / compatibility", "Tap / compatibility"), ("faq_payment", "Payment / delivery", "Payment / delivery"), HUMAN),
-      "faq_payment": (("faq_refund", "Advance & refunds", "एडवांस और रिफंड"), ("faq_fulfilment", "COD / delivery", "COD / delivery"), HUMAN),
-      "faq_fulfilment": (("faq_cod", "COD charges", "COD charges"), ("faq_delivery", "Delivery timing", "डिलीवरी का समय"), HUMAN),
-    }
-    return _message(s, _pick(s,
-        "*What would you like to know?*\nChoose below, or type your question—price, safety, ATM/swipe, custom design, refunds, COD or delivery.\nYour earlier choices are saved.",
-        "*आप क्या जानना चाहेंगे?*\nनीचे चुनें या सवाल लिखें—कीमत, सुरक्षा, ATM/swipe, custom design, refund, COD या delivery।\nआपके पहले चुने विकल्प सुरक्षित हैं।"), pages[page])
+    s["view"] = "faq"
+    topics = (
+        ("faq_price", "Prices & services", "कीमत और सर्विस"),
+        ("faq_process", "How ordering works", "ऑर्डर कैसे होता है"),
+        ("self_video", "Self-transfer video", "ट्रांसफर वीडियो"),
+        ("faq_trust", "Is my card safe?", "कार्ड सुरक्षित है?"),
+        ("faq_compatibility", "Tap / ATM / swipe", "Tap / ATM / swipe"),
+        ("faq_refund", "Advance & refunds", "एडवांस और रिफंड"),
+        ("faq_cod", "Cash on delivery", "कैश ऑन डिलीवरी"),
+        ("faq_delivery", "Delivery & shipping", "डिलीवरी और शिपिंग"),
+        HUMAN,
+    )
+    result = _message(s, _pick(s,
+        "*Have a question?* 💬\n\nChoose a common question below.\n\nYou can also type your own question ✍️",
+        "*कोई सवाल है?* 💬\n\nनीचे आम सवालों में से चुनें।\n\nअपना सवाल भी लिख सकते हैं ✍️"))
+    result.update(kind="list", button_text=_pick(s,"Common questions","आम सवाल"),
+        rows=[{"id":f"qf:{s['run_id']}:{s['rev']}:{action}","title":_pick(s,en,hi)} for action,en,hi in topics])
+    s["available_actions"].extend(action for action,_,_ in topics if action not in s["available_actions"])
+    result["footer"] = _pick(s,"Test only · Type RESTART to start again","टेस्ट फिर शुरू करने के लिए RESTART लिखें")
+    return result
+
+
+def _faq_link(s):
+    result = _cta(s, _pick(s,
+        "*All your questions, in one place* 📖\n\nRead the full answers on our website. Or choose a question here in chat 👇",
+        "*सभी सवालों के जवाब एक जगह* 📖\n\nवेबसाइट पर पूरी जानकारी पढ़ें। या यहीं चैट में सवाल चुनें 👇"),
+        FAQ_URL, "Read all FAQs", "सभी जवाब देखें", None)
+    result["header_asset_key"] = "faq_cover"
+    return result
 
 
 def _handoff(s, stage, reason):
@@ -265,12 +306,12 @@ def _handoff(s, stage, reason):
     if stage == "payment_support":
         s["blocker"] = "payment_verification"
         body = _pick(s,
-            "*Payment help requested*\nOur team needs to check the payment; this is *not confirmation*. Please don't pay again while it is checked.\n\nSend an order reference if available—never a card number, CVV, PIN or OTP.\n*Team hours: 10 AM–8 PM IST.*",
-            "*Payment जाँचने का अनुरोध*\nटीम payment जाँचेगी; यह *confirmation नहीं* है। जाँच होने तक दोबारा payment न करें।\n\nऑर्डर नंबर हो तो भेजें—card number, CVV, PIN या OTP नहीं।\n*टीम: सुबह 10 से रात 8 बजे IST।*")
+            "*Payment help requested*\nOur team needs to check the payment; this is *not confirmation*. Please don't pay again while it is checked.\n\nSend an order reference if available - never a card number, CVV, PIN or OTP.\n*Team hours: 10 AM–8 PM IST.*",
+            "*Payment जाँचने का अनुरोध*\nटीम payment जाँचेगी; यह *confirmation नहीं* है। जाँच होने तक दोबारा payment न करें।\n\nऑर्डर नंबर हो तो भेजें - card number, CVV, PIN या OTP नहीं।\n*टीम: सुबह 10 से रात 8 बजे IST।*")
     else:
         body = _pick(s,
-            "*I'll pass this to our team* 🙋\nYour question and choices stay with the conversation, so you needn't repeat them.\n\nIf useful, tell us what you need: *placing an order / a question / an existing order*. This is optional—your request is already recorded.\n\n*Team hours: 10 AM–8 PM IST.*\nPrivate test: no real payment.",
-            "*यह बातचीत टीम को दे रहा हूँ* 🙋\nआपका सवाल और चुने विकल्प साथ रहेंगे; सब दोबारा बताने की ज़रूरत नहीं।\n\nचाहें तो वजह बताएँ: *नया ऑर्डर / एक सवाल / पुराना ऑर्डर*। यह optional है—आपका अनुरोध दर्ज है।\n\n*टीम: सुबह 10 से रात 8 बजे IST।*\nनिजी टेस्ट: असली payment नहीं।")
+            "*I'll pass this to our team* 🙋\nYour question and choices stay with the conversation, so you needn't repeat them.\n\nIf useful, tell us what you need: *placing an order / a question / an existing order*. This is optional - your request is already recorded.\n\n*Team hours: 10 AM–8 PM IST.*\nPrivate test: no real payment.",
+            "*यह बातचीत टीम को दे रहा हूँ* 🙋\nआपका सवाल और चुने विकल्प साथ रहेंगे; सब दोबारा बताने की ज़रूरत नहीं।\n\nचाहें तो वजह बताएँ: *नया ऑर्डर / एक सवाल / पुराना ऑर्डर*। यह optional है - आपका अनुरोध दर्ज है।\n\n*टीम: सुबह 10 से रात 8 बजे IST।*\nनिजी टेस्ट: असली payment नहीं।")
         if stage == "ready_order" and s.get("design") and s.get("service") in ("self", "full"):
             total = 2999 if s["service"] == "self" else 3499
             s["shown_total"] = total
@@ -298,14 +339,25 @@ def _route(s, intent, text=""):
     if intent.startswith("faq_") and intent[4:] in FAQ:
         return [*_process_image(s)] + [_faq(s, intent[4:])] if intent == "faq_process" else [_faq(s, intent[4:])]
     if intent in ("faq", "question", "faq_more", "faq_payment", "faq_fulfilment"):
-        return [_faq_hub(s, "faq" if intent == "question" else intent)]
+        messages = []
+        if not s.get("faq_link_shown"):
+            s["faq_link_shown"] = True
+            messages.append(_faq_link(s))
+        menu = _faq_hub(s)
+        if not messages:
+            menu["body"] += _pick(s, "\n\n📖 All FAQs: ", "\n\n📖 सभी जवाब: ") + FAQ_URL
+        return [*messages, menu]
     if intent == "faq_price":
         stage = s["stage"]
         body = _price(s)["body"]
         s.update(stage=stage, view="faq_answer", last_faq="price", available_actions=[])
-        return [_message(s, body, FAQ_RETURN)]
+        result = _message(s, body, FAQ_RETURN)
+        result["header_asset_key"] = "price_hi" if s.get("lang") == "hi" else "price_en"
+        return [result]
     if intent == "price":
         return [_price(s)]
+    if intent == "self_video":
+        return [_self_video(s), _message(s, _pick(s, "*Need a hand?* 💬\n\nAsk a question or speak to our team.", "*मदद चाहिए?* 💬\n\nसवाल पूछें या टीम से बात करें।"), FAQ_RETURN)]
     if intent == "amex":
         return [_amex_card(s), _main(s)]
     if intent in ("tap", "custom", "advice"):
@@ -318,9 +370,12 @@ def _route(s, intent, text=""):
                                  "*CarbonCraft के विकल्प*\nकहाँ से शुरू करना चाहेंगे? किसी भी समय *AGENT* लिखकर टीम से बात करें।"), OPTIONS)]
     if intent in ("self", "full"):
         s.update(service=intent, shown_total=2999 if intent == "self" else 3499, stage="next_step", view="main", buying_readiness="considering")
-        return [*_process_image(s), _message(s, _pick(s,
-            f"*Classic {'self-transfer' if intent == 'self' else 'full service'}*\nCatalogue total: *₹{s['shown_total']:,}* with online balance; *₹1,000 advance included*.\n\n" + ("Your card stays with you; the kit/video explain chip transfer." if intent == "self" else "Send your card to our workshop; our team handles transfer.") + "\n\nNo tap-to-pay. COD/extras can change the total. What next?",
-            f"*Classic {'self-transfer' if intent == 'self' else 'full service'}*\nऑनलाइन balance पर कैटलॉग कुल *₹{s['shown_total']:,}*; *₹1,000 एडवांस शामिल*।\n\n" + ("कार्ड आपके पास रहता है; kit और वीडियो से chip transfer करते हैं।" if intent == "self" else "कार्ड workshop भेजें; transfer टीम करती है।") + "\n\nTap-to-pay नहीं। COD/extras से कुल बदल सकता है। आगे क्या करना चाहेंगे?"), NEXT)]
+        balance = s["shown_total"] - 1000
+        title = "Self-transfer" if intent == "self" else "Full service"
+        return [*([_self_video(s)] if intent == "self" else _process_image(s)), _message(s, _pick(s,
+            f"*{title}* {'🛠️' if intent == 'self' else '📦'}\n\n*Total: ₹{s['shown_total']:,}*\n₹1,000 advance + ₹{balance:,} balance.\n\n" + ("Your card stays with you. We send the kit and video guide." if intent == "self" else "Send your card to our team. We handle the chip transfer.") + "\n\nClassic has no tap-to-pay. COD and optional extras cost more.\n\nHow can we help next? 👇",
+            f"*{'खुद ट्रांसफर करें' if intent == 'self' else 'टीम से ट्रांसफर करवाएँ'}* {'🛠️' if intent == 'self' else '📦'}\n\n*कुल: ₹{s['shown_total']:,}*\n₹1,000 एडवांस + ₹{balance:,} बाकी।\n\n" + ("कार्ड आपके पास रहेगा। हम किट और वीडियो गाइड भेजेंगे।" if intent == "self" else "अपना कार्ड टीम को भेजें। चिप ट्रांसफर हम करेंगे।") + "\n\nClassic में tap-to-pay नहीं है। COD और अतिरिक्त सेवाओं का खर्च अलग है।\n\nअब किस बात में मदद चाहिए? 👇"), NEXT)]
+
     if intent in ("design", "select_design"):
         s.update(stage="collect_design", view="main", buying_readiness="considering")
         return [_cta(s, _pick(s, "*Choose a design*\nSend the catalogue design name or its product link. You can also write *design: [name]*. A selection is a preference; the team confirms the exact match.\nNo bank-card details, please.",
@@ -348,8 +403,8 @@ def _route(s, intent, text=""):
         s["clarification_count"] = s.get("clarification_count", 0) + 1
         s.update(blocker="unclear_request", view="clarification")
         return [_message(s, _pick(s,
-            "I haven't understood that yet. *Is it a product question or help choosing?* You can pick below or speak to our team." if s["clarification_count"] == 1 else "I still don't have a clear answer for that. *Our team can help.* Use the button below, or browse the common questions—your choices are saved.",
-            "यह बात अभी समझ नहीं आई। *प्रोडक्ट का सवाल है या चुनने में मदद चाहिए?* नीचे चुनें या टीम से बात करें।" if s["clarification_count"] == 1 else "इसका स्पष्ट जवाब मेरे पास नहीं है। *टीम मदद कर सकती है।* नीचे चुनें या आम सवाल देखें—आपके विकल्प सुरक्षित हैं।"), MAIN)]
+            "I haven't understood that yet. *Is it a product question or help choosing?* You can pick below or speak to our team." if s["clarification_count"] == 1 else "I still don't have a clear answer for that. *Our team can help.* Use the button below, or browse the common questions - your choices are saved.",
+            "यह बात अभी समझ नहीं आई। *प्रोडक्ट का सवाल है या चुनने में मदद चाहिए?* नीचे चुनें या टीम से बात करें।" if s["clarification_count"] == 1 else "इसका स्पष्ट जवाब मेरे पास नहीं है। *टीम मदद कर सकती है।* नीचे चुनें या आम सवाल देखें - आपके विकल्प सुरक्षित हैं।"), MAIN)]
     return [_main(s, reset=True)]
 
 

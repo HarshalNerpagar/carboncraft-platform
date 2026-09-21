@@ -52,7 +52,9 @@ def message_payload(recipient, message, media_assets=None):
         if not isinstance(label, str) or not 1 <= len(label) <= 20:
             raise PreviewError("Invalid CTA label")
         allowed_links = {"https://www.youtube.com/watch?v=742ZIBOSYqs",
-                         "https://youtu.be/742ZIBOSYqs", "https://carboncraft.in/designs", "https://metalexpress.in"}
+                         "https://youtu.be/742ZIBOSYqs", "https://carboncraft.in/designs", "https://metalexpress.in",
+                         "https://carboncraft.in/faq",
+                         "https://drive.google.com/file/d/14HNEfLAgZu2K-xHaTpue_uG5suqdKLiN/view"}
         if url not in allowed_links:
             raise PreviewError("Unreviewed CTA destination")
         interactive = {"type": "cta_url", "body": {"text": body},
@@ -65,6 +67,15 @@ def message_payload(recipient, message, media_assets=None):
                 raise PreviewError("Unreviewed image source")
             interactive["header"] = {"type": "image", "image": {"link": image}}
         payload.update(type="interactive", interactive=interactive)
+    elif message.get("kind") == "list":
+        rows, label = message.get("rows"), message.get("button_text")
+        if (buttons or len(body) > 1024 or not isinstance(rows,list) or not 1 <= len(rows) <= 10
+            or not isinstance(label,str) or not 1 <= len(label) <= 20
+            or any(not isinstance(r.get("id"),str) or not 1 <= len(r["id"]) <= 200
+                   or not isinstance(r.get("title"),str) or not 1 <= len(r["title"]) <= 24 for r in rows)):
+            raise PreviewError("Invalid private FAQ list")
+        payload.update(type="interactive", interactive={"type":"list", "body":{"text":body},
+            "action":{"button":label,"sections":[{"rows":rows}]}})
     elif buttons:
         if (len(body) > 1024 or len(buttons) > 3 or
             any(not isinstance(b.get("title"), str) or not 1 <= len(b["title"]) <= 20 or
@@ -80,6 +91,16 @@ def message_payload(recipient, message, media_assets=None):
             payload["interactive"]["footer"] = {"text": footer}
     else:
         payload.update(type="text", text={"body": body, "preview_url": False})
+    if message.get("header_asset_key"):
+        media_id = (media_assets or {}).get(message["header_asset_key"])
+        if payload.get("type") != "interactive" or payload["interactive"]["type"] == "list" or not isinstance(media_id,str) or not media_id.isdecimal():
+            raise PreviewError("Unconfigured private header image")
+        payload["interactive"]["header"] = {"type":"image","image":{"id":media_id}}
+    if message.get("footer") and payload.get("type") == "interactive":
+        footer = message["footer"]
+        if not isinstance(footer,str) or len(footer)>60:
+            raise PreviewError("Invalid private test footer")
+        payload["interactive"]["footer"] = {"text":footer}
     return payload
 
 
@@ -128,7 +149,7 @@ def load_config(path):
         raise PreviewError("Operator enrollment must be explicit boolean")
     if "media_assets" in cfg:
         assets = cfg["media_assets"]
-        if (not isinstance(assets, dict) or set(assets) - {"transfer_options"} or
+        if (not isinstance(assets, dict) or set(assets) - {"transfer_options", "price_en", "price_hi", "faq_cover"} or
             any(not isinstance(value, str) or not value.isdecimal() for value in assets.values())):
             raise PreviewError("Invalid private media binding")
     return cfg
@@ -259,7 +280,8 @@ class PreviewStore:
         rows = self.db.execute("SELECT wamid,payload FROM outbox WHERE status='sent'").fetchall()
         known_title = False
         for row in rows:
-            for button in json.loads(row["payload"]).get("buttons", []):
+            payload = json.loads(row["payload"])
+            for button in [*payload.get("buttons", []), *payload.get("rows", [])]:
                 if text == button["title"]:
                     known_title = True
                     if context and context == row["wamid"]:
@@ -375,7 +397,7 @@ class CrmAdapter:
         async with async_session_maker() as db:
             conv = await db.get(Conversation, UUID(self.cfg["conversation_id"]))
             customer = await db.get(Customer, conv.customer_id)
-            buttons = message.get("buttons", [])
+            buttons = [*message.get("buttons", []), *message.get("rows", [])]
             body = message["body"] + ("\n\n" + " | ".join(b["title"] for b in buttons) if buttons else "")
             if message.get("kind") == "cta":
                 body += f"\n[{message['button_text']}] {message['url']}"
@@ -478,8 +500,9 @@ async def run_preview(store, cfg, adapter, *, now=time.time, sleep=asyncio.sleep
     initial = await adapter.snapshot(now())
     validate_binding(cfg, initial["binding"])
     trigger_at = initial.get("trigger_at")
-    if trigger_at is None or not 0 <= now() - trigger_at <= 3600:
-        raise PreviewError("Fresh founder test trigger required within the last hour")
+    max_trigger_age = 23 * 3600 if cfg.get("operator_enrolled") is True else 3600
+    if trigger_at is None or not 0 <= now() - trigger_at <= max_trigger_age:
+        raise PreviewError("Private test needs an eligible inbound trigger")
     store.start(cfg, now(), trigger_at)
     try:
         while store.get("status") == "running":

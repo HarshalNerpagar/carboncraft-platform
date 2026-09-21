@@ -28,6 +28,37 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PreviewError):
             message_payload('+919000000001',{**message,'footer':'x'*61})
 
+    def test_faq_list_payload_and_saved_context(self):
+        message={'kind':'list','body':'Choose a question','buttons':[],
+                 'button_text':'Common questions','rows':[{'id':'qf:test:1:faq_refund','title':'Advance & refunds'}]}
+        payload=message_payload(self.cfg['recipient'],message)
+        self.assertEqual(payload['interactive']['action']['sections'][0]['rows'],message['rows'])
+        with self.store.db:
+            self.store.db.execute("INSERT INTO outbox(event_id,payload,status,wamid,created) VALUES (?,?,?,?,?)",
+                ('menu',json.dumps(message),'sent','wamid.faq',self.now))
+        decoded=self.store.decode({'id':'pick','text':'Advance & refunds','context_id':'wamid.faq'})
+        self.assertEqual(decoded['reply_id'],'qf:test:1:faq_refund')
+        wrong=self.store.decode({'id':'wrong','text':'Advance & refunds','context_id':'wamid.other'})
+        self.assertEqual(wrong['reply_id'],'invalid-context')
+        with self.assertRaises(PreviewError):message_payload(self.cfg['recipient'],{**message,'rows':message['rows']*11})
+
+    def test_private_price_header_requires_bound_media(self):
+        message={'body':'Classic prices','buttons':[{'id':'self','title':'Self-transfer'}],'header_asset_key':'price_en'}
+        with self.assertRaises(PreviewError):message_payload(self.cfg['recipient'],message)
+        p=message_payload(self.cfg['recipient'],message,{'price_en':'12345'})
+        self.assertEqual(p['interactive']['header']['image'],{'id':'12345'})
+
+    async def test_explicit_operator_can_refresh_test_inside_reply_window(self):
+        self.snapshot['trigger_at']=self.now-7200
+        cfg={**self.cfg,'operator_enrolled':True,'max_seconds':86400}
+        store=PreviewStore(Path(self.tmp.name)/'operator.sqlite')
+        try:
+            store.prepare(cfg)
+            async def sleep(_):store.halt('stopped')
+            await run_preview(store,cfg,self.adapter,sleep=sleep)
+            self.adapter.send_once.assert_awaited_once()
+        finally:store.db.close()
+
     async def test_restart_cancels_old_drafts_and_starts_new_message_budget(self):
         self.store.apply({'id':'start','text':'hello'})
         with self.store.db:

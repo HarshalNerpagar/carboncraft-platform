@@ -14,7 +14,7 @@ def event(s,text='',reply=None,kind='text',id=None):
 
 
 def choose(s,m,action):
- b=next(b for msg in m for b in msg['buttons'] if b['id'].endswith(':'+action))
+ b=next(b for msg in m for b in [*msg['buttons'],*msg.get('rows',[])] if b['id'].endswith(':'+action))
  return event(s,reply=b['id'],kind='interactive')
 
 
@@ -28,10 +28,10 @@ def test_language_then_video_and_both_catalogues(lang):
  s,first=event(flow.initial_state('test'))
  assert len(first)==1 and len(first[0]['buttons'])==3
  s,m=choose(s,first,lang)
- assert len(m)==4 and [x.get('kind') for x in m]==['cta','cta','cta',None]
- assert m[0]['url']==flow.VIDEO and m[1]['url']==flow.CATALOGUE
- assert m[2]['url']==flow.AMEX_CATALOGUE
- assert all(x['image_url'] for x in m[:3])
+ assert len(m)==5 and [x.get('kind') for x in m]==['image','cta','cta','cta',None]
+ assert m[1]['url']==flow.VIDEO and m[2]['url']==flow.CATALOGUE
+ assert m[3]['url']==flow.AMEX_CATALOGUE
+ assert all(x['image_url'] for x in m[1:4])
  assert all('https://' not in x['body'] for x in m)
  assert any(b['id'].endswith(':human') for b in m[-1]['buttons'])
  assert s['owner']=='bot' and not s['price_accepted']
@@ -230,3 +230,41 @@ def test_restart_words_inside_question_do_not_reset():
  prior=s['run_id']
  s,m=event(s,'Should I restart my phone?')
  assert s['run_id']==prior
+
+@pytest.mark.parametrize('lang',['lang_en','lang_hi'])
+def test_initial_price_card_is_visible_without_marking_price_accepted(lang):
+ s,m=started(lang)
+ assert m[0]['asset_key']==('price_hi' if lang=='lang_hi' else 'price_en')
+ for value in ['₹2,999','₹3,499','₹1,000','₹1,999','₹2,499']:assert value in m[0]['body']
+ assert s['buying_readiness']=='exploring' and s['service'] is None and not s['price_accepted']
+ assert '₹' not in m[1]['body']
+
+
+@pytest.mark.parametrize('text',['self-transfer','self transfer video','how to self transfer','video','ट्रांसफर वीडियो'])
+def test_self_transfer_requests_include_exact_supplied_video(text):
+ s,m=started();s,m=event(s,text)
+ assert any(x.get('url')==flow.SELF_VIDEO for x in m)
+ assert s['owner']=='bot'
+
+
+def test_faq_list_preserves_choices_and_links_full_site_once():
+ s,m=started();s.update(stage='next_step',design='Trader',service='self')
+ s,m=event(s,'FAQ')
+ assert m[0]['url']==flow.FAQ_URL and m[0]['header_asset_key']=='faq_cover'
+ assert m[-1]['kind']=='list' and len(m[-1]['rows'])==9
+ assert s['stage']=='next_step' and s['service']=='self'
+ s,m=choose(s,m,'faq_refund')
+ assert s['last_faq']=='refund' and s['design']=='Trader'
+ s,m=choose(s,m,'faq')
+ assert len(m)==1 and m[0]['kind']=='list'
+
+
+def test_customer_copy_has_spacing_and_no_em_dashes():
+ for lang in ['en','hi']:
+  for action in ['faq','price','self','self_video','full',*['faq_'+k for k in flow.FAQ]]:
+   s=flow.initial_state('spacing');s.update(lang=lang,stage='menu',rev=1)
+   for msg in flow._route(s,action):
+    assert '—' not in msg['body']
+    if msg.get('kind')=='list':
+     assert '\n\n' in msg['body']
+     assert all(len(r['title'])<=24 for r in msg['rows'])
