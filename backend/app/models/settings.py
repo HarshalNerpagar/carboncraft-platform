@@ -33,6 +33,9 @@ class SystemSettings(Base):
         default=1,
     )
 
+    # Explicit production cutover configuration. NULL means disabled.
+    qualification_flow_live: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+
     # ===========================================
     # AI Settings
     # ===========================================

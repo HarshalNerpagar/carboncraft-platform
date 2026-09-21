@@ -9,6 +9,8 @@ on startup (publish side). It holds no sockets itself, so received envelopes are
 
 import structlog
 from arq.connections import RedisSettings
+from arq import cron
+from app.services.qualification_live import process_qualification_session_task, recover_qualification_task
 
 from app.core.config import settings
 from app.services.greeting_sequence import send_greeting_designs_task
@@ -65,7 +67,10 @@ async def on_shutdown(ctx) -> None:
 
 
 class WorkerSettings:
+    cron_jobs = [cron(recover_qualification_task, second=15, unique=True)]
     functions = [
+        process_qualification_session_task,
+        recover_qualification_task,
         send_greeting_designs_task,
         ping_task,
         process_whatsapp_webhook_task,

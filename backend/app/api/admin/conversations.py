@@ -1125,6 +1125,10 @@ async def send_message(
     whatsapp_message_id = None
     instagram_message_id = None
     channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
+    if channel_type == "whatsapp":
+        from app.services.qualification_live import human_takeover
+        await human_takeover(db, conv_uuid, agent_id=current_agent.id)
+        await db.commit()
     try:
         if channel_type == "instagram":
             igsid = conv.customer.instagram_id
@@ -1602,6 +1606,10 @@ async def upload_and_send_file(
     whatsapp_message_id = None
     instagram_message_id = None
     channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
+    if channel_type == "whatsapp":
+        from app.services.qualification_live import human_takeover
+        await human_takeover(db, conv_uuid, agent_id=current_agent.id)
+        await db.commit()
 
     # Send the media on the conversation's own channel.
     try:
@@ -1725,6 +1733,11 @@ async def update_conversation(
         conversation_id=conversation_id,
         updates=request.model_dump(exclude_none=True),
     )
+
+    if request.status in {"active", "waiting", "resolved"}:
+        from app.services.qualification_live import human_takeover
+        await human_takeover(db, conv_uuid, agent_id=current_agent.id,
+                             reason="agent_resolved" if request.status == "resolved" else "agent_status")
 
     # Track if conversation is being closed
     is_closing = False
@@ -2139,6 +2152,9 @@ async def assign_conversation(
             detail="Cannot assign to inactive agent",
         )
 
+    from app.services.qualification_live import human_takeover
+    await human_takeover(db, conv_uuid, agent_id=current_agent.id, reason="agent_assigned")
+
     # Update conversation assignment
     conv.assigned_to_id = agent_uuid
     conv.assigned_at = datetime.now(timezone.utc)
@@ -2219,6 +2235,9 @@ async def unassign_conversation(
             status_code=status.HTTP_409_CONFLICT,
             detail="Conversation is not currently assigned",
         )
+
+    from app.services.qualification_live import human_takeover
+    await human_takeover(db, conv_uuid, agent_id=current_agent.id, reason="agent_unassigned")
 
     conv.assigned_to_id = None
     conv.assigned_at = None
@@ -2327,6 +2346,8 @@ async def transfer_conversation(
             detail="Cannot transfer to inactive agent",
         )
 
+    from app.services.qualification_live import human_takeover
+    await human_takeover(db, conv_uuid, agent_id=current_agent.id, reason="agent_transferred")
     previous_agent_id = conv.assigned_to_id
 
     # Update assignment

@@ -201,6 +201,7 @@ async def process_incoming_messages(
             phone = message.from_
             contact_name = payload.get_contact_name(phone)
             greet_ctx = None  # set if an auto-greeting should be delivered post-commit
+            qualification_session_id = None
 
             logger.info(
                 "Message details",
@@ -468,7 +469,19 @@ async def process_incoming_messages(
                     whatsapp_message_id=message.id,
                     media_url=media_url,
                     reply_to_message_id=reply_to_message_id,
+                    commit=False,
                 )
+                from app.services.qualification_live import record_inbound
+                qualification_session_id = await record_inbound(
+                    db, conv_locked, channel, brand, customer, incoming_msg,
+                    reply_id=parsed.get("reply_id"),
+                    context_id=message.context.id if message.context else None,
+                    provider_timestamp=message.timestamp,
+                )
+                if qualification_session_id is not None:
+                    greet_ctx = None
+                # Message and durable flow event commit together before any queue/HTTP work.
+                await db.commit()
                 logger.info("Incoming message saved", message_id=str(incoming_msg.id))
 
                 # Register message in deduplication cache for fast future lookups
@@ -513,6 +526,10 @@ async def process_incoming_messages(
                         wamid=message.id,
                         error=str(e),
                     )
+
+                if qualification_session_id is not None:
+                    from app.services.qualification_live import finalize_enrollment_cohort
+                    await finalize_enrollment_cohort(db, qualification_session_id, conversation_id)
 
                 # CRITICAL FIX: Use commit() instead of flush() to ensure data is actually
                 # persisted to database before broadcasting WebSocket event
@@ -589,7 +606,10 @@ async def process_incoming_messages(
             # send is an optional first-touch greeting (if the channel enables it),
             # delivered after the inbound is committed. It is NOT a human reply —
             # the conversation stays flagged for an agent.
-            if greet_ctx is not None:
+            if qualification_session_id is not None:
+                from app.services.qualification_live import enqueue_session
+                await enqueue_session(qualification_session_id)
+            elif greet_ctx is not None:
                 await send_first_touch(*greet_ctx)
 
         except Exception as e:

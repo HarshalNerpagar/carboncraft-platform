@@ -122,3 +122,5 @@ __all__ = [
     # Error Logging
     "ErrorLog",
 ]
+
+from app.models.qualification import QualificationSession, QualificationEvent, QualificationOutbox

@@ -371,6 +371,7 @@ class WhatsAppService:
         media_url: Optional[str] = None,
         reply_to_message_id: Optional[UUID] = None,
         agent_id: Optional[UUID] = None,
+        commit: bool = True,
     ) -> Message:
         """
         Save a message to the database.
@@ -403,7 +404,10 @@ class WhatsAppService:
             agent_id=agent_id,
         )
         db.add(message)
-        await db.commit()
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
         await db.refresh(message)
 
         logger.info(
