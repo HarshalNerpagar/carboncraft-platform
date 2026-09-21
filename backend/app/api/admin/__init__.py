@@ -26,6 +26,7 @@ from app.api.admin import (
     quick_replies,
     brands,
     comments,
+    qualification,
 )
 
 admin_router = APIRouter()
@@ -49,3 +50,4 @@ admin_router.include_router(tags.router)
 admin_router.include_router(quick_replies.router)
 admin_router.include_router(brands.router)
 admin_router.include_router(comments.router)
+admin_router.include_router(qualification.router)

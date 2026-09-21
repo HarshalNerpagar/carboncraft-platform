@@ -13,6 +13,7 @@ from app.api.website.files import router as files_router
 from app.api.website.shipping import router as shipping_router
 from app.api.website.events import router as events_router
 from app.api.website.greeting_links import router as greeting_links_router
+from app.api.website.qualification_links import router as qualification_links_router
 
 # Note: The /api/v1 prefix is added here. Main app includes this router without additional prefix.
 website_router = APIRouter(prefix="/api/v1", tags=["Website API"])
@@ -23,3 +24,4 @@ website_router.include_router(files_router)
 website_router.include_router(shipping_router)
 website_router.include_router(events_router)
 website_router.include_router(greeting_links_router)
+website_router.include_router(qualification_links_router)
