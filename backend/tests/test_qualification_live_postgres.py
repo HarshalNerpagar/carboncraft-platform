@@ -90,8 +90,14 @@ async def test_durable_production_lifecycle(monkeypatch):
     async with async_session_maker() as db:
         rows=(await db.execute(select(Outbox).where(Outbox.session_id==sid))).scalars().all()
         assert len(rows)==1 and rows[0].status=='sent'
+        assert rows[0].message['card_id']=='language_choice'
         language=rows[0]
         assert (await db.execute(select(Message).where(Message.whatsapp_message_id==language.provider_message_id, Message.conversation_id==cid))).scalar_one()
+    # An enrolled legacy session retains its reviewed sequence on upgrade.
+    async with async_session_maker() as db:
+        existing = await db.get(Session, sid)
+        existing.state = {**existing.state, 'welcome_version': 'classic-v1'}
+        await db.commit()
     # English choice produces the reviewed media sequence plus tracked URLs.
     english=language.message['buttons'][0]
     await incoming(cid,english['title'],reply=english['id'],context=language.provider_message_id)
@@ -120,6 +126,7 @@ async def test_durable_production_lifecycle(monkeypatch):
         assert session.state['stage']=='service_choice'
         selected=(await db.execute(select(Event).where(Event.session_id==sid,Event.kind=='button_selected',Event.action=='price'))).scalar_one()
         assert selected.details['source_stage']==menu.message['flow_stage']
+        assert selected.details['source_card_id']=='explore_menu'
 
     # Multiple queued events: STOP invalidates even unflushed earlier drafts.
     cid2=await conversation();sid2=await incoming(cid2,'hi')
@@ -201,4 +208,126 @@ async def test_durable_production_lifecycle(monkeypatch):
         conv.assigned_to_id=None
         await db.commit()
         assert (await db.get(Session,sid6)).state['_agent_takeover'] is True
+    # Error-blocked selections still count as received, without restarting sends.
+    async with async_session_maker() as db:
+        session = await db.get(Session, sid)
+        session.status = 'error'
+        session.state = {**session.state, 'owner':'human', 'suppression':True}
+        await db.commit()
+    before = len(sent)
+    await incoming(cid, price['title'], reply=price['id'], context=menu.provider_message_id)
+    await live.process_qualification_session_task({}, str(sid))
+    assert len(sent) == before
+    async with async_session_maker() as db:
+        selected = (await db.execute(select(Event).where(Event.session_id==sid, Event.kind=='button_selected', Event.action=='price'))).scalars().all()
+        assert len(selected) == 2
+        assert selected[-1].details['source_outbox_id'] == str(menu.id)
+        outcome = (await db.execute(select(Event).where(Event.session_id==sid, Event.kind=='interaction_outcome', Event.action=='blocked'))).scalars().all()
+        assert len(outcome) == 1
+    await incoming(cid, 'STOP')
+    await live.process_qualification_session_task({}, str(sid))
+    async with async_session_maker() as db:
+        assert (await db.get(Session,sid)).status == 'stopped'
+    assert len(sent) == before
+    await engine.dispose()
+
+
+@pytest.mark.parametrize('scenario', ['media_fallback', 'rejected_text', 'server_ambiguity', 'fallback_timeout', 'invalid_payload', 'request_timeout'])
+async def test_provider_rejection_and_optional_media_fallback(monkeypatch, scenario):
+    import importlib
+    http_pool = importlib.import_module('app.integrations.http_pool')
+    client_module = importlib.import_module('app.integrations.whatsapp_client')
+    from app.services.qualification_flow import initial_state
+    calls = []
+    class HTTP:
+        async def post(self, url, *, headers, json):
+            calls.append(json)
+            if len(calls) == 1:
+                return NS(status_code=500 if scenario == 'server_ambiguity' else 408 if scenario == 'request_timeout' else 400,
+                    json=lambda: {'error': {'code':131053, 'error_data': {
+                        'details':'media upload invalid https://secret.invalid/token 919999999999'}}})
+            if scenario == 'fallback_timeout':
+                raise TimeoutError('ambiguous')
+            return NS(status_code=200, json=lambda:{'messages':[{'id':'synthetic.'+uuid4().hex}]})
+    @asynccontextmanager
+    async def pool(**kwargs): yield HTTP()
+    monkeypatch.setattr(http_pool, 'pooled_client', pool)
+    monkeypatch.setattr(client_module, 'whatsapp_client_for', lambda _: NS(base_url='https://invalid.test', _get_headers=lambda:{}))
+    monkeypatch.setattr(live, '_broadcast', AsyncMock())
+    async with async_session_maker() as db:
+        brand = await db.scalar(select(Brand).where(Brand.slug=='carboncraft'))
+        channel = Channel(id=uuid4(), brand_id=brand.id, phone_number_id='synthetic-'+uuid4().hex,
+            channel_type=ConversationChannel.WHATSAPP, is_active=True)
+        customer = Customer(id=uuid4(), phone='+19'+str(uuid4().int)[:10], name='Synthetic rejection fixture')
+        db.add_all([channel,customer]); await db.flush()
+        conv = Conversation(id=uuid4(),customer_id=customer.id,channel_id=channel.id,brand_id=brand.id,
+            channel=ConversationChannel.WHATSAPP,last_customer_message_at=live.utcnow())
+        db.add(conv);await db.flush()
+        incoming = Message(id=uuid4(),conversation_id=conv.id,sender_type=SenderType.CUSTOMER,message_type=MessageType.TEXT,content='hi')
+        session = Session(id=uuid4(),conversation_id=conv.id,brand_id=brand.id,channel_id=channel.id,
+            state=initial_state(uuid4().hex[:12]),status='active')
+        db.add_all([incoming,session]);await db.flush()
+        message = {'body':'Browse designs','buttons':[],'card_id':'design_catalogue','kind':'cta',
+            'url':'https://carboncraft.in/designs','button_text':'Browse designs',
+            'image_url':'https://carboncraft.in/images/catalogue.jpg'}
+        if scenario == 'rejected_text': message={'body':'Hello','buttons':[]}
+        if scenario == 'invalid_payload': message['url']='https://unreviewed.invalid'
+        row=Outbox(id=uuid4(),session_id=session.id,source_message_id=incoming.id,ordinal=0,message=message,status='pending')
+        db.add(row);await db.flush()
+        if scenario == 'media_fallback':
+            db.add(Outbox(id=uuid4(),session_id=session.id,source_message_id=incoming.id,
+                ordinal=1,created_at=row.created_at,message={'body':'Next question','buttons':[]},status='pending'))
+        await db.commit()
+        sid, oid = session.id, row.id
+        cfg={'enabled':True,'channel_id':str(channel.id),'excluded_phones':[]}
+    async def config(_): return cfg
+    monkeypatch.setattr(live,'live_config',config)
+    await live.process_qualification_session_task({},str(sid))
+    await live.process_qualification_session_task({},str(sid))
+    async with async_session_maker() as db:
+        rows=(await db.scalars(select(Outbox).where(Outbox.session_id==sid))).all()
+        state=await db.get(Session,sid)
+        events=(await db.scalars(select(Event).where(Event.session_id==sid))).all()
+        if scenario in {'media_fallback','fallback_timeout'}:
+            assert len(calls)==(3 if scenario=='media_fallback' else 2)
+            assert len(rows)==(3 if scenario=='media_fallback' else 2)
+            assert (await db.get(Outbox,oid)).status=='rejected'
+            fallback=next(r for r in rows if r.message.get('fallback_of'))
+            assert fallback.message['fallback_of']==str(oid)
+            assert fallback.ordinal==-1
+            assert 'header' not in calls[1]['interactive']
+            if scenario=='media_fallback': assert calls[2]['text']['body']=='Next question'
+            assert fallback.status==('sent' if scenario=='media_fallback' else 'unknown')
+            assert state.status==('active' if scenario=='media_fallback' else 'error')
+        else:
+            assert len(calls)==(0 if scenario=='invalid_payload' else 1) and len(rows)==1
+            assert rows[0].status==('unknown' if scenario in {'server_ambiguity','request_timeout'} else 'rejected')
+            assert state.status=='error'
+        diagnostics=str([e.details for e in events])
+        assert 'secret.invalid' not in diagnostics and '919999999999' not in diagnostics
+    await engine.dispose()
+
+
+async def test_concurrent_first_messages_reuse_one_conversation():
+    import asyncio
+    from app.services.whatsapp_service import WhatsAppService
+    async with async_session_maker() as db:
+        brand=await db.scalar(select(Brand).where(Brand.slug=='carboncraft'))
+        channel=Channel(id=uuid4(),brand_id=brand.id,phone_number_id='synthetic-'+uuid4().hex,
+            channel_type=ConversationChannel.WHATSAPP,is_active=True)
+        customer=Customer(id=uuid4(),phone='+19'+str(uuid4().int)[:10],name='Synthetic race fixture')
+        db.add_all([channel,customer]);await db.commit()
+        customer_id,channel_id=customer.id,channel.id
+    async def create():
+        async with async_session_maker() as db:
+            channel=await db.get(Channel,channel_id)
+            result=await WhatsAppService().get_or_create_conversation(db,customer_id,channel)
+            result_id=result.id
+            await db.commit()
+            return result_id
+    identities=await asyncio.gather(*[create() for _ in range(8)])
+    assert len(set(identities))==1
+    async with async_session_maker() as db:
+        rows=(await db.scalars(select(Conversation).where(Conversation.customer_id==customer_id,Conversation.channel_id==channel_id))).all()
+        assert len(rows)==1
     await engine.dispose()

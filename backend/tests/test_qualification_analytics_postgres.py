@@ -65,13 +65,13 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.db.add(incoming)
         await self.db.flush()
         outbox = Outbox(id=uuid4(), session_id=session.id, source_message_id=incoming.id, ordinal=0,
-                        message={"flow_stage": "menu"}, status="sent", provider_message_id="fixture-wamid")
+                        message={"flow_stage": "menu", "card_id": "main_menu", "body": "Choose a question or visit https://carboncraft.in/faq"}, status="sent", provider_message_id="fixture-wamid")
         delivered = Message(conversation_id=conv.id, sender_type=SenderType.AGENT, content="fixture reply", whatsapp_message_id="fixture-wamid",
                             delivered_at=datetime.now(timezone.utc), read_at=datetime.now(timezone.utc))
         self.db.add_all([outbox, delivered])
         for item in (session, second):
             for _ in range(2):
-                self.db.add(Event(session_id=item.id, kind="button_selected", action="price", details={"source_stage": "menu"}))
+                self.db.add(Event(session_id=item.id, kind="button_selected", action="price", details={"source_stage": "menu", "source_card_id": "main_menu"}))
             self.db.add(Event(session_id=item.id, kind="link_request", action="designs", details={"classification": "estimated_human"}))
             self.db.add(Event(session_id=item.id, kind="link_request", action="video", details={"classification": "bot_or_unknown"}))
         await self.db.flush()
@@ -81,8 +81,10 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["totals"]["link_open_people"], 1)
         self.assertEqual(result["actions"], [{"key": "price", "label": "Price", "selections": 4, "people": 1}])
         self.assertEqual(result["steps"][0], {"key": "menu", "label": "Menu", "sent": 1, "selected": 4, "people": 1})
+        self.assertEqual(result["cards"][0], {"key": "main_menu", "label": "Main menu", "sent": 1, "selected": 4, "people": 1})
         self.assertEqual(result["totals"]["delivered_messages"], 1)
         self.assertEqual(result["totals"]["read_messages"], 1)
+        self.assertEqual(next(x for x in result["links"] if x["key"] == "faq")["accepted_recipients"], 1)
         self.assertEqual(next(x for x in result["links"] if x["key"] == "video")["opens"], 0)
         self.assertEqual((await overview(30, "all", "other", self.db, self.agent))["totals"]["people"], 0)
 
@@ -134,3 +136,85 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.db.flush()
         result = await overview(0, "all", "all", self.db, self.agent)
         self.assertEqual(result["totals"]["verified_advance_people"], 1)
+
+    async def test_reply_queue_tracks_accepted_human_response_not_intent_or_claim(self):
+        from datetime import timedelta
+        session, conv, _ = await self.lead({'stage': 'ready_order', 'owner': 'human'}, 'handoff')
+        stamp = datetime.now(timezone.utc)
+        conv.last_customer_message_at = stamp
+        self.db.add(Event(session_id=session.id, kind='handoff', action='ready_order', created_at=stamp))
+        self.db.add(Message(conversation_id=conv.id, sender_type=SenderType.CUSTOMER, content='How can I order?', created_at=stamp))
+        await self.db.flush()
+        async def listing(queue):
+            return await leads(0, 'all', 'all', queue, '', 50, 0, self.db, self.agent)
+        self.assertEqual((await listing('priority'))['total'], 1)
+        await manage(conv.id, 'claim', self.db, self.agent)
+        self.assertEqual((await listing('priority'))['total'], 1, 'Claiming is not replying')
+        # Automated outbound must not clear the request.
+        self.db.add(Message(conversation_id=conv.id, sender_type=SenderType.AGENT, content='Bot acknowledgement',
+                            whatsapp_message_id='bot', created_at=stamp + timedelta(seconds=1)))
+        await self.db.flush()
+        self.assertEqual((await listing('priority'))['total'], 1)
+        reply = Message(conversation_id=conv.id, sender_type=SenderType.AGENT, agent_id=self.agent.id,
+                        content='Let us help you order', whatsapp_message_id='human-accepted', created_at=stamp + timedelta(seconds=2))
+        self.db.add(reply)
+        await self.db.flush()
+        self.assertEqual((await listing('priority'))['total'], 0)
+        waiting = (await listing('waiting'))['items'][0]
+        self.assertEqual(waiting['queue'], 'ready', 'Intent survives a reply')
+        self.assertEqual(waiting['response_state'], 'waiting_customer')
+        self.assertEqual(waiting['last_customer_preview'], 'How can I order?')
+        # Delivery failure restores work; it is not a successful human answer.
+        reply.failed_at = stamp + timedelta(seconds=3)
+        await self.db.flush()
+        self.assertEqual((await listing('priority'))['total'], 1)
+        reply.failed_at = None
+        conv.last_customer_message_at = stamp + timedelta(seconds=4)
+        self.db.add(Message(conversation_id=conv.id, sender_type=SenderType.CUSTOMER, content='One more question', created_at=conv.last_customer_message_at))
+        await self.db.flush()
+        current = await listing('priority')
+        self.assertEqual(current['total'], 1)
+        self.assertEqual(current['items'][0]['last_customer_preview'], 'One more question')
+        self.assertEqual(current['items'][0]['waiting_since'], conv.last_customer_message_at.isoformat())
+        metrics = await overview(0, 'all', 'all', self.db, self.agent)
+        self.assertEqual(metrics['queues']['priority'], current['total'])
+        self.assertEqual(metrics['totals']['awaiting_team'], current['total'])
+
+    async def test_recovery_is_not_payment_support_and_filters_share_counts(self):
+        session, conv, customer = await self.lead({'owner': 'human'}, 'error')
+        customer.name = 'Recovery fixture'
+        other, _, _ = await self.lead({'human_requested': True}, 'handoff')
+        conv.assigned_to_id = self.agent.id
+        await self.db.flush()
+        actual = await leads(0, 'all', 'all', 'recovery', '', 50, 0, self.db, self.agent)
+        self.assertEqual(actual['total'], 1)
+        self.assertEqual(actual['items'][0]['response_state'], 'recovery')
+        self.assertNotEqual(actual['items'][0]['queue'], 'support')
+        self.assertEqual((await leads(0, 'all', 'all', 'support', '', 50, 0, self.db, self.agent))['total'], 0)
+        scoped = await leads(0, 'all', 'all', 'priority', 'Recovery', 50, 0, self.db, self.agent, owner='mine')
+        metrics = await overview(0, 'all', 'all', self.db, self.agent, owner='mine', search='Recovery')
+        self.assertEqual(scoped['total'], metrics['queues']['priority'])
+        self.assertEqual(scoped['total'], 1)
+        self.assertEqual((await leads(0, 'all', 'all', 'priority', '', 50, 0, self.db, self.agent, owner='unassigned'))['total'], 1)
+
+    async def test_send_health_includes_legacy_provider_rejections_without_rewriting(self):
+        session, conv, _ = await self.lead()
+        incoming = Message(id=uuid4(), conversation_id=conv.id, sender_type=SenderType.CUSTOMER, content='Fixture')
+        self.db.add(incoming)
+        await self.db.flush()
+        rows = []
+        for ordinal, status in enumerate(['unknown', 'unknown', 'rejected', 'cancelled', 'pending', 'rejected']):
+            row = Outbox(id=uuid4(), session_id=session.id, source_message_id=incoming.id, ordinal=ordinal, message={}, status=status)
+            self.db.add(row)
+            rows.append(row)
+        self.db.add(Event(session_id=session.id, kind='send_unconfirmed', details={'outbox_id': str(rows[0].id), 'http_status': 400, 'code': 131008}))
+        self.db.add(Event(session_id=session.id, kind='send_rejected', details={'outbox_id': str(rows[5].id), 'reason': 'before_provider_request'}))
+        await self.db.flush()
+        result = await overview(0, 'all', 'all', self.db, self.agent)
+        self.assertEqual(result['totals']['provider_rejected_messages'], 2)
+        self.assertEqual(result['totals']['ambiguous_messages'], 1)
+        self.assertEqual(result['totals']['failed_messages'], 3)
+        self.assertEqual(result['totals']['local_validation_failures'], 1)
+        self.assertEqual(result['totals']['cancelled_messages'], 1)
+        self.assertEqual(result['totals']['pending_messages'], 1)
+        self.assertEqual(rows[0].status, 'unknown', 'Reporting must not mutate historic attempts')

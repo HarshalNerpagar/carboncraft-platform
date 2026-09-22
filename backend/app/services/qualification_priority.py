@@ -5,8 +5,6 @@ def priority(state, status="active", *, closed=False):
     stage = state.get("stage", "start")
     if closed or status == "resolved":
         return "resolved", 0, ["Marked resolved by the team"]
-    if status == "error":
-        return "support", 100, ["Flow interrupted - needs a team review"]
     if stage in ("payment_support", "order_support"):
         return "support", 100, ["Payment needs verification" if stage == "payment_support" else "Existing order needs help"]
     if status == "stopped" or state.get("blocker") == "opt_out":
@@ -17,8 +15,10 @@ def priority(state, status="active", *, closed=False):
         return "ready", 80, ["Customer explicitly asked to order"]
     if state.get("price_accepted") and state.get("design"):
         return "ready", 70, ["Accepted the price and shared a design preference"]
+    if status == "error":
+        return "advice", 50, ["Automation interrupted - recovery needed"]
     if state.get("owner") == "human" or status == "handoff":
-        return "advice", 60, ["Team assistance requested"]
+        return "advice", 60, ["Team is handling this conversation"]
     if state.get("design") or state.get("service"):
         return "exploring", 35, ["Shared a design or service preference"]
     if state.get("last_faq"):

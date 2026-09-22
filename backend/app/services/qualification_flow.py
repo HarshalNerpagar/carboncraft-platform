@@ -22,10 +22,10 @@ SELF_VIDEO = "https://drive.google.com/file/d/14HNEfLAgZu2K-xHaTpue_uG5suqdKLiN/
 RESTART = ("restart", "Restart test", "टेस्ट फिर शुरू")
 
 
-def initial_state(run_id: str) -> dict:
+def initial_state(run_id: str, *, welcome_version: str = "classic-v1") -> dict:
     if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
         raise ValueError("run_id must be 1–64 URL-safe ASCII characters")
-    return dict(run_id=run_id, rev=0, lang=None, stage="start", view="main", design=None,
+    return dict(run_id=run_id, welcome_version=welcome_version, rev=0, lang=None, stage="start", view="main", design=None,
                 service=None, owner="bot", handled=[], suppression=False, first_intent=None,
                 first_question=None, reason=None, shown_total=None, price_accepted=False,
                 payment_verified=False, nudge_count=0, available_actions=[],
@@ -69,6 +69,7 @@ def _cta(s, body, url, en_label, hi_label, image):
 
 
 HUMAN = ("human", "Talk to team", "टीम से बात")
+COMPACT_MAIN = (("design", "See designs", "डिज़ाइन देखें"), ("guide", "How it works", "कैसे होता है"), HUMAN)
 MAIN = (("options", "Explore options", "विकल्प देखें"), ("faq", "Questions / FAQ", "सवाल / FAQ"), HUMAN)
 OPTIONS = (("price", "Prices & services", "कीमत और सर्विस"), ("design", "Choose a design", "डिज़ाइन चुनें"),
            ("order", "Ready to order", "ऑर्डर करना है"))
@@ -127,6 +128,17 @@ def _contains(text, phrases):
     return any(re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", text) for p in phrases)
 
 
+def _design_preference(text):
+    """Only bounded, explicit references; arbitrary text is never a design."""
+    t = _normal(text)
+    match = re.fullmatch(r"(gold|golden|silver|black|गोल्ड|सिल्वर|काला)(?: (?:colou?r|card|wala|वाला)){0,3}", t)
+    if match:
+        return {"colour": {"golden":"gold", "गोल्ड":"gold", "सिल्वर":"silver", "काला":"black"}.get(match[1], match[1])}
+    if t in {"rolex", "rolex card", "ace", "ace feather", "ace of spades", "xau/usd trader", "trader", "crown 7", "cancer", "scorpio"}:
+        return {"design": text.strip()}
+    return None
+
+
 def _intent(text):
     t = _normal(text)
     if not t or t in ("flow test", "flow test v2", "hi", "hello", "hey", "नमस्ते", "namaste"):
@@ -139,6 +151,15 @@ def _intent(text):
         return "payment"
     if _contains(t, ("my order", "existing order", "order status", "track order", "cancel my order", "refund my", "i want a refund", "refund please", "complaint", "my chip broke", "my card is damaged", "card stuck", "मेरा कार्ड खराब", "मेरा ऑर्डर", "शिकायत", "refund chahiye")):
         return "support"
+    # Contact requests are help intent, never purchase intent. Explicit negation
+    # must not turn a preference against calls into a request for one.
+    no_call = bool(re.search(r"\b(?:do not|don't|dont|no|not)(?: want to)?\s+call\b|\bcall\s+(?:mat|nahi|nahin)\b|कॉल मत", t))
+    if not no_call and (re.search(r"\b(?:phone|contact|mobile|whatsapp)\s+(?:number|no)\b", t)
+            or re.search(r"\b(?:call|coll|kol)\s+(?:me|karo|kro|karna|karke|krke|kar|kr)\b", t)
+            or _contains(t, ("number debo", "number do", "number bhejo", "फोन नंबर", "कॉल करो"))):
+        return "human"
+    if no_call:
+        return "unknown"
     if _contains(t, ("agent", "human", "call me", "call karo", "talk to someone", "talk to team", "talk to a person", "support please", "team se baat", "टीम से बात", "कॉल करो")):
         return "human"
     if t in ("english", "en", "अंग्रेजी", "अंग्रेज़ी"):
@@ -147,14 +168,20 @@ def _intent(text):
         return "lang_hi"
     if _contains(t, ("not ready", "don't want to buy", "do not want to buy", "don't want to order", "do not want to order", "not buying", "not ordering", "order nahi", "abhi nahi", "अभी नहीं")):
         return "later"
-    if _contains(t, ("how to order", "order kaise", "ऑर्डर कैसे", "how does it work", "how it works", "process", "kaise hota", "तरीका")):
+    if _contains(t, ("how to order", "how can i order", "how can i odar", "order kaise", "ऑर्डर कैसे", "how does it work", "how it works", "process", "kaise hota", "तरीका")):
         return "faq_process"
+    if (_contains(t, ("too expensive", "expensive", "too costly", "budget", "mahangi", "mehenga", "mehngi", "mahanga", "महंगा", "महंगी"))
+            or re.search(r"\b(?:price|rate|cost)\s+(?:bahut\s+)?(?:jyada|jayda|zyada)\b|\b\d{2,5}\s+tak\b", t)):
+        return "budget"
+    if re.search(r"\b(?:baad|bad)\s+(?:mein|me)\b|\b(?:kuch din baad|maybe \d+ weeks?|in \d+ weeks?)\b", t):
+        return "later"
     if t == "order" or _contains(t, ("ready to order", "place my order", "want to order", "order now", "buy now", "want to buy", "order karna hai", "ऑर्डर करना है", "payment link")):
         return "order"
     if _contains(t, ("check my card", "check compatibility for", "check my compatibility")):
         return "compatibility_check"
-    if _contains(t, ("amex", "american express", "अमेरिकन एक्सप्रेस")):
-        return "amex"
+    # Preserve product and question together instead of the first keyword winning.
+    if _contains(t, ("amex", "american express", "american card", "अमेरिकन एक्सप्रेस")):
+        return "amex_price" if _contains(t, ("price", "cost", "how much", "rate", "charges", "kitna", "kitne", "कीमत", "दाम")) else "amex"
     if _contains(t, ("privacy", "what details", "what information", "card details", "कौन सी जानकारी", "कौन सी details")):
         return "faq_privacy"
     if _contains(t, ("legal", "bank approval", "bank permission", "allowed", "कानूनी", "बैंक की अनुमति")):
@@ -169,7 +196,7 @@ def _intent(text):
         return "faq_refund"
     if _contains(t, ("cod", "cash on delivery")):
         return "faq_cod"
-    if _contains(t, ("delivery", "shipping", "dispatch", "डिलीवरी", "कितने दिन", "kitne din")):
+    if _contains(t, ("delivery", "shipping", "dispatch", "post office", "डिलीवरी", "कितने दिन", "kitne din")):
         return "faq_delivery"
     if _contains(t, ("safe", "safety", "trust", "scam", "bank approval", "सुरक्षित", "fraud", "security")):
         return "faq_trust"
@@ -177,6 +204,15 @@ def _intent(text):
         return "faq_compatibility"
     if _contains(t, ("tap", "tap-to-pay", "tapnpay", "nfc", "टैप")):
         return "faq_tap"
+    if (_contains(t, ("apna photo", "apni photo", "meri photo", "my photo", "my picture", "own photo", "अपना फोटो", "अपनी फोटो"))
+            or re.search(r"\b(?:name|naam)\s+(?:bhi\s+)?(?:print|engrave|likh)\b", t)):
+        return "faq_custom"
+    if _contains(t, ("website", "site link", "web link", "वेबसाइट")):
+        return "website"
+    if _contains(t, ("address", "location", "shop kaha", "shop kahan", "पता", "लोकेशन")):
+        return "location"
+    if _design_preference(t):
+        return "design_preference"
     if _contains(t, ("custom", "my own artwork", "own artwork", "own design", "अपना डिज़ाइन", "कस्टम")):
         return "faq_custom"
     if _contains(t, ("self transfer", "self-transfer", "self transfer video", "खुद ट्रांसफर", "खुद transfer", "ट्रांसफर वीडियो")) and _contains(t, ("video", "tutorial", "guide", "how", "kaise", "वीडियो", "कैसे")):
@@ -187,7 +223,7 @@ def _intent(text):
         return "self"
     if _contains(t, ("full service", "full-service", "फुल सर्विस")):
         return "full"
-    if _contains(t, ("price", "pricing", "how much", "charges", "cost", "rate", "kitna", "kitne", "कीमत", "दाम", "कितना", "advance", "balance", "transfer")):
+    if _contains(t, ("price", "pricing", "how much", "charges", "charge", "mrp", "payment list", "pement list", "cost", "rate", "kitna", "kitne", "कीमत", "दाम", "कितना", "advance", "balance", "transfer")):
         return "price"
     if _contains(t, ("later", "baad mein", "baad me", "बाद में")):
         return "later"
@@ -197,7 +233,7 @@ def _intent(text):
         return "self_video"
     if t in ("faq", "questions", "question", "सवाल"):
         return "faq"
-    if _contains(t, ("design", "designs", "catalogue", "catalog", "डिज़ाइन", "डिजाइन")):
+    if _contains(t, ("design", "designs", "catalogue", "catalog", "card ka photo", "designs ki photo", "डिज़ाइन", "डिजाइन")):
         return "design"
     return "unknown"
 
@@ -205,14 +241,21 @@ def _intent(text):
 def _main(s, *, reset=False):
     if reset:
         s.update(stage="menu", view="main")
-    return _message(s, _pick(s, "*What would you like to explore?* 💬\nTap an option below, or type your question.",
-                            "*आप क्या जानना चाहेंगे?* 💬\nनीचे चुनें या अपना सवाल लिखें।"), MAIN)
+    compact = s.get("welcome_version") == "compact-v2"
+    body = _pick(s,
+        "*What would you like to explore?* 💬\nTap an option below, or type your question.",
+        "*आप क्या जानना चाहेंगे?* 💬\nनीचे चुनें या अपना सवाल लिखें।")
+    if compact:
+        body += _pick(s, "\n\nFor common questions, type *FAQ*.", "\n\nआम सवालों के लिए *FAQ* लिखें।")
+    return _message(s, body, COMPACT_MAIN if compact else MAIN)
 
 
 def _welcome(s):
     s.update(stage="menu", view="main", buying_readiness="exploring")
     prices = _price_card(s, ())
     prices.update(kind="image", asset_key=prices.pop("header_asset_key"))
+    if s.get("welcome_version") == "compact-v2":
+        return [prices, _main(s)]
     return [
         prices,
         _cta(s, _pick(s,
@@ -289,15 +332,6 @@ def _faq_hub(s, page="faq"):
     return result
 
 
-def _faq_link(s):
-    result = _cta(s, _pick(s,
-        "*All your questions, in one place* 📖\n\nRead the full answers on our website. Or choose a question here in chat 👇",
-        "*सभी सवालों के जवाब एक जगह* 📖\n\nवेबसाइट पर पूरी जानकारी पढ़ें। या यहीं चैट में सवाल चुनें 👇"),
-        FAQ_URL, "Read all FAQs", "सभी जवाब देखें", None)
-    result["header_asset_key"] = "faq_cover"
-    return result
-
-
 def _handoff(s, stage, reason):
     s.update(stage=stage, owner="human", reason=reason, handoff_reason=reason, suppression=True, view="handoff")
     s["human_requested"] = stage == "human_requested"
@@ -310,8 +344,8 @@ def _handoff(s, stage, reason):
             "*Payment जाँचने का अनुरोध*\nटीम payment जाँचेगी; यह *confirmation नहीं* है। जाँच होने तक दोबारा payment न करें।\n\nऑर्डर नंबर हो तो भेजें - card number, CVV, PIN या OTP नहीं।\n*टीम: सुबह 10 से रात 8 बजे IST।*")
     else:
         body = _pick(s,
-            "*I'll pass this to our team* 🙋\nYour question and choices stay with the conversation, so you needn't repeat them.\n\nIf useful, tell us what you need: *placing an order / a question / an existing order*. This is optional - your request is already recorded.\n\n*Team hours: 10 AM–8 PM IST.*\nPrivate test: no real payment.",
-            "*यह बातचीत टीम को दे रहा हूँ* 🙋\nआपका सवाल और चुने विकल्प साथ रहेंगे; सब दोबारा बताने की ज़रूरत नहीं।\n\nचाहें तो वजह बताएँ: *नया ऑर्डर / एक सवाल / पुराना ऑर्डर*। यह optional है - आपका अनुरोध दर्ज है।\n\n*टीम: सुबह 10 से रात 8 बजे IST।*\nनिजी टेस्ट: असली payment नहीं।")
+            "*Your request is in the team queue* 🙋\n\nYour choices are saved. You can type your question here - adding more detail is optional.\n\n*Team hours: 10 AM to 8 PM IST.*\nPrivate test: no real payment.",
+            "*आपका अनुरोध टीम की कतार में है* 🙋\n\nआपके चुने विकल्प सुरक्षित हैं। अपना सवाल यहीं लिख सकते हैं - और जानकारी देना optional है।\n\n*टीम: सुबह 10 से रात 8 बजे IST।*\nनिजी टेस्ट: असली payment नहीं।")
         if stage == "ready_order" and s.get("design") and s.get("service") in ("self", "full"):
             total = 2999 if s["service"] == "self" else 3499
             s["shown_total"] = total
@@ -333,20 +367,48 @@ def _back(s):
 
 
 def _route(s, intent, text=""):
+    if intent == "guide":
+        return [_cta(s, _pick(s,
+            "🎥 Watch this video to learn about *CarbonCraft* and *how to place your order*.",
+            "🎥 *CarbonCraft* और *ऑर्डर करने का तरीका* जानने के लिए यह वीडियो देखें।"),
+            VIDEO, "Watch video", "वीडियो देखें", VIDEO_IMAGE), _faq(s, "process")]
+    if intent == "website":
+        return [_cta(s, _pick(s, "*Browse our website* ✨\n\nSee the designs and their details below.",
+            "*हमारी वेबसाइट देखें* ✨\n\nनीचे डिज़ाइन और उनकी जानकारी देखें।"),
+            CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE), _main(s)]
+    if intent == "location":
+        s["blocker"] = "location_request"
+        return [_handoff(s, "needs_advice", "Customer asked for workshop/location details")]
+    if intent == "budget":
+        s.update(blocker="budget", view="budget", price_accepted=False)
+        return [_message(s, _pick(s,
+            "*Looking for a lower price?* 💬\n\nClassic self-transfer is ₹2,999; full service is ₹3,499. The ₹1,000 advance is part of the total.\n\nIf that is outside your budget, you can browse or return later. There is no need to decide now.",
+            "*कम बजट में देख रहे हैं?* 💬\n\nClassic खुद ट्रांसफर ₹2,999 और टीम से ट्रांसफर ₹3,499 है। ₹1,000 एडवांस कुल कीमत में शामिल है।\n\nबजट से बाहर हो तो आराम से देखें या बाद में लौटें। अभी फैसला करना ज़रूरी नहीं।"),
+            (("design", "See designs", "डिज़ाइन देखें"), ("later", "Maybe later", "बाद में"), HUMAN))]
+    if intent == "amex_price":
+        s.update(product_family="amex", blocker="product_price", view="amex_price")
+        return [_amex_card(s), _message(s, _pick(s,
+            "*Price for an American Express design* 💳\n\nChoose the design from the collection and send its link here. Our team can confirm the price for that design and service.\n\nNeed help with the quote? Tap below.",
+            "*American Express डिज़ाइन की कीमत* 💳\n\nकलेक्शन से डिज़ाइन चुनकर उसका लिंक यहाँ भेजें। टीम उस डिज़ाइन और सर्विस की कीमत confirm कर सकती है।\n\nकीमत पूछने में मदद चाहिए? नीचे चुनें।"),
+            (HUMAN, ("amex", "AmEx designs", "AmEx डिज़ाइन"), ("faq", "Questions / FAQ", "सवाल / FAQ")))]
+    if intent == "design_preference":
+        preference = _design_preference(text)
+        if preference:
+            s.update(**preference, design_confirmed=False, clarification_count=0)
+        messages = _route(s, "design")
+        messages[0]["body"] = _pick(s,
+            "*Preference saved* ✨\n\nBrowse the designs below and send the one you like. We will confirm the exact match before ordering.\n\n👇 Tap *Browse designs* below.",
+            "*आपकी पसंद रख ली है* ✨\n\nनीचे डिज़ाइन देखें और पसंद वाला भेजें। ऑर्डर से पहले सही डिज़ाइन confirm करेंगे।\n\n👇 नीचे *डिज़ाइन देखें* पर टैप करें।")
+        return messages
     if intent in ("human", "order", "payment", "support", "media", "compatibility_check"):
         stage = {"human":"human_requested", "order":"ready_order", "payment":"payment_support", "support":"order_support", "media":"needs_advice", "compatibility_check":"needs_advice"}[intent]
         return [_handoff(s, stage, text or s.get("blocker") or intent)]
     if intent.startswith("faq_") and intent[4:] in FAQ:
         return [*_process_image(s)] + [_faq(s, intent[4:])] if intent == "faq_process" else [_faq(s, intent[4:])]
     if intent in ("faq", "question", "faq_more", "faq_payment", "faq_fulfilment"):
-        messages = []
-        if not s.get("faq_link_shown"):
-            s["faq_link_shown"] = True
-            messages.append(_faq_link(s))
         menu = _faq_hub(s)
-        if not messages:
-            menu["body"] += _pick(s, "\n\n📖 All FAQs: ", "\n\n📖 सभी जवाब: ") + FAQ_URL
-        return [*messages, menu]
+        menu["body"] += _pick(s, "\n\n📖 All FAQs: ", "\n\n📖 सभी जवाब: ") + FAQ_URL
+        return [menu]
     if intent == "faq_price":
         stage = s["stage"]
         body = _price(s)["body"]
@@ -359,6 +421,7 @@ def _route(s, intent, text=""):
     if intent == "self_video":
         return [_self_video(s), _message(s, _pick(s, "*Need a hand?* 💬\n\nAsk a question or speak to our team.", "*मदद चाहिए?* 💬\n\nसवाल पूछें या टीम से बात करें।"), FAQ_RETURN)]
     if intent == "amex":
+        s["product_family"] = "amex"
         return [_amex_card(s), _main(s)]
     if intent in ("tap", "custom", "advice"):
         return [_faq(s, {"tap":"tap", "custom":"custom", "advice":"compatibility"}[intent])]
@@ -380,6 +443,7 @@ def _route(s, intent, text=""):
         s.update(stage="collect_design", view="main", buying_readiness="considering")
         return [_cta(s, _pick(s, "*Find your favourite design* ✨\n\n👇 Tap *Browse designs* below to open the catalogue.\n\nLike a design? Send its link here 💬",
                              "*अपना पसंदीदा डिज़ाइन चुनें* ✨\n\n👇 कैटलॉग खोलने के लिए नीचे *डिज़ाइन देखें* पर टैप करें।\n\nडिज़ाइन पसंद आया? उसका लिंक यहाँ भेजें 💬"), CATALOGUE, "Browse designs", "डिज़ाइन देखें", CATALOGUE_IMAGE),
+                *([_amex_card(s)] if s.get("welcome_version") == "compact-v2" else []),
                 _message(s, _pick(s, "Need help choosing, or have a question?", "चुनने में मदद या कोई सवाल है?"),
                          (("suggest","Help me choose","चुनने में मदद"),("faq","Ask a question","सवाल पूछें"),HUMAN))]
     if intent == "suggest":
@@ -443,7 +507,7 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
     restart_text = not reply and _normal(text) in {"restart", "restart test", "टेस्ट फिर शुरू"}
     if not sensitive and (restart_reply or restart_text):
         new_id = hashlib.sha256((s["run_id"] + ":" + event_id).encode()).hexdigest()[:12]
-        fresh = initial_state(new_id)
+        fresh = initial_state(new_id, welcome_version=s.get("welcome_version", "classic-v1"))
         fresh["handled"] = s["handled"]
         fresh["rev"] = 1
         return fresh, [_language_card(fresh)]
@@ -505,7 +569,7 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         s["stage"] = "menu"
     if s["stage"] == "collect_design" and not reply:
         candidate = _design_candidate(text)
-        if candidate is not None and intent in ("unknown", "design"):
+        if candidate is not None and intent in ("unknown", "design", "design_preference"):
             s.update(design=candidate, design_confirmed=False, stage="next_step", view="main", clarification_count=0)
             return s, [_message(s, _pick(s, f"*Design preference saved:* {candidate}\nThe team will confirm the exact catalogue match. What next?",
                                          f"*डिज़ाइन पसंद रख ली:* {candidate}\nटीम कैटलॉग से सही match confirm करेगी। अब क्या करना चाहेंगे?"), NEXT)]
@@ -537,6 +601,7 @@ def classification(state: dict) -> dict:
                "custom":"custom", "delivery":"delivery", "refund":"refund", "cod":"payment",
                "kit":"process", "unclear_request":"unknown", "design_reference_unclear":"design",
                "media_needs_review":"unknown", "sensitive_input":"unknown", "timing":"timing",
+               "budget":"budget", "product_price":"price", "location_request":"location",
                "opt_out":"opt_out"}.get(raw_blocker, raw_blocker if raw_blocker in (None,"design") else "unknown")
     handoff_reason = {"human_requested":"explicit_human_request", "ready_order":"explicit_order_request",
                       "payment_support":"payment_verification", "order_support":"existing_order_support"}.get(stage)

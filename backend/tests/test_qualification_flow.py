@@ -255,10 +255,11 @@ def test_self_transfer_requests_include_exact_supplied_video(text):
  assert s['owner']=='bot'
 
 
-def test_faq_list_preserves_choices_and_links_full_site_once():
+def test_faq_list_and_link_are_independent_of_cover_and_preserve_choices():
  s,m=started();s.update(stage='next_step',design='Trader',service='self')
  s,m=event(s,'FAQ')
- assert m[0]['url']==flow.FAQ_URL and m[0]['header_asset_key']=='faq_cover'
+ assert len(m)==1 and flow.FAQ_URL in m[0]['body']
+ assert 'header_asset_key' not in m[0] and 'image_url' not in m[0]
  assert m[-1]['kind']=='list' and len(m[-1]['rows'])==9
  assert s['stage']=='next_step' and s['service']=='self'
  s,m=choose(s,m,'faq_refund')
@@ -276,3 +277,82 @@ def test_customer_copy_has_spacing_and_no_em_dashes():
     if msg.get('kind')=='list':
      assert '\n\n' in msg['body']
      assert all(len(r['title'])<=24 for r in msg['rows'])
+
+
+@pytest.mark.parametrize('lang',['lang_en','lang_hi'])
+def test_compact_welcome_preserves_upfront_prices_and_on_demand_assets(lang):
+ s,m=event(flow.initial_state('compact',welcome_version='compact-v2'))
+ s,m=choose(s,m,lang)
+ assert len(m)==2 and m[0]['kind']=='image'
+ assert all(p in m[0]['body'] for p in ['₹2,999','₹3,499','₹1,000'])
+ assert {b['id'].rsplit(':',1)[-1] for b in m[1]['buttons']}=={'design','guide','human'}
+ assert not s['price_accepted'] and not s['payment_verified']
+ design_s,design_m=choose(s,m,'design')
+ assert {x.get('url') for x in design_m}>={flow.CATALOGUE,flow.AMEX_CATALOGUE}
+ assert any(b['id'].endswith(':faq') for x in design_m for b in x['buttons'])
+ guide_s,guide_m=choose(s,m,'guide')
+ assert any(x.get('url')==flow.VIDEO for x in guide_m)
+ assert guide_s['last_faq']=='process'
+ _,self_m=event(guide_s,'self transfer video')
+ assert any(x.get('url')==flow.SELF_VIDEO for x in self_m)
+
+
+@pytest.mark.parametrize('text',['App phone number debo','Coll karke bad karega',"What's ur phone number?",'call kro','फोन नंबर भेजो'])
+def test_real_contact_patterns_request_human_not_purchase(text):
+ s,m=started();s,m=event(s,text)
+ assert s['stage']=='human_requested' and s['human_requested']
+ assert s['buying_readiness']!='ready_to_order' and not s['price_accepted']
+
+
+@pytest.mark.parametrize('text',["don't call me",'do not call me','call mat karo',"I don't want to call",'not ready to order','want to buy but too expensive','want to buy in 2 weeks'])
+def test_negated_or_deferred_requests_do_not_manufacture_readiness(text):
+ s,m=started();s,m=event(s,text)
+ assert s['owner']=='bot' and s['stage']!='ready_order'
+ assert s['buying_readiness']!='ready_to_order'
+
+
+@pytest.mark.parametrize('text,intent',[
+ ('Apna photo lagva kar banvae to kya kharcha aaega','faq_custom'),
+ ('name bhi print hoga kya','faq_custom'),('Website link send','website'),
+ ('Address Send mein','location'),('Location offers','location'),
+ ('Price jayda h','budget'),('Bahut jyada mahangi hai','budget'),('500 tak hoga','budget'),
+ ('What is the cost of American express','amex_price'),('Pr kuch din baad maybe 2 weeks','later'),
+ ('Mrp','price'),('Card ka photo send kariye','design'),('Post office me aye ga','faq_delivery'),
+ ('How can I odar this card','faq_process')])
+def test_observed_multilingual_requests_have_specific_routes(text,intent):
+ assert flow._intent(text)==intent
+ s,m=started();s,m=event(s,text)
+ assert m and s['stage']!='ready_order' and not s['price_accepted']
+ if intent=='amex_price':
+  assert s['product_family']=='amex' and any(x.get('url')==flow.AMEX_CATALOGUE for x in m)
+  assert not any('₹2,999' in x['body'] for x in m)
+ if intent=='budget':assert s['blocker']=='budget' and not any(x.get('header_asset_key') for x in m)
+
+
+@pytest.mark.parametrize('text,key,value',[('Silver wala','colour','silver'),('Golden colour wala','colour','gold'),('Rolex','design','Rolex')])
+def test_bounded_design_and_colour_preferences_are_saved_unconfirmed(text,key,value):
+ s,m=started();s,m=event(s,text)
+ assert s[key]==value and not s['design_confirmed'] and not s['price_accepted']
+ assert s['owner']=='bot' and s['stage']=='collect_design'
+ assert any(x.get('url')==flow.CATALOGUE for x in m)
+
+
+def test_old_verified_navigation_survives_compact_upgrade():
+ s,m=started();s,m=choose(s,m,'options')
+ previous=next(b['id'] for x in m for b in x['buttons'] if b['id'].endswith(':price'))
+ s,m=choose(s,m,'design')
+ s['welcome_version']='compact-v2'
+ s,m=flow.transition(s,{'id':'older-price','reply_id':previous,'verified_reply_id':previous})
+ assert s['stage']=='service_choice' and '₹2,999' in m[0]['body']
+
+
+def test_faq_and_new_routes_validate_without_cover_media():
+ spec=importlib.util.spec_from_file_location('qualification_preview',Path(__file__).parents[1]/'app/services/qualification_preview.py')
+ preview=importlib.util.module_from_spec(spec);spec.loader.exec_module(preview)
+ for lang in ['en','hi']:
+  for action in ['faq','guide','website','amex_price','location','budget','design_preference']:
+   s=flow.initial_state('v2',welcome_version='compact-v2');s.update(lang=lang,stage='menu',rev=1)
+   for msg in flow._route(s,action,'silver wala'):
+    payload=preview.message_payload('910000000000',msg,{})
+    assert payload['type'] in ('text','interactive')
+    assert '—' not in msg['body']

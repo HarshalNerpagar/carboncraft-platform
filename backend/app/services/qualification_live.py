@@ -24,7 +24,7 @@ from app.services.qualification_preview import message_payload
 from app.utils.phone import to_wa_send_number
 
 logger = structlog.get_logger(__name__)
-VERSION = 'live-v1'
+VERSION = 'live-v2'
 TERMINAL = {'stopped', 'handoff', 'resolved', 'error', 'paused'}
 
 
@@ -89,6 +89,38 @@ def production_transition(state, event):
     return updated, [production_message(m) for m in messages]
 
 
+def message_card_id(message, state):
+    """Stable content identity, independent of language, run and resulting stage."""
+    from app.services.qualification_tracking import DESTINATIONS
+    if message.get('card_id'):
+        return message['card_id']
+    if message.get('kind') == 'cta':
+        labels = {'video':'order_guide', 'designs':'design_catalogue', 'amex':'amex_catalogue',
+                  'faq':'faq_website', 'self_transfer':'self_transfer_video'}
+        return next((labels[key] for key, url in DESTINATIONS.items() if url == message.get('url')), 'link_card')
+    if message.get('kind') == 'image':
+        return 'price_comparison' if message.get('asset_key') in {'price_en','price_hi'} else 'transfer_options'
+    if message.get('kind') == 'list':
+        return 'faq_list'
+    actions = {b['id'].rsplit(':', 1)[-1] for b in message.get('buttons', [])}
+    actions.discard('restart')
+    if {'lang_en', 'lang_hi'} <= actions:
+        return 'language_choice'
+    if state.get('view') == 'clarification':
+        return 'clarification'
+    if {'options', 'faq', 'human'} == actions or {'design', 'guide', 'human'} == actions:
+        return 'main_menu'
+    if {'price', 'design', 'order'} == actions:
+        return 'explore_menu'
+    if {'self', 'full', 'human'} == actions:
+        return 'service_choice'
+    if {'suggest', 'faq', 'human'} == actions:
+        return 'design_help_menu'
+    if {'back', 'faq', 'human'} == actions:
+        return 'faq_answer'
+    return str(state.get('stage', 'message')) + ('_choices' if actions else '_text')
+
+
 def evidence(db, session, kind, *, action=None, message_id=None, dedupe_key=None, **details):
     event = QualificationEvent(id=uuid4(), session_id=session.id, kind=kind, action=action,
         message_id=message_id, dedupe_key=dedupe_key, details=details)
@@ -150,7 +182,7 @@ async def record_inbound(db, conversation, channel, brand, customer, message, *,
         if outbound:
             return None
         session = QualificationSession(id=uuid4(), conversation_id=conversation.id,
-            brand_id=brand.id, channel_id=channel.id, state=initial_state(uuid4().hex[:12]),
+            brand_id=brand.id, channel_id=channel.id, state=initial_state(uuid4().hex[:12], welcome_version='compact-v2'),
             flow_version=VERSION, status='active')
         db.add(session)
         await db.flush()
@@ -196,7 +228,8 @@ async def _verified_event(db, session, incoming, details):
         match = next((b for b in choices if b['title'] == incoming.content and
                       (not reply or b['id'] == reply)), None)
         if match:
-            event.update(reply_id=match['id'], verified_reply_id=match['id'], message_type='interactive', source_stage=sent.message.get('flow_stage'))
+            event.update(reply_id=match['id'], verified_reply_id=match['id'], message_type='interactive', source_stage=sent.message.get('flow_stage'),
+                         source_card_id=sent.message.get('card_id'), source_outbox_id=str(sent.id))
         elif reply:
             # Never interpret a forged/old-run interactive title as free text.
             event.update(reply_id='unverified', message_type='interactive')
@@ -222,21 +255,40 @@ async def _reduce_pending(db, conv, session):
             conv.needs_attention = True
             conv.status = ConversationStatus.ESCALATED
             evidence(db, session, 'customer_reopened', message_id=incoming.whatsapp_message_id)
-        if session.status in {'error','paused'}:
+        event = await _verified_event(db, session, incoming, entry.details)
+        provenance = {key: event.get(key) for key in ('source_stage', 'source_card_id', 'source_outbox_id')}
+        if event.get('verified_reply_id'):
+            evidence(db, session, 'button_selected', action=event['reply_id'].rsplit(':', 1)[-1],
+                     message_id=incoming.whatsapp_message_id, **provenance)
+        elif not event.get('reply_id'):
+            evidence(db, session, 'intent_detected', action=_intent(incoming.content), message_id=incoming.whatsapp_message_id)
+        if session.status in {'error', 'paused'}:
+            if _intent(incoming.content) == 'stop' and not event.get('reply_id'):
+                state, _ = production_transition(session.state, event)
+                session.state = state
+                session.status = 'stopped'
+                await cancel_pending(db, session)
+                evidence(db, session, 'stopped', action='customer_opt_out')
+            # Evidence survives a transport failure; this is not permission to
+            # retry the failed delivery or to resume customer automation.
+            evidence(db, session, 'interaction_outcome', action='blocked',
+                     message_id=incoming.whatsapp_message_id, reason=session.status, **provenance)
             continue
         await cancel_pending(db, session)
-        event = await _verified_event(db, session, incoming, entry.details)
         before = session.state
         new_state, messages = production_transition(before, event)
         previous_at = new_state.get('_last_customer_at', '')
         new_state['_last_customer_at'] = max(previous_at, entry.details.get('inbound_at', incoming.created_at.isoformat()))
         session.state = new_state
         session.updated_at = utcnow()
-        if event.get('verified_reply_id'):
-            evidence(db, session, 'button_selected', action=event['reply_id'].rsplit(':',1)[-1],
-                message_id=incoming.whatsapp_message_id, source_stage=event.get('source_stage'))
-        else:
-            evidence(db, session, 'intent_detected', action=_intent(incoming.content), message_id=incoming.whatsapp_message_id)
+        rejected = bool(event.get('reply_id') and (event.get('reply_id') == 'unverified' or
+            (new_state.get('rev') == before.get('rev') and before.get('owner') != 'human' and not before.get('suppression'))))
+        suppressed = bool(before.get('owner') == 'human' or before.get('suppression'))
+        evidence(db, session, 'interaction_outcome',
+                 action='rejected_reply' if rejected else 'suppressed' if suppressed else 'applied',
+                 message_id=incoming.whatsapp_message_id,
+                 reason='unverified_context' if rejected else 'human_or_opt_out' if suppressed else 'flow_transition',
+                 **provenance)
         if new_state.get('stage') == 'stopped':
             session.status = 'stopped'
             evidence(db, session, 'stopped', action='customer_opt_out')
@@ -250,6 +302,7 @@ async def _reduce_pending(db, conv, session):
             session.status = 'active'
         for ordinal, message in enumerate(messages):
             message['flow_stage'] = new_state.get('stage')
+            message['card_id'] = message_card_id(message, new_state)
             db.add(QualificationOutbox(id=uuid4(), session_id=session.id,
                 source_message_id=incoming.id, ordinal=ordinal, message=message, status='pending'))
         # autoflush=False: the next inbound event must be able to cancel these
@@ -265,6 +318,47 @@ async def _fail(db, conv, session, reason):
     conv.status = ConversationStatus.ESCALATED
     await cancel_pending(db, session)
     evidence(db, session, 'runtime_error', action=reason)
+
+
+def provider_diagnostics(error):
+    """Retain useful provider detail without copying arbitrary customer text.
+
+    Numeric codes and a fixed vocabulary of implicated fields are sufficient to
+    identify payload faults. Raw response/exception strings can include secrets,
+    phone numbers or customer input and must never be persisted here.
+    """
+    result = {}
+    if not isinstance(error, dict):
+        return result
+    for key in ('code', 'error_subcode'):
+        if isinstance(error.get(key), int):
+            result[key] = error[key]
+    data = error.get('error_data')
+    detail = data.get('details', '') if isinstance(data, dict) else ''
+    if isinstance(detail, str):
+        result['detail_fields'] = [word for word in
+            ('header', 'image', 'link', 'id', 'body', 'text', 'action', 'url', 'display_text', 'media', 'mime')
+            if re.search(r'\b' + word + r'\b', detail, re.I)]
+        result['detail_reasons'] = [word for word in
+            ('missing', 'required', 'invalid', 'unsupported', 'download', 'upload', 'expired')
+            if re.search(r'\b' + word + r'\b', detail, re.I)]
+    return result
+
+
+def optional_media_fallback(message):
+    """One new plain alternative for an explicitly rejected optional visual."""
+    if message.get('fallback_of'):
+        return None
+    result = copy.deepcopy(message)
+    if result.get('kind') == 'cta' and (result.get('header_asset_key') or result.get('image_url')):
+        result.pop('header_asset_key', None)
+        result.pop('image_url', None)
+        return result
+    if result.get('kind') == 'image':
+        result.pop('kind', None)
+        result.pop('asset_key', None)
+        return result
+    return None
 
 
 async def _send_one(session_id, outbox_id):
@@ -313,6 +407,7 @@ async def _send_one(session_id, outbox_id):
             await db.commit()
             return True
         provider_error = {}
+        request_started = False
         try:
             payload = message_payload(to_wa_send_number(customer.phone), row.message, config.get('media_assets'))
             tracked = None
@@ -333,24 +428,42 @@ async def _send_one(session_id, outbox_id):
                     payload['text']['body'] = payload['text']['body'].replace(FAQ_URL, faq)
             client = whatsapp_client_for(channel)
             async with pooled_client(timeout=20.0) as http:
+                request_started = True
                 response = await http.post(f'{client.base_url}/messages', headers=client._get_headers(), json=payload)
             if response.status_code >= 400:
                 provider_error['http_status'] = response.status_code
                 try:
-                    error = response.json().get('error', {})
-                    for key in ('code', 'error_subcode'):
-                        if isinstance(error.get(key), int):
-                            provider_error[key] = error[key]
+                    provider_error.update(provider_diagnostics(response.json().get('error', {})))
                 except (ValueError, TypeError, AttributeError):
                     pass
-                raise RuntimeError('Provider did not accept message')
+                # Only explicit provider 4xx rejection is definitive. Transport
+                # ambiguity and 5xx retain the existing never-retry semantics.
+                if 400 <= response.status_code < 500 and response.status_code != 408:
+                    row.status = 'rejected'
+                    fallback = (optional_media_fallback(row.message)
+                        if response.status_code == 400 and provider_error.get('code') in {131008, 131053} else None)
+                    evidence(db, session, 'send_rejected', outbox_id=str(row.id),
+                             fallback_planned=fallback is not None, **provider_error)
+                    if fallback is not None:
+                        fallback['fallback_of'] = str(row.id)
+                        db.add(QualificationOutbox(id=uuid4(), session_id=session.id,
+                            source_message_id=row.source_message_id, ordinal=-row.ordinal-1,
+                            created_at=row.created_at, message=fallback, status='pending'))
+                        await db.commit()
+                        return True
+                    await _fail(db, conv, session, 'provider_rejected')
+                    await db.commit()
+                    return False
+                raise RuntimeError('Provider acceptance unknown')
             wamid = (response.json().get('messages') or [{}])[0].get('id')
             if not isinstance(wamid, str) or not wamid:
                 raise RuntimeError('Provider acceptance unknown')
         except Exception as exc:
-            row.status = 'unknown'
-            await _fail(db, conv, session, 'provider_attempt_unconfirmed')
-            evidence(db, session, 'send_unconfirmed', outbox_id=str(row.id), error_type=type(exc).__name__, **provider_error)
+            row.status = 'unknown' if request_started else 'rejected'
+            await _fail(db, conv, session, 'provider_attempt_unconfirmed' if request_started else 'local_send_validation')
+            evidence(db, session, 'send_unconfirmed' if request_started else 'send_rejected',
+                     outbox_id=str(row.id), error_type=type(exc).__name__,
+                     reason='acceptance_unknown' if request_started else 'before_provider_request', **provider_error)
             await db.commit()
             return False
         row.status, row.provider_message_id, row.sent_at = 'sent', wamid, utcnow()

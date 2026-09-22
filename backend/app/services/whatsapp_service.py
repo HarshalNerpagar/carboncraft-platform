@@ -4,11 +4,12 @@ CarbonCraft AI System - WhatsApp Service
 Service layer for WhatsApp message processing and customer management.
 """
 
+import hashlib
 from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -299,6 +300,12 @@ class WhatsAppService:
         Returns:
             Conversation model instance
         """
+        # Serialize first-message creation by customer/channel. A row lock on
+        # Conversation cannot protect the absent-row case; the transaction lock
+        # is released by the existing create/reopen commit or caller commit.
+        identity = f'whatsapp-conversation:{customer_id}:{channel_account.id}'
+        lock_key = int.from_bytes(hashlib.sha256(identity.encode()).digest()[:8], 'big', signed=True)
+        await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': lock_key})
         # Find the most recent conversation for this customer on this channel
         # account, regardless of status (we'll reopen closed ones).
         result = await db.execute(
