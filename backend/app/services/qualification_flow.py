@@ -241,6 +241,8 @@ def _intent(text):
 def _main(s, *, reset=False):
     if reset:
         s.update(stage="menu", view="main")
+    if s.get("welcome_version") == "video-faq-preview-v3":
+        return _route(s, "faq")[0]
     compact = s.get("welcome_version") == "compact-v2"
     body = _pick(s,
         "*What would you like to explore?* 💬\nTap an option below, or type your question.",
@@ -252,6 +254,11 @@ def _main(s, *, reset=False):
 
 def _welcome(s):
     s.update(stage="menu", view="main", buying_readiness="exploring")
+    if s.get("welcome_version") == "video-faq-preview-v3":
+        return [_cta(s, _pick(s,
+            "🎥 Watch this video to learn about *CarbonCraft* and *how to place your order*.",
+            "🎥 *CarbonCraft* और *ऑर्डर करने का तरीका* जानने के लिए यह वीडियो देखें।"),
+            VIDEO, "Watch video", "वीडियो देखें", VIDEO_IMAGE), *_route(s, "faq")]
     prices = _price_card(s, ())
     prices.update(kind="image", asset_key=prices.pop("header_asset_key"))
     if s.get("welcome_version") == "compact-v2":
@@ -555,6 +562,8 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         first_language = s["lang"] is None
         s["lang"] = intent[-2:]
         if first_language:
+            if s.get("welcome_version") == "video-faq-preview-v3":
+                return s, _welcome(s)
             first = s.get("first_intent")
             if first and first not in ("greet", "unknown"):
                 return s, _route(s, first, s.get("first_question") or "")
@@ -565,6 +574,8 @@ def transition(state: dict, event: dict) -> tuple[dict, list[dict]]:
         s.update(stage="language", first_intent=intent, first_question=text)
         return s, [_language_card(s)]
     if s["stage"] == "language":
+        if s.get("welcome_version") == "video-faq-preview-v3":
+            return s, [_language_card(s)]
         s["lang"] = inferred
         s["stage"] = "menu"
     if s["stage"] == "collect_design" and not reply:

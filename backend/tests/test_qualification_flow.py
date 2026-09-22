@@ -356,3 +356,33 @@ def test_faq_and_new_routes_validate_without_cover_media():
     payload=preview.message_payload('910000000000',msg,{})
     assert payload['type'] in ('text','interactive')
     assert '—' not in msg['body']
+
+
+@pytest.mark.parametrize('lang', ['lang_en', 'lang_hi'])
+@pytest.mark.parametrize('inquiry', ['', 'What is the price?', 'Is my card safe?'])
+def test_private_video_faq_always_starts_with_language_then_video_then_questions(lang, inquiry):
+ s,m=event(flow.initial_state('video-faq',welcome_version='video-faq-preview-v3'),inquiry)
+ assert s['lang'] is None and s['stage']=='language'
+ assert {b['id'].rsplit(':',1)[-1] for b in m[0]['buttons']}>={'lang_en','lang_hi'}
+ s,m=choose(s,m,lang)
+ assert len(m)==2 and m[0]['kind']=='cta' and m[0]['url']==flow.VIDEO
+ assert m[0]['image_url']==flow.VIDEO_IMAGE
+ assert m[1]['kind']=='list' and flow.FAQ_URL in m[1]['body']
+ assert m[1]['button_text']==('Common questions' if lang=='lang_en' else 'आम सवाल')
+ assert s['first_question']==inquiry
+ saved=s.copy()
+ s,answer=choose(s,m,'faq_price')
+ assert '₹2,999' in answer[0]['body'] and not any(x.get('url')==flow.VIDEO for x in answer)
+ s,restart=event(saved,'RESTART')
+ assert s['lang'] is None and s['welcome_version']=='video-faq-preview-v3'
+ s,again=choose(s,restart,lang)
+ assert [x['kind'] for x in again]==['cta','list']
+
+
+def test_private_video_faq_waits_for_language_without_blocking_human_request():
+ s,m=event(flow.initial_state('video-faq',welcome_version='video-faq-preview-v3'),'Price?')
+ waiting,prompt=event(s,'silver colour')
+ assert waiting['lang'] is None and waiting['stage']=='language'
+ assert any(b['id'].endswith(':lang_hi') for b in prompt[0]['buttons'])
+ human,m=event(s,'Talk to team')
+ assert human['owner']=='human'
