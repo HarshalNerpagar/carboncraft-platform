@@ -101,12 +101,22 @@ function TierSegment({
   );
 }
 
+export interface ProductGalleryView { src: string; label: string; crop?: "front" | "back"; }
+
+function galleryImageStyle(crop?: "front" | "back"): React.CSSProperties | undefined {
+  return crop ? { position: "absolute", top: 0, left: 0, width: "100%", height: "auto", maxWidth: "none", transform: crop === "back" ? "translateY(-50%)" : undefined } : undefined;
+}
+
 export function ProductConfigurator({
   design,
   rating,
+  purchaseEnabled = true,
+  galleryViews,
 }: {
   design: CatalogDesign;
   rating: { average: string; count: number };
+  purchaseEnabled?: boolean;
+  galleryViews?: ProductGalleryView[];
 }) {
   const { tier, method, setTier, setMethod } = usePdpSelection();
   // The user's own last method choice on Classic, tracked as state so the Classic
@@ -115,8 +125,8 @@ export function ProductConfigurator({
   const [lastClassicMethod, setLastClassicMethod] = useState<Method>("self");
   const [campaign, setCampaign] = useState<string | undefined>(undefined);
   const images = useMemo(
-    () => [design.image, ...design.variants].filter(Boolean),
-    [design],
+    () => galleryViews ? galleryViews.map(v => v.src) : [design.image, ...design.variants].filter(Boolean),
+    [design, galleryViews],
   );
   const [image, setImage] = useState(images[0] ?? design.image);
 
@@ -178,7 +188,7 @@ export function ProductConfigurator({
   }
 
   useEffect(() => {
-    track({ name: "view_design", slug: design.slug });
+    if (purchaseEnabled) track({ name: "view_design", slug: design.slug });
     // Read ?tier / ?method / ?campaign client-side (keeps the PDP fully static). The
     // checkout "Change" link routes back here with the current tier+method preselected.
     const q = new URLSearchParams(window.location.search);
@@ -196,7 +206,7 @@ export function ProductConfigurator({
     // setTier/setMethod are stable useState setters from usePdpSelection; this is a
     // deliberate one-time URL sync keyed to the design, so they are intentionally omitted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [design.slug]);
+  }, [design.slug, purchaseEnabled]);
 
   const premium = fullServicePremium(tier);
   const total = methodTotal(tier, method);
@@ -208,13 +218,13 @@ export function ProductConfigurator({
     // user method choice). Back on Classic, restore the user's own last method.
     if (t === "tapnpay") setMethod("full");
     else setMethod(lastClassicMethod);
-    track({ name: "tier_selected", tier: t, surface: "pdp" });
+    if (purchaseEnabled) track({ name: "tier_selected", tier: t, surface: "pdp" });
   }
   function onMethod(m: string) {
     const mm = m as Method;
     setMethod(mm);
     if (tier === "classic") setLastClassicMethod(mm);
-    track({ name: "method_selected", method: mm, surface: "pdp" });
+    if (purchaseEnabled) track({ name: "method_selected", method: mm, surface: "pdp" });
   }
   function onReserve() {
     track({ name: "reserve_click", plan: "deposit", slug: design.slug, campaign });
@@ -230,7 +240,7 @@ export function ProductConfigurator({
           {/* Plain card-art frame — same visual language as DesignTile (aspect-[900/573],
               rounded, bg-surface, object-contain edge-to-edge). No overlay, no name input. */}
           <div
-            className="relative aspect-[900/573] touch-pan-y overflow-hidden rounded-lg bg-surface"
+            className={cn("relative touch-pan-y overflow-hidden rounded-lg bg-surface", galleryViews ? "aspect-[1.53]" : "aspect-[900/573]")}
             onTouchStart={onGalleryTouchStart}
             onTouchMove={onGalleryTouchMove}
             onTouchEnd={onGalleryTouchEnd}
@@ -252,7 +262,8 @@ export function ProductConfigurator({
                 src={shopifySized(image, 1080)}
                 srcSet={shopifySrcSet(image, [720, 1080, 1440])}
                 sizes="(max-width: 1024px) 100vw, 588px"
-                alt={`${design.name} metal card`}
+                alt={`${design.name} metal card${galleryViews ? ` — ${galleryViews[imageIndex].label}` : ""}`}
+                style={galleryImageStyle(galleryViews?.[imageIndex]?.crop)}
                 eager
                 className="absolute inset-0 h-full w-full object-contain"
               />
@@ -279,7 +290,7 @@ export function ProductConfigurator({
                 <button
                   key={src + i}
                   type="button"
-                  aria-label={`View image ${i + 1}`}
+                  aria-label={galleryViews ? `View ${galleryViews[i].label.toLowerCase()}` : `View image ${i + 1}`}
                   aria-pressed={image === src}
                   onClick={() => setImage(src)}
                   className={cn(
@@ -290,6 +301,7 @@ export function ProductConfigurator({
                   <CardImage
                     src={shopifySized(src, 192)}
                     alt=""
+                    style={galleryImageStyle(galleryViews?.[i]?.crop)}
                     className="h-full w-full object-contain"
                   />
                 </button>
@@ -380,7 +392,7 @@ export function ProductConfigurator({
           {/* Reserve CTA + one trust line */}
           <div className="mt-6">
             <Button
-              href={checkoutHref}
+              href={purchaseEnabled ? checkoutHref : undefined} disabled={!purchaseEnabled}
               onClick={onReserve}
               variant="primary"
               className="w-full"
@@ -388,7 +400,7 @@ export function ProductConfigurator({
               {COPY.ctaReserveDesign(tier)}
               <ArrowRightIcon size={18} />
             </Button>
-            <p className="mt-3 text-sm text-text-muted">{TRUST_LINE}</p>
+            <p className="mt-3 text-sm text-text-muted">{purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
           </div>
         </div>
       </div>
@@ -397,7 +409,7 @@ export function ProductConfigurator({
       <StickyBar
         className="lg:hidden"
         action={
-          <Button href={checkoutHref} onClick={onReserve} variant="primary">
+          <Button href={purchaseEnabled ? checkoutHref : undefined} disabled={!purchaseEnabled} onClick={onReserve} variant="primary">
             Reserve for {formatINR(depositFor(tier))}
             <ArrowRightIcon size={16} />
           </Button>

@@ -7,20 +7,15 @@
 // (reviews are not design-scoped yet — see the comment on the Product block). The visible
 // star display in ProductConfigurator is unaffected. params are async in this Next (16.2.10).
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   getAllDesigns,
   getDesign,
   relatedDesigns,
 } from "@/components/catalog/catalog-data";
+import { ProductPageTemplate } from "@/components/product/ProductPageTemplate";
 import { DesignTile } from "@/components/catalog/DesignTile";
-import { ProductConfigurator } from "@/components/product/ProductConfigurator";
-import { AfterTransfer } from "@/components/product/AfterTransfer";
-import { PdpSelectionProvider } from "@/components/product/pdp-state";
-import { ProductFAQ } from "@/components/product/ProductFAQ";
 import { computeRating } from "@/components/product/reviews-data";
-import { SectionEyebrow } from "@/components/ui";
 import { PRICING, SITE_DOMAIN } from "@/lib/constants";
 import { jsonLdString } from "@/lib/seo/jsonld";
 
@@ -139,7 +134,11 @@ export default async function DesignPage({ params }: { params: Params }) {
   };
 
   return (
-    <main className="mx-auto w-full max-w-[1200px] px-5 pt-6 pb-28 sm:pt-10 lg:pb-12">
+    <ProductPageTemplate
+      design={design}
+      rating={{ average: rating.average, count: rating.count }}
+      related={related.length ? related.map(d => <DesignTile key={d.slug} design={d} />) : undefined}
+    >
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdString(jsonLd) }}
@@ -149,58 +148,6 @@ export default async function DesignPage({ params }: { params: Params }) {
         dangerouslySetInnerHTML={{ __html: jsonLdString(breadcrumbJsonLd) }}
       />
 
-      {/* Compact breadcrumb */}
-      <nav className="mb-5 text-[13px] text-text-muted">
-        <Link href="/designs" className="link">
-          All designs
-        </Link>{" "}
-        <span aria-hidden>/</span>{" "}
-        <Link href={`/designs/${design.categorySlug}`} className="link">
-          {design.categoryLabel}
-        </Link>{" "}
-        <span aria-hidden>/</span> {design.name}
-      </nav>
-
-      {/* BEATS 1-3 share one selection context so AFTER THE TRANSFER tracks the chosen tier.
-          The client provider wrapping server children keeps this page statically generated. */}
-      <PdpSelectionProvider>
-        {/* BEAT 1 · THE DESIGN + BEAT 2 · THE CHOICE (reads ?tier/?method/?campaign client-side) */}
-        <ProductConfigurator
-          design={design}
-          rating={{ average: rating.average, count: rating.count }}
-        />
-
-        {/* BEAT 3 · AFTER THE TRANSFER */}
-        <section className="mt-12">
-          <SectionEyebrow>AFTER THE TRANSFER</SectionEyebrow>
-          <p className="mt-4 text-base text-ink">
-            Same chip, same bank, same account. Only the body becomes metal.
-          </p>
-          <div className="mt-4">
-            <AfterTransfer />
-          </div>
-        </section>
-      </PdpSelectionProvider>
-
-      {/* BEAT 5 · QUICK ANSWERS */}
-      <section className="mt-12">
-        <SectionEyebrow>QUICK ANSWERS</SectionEyebrow>
-        <div className="mt-4">
-          <ProductFAQ />
-        </div>
-      </section>
-
-      {/* BEAT 6 · MORE IN {CATEGORY} */}
-      {related.length > 0 && (
-        <section className="mt-14">
-          <SectionEyebrow>{`More in ${design.categoryLabel}`}</SectionEyebrow>
-          <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-            {related.map((d) => (
-              <DesignTile key={d.slug} design={d} />
-            ))}
-          </div>
-        </section>
-      )}
-    </main>
+    </ProductPageTemplate>
   );
 }
