@@ -331,3 +331,48 @@ async def test_concurrent_first_messages_reuse_one_conversation():
         rows=(await db.scalars(select(Conversation).where(Conversation.customer_id==customer_id,Conversation.channel_id==channel_id))).all()
         assert len(rows)==1
     await engine.dispose()
+
+
+async def test_reply_claim_blocks_competing_agent_before_mutation():
+    from fastapi import HTTPException
+    from app.models import Agent
+    from app.services.qualification_flow import initial_state
+    async with async_session_maker() as db:
+        brand=await db.scalar(select(Brand).where(Brand.slug=='carboncraft'))
+        channel=Channel(id=uuid4(),brand_id=brand.id,phone_number_id='synthetic-'+uuid4().hex,
+            channel_type=ConversationChannel.WHATSAPP,is_active=True)
+        customer=Customer(id=uuid4(),phone='+19'+str(uuid4().int)[:10],name='Synthetic ownership fixture')
+        first=Agent(id=uuid4(),email=uuid4().hex+'@invalid.test',password_hash='unused',name='Synthetic first')
+        second=Agent(id=uuid4(),email=uuid4().hex+'@invalid.test',password_hash='unused',name='Synthetic second')
+        db.add_all([channel,customer,first,second]);await db.flush()
+        conv=Conversation(id=uuid4(),customer_id=customer.id,channel_id=channel.id,brand_id=brand.id,
+            channel=ConversationChannel.WHATSAPP,last_customer_message_at=live.utcnow())
+        plain=Conversation(id=uuid4(),customer_id=customer.id,channel_id=channel.id,brand_id=brand.id,
+            channel=ConversationChannel.WHATSAPP)
+        db.add_all([conv,plain]);await db.flush()
+        session=Session(id=uuid4(),conversation_id=conv.id,brand_id=brand.id,channel_id=channel.id,
+            state=initial_state(uuid4().hex[:12]),status='active')
+        db.add(session);await db.commit()
+        cid,sid,plain_id,first_id,second_id=conv.id,session.id,plain.id,first.id,second.id
+    async with async_session_maker() as db:
+        assert await live.human_takeover(db,cid,agent_id=first_id,reason='agent_reply')
+        await db.commit()
+        conv=await db.get(Conversation,cid)
+        assert conv.assigned_to_id==first_id and conv.assigned_at is not None
+        original_state=dict((await db.get(Session,sid)).state)
+        original_events=list(await db.scalars(select(Event.id).where(Event.session_id==sid)))
+    async with async_session_maker() as db:
+        with pytest.raises(HTTPException) as rejected:
+            await live.human_takeover(db,cid,agent_id=second_id,reason='agent_reply')
+        assert rejected.value.status_code==409
+        # Even if an outer handler committed, rejection mutated no flow records.
+        await db.commit()
+        assert (await db.get(Conversation,cid)).assigned_to_id==first_id
+        assert (await db.get(Session,sid)).state==original_state
+        assert list(await db.scalars(select(Event.id).where(Event.session_id==sid)))==original_events
+        # The same owner may continue; non-flow inbox behavior stays unchanged.
+        assert await live.human_takeover(db,cid,agent_id=first_id,reason='agent_reply')
+        assert await live.human_takeover(db,plain_id,agent_id=second_id,reason='agent_reply') is False
+        await db.commit()
+        assert (await db.get(Conversation,plain_id)).assigned_to_id is None
+    await engine.dispose()

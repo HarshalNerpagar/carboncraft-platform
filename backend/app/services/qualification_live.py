@@ -147,6 +147,14 @@ async def human_takeover(db, conversation_id, *, agent_id=None, reason='agent_re
     conv, session = await locked_session(db, conversation_id)
     if not session:
         return False
+    if reason == 'agent_reply' and agent_id is not None:
+        from fastapi import HTTPException
+        sender_id = UUID(str(agent_id))
+        if conv.assigned_to_id is not None and conv.assigned_to_id != sender_id:
+            raise HTTPException(status_code=409, detail='This conversation is assigned to another agent. Ask them to release or transfer it before replying.')
+        if conv.assigned_to_id is None:
+            conv.assigned_to_id = sender_id
+            conv.assigned_at = utcnow()
     await cancel_pending(db, session)
     state = copy.deepcopy(session.state)
     state.update(owner='human', suppression=True, handoff_reason=reason, _agent_takeover=True)
