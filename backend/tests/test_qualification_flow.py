@@ -358,10 +358,11 @@ def test_faq_and_new_routes_validate_without_cover_media():
     assert '—' not in msg['body']
 
 
+@pytest.mark.parametrize('variant', ['video-faq-v3', 'video-faq-preview-v3'])
 @pytest.mark.parametrize('lang', ['lang_en', 'lang_hi'])
 @pytest.mark.parametrize('inquiry', ['', 'What is the price?', 'Is my card safe?'])
-def test_private_video_faq_always_starts_with_language_then_video_then_questions(lang, inquiry):
- s,m=event(flow.initial_state('video-faq',welcome_version='video-faq-preview-v3'),inquiry)
+def test_video_faq_always_starts_with_language_then_video_then_questions(lang, inquiry, variant):
+ s,m=event(flow.initial_state('video-faq',welcome_version=variant),inquiry)
  assert s['lang'] is None and s['stage']=='language'
  assert {b['id'].rsplit(':',1)[-1] for b in m[0]['buttons']}>={'lang_en','lang_hi'}
  s,m=choose(s,m,lang)
@@ -374,13 +375,14 @@ def test_private_video_faq_always_starts_with_language_then_video_then_questions
  s,answer=choose(s,m,'faq_price')
  assert '₹2,999' in answer[0]['body'] and not any(x.get('url')==flow.VIDEO for x in answer)
  s,restart=event(saved,'RESTART')
- assert s['lang'] is None and s['welcome_version']=='video-faq-preview-v3'
+ assert s['lang'] is None and s['welcome_version']==variant
  s,again=choose(s,restart,lang)
  assert [x['kind'] for x in again]==['cta','list']
 
 
-def test_private_video_faq_waits_for_language_without_blocking_human_request():
- s,m=event(flow.initial_state('video-faq',welcome_version='video-faq-preview-v3'),'Price?')
+@pytest.mark.parametrize('variant', ['video-faq-v3', 'video-faq-preview-v3'])
+def test_video_faq_waits_for_language_without_blocking_human_request(variant):
+ s,m=event(flow.initial_state('video-faq',welcome_version=variant),'Price?')
  waiting,prompt=event(s,'silver colour')
  assert waiting['lang'] is None and waiting['stage']=='language'
  assert any(b['id'].endswith(':lang_hi') for b in prompt[0]['buttons'])

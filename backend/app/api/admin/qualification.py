@@ -20,6 +20,7 @@ from app.models.message import Message
 from app.models.qualification import QualificationEvent as Event, QualificationOutbox as Outbox, QualificationSession as Session
 from app.models.settings import SystemSettings
 from app.services.qualification_priority import priority
+from app.services.qualification_live import VERSION
 
 router = APIRouter(prefix="/qualification", tags=["Lead desk"])
 BRAND_ID = UUID("11111111-1111-1111-1111-111111111111")
@@ -292,7 +293,7 @@ async def overview(days: int = Query(0, ge=0, le=365), version: str = Query("all
     configuration = await db.scalar(select(SystemSettings.qualification_flow_live).where(SystemSettings.id == 1)) or {}
     versions = list((await db.scalars(select(Session.flow_version).where(Session.brand_id == BRAND_ID).distinct())).all())
     return {"generated_at": now().isoformat(), "tracking_since": configuration.get("cutover_at"),
-        "rollout": {"enabled": configuration.get("enabled") is True, "version": "live-v2", "cohort": "New incoming CarbonCraft WhatsApp conversations"},
+        "rollout": {"enabled": configuration.get("enabled") is True, "version": VERSION, "cohort": "New incoming CarbonCraft WhatsApp conversations"},
         "totals": {"people": people, "conversations": sum(row[1] for row in queue_rows), "awaiting_team": queues["priority"],
                    "ready": queues["ready"], "button_selections": event_counts[0], "handoffs": event_counts[1],
                    "link_open_people": event_counts[2], "verified_advance_people": paid,

@@ -229,6 +229,31 @@ async def test_durable_production_lifecycle(monkeypatch):
     async with async_session_maker() as db:
         assert (await db.get(Session,sid)).status == 'stopped'
     assert len(sent) == before
+    # New production admissions use language, tracked video, then native FAQ.
+    # Older sessions above kept their saved classic sequence throughout.
+    cid7=await conversation();sid7=await incoming(cid7,'What is the price?')
+    before=len(sent)
+    await live.process_qualification_session_task({},str(sid7))
+    async with async_session_maker() as db:
+        session=await db.get(Session,sid7)
+        assert session.flow_version=='live-v3'
+        assert session.state['welcome_version']=='video-faq-v3'
+        language=(await db.scalars(select(Outbox).where(Outbox.session_id==sid7))).one()
+    english=language.message['buttons'][0]
+    await incoming(cid7,english['title'],reply=english['id'],context=language.provider_message_id)
+    await live.process_qualification_session_task({},str(sid7))
+    assert len(sent)==before+3
+    video,faq=sent[-2:]
+    assert video['interactive']['type']=='cta_url'
+    assert '/flow-links/v1.' in video['interactive']['action']['parameters']['url']
+    assert video['interactive']['header']['type']=='image'
+    assert faq['interactive']['type']=='list'
+    assert faq['interactive']['action']['button']=='Common questions'
+    assert '/flow-links/v1.' in faq['interactive']['body']['text']
+    assert all('footer' not in payload['interactive'] for payload in sent[before:])
+    async with async_session_maker() as db:
+        existing=await db.get(Session,sid)
+        assert existing.state['welcome_version']=='classic-v1'
     await engine.dispose()
 
 

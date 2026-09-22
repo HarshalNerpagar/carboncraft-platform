@@ -24,7 +24,7 @@ from app.services.qualification_preview import message_payload
 from app.utils.phone import to_wa_send_number
 
 logger = structlog.get_logger(__name__)
-VERSION = 'live-v2'
+VERSION = 'live-v3'
 TERMINAL = {'stopped', 'handoff', 'resolved', 'error', 'paused'}
 
 
@@ -190,7 +190,7 @@ async def record_inbound(db, conversation, channel, brand, customer, message, *,
         if outbound:
             return None
         session = QualificationSession(id=uuid4(), conversation_id=conversation.id,
-            brand_id=brand.id, channel_id=channel.id, state=initial_state(uuid4().hex[:12], welcome_version='compact-v2'),
+            brand_id=brand.id, channel_id=channel.id, state=initial_state(uuid4().hex[:12], welcome_version='video-faq-v3'),
             flow_version=VERSION, status='active')
         db.add(session)
         await db.flush()
