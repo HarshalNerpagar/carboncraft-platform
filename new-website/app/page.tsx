@@ -1,7 +1,8 @@
 // app/page.tsx — HOME. Compact, mobile-first, English-only, 8-block structure.
-// Server component: shapes the executive-black lead + category links, composes the tree.
+// Server component: selects the current catalogue showcase, composes the tree.
 // All prices/claims/copy come from lib/constants via the child components.
 import type { Metadata } from "next";
+import { homepageHeroDesigns } from "@/components/home/featured-designs";
 import { Hero } from "@/components/home/Hero";
 import { HonestPart } from "@/components/home/HonestPart";
 import { HowItWorks } from "@/components/home/HowItWorks";
@@ -25,8 +26,8 @@ export const metadata: Metadata = {
 export default function Home() {
   return (
     <main className="flex flex-col">
-      {/* 1 — HERO (rotating best-seller showcase, claim, price, dual CTAs) */}
-      <Hero />
+      {/* 1 — HERO (rotating catalogue showcase, claim, price, dual CTAs) */}
+      <Hero designs={homepageHeroDesigns} />
 
       {/* Trust strip + works-table removed (owner review): the table lives on every
           design page + FAQ; home keeps only first-viewer signals. */}

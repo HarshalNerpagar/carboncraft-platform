@@ -58,3 +58,11 @@ Test entry points are under `new-website/tests/catalogue-launch/`, with the shar
 ## Desktop review
 
 The launch checkpoint is `ab3121d`. Desktop/laptop rails now show four cards instead of five, approximately 25% wider. Mobile retains its existing card size. Live widths checked at 390, 1024, 1280, 1440 and 1920 pixels without overflow.
+
+## Homepage catalogue refresh
+
+Replaced all five legacy hero slides and all eight featured collection tiles with designs from the approved live catalogue. Millionaires Society opens the hero, followed by The Arrival, Panther Principal, Saanvi Sovereign Signature and Grand Tour. The collection includes status, signature, travel, crypto, devotion, zodiac and motorsport designs. Names, image paths, product links and the 310-design count resolve from the catalogue source; only the selected records are passed to the hero client component.
+
+Front/back source mockups are displayed with the same front-only crop as the catalogue. The opening hero image loads eagerly; the existing swipe, dot controls, reduced-motion handling, layout, pricing and analytics remain in place.
+
+Validation: TypeScript, targeted ESLint and production build passed. Browser checks against both the staged build and https://carboncraft.in passed at 390px and 1440px: five hero slides, eight current product links, decoded images, current count, no horizontal overflow and no browser runtime errors. Screenshots were reviewed and saved in the launch backup directory. Deployed through the healthy temporary release, then restored Caddy to the healthy normal website-next service.

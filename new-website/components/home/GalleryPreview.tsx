@@ -1,16 +1,16 @@
 // components/home/GalleryPreview.tsx — Block 6. A uniform grid of 8 identically-sized
 // tiles (2-col mobile, 4-col desktop): card image + name only, no per-tile price. First
-// tile is the executive black card. Price appears ONCE, in the sub. Server component
+// tile leads with Millionaires Society. Price appears ONCE, in the sub. Server component
 // (FadeImage is a tiny client leaf for the plan/07 shimmer + fade). No priority tile:
 // this block sits below the fold, and a preload here would compete with the hero LCP.
 import Link from "next/link";
 import { FadeImage } from "@/components/ui/CardImage";
 import { formatINR, PRICING } from "@/lib/constants";
 import { SectionEyebrow } from "@/components/ui";
-import { galleryUniform } from "./data";
+import { homepageDesignCount, homepageFeaturedDesigns } from "./featured-designs";
 
 export function GalleryPreview() {
-  const tiles = galleryUniform(8);
+  const tiles = homepageFeaturedDesigns;
 
   return (
     <section className="mx-auto w-full max-w-[1200px] px-4 py-10 sm:px-6 sm:py-16">
@@ -20,7 +20,7 @@ export function GalleryPreview() {
         <div>
           <h2 className="display display-h2 text-ink">One of these is yours.</h2>
           <p className="mt-2 text-base text-text-muted">
-            216 designs · every one from{" "}
+            {homepageDesignCount} designs · every one from{" "}
             <span className="price-lockup text-ink">{formatINR(PRICING.classic.self)}</span> · free
             shipping
           </p>
@@ -31,19 +31,20 @@ export function GalleryPreview() {
       </div>
 
       {/* The image IS the tile — same treatment as /designs so home + catalogue read as
-          one system: render fills the frame (aspect matches the art, 900×573), one clean
+          one system: the front of each catalogue mockup fills the frame, one clean
           caption, no card wrapper, no plate, no dots. */}
       <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
         {tiles.map((d) => (
-          <Link key={d.slug} href={`/design/${d.slug}`} className="group block">
-            <div className="relative aspect-[900/573] w-full overflow-hidden rounded-lg bg-surface">
-              {d.image ? (
+          <Link key={d.href} href={d.href} className="group block">
+            <div className="relative aspect-[1.53/1] w-full overflow-hidden rounded-lg bg-surface">
+              {d.thumb ? (
                 <FadeImage
-                  src={d.image}
-                  alt={`${d.name}, a CarbonCraft metal card`}
-                  fill
+                  src={d.thumb}
+                  alt={d.alt}
+                  width={600}
+                  height={780}
                   sizes="(max-width:768px) 45vw, 260px"
-                  className="object-contain transition-[opacity,transform] duration-500 group-hover:scale-[1.02]"
+                  className="absolute left-0 top-0 h-auto w-full transition-[opacity,transform] duration-500 group-hover:scale-[1.02]"
                 />
               ) : (
                 <div className="absolute inset-0 skeleton" aria-hidden />

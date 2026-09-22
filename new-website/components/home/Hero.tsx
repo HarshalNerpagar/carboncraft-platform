@@ -1,5 +1,5 @@
 "use client";
-// components/home/Hero.tsx — Block 1 hero (compact, mobile-first). A rotating best-seller
+// components/home/Hero.tsx — Block 1 hero (compact, mobile-first). A rotating catalogue
 // showcase (HeroShowcase) leads the first impression: each render's own baked shadow floats
 // directly on the paper background, with no decorative panel (above the copy on mobile, right
 // column on desktop, 55/45). Client only for the view_lp analytics ping.
@@ -8,8 +8,9 @@ import { COPY, PRICING, formatINR } from "@/lib/constants";
 import { track } from "@/lib/analytics";
 import { Button, PriceLockup } from "@/components/ui";
 import { HeroShowcase } from "./HeroShowcase";
+import type { HomepageDesign } from "./featured-designs";
 
-export function Hero() {
+export function Hero({ designs }: { designs: HomepageDesign[] }) {
   useEffect(() => {
     track({ name: "view_lp", campaign: "home" });
   }, []);
@@ -19,7 +20,7 @@ export function Hero() {
       <div className="grid items-center gap-2 md:grid-cols-[55fr_45fr] md:gap-10">
         {/* SHOWCASE — above title on mobile, right column on desktop */}
         <div className="order-1 md:order-2">
-          <HeroShowcase />
+          <HeroShowcase slides={designs} />
         </div>
 
         {/* COPY — no eyebrow: it duplicated the H1 word for word (owner review) */}

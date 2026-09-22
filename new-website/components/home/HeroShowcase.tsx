@@ -1,5 +1,5 @@
 "use client";
-// components/home/HeroShowcase.tsx — rotating best-seller showcase for the hero.
+// components/home/HeroShowcase.tsx — rotating catalogue showcase for the hero.
 // One render visible at a time on the paper background: the webp's own baked shadow floats
 // directly, with NO decorative panel. Premium crossfade + scale settle, auto-advance that
 // pauses on pointer interaction, tappable dots, reduced-motion safe. Slide 1 is in the
@@ -8,52 +8,12 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { cn } from "@/lib/cn";
 
-interface Slide {
-  src: string;
-  href: string;
-  name: string;
-  alt: string;
-}
-
-// Fixed owner showcase. crossed-keys has no confident catalog match → /designs. monopoly
-// matches the Monopoly Man render (single Tommy gun, gold on charcoal) → /design/monopoly-man.
-const SLIDES: Slide[] = [
-  {
-    src: "/hero/millionaires-club.webp",
-    href: "/design/millionaires-club",
-    name: "Millionaires Club",
-    alt: "Millionaires Club, a black metal card with a silver signature",
-  },
-  {
-    src: "/hero/ace-of-spades.webp",
-    href: "/design/ace-of-spades",
-    name: "Ace of Spades",
-    alt: "Ace of Spades, a black metal card with a gold ornate spade",
-  },
-  {
-    src: "/hero/crossed-keys.webp",
-    href: "/designs",
-    name: "Crossed Keys",
-    alt: "Crossed Keys, a black metal card with a silver guilloche pattern",
-  },
-  {
-    src: "/hero/monopoly.webp",
-    href: "/design/monopoly-man",
-    name: "Monopoly Man",
-    alt: "Monopoly Man, a gold-on-black metal card raining money",
-  },
-  {
-    src: "/hero/millionaires-club-gold.webp",
-    href: "/design/millionaires-club",
-    name: "Millionaires Club Gold",
-    alt: "Millionaires Club in a mirror gold finish with a black signature",
-  },
-];
+import type { HomepageDesign } from "./featured-designs";
 
 const AUTO_MS = 3200;
 const HOLD_MS = 10000;
 
-export function HeroShowcase() {
+export function HeroShowcase({ slides }: { slides: HomepageDesign[] }) {
   const [active, setActive] = useState(0);
   const [mounted, setMounted] = useState(false);
   const [reduced, setReduced] = useState(false);
@@ -82,11 +42,11 @@ export function HeroShowcase() {
     if (!mounted || reduced || paused) return;
     const wait = Math.max(AUTO_MS, holdUntil - Date.now());
     const id = window.setTimeout(
-      () => setActive((a) => (a + 1) % SLIDES.length),
+      () => setActive((a) => (a + 1) % slides.length),
       wait,
     );
     return () => window.clearTimeout(id);
-  }, [mounted, reduced, paused, active, holdUntil]);
+  }, [mounted, reduced, paused, active, holdUntil, slides.length]);
 
   // Dot tap: jump to the slide and hold auto-advance until `holdUntil`. The timestamp
   // is read at the onClick callsite (event scope), never here, so the compiler never
@@ -104,7 +64,7 @@ export function HeroShowcase() {
   const SWIPE_MIN = 48;
 
   const swipeTo = (delta: number) => {
-    setActive((a) => (a + delta + SLIDES.length) % SLIDES.length);
+    setActive((a) => (a + delta + slides.length) % slides.length);
     setHoldUntil(Date.now() + HOLD_MS);
   };
 
@@ -140,16 +100,13 @@ export function HeroShowcase() {
   };
 
   // Slide 1 always renders (server HTML → LCP). Slides 2–5 appear after hydration.
-  const slidesToRender = mounted ? SLIDES : SLIDES.slice(0, 1);
+  const slidesToRender = mounted ? slides : slides.slice(0, 1);
 
   return (
     <div>
-      {/* -mx-2 + 1.6 aspect + slight scale: the art renders bigger while the renders'
-          baked margins absorb the overflow (owner: bigger image, tight to the heading).
-          overflow-hidden is load-bearing: the scaled image must never widen the page,
-          or the mobile layout viewport inflates and the whole site pans sideways. */}
+      {/* Show the front half of the catalogue front/back mockup. */}
       <div
-        className="relative -mx-2 aspect-[1.6/1] touch-pan-y select-none overflow-hidden"
+        className="relative -mx-2 aspect-[1.53/1] touch-pan-y select-none overflow-hidden"
         onPointerEnter={() => setHovering(true)}
         onPointerLeave={() => {
           setHovering(false);
@@ -182,9 +139,10 @@ export function HeroShowcase() {
               <Image
                 src={s.src}
                 alt={s.alt}
-                fill
+                width={1100}
+                height={1430}
                 sizes="(max-width: 768px) 96vw, 540px"
-                className="scale-[1.08] object-contain"
+                className="absolute left-0 top-0 h-auto w-full"
                 loading={i === 0 ? "eager" : "lazy"}
                 fetchPriority={i === 0 ? "high" : "auto"}
               />
@@ -199,7 +157,7 @@ export function HeroShowcase() {
         aria-label="Featured designs"
         className="mt-2 flex items-center justify-center gap-1.5"
       >
-        {SLIDES.map((s, i) => {
+        {slides.map((s, i) => {
           const isActive = i === active;
           return (
             <button
