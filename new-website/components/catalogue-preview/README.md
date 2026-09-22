@@ -4,11 +4,11 @@ The review lives at https://carboncraft.in/catalogue-preview/ with category page
 
 `app/catalogue-preview/[[...collection]]/page.tsx` inherits the existing root layout, including AnnouncementBar, Header/HeaderNav, Footer and OrderGuideProvider. Those components were not changed or duplicated. Preview CSS is scoped to `.cc-preview`.
 
-The 310 shortlisted designs retain their supplied renders. Tiles show only artwork and its name. Each collection shows four designs and a fifth text-only **See more** card. All 13 category routes support search, finish/style filters, sorting, pagination, favourites and dedicated product pages. Favourites retain the earlier `carboncraft-catalogue-preview-favourites-v1` browser storage key. These are review concepts; ordering is not enabled.
+The 310 shortlisted designs retain their supplied renders. Tiles show only artwork and its name. Each collection shows 14 designs followed by a text-only **See more** card. All 13 category routes support search, finish/style filters, sorting, pagination, favourites and dedicated product pages. Favourites retain the earlier `carboncraft-catalogue-preview-favourites-v1` browser storage key. These are review concepts; ordering is not enabled.
 
 ## Artwork
 
-13 symbolic illustrations generated using the built-in imagegen tool. Exact prompts are in `category-art-prompts.json`. Source PNGs and a contact sheet are saved at `/opt/carboncraft/output/catalogue-category-art/`; optimised 320px WebP delivery assets are in `public/catalogue-preview-assets/categories/`. No card artwork was regenerated.
+14 symbolic illustrations (13 categories plus All collections) generated using the built-in imagegen tool. Exact prompts are in `category-art-prompts.json`. Source PNGs and a contact sheet are saved at `/opt/carboncraft/output/catalogue-category-art/`; optimised 320px WebP delivery assets are in `public/catalogue-preview-assets/categories/`. No card artwork was regenerated.
 
 ## Deployment
 
@@ -48,3 +48,11 @@ Preview products pass `purchaseEnabled=false`, so tier/method controls can be re
 Search is a compact button until opened. Escape or the close control collapses it. Finish filters remain available, but finish captions under tiles are removed. The trailing See more card contains text only.
 
 Validation: production build, TypeScript, targeted ESLint, all 22 existing D01 tests, browser checks at 320–1440px for catalogue and 320–1440px for product pages. Confirmed original product pages retain active checkout links and TapNpay selects full service. The previous image is tagged `carboncraft-catalogue-next:checkpoint-8d59d7e` for rollback.
+
+## Collection navigation follow-up
+
+All collections now has its own generated metallic illustration in both the first category tile and the first menu row. Both links reset all category/search/finish/style/sort/saved filters. The browse bar contains only category selection and saved designs; the single search trigger remains beside the introduction. Finish/style controls remain available inside category results via Sort / filter.
+
+Each category previews 14 designs (or all remaining matching designs when filtered), then See more. Category links use Next client transitions. Strip scroll position is retained in session storage and restored before paint on category routes and browser Back. Browser tests check that the document is not reloaded, the horizontal offset is preserved, and reset works from both the root catalogue and a category page.
+
+Image prompt: `category-art-prompts.json`, record `all`; source: `/opt/carboncraft/output/catalogue-category-art/all.png`; web asset: `public/catalogue-preview-assets/categories/all.webp`. Generated with the built-in imagegen tool.

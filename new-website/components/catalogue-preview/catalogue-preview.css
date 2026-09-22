@@ -47,3 +47,7 @@
 .cc-preview .see-more-label {margin:0;font-size:1.125rem;font-weight:600}
 .cc-preview .see-more-art {background:#f2f1ed}
 @media(min-width:768px){.cc-preview .search-toggle span {display:inline}.cc-preview .intro form{max-width:600px}}
+/* A visible reset to the complete collection, alongside the individual categories. */
+.cc-preview .all-collections-row {font-weight:600;border-bottom:1px solid var(--line);margin-bottom:8px;padding-bottom:12px}
+.cc-preview .browse-inner .bar-spacer {display:block;flex:1}
+.cc-preview .browse-inner .category-control {max-width:calc(100% - 64px)}
