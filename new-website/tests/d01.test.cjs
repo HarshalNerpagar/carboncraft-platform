@@ -360,3 +360,25 @@ test("T01 creative label survives the supported first-party event metadata contr
   for(const blob of blobs){const row=JSON.parse(await blob.text()).events[0];assert.equal(row.utm_campaign,'cc-web-t01');assert.equal(row.meta.utm_content,'trader');}
   assert.equal(blobs.length,2);
 });
+
+test('GA4 queues early events, sends one page view per path, and deduplicates INR purchase separately from Meta',()=>{
+ const pixels=browser();const calls=[];const load=loader();const a=load('lib/analytics.ts');
+ a.trackPageView();a.trackPageView();
+ a.track({name:'view_design',slug:'cc-n365'});
+ a.track({name:'checkout_started',slug:'cc-n365',plan:'deposit'});
+ a.track({name:'payment_success',plan:'deposit',value:1000,paymentVerified:false,eventId,slug:'cc-n365'});
+ const paid={name:'payment_success',plan:'deposit',value:1000,paymentVerified:true,eventId,slug:'cc-n365'};
+ a.track(paid);a.track(paid);
+ window.gtag=(...args)=>calls.push(args);load('lib/google-analytics.ts').flushGoogleEvents();
+ assert.equal(calls.filter(x=>x[1]==='page_view').length,1);
+ assert.equal(calls.filter(x=>x[1]==='view_item').length,1);
+ assert.equal(calls.filter(x=>x[1]==='begin_checkout').length,1);
+ assert.equal(calls.filter(x=>x[1]==='purchase').length,1);
+ assert.deepEqual(calls.find(x=>x[1]==='purchase')[2],{transaction_id:eventId,value:1000,currency:'INR',items:[{item_id:'cc-n365',quantity:1}]});
+ assert.equal(pixels.filter(x=>x[1]==='Purchase').length,1);
+ loader()('lib/analytics.ts').track(paid);
+ assert.equal(calls.filter(x=>x[1]==='purchase').length,1);
+ assert.equal(calls.filter(x=>x[1]==='payment_success').length,1);
+ window.location.pathname='/designs/travel';a.trackPageView();
+ assert.equal(calls.filter(x=>x[1]==='page_view').length,2);
+});

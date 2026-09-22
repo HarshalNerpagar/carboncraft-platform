@@ -194,7 +194,7 @@ function CheckoutInner() {
     const orderContext = {
       kind: isCustom ? "custom" : "catalog",
       service: method === "self" ? "diy" : "full-service",
-      selectedColor: isCustom ? "Custom design" : design.name,
+      selectedColor: isCustom ? "Custom design" : (design.finish || design.name),
       paymentOption,
       product: {
         name: design.name,
@@ -235,7 +235,7 @@ function CheckoutInner() {
     if (res.status === "success") {
       clearPending();
       if (res.firstPaidEventId) {
-        track({ name: "payment_success", plan, value: res.verifiedAmount, paymentVerified: true, eventId: res.firstPaidEventId });
+        track({ name: "payment_success", plan, value: res.verifiedAmount, paymentVerified: true, eventId: res.firstPaidEventId, slug: design.slug });
       }
       if (isCustom) {
         clearCustomDraft();
@@ -361,7 +361,7 @@ function CheckoutInner() {
                   <CardImage
                     src={shopifySized(design.image, 192)}
                     alt={design.name}
-                    className="h-full w-full object-contain p-1.5"
+                    className={design.finish ? "absolute top-0 left-0 h-auto w-full" : "h-full w-full object-contain p-1.5"}
                   />
                 ) : (
                   <span className="text-xs text-text-muted">no preview</span>
@@ -370,6 +370,7 @@ function CheckoutInner() {
             )}
             <div className="min-w-0 flex-1">
               <p className="truncate font-semibold text-ink">{design.name}</p>
+              {design.finish && <p className="text-sm text-text-muted">{design.finish}</p>}
               <p className="text-sm text-text-muted">
                 {PRICING[tier].name} · {method === "self" ? "Self-transfer" : "Full-service"}
               </p>

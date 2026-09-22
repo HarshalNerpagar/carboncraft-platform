@@ -269,6 +269,16 @@ def _map_card_type(product_name: str, selected_color: Optional[str]) -> CardType
     name_lower = (product_name or "").lower()
     color_lower = (selected_color or "").lower()
 
+    # New catalogue sends an authoritative full finish description. Classify the
+    # card body before looking for engraving colours or words in the design name.
+    if color_lower.startswith("matte black"):
+        return CardType.MATTE_BLACK
+    if color_lower.startswith("brushed gold"):
+        return CardType.GOLD
+    if color_lower.startswith("brushed silver"):
+        # The CRM has no silver enum; exact material/engraving lives in order notes.
+        return CardType.WEBSITE_DESIGN
+
     if "gold" in name_lower and "rose" in name_lower:
         return CardType.ROSE_GOLD
     elif "rose" in color_lower:

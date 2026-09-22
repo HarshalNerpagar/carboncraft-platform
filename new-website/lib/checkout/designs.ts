@@ -1,3 +1,5 @@
+import { methodTotal, codTotal, payNowAmount, pickupFee } from "@/lib/constants";
+import { catalogueDesigns } from "@/lib/catalogue-designs";
 // lib/checkout/designs.ts — minimal, self-contained design lookup for checkout.
 // Reads lib/data/designs.json directly (snake_case shape) rather than depending on a
 // parallel agent's gallery loader, so the money path never breaks on their landing.
@@ -17,6 +19,7 @@ export type CheckoutDesign = {
   slug: string;
   name: string;
   image: string | null;
+  finish?: string;
 };
 
 const ALL = designsRaw as RawDesign[];
@@ -31,6 +34,10 @@ const BY_SLUG = new Map<string, CheckoutDesign>(
     },
   ]),
 );
+
+for (const d of catalogueDesigns) {
+  BY_SLUG.set(d.slug,{slug:d.slug,name:d.name,image:d.image,finish:d.finishes[0]});
+}
 
 /** Look up a design for the checkout summary card. Returns null if the slug is unknown. */
 export function getCheckoutDesign(slug: string | null | undefined): CheckoutDesign | null {
@@ -51,6 +58,23 @@ export function withCatalogImage(order: Record<string, unknown>): Record<string,
   delete rest.productImage; // client-sent value is never forwarded
   const product = rest.product as { id?: unknown } | undefined;
   const slug = typeof product?.id === "string" ? product.id : null;
-  const image = rest.kind === "custom" ? null : (getCheckoutDesign(slug)?.image ?? null);
+  const design = rest.kind === "custom" ? null : getCheckoutDesign(slug);
+  const image = design?.image ?? null;
+  // Fulfilment uses the canonical finish/name, never arbitrary browser-sent artwork.
+  if (design?.finish) {
+    rest.selectedColor = design.finish;
+    const tier = rest.tier === 'tapnpay' ? 'tapnpay' : 'classic';
+    const method = tier === 'tapnpay' || rest.method === 'full' ? 'full' : 'self';
+    const pickup = method === 'full' && rest.needsPickup === true;
+    const cod = rest.paymentOption === 'cod';
+    const price = methodTotal(tier,method);
+    rest.tier = tier; rest.method = method; rest.service = method === 'self' ? 'diy' : 'full-service';
+    rest.needsPickup = pickup; rest.paymentOption = cod ? 'cod' : 'advance';
+    rest.product = { ...product, name:design.name, id:design.slug, sku:design.slug, price };
+    rest.paymentDetails = {price,total:(cod ? codTotal(tier,price) : price)+pickupFee(pickup),payNow:payNowAmount(tier,pickup),discount:0};
+    const finishNote = `Design ID: ${design.slug} · Finish: ${design.finish}`;
+    const requirements = typeof rest.requirements === 'string' ? rest.requirements : '';
+    rest.requirements = requirements.includes(finishNote) ? requirements : [requirements,finishNote].filter(Boolean).join(' · ');
+  }
   return image ? { ...rest, productImage: image } : rest;
 }

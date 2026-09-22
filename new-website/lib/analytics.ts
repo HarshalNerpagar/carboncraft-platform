@@ -1,3 +1,4 @@
+import { sendGoogleEvent } from "./google-analytics";
 /**
  * Funnel analytics — the single event interface (plan/09 event map).
  * P1 pages call track(); the GA4/Meta script wiring decides where events go.
@@ -19,7 +20,7 @@ export type FunnelEvent =
   | { name: "custom_booked"; value: number }
   | { name: "pickup_toggled"; on: boolean }
   | { name: "payment_pending" }
-  | { name: "payment_success"; plan: "deposit" | "cod"; value: number; paymentVerified: true; eventId: string }
+  | { name: "payment_success"; plan: "deposit" | "cod"; value: number; paymentVerified: true; eventId: string; slug?: string }
   | { name: "payment_failed"; reason?: string }
   | { name: "details_completed"; orderId: string }
   | { name: "balance_paid"; value: number }
@@ -84,13 +85,14 @@ function beacon(name: string, params: Record<string, unknown>): void {
 }
 
 let lastPixelPath: string | undefined;
-/** One Meta PageView per App Router pathname transition; GA4 owns its page views. */
+/** One explicit page view per pathname transition for both SDKs. */
 export function trackPageView(): void {
   if (typeof window === "undefined") return;
   getAcquisition();
   if (lastPixelPath !== window.location.pathname) {
     lastPixelPath = window.location.pathname;
     sendMetaEvent("track", "PageView", pixelPageContext());
+    sendGoogleEvent("page_view", { ...pixelPageContext(), page_title:document.title });
   }
   beacon("page_view", {});
 }
@@ -118,7 +120,15 @@ export function track(event: FunnelEvent): void {
   const w = window as GtagWindow;
   const { name, ...params } = event;
   try {
-    w.gtag?.("event", name, params);
+    const id = event.name === 'payment_success' ? event.eventId : undefined;
+    const gaParams:Record<string,unknown> = {...params,...('value' in params && typeof params.value === 'number' ? {currency:'INR'} : {})};
+    sendGoogleEvent(name,gaParams,id);
+    if(event.name === 'view_design' || event.name === 'checkout_started') {
+      sendGoogleEvent(event.name === 'view_design' ? 'view_item' : 'begin_checkout', {currency:'INR',items:[{item_id:event.slug}]});
+    }
+    if(event.name === 'payment_success') {
+      sendGoogleEvent('purchase',{transaction_id:event.eventId,value:event.value,currency:'INR',...(event.slug ? {items:[{item_id:event.slug,quantity:1}]} : {})},event.eventId);
+    }
     w.dataLayer?.push({ event: name, ...params });
   } catch { /* A failing analytics sink must not suppress the other sinks. */ }
   try {

@@ -104,17 +104,12 @@
 
     @website host carboncraft.in www.carboncraft.in
     handle @website {
-        # Native review build of the existing Next.js app, with shared site chrome.
-        # Keep its chunks isolated from the unchanged production build.
+        # Retain old preview chunks so already-open review tabs can finish loading.
         handle_path /catalogue-preview/_build/* {
             reverse_proxy carboncraft_catalogue_next:3000
         }
-        @catalogue_review path /catalogue-preview /catalogue-preview/* /catalogue-preview-assets/*
-        handle @catalogue_review {
-            header Cache-Control "no-store"
-            header X-Robots-Tag "noindex, nofollow"
-            reverse_proxy carboncraft_catalogue_next:3000
-        }
+        # The approved catalogue and its assets now use the main Next.js app.
+        # /catalogue-preview links redirect there; old preview chunks remain above.
 
         # Enable compression with zstd (best) and gzip fallback
         encode zstd gzip {
@@ -126,7 +121,7 @@
         header @nextjs_static Cache-Control "public, max-age=31536000, immutable"
 
         # Images - immutable caching for 1 year
-        @images path /images/* /_next/image/*
+        @images path /images/* /_next/image/* /catalogue-preview-assets/*
         header @images Cache-Control "public, max-age=31536000, immutable"
 
         # Fonts - immutable caching
@@ -138,6 +133,7 @@
             not path /_next/*
             not path /api/*
             not path /images/*
+            not path /catalogue-preview-assets/*
             not path /fonts/*
         }
         header @html Cache-Control "public, s-maxage=3600, max-age=0, must-revalidate"

@@ -31,6 +31,10 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       ...legacyProductRedirects,
+      ...(process.env.CATALOGUE_PREVIEW_BUILD === '1' ? [] : [
+        {source:'/catalogue-preview/design/:id',destination:'/design/:id',permanent:false},
+        {source:'/catalogue-preview/:path*',destination:'/designs/:path*',permanent:false},
+      ]),
       { source: "/products", destination: "/designs", permanent: true },
       // Stopgap: /trust does not exist yet, so /security lands on /faq (the closest live
       // trust/safety surface). Retarget to /trust once app/trust ships.

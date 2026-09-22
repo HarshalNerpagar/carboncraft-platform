@@ -1,0 +1,6 @@
+# Apply the catalogue-only mapping to the deployed runtime, preserving its dependencies.
+# Full future builds use backend/Dockerfile with the same checked-in source change.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY --chown=appuser:appgroup app/api/website/orders.py /app/app/api/website/orders.py
+COPY --chown=appuser:appgroup tests/test_catalogue_finishes.py /app/tests/test_catalogue_finishes.py

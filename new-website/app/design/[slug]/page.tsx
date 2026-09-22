@@ -1,3 +1,5 @@
+import { catalogueDesigns, getCatalogueDesign, catalogueGallery } from "@/lib/catalogue-designs";
+import { CardImage } from "@/components/ui/CardImage";
 // app/design/[slug]/page.tsx — the true buy box (plan/06 v2 PDP rebuild). Static-generated
 // for all 216 designs. Beats, in order: THE DESIGN (hero) + THE CHOICE (buy box) via
 // ProductConfigurator, then AFTER THE TRANSFER (one compact card that tracks the selected
@@ -20,9 +22,10 @@ import { PRICING, SITE_DOMAIN } from "@/lib/constants";
 import { jsonLdString } from "@/lib/seo/jsonld";
 
 type Params = Promise<{ slug: string }>;
+export const dynamicParams = false;
 
 export function generateStaticParams() {
-  return getAllDesigns().map((d) => ({ slug: d.slug }));
+  return [...getAllDesigns(), ...catalogueDesigns].map((d) => ({ slug: d.slug }));
 }
 
 export async function generateMetadata({
@@ -58,6 +61,7 @@ export default async function DesignPage({ params }: { params: Params }) {
   const design = getDesign(slug);
   if (!design) notFound();
 
+  const isNew = Boolean(getCatalogueDesign(slug));
   const related = relatedDesigns(design, 4);
   const rating = computeRating();
 
@@ -122,7 +126,7 @@ export default async function DesignPage({ params }: { params: Params }) {
         "@type": "ListItem",
         position: 3,
         name: design.categoryLabel,
-        item: `https://${SITE_DOMAIN}/designs/${design.categorySlug}`,
+        item: `https://${SITE_DOMAIN}${isNew ? "/designs" : "/legacy-designs"}/${design.categorySlug}`,
       },
       {
         "@type": "ListItem",
@@ -136,8 +140,14 @@ export default async function DesignPage({ params }: { params: Params }) {
   return (
     <ProductPageTemplate
       design={design}
+      galleryViews={isNew ? catalogueGallery(design) : undefined}
+      catalogueHref={isNew ? "/designs" : "/legacy-designs"}
+      categoryHref={`${isNew ? "/designs" : "/legacy-designs"}/${design.categorySlug}`}
       rating={{ average: rating.average, count: rating.count }}
-      related={related.length ? related.map(d => <DesignTile key={d.slug} design={d} />) : undefined}
+      related={related.length ? related.map(d => isNew ? <a key={d.slug} href={`/design/${d.slug}`}>
+        <div className="relative aspect-[1.53] overflow-hidden rounded-lg bg-surface"><CardImage src={d.image} alt={`${d.name} metal card`} className="absolute top-0 left-0 h-auto w-full" /></div>
+        <p className="mt-1.5 text-[13px] font-semibold text-ink">{d.name}</p>
+      </a> : <DesignTile key={d.slug} design={d} />) : undefined}
     >
       <script
         type="application/ld+json"

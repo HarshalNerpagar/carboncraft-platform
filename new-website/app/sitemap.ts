@@ -1,3 +1,4 @@
+import collection from "@/components/catalogue-preview/catalogue.json";
 // app/sitemap.ts — organic sitemap (plan/09 SEO): static routes + non-empty category
 // pages + 216 design pages. Cached static route handler (no request-time APIs).
 // Deliberately EXCLUDED: /go/* paid landers (they duplicate the home pitch and must not
@@ -21,6 +22,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const staticRoutes: { path: string; priority: number; changeFrequency: MetadataRoute.Sitemap[number]["changeFrequency"] }[] = [
     { path: "/", priority: 1, changeFrequency: "weekly" },
     { path: "/designs", priority: 0.9, changeFrequency: "weekly" },
+    { path: "/legacy-designs", priority: 0.5, changeFrequency: "monthly" },
     { path: "/how-it-works", priority: 0.8, changeFrequency: "monthly" },
     // Restore { path: "/trust", … } and { path: "/business", … } when those routes ship
     // (they do not exist yet — submitting them would emit 404s to crawlers).
@@ -45,13 +47,15 @@ export default function sitemap(): MetadataRoute.Sitemap {
   // /designs/signature, a 404, and omit the real /designs/pop-culture).
   for (const cat of categoriesWithCounts()) {
     entries.push({
-      url: `${BASE}/designs/${cat.slug}`,
+      url: `${BASE}/legacy-designs/${cat.slug}`,
       changeFrequency: "weekly",
       priority: 0.6,
     });
   }
 
-  // 216 PDPs.
+  for (const c of collection.collections) entries.push({url:`${BASE}/designs/${c.id}`,changeFrequency:'weekly',priority:0.7});
+  for (const d of collection.designs) entries.push({url:`${BASE}/design/${d.id.toLowerCase()}`,changeFrequency:'monthly',priority:0.7});
+  // Preserve every legacy product URL.
   for (const d of DESIGNS) {
     entries.push({
       url: `${BASE}/design/${d.slug}`,

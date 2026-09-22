@@ -43,6 +43,16 @@ export async function POST(req: Request) {
     );
   }
 
+  const canonicalOrder = withCatalogImage(parsed.data.order);
+  const details = canonicalOrder.paymentDetails as {payNow?:number} | undefined;
+  // New collection totals are derived server-side, including the exact tier deposit.
+  if (canonicalOrder.selectedColor !== parsed.data.order.selectedColor ||
+      (typeof (canonicalOrder.product as {id?:string})?.id === 'string' &&
+       (canonicalOrder.product as {id:string}).id.startsWith('cc-n'))) {
+    if (typeof details?.payNow === 'number' && parsed.data.amount !== details.payNow * 100) {
+      return NextResponse.json({ok:false,message:'The payment amount does not match this selection.'},{status:400});
+    }
+  }
   const amountInr = parsed.data.amount / 100;
 
   try {
@@ -59,7 +69,7 @@ export async function POST(req: Request) {
         // if the browser callback never fires). `embed=True` on the backend → wrap in { order }.
         // withCatalogImage stamps the selected design's image URL server-side (and strips
         // any client-sent one) so webhook-built orders get the card image too.
-        body: JSON.stringify({ order: withCatalogImage(parsed.data.order) }),
+        body: JSON.stringify({ order: canonicalOrder }),
       },
     );
     const data = await res.json();

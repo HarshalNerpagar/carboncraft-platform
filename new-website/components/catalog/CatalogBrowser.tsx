@@ -22,12 +22,14 @@ export interface CatalogBrowserProps {
   categories: CategoryView[];
   /** Active category SLUG on a category page; undefined on /designs (the "All" chip is current). */
   activeCategorySlug?: string;
+  basePath?: string;
 }
 
 export function CatalogBrowser({
   designs,
   categories,
   activeCategorySlug,
+  basePath = "/designs",
 }: CatalogBrowserProps) {
   const [visible, setVisible] = useState(PAGE);
 
@@ -45,7 +47,7 @@ export function CatalogBrowser({
           <CategoryChip
             label="All"
             count={catalogTotal}
-            href="/designs"
+            href={basePath}
             active={!activeCategorySlug}
           />
           {categories.map((c) => (
@@ -53,7 +55,7 @@ export function CatalogBrowser({
               key={c.key}
               label={c.label}
               count={c.count}
-              href={`/designs/${c.slug}`}
+              href={`${basePath}/${c.slug}`}
               active={c.slug === activeCategorySlug}
             />
           ))}

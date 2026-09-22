@@ -1,3 +1,4 @@
+import { getCatalogueDesign, catalogueDesigns } from "@/lib/catalogue-designs";
 // components/catalog/catalog-data.ts — normalization + merchandising layer over
 // lib/data/designs.json (snake_case, freeform finishes) into a clean typed shape.
 // This module OWNS category display mapping, non-empty-category discipline,
@@ -215,7 +216,7 @@ export function getAllDesigns(): CatalogDesign[] {
 }
 
 export function getDesign(slug: string): CatalogDesign | undefined {
-  return BY_SLUG.get(slug);
+  return getCatalogueDesign(slug) ?? BY_SLUG.get(slug);
 }
 
 export function getByCategoryKey(key: string): CatalogDesign[] {
@@ -264,7 +265,7 @@ export function getCategoryBySlug(
  * (index-based, no randomness) so it stays stable across SSG builds.
  */
 export function relatedDesigns(design: CatalogDesign, n = 4): CatalogDesign[] {
-  const inCategory = ALL.filter((d) => d.category === design.category);
+  const inCategory = (getCatalogueDesign(design.slug) ? catalogueDesigns : ALL).filter((d) => d.category === design.category);
   const idx = inCategory.findIndex((d) => d.slug === design.slug);
   if (idx === -1) {
     return inCategory.filter((d) => d.slug !== design.slug).slice(0, n);
