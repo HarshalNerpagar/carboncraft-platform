@@ -37,6 +37,7 @@ type GtagWindow = Window & {
   gtag?: (...args: unknown[]) => void;
   fbq?: (...args: unknown[]) => void;
   dataLayer?: unknown[];
+  __ccGaExternalPageView?: boolean;
 };
 
 /* ────────────── first-party beacon (admin Website Analytics) ──────────────
@@ -90,9 +91,14 @@ export function trackPageView(): void {
   if (typeof window === "undefined") return;
   getAcquisition();
   if (lastPixelPath !== window.location.pathname) {
+    const initialView = lastPixelPath === undefined;
     lastPixelPath = window.location.pathname;
     sendMetaEvent("track", "PageView", pixelPageContext());
-    sendGoogleEvent("page_view", { ...pixelPageContext(), page_title:document.title });
+    // Hosting's Google tag already sends the document's first view. App Router
+    // transitions still need explicit events; local builds own their first view too.
+    if (!initialView || !(window as GtagWindow).__ccGaExternalPageView) {
+      sendGoogleEvent("page_view", { ...pixelPageContext(), page_title:document.title });
+    }
   }
   beacon("page_view", {});
 }

@@ -5,11 +5,16 @@ const origin=process.env.CATALOGUE_ORIGIN||'http://127.0.0.1:4196';
  await p.route('**/*',async r=>{const u=new URL(r.request().url());
   if(u.origin===origin){if(u.pathname==='/api/track')return r.fulfill({status:200,body:'{}'});return r.continue();}
   if(u.hostname==='www.googletagmanager.com'&&u.pathname==='/gtag/js')return r.continue();
-  if(u.pathname.includes('/collect')){ga.push(u);return r.fulfill({status:204});}
+  if(u.pathname.includes('/collect')){
+   const lines=(r.request().postData()||'').split(/\r?\n/).filter(Boolean);
+   for(const line of lines.length?lines:['']){const e=new URL(u);for(const[k,v]of new URLSearchParams(line))e.searchParams.set(k,v);ga.push(e);}
+   return r.fulfill({status:204});
+  }
   return r.abort();
  });
  await p.goto(origin+'/designs');await p.waitForTimeout(1800);
- await p.locator('.category-strip a[href$="/prestige"]').click();await p.waitForTimeout(1800);
+ await p.locator('.category-strip a[href$="/prestige"]').click();
+ for(let i=0;i<20&&ga.filter(u=>u.searchParams.get('en')==='page_view').length<2;i++)await p.waitForTimeout(500);
  const views=ga.filter(u=>u.searchParams.get('en')==='page_view');
  assert.equal(views.length,2);assert(views[0].searchParams.get('dl').endsWith('/designs'));assert(views[1].searchParams.get('dl').endsWith('/designs/prestige'));
  assert(views.every(u=>u.searchParams.get('tid')==='G-LLXMY0GFRC'));

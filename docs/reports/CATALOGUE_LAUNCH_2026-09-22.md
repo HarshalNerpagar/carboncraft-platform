@@ -13,7 +13,7 @@ Recommend adding further finish renders in batches based on sales. Do not advert
 ## Validation
 
 - Production Next build, TypeScript and targeted ESLint passed.
-- 23 isolated frontend payment/acquisition/tracking unit tests passed.
+- 24 isolated frontend payment/acquisition/tracking unit tests passed.
 - 18 isolated backend payment-truth tests passed: captured amount/currency/order matching, invalid signatures, duplicate callback/webhook races, provisional orders and recovery failures.
 - 2 backend finish tests passed, covering all four body finishes against misleading design names and legacy mappings.
 - Browser layout and navigation tests passed at 320, 360, 390, 430, 768, 1024 and 1440 px. Repeated against the public domain after launch. Shared chrome, 14-design rails, text-only See more, single collapsed search, favourites, filters, all-collections reset, history and horizontal category position verified.
@@ -31,7 +31,7 @@ GA4 now explicitly measures pathname changes and buffers events before its SDK i
 
 Meta `PageView`, `ViewContent`, `InitiateCheckout` and `Purchase` were checked in the checkout browser tests. Purchase is gated on server payment verification and carries the backend's stable event ID. Reload does not create another acquisition purchase.
 
-Google's real SDK generated one collection request for the initial catalogue and one for a client-side category navigation. Both configured IDs were verified again on the public domain. The post-launch audit also found a hosting-injected Google tag producing an additional initial page view; resolving that duplicate is the remaining tracking follow-up at this checkpoint. **All analytics collection and first-party test beacons were intercepted** to keep test activity out of reporting. Dashboard receipt/attribution was not independently verified; this validation establishes browser integration and payload correctness, not a claim of GA Realtime or Meta Events Manager confirmation. This release does not add or claim a new Meta Conversions API integration.
+Google's real SDK generated one collection request for the initial catalogue and one for a client-side category navigation. Both configured IDs were verified again on the public domain. The post-launch audit found a hosting-injected Google tag producing an additional initial page view. The app now recognises that same tag, avoids loading/configuring it twice, lets it own the initial document view, and measures later App Router transitions itself. Public-domain SDK requests confirmed exactly two page views for the initial page and category change, including batched collection requests. **All analytics collection and first-party test beacons were intercepted** to keep test activity out of reporting. Dashboard receipt/attribution was not independently verified; this validation establishes browser integration and payload correctness, not a claim of GA Realtime or Meta Events Manager confirmation. This release does not add or claim a new Meta Conversions API integration.
 
 Payment tests used mocks; no money was charged and no test customer notifications were sent. Production credentials were checked for presence/live mode without printing them. Backend payment tests had network disabled.
 
@@ -54,3 +54,7 @@ Caddy backup and screenshots: `/opt/carboncraft/backups/catalogue-launch-2026092
 To roll back the website, retag its saved image as `carboncraft-website-next:latest`, run `docker compose up -d --no-deps --no-build website-next`, restore `Caddyfile.before` from the backup directory, validate and reload Caddy. This restores the original `/designs` and the separate preview. If needed, similarly retag the saved backend and queue images as `carboncraft-backend:latest` / `carboncraft-queue-worker:latest`, and recreate only those services. Do not rebuild during rollback.
 
 Test entry points are under `new-website/tests/catalogue-launch/`, with the shared browser regression at `new-website/tests/catalogue-preview/browser.cjs`. Payment/load scripts refuse non-local targets. Post-launch browser checks only browse publicly and never create gateway orders.
+
+## Desktop review
+
+The launch checkpoint is `ab3121d`. Desktop/laptop rails now show four cards instead of five, approximately 25% wider. Mobile retains its existing card size. Live widths checked at 390, 1024, 1280, 1440 and 1920 pixels without overflow.

@@ -382,3 +382,11 @@ test('GA4 queues early events, sends one page view per path, and deduplicates IN
  window.location.pathname='/designs/travel';a.trackPageView();
  assert.equal(calls.filter(x=>x[1]==='page_view').length,2);
 });
+
+test('a hosting-installed Google tag owns only the initial document view; app navigation still tracks once',()=>{
+ const pixels=browser();const calls=[];window.__ccGaExternalPageView=true;window.gtag=(...x)=>calls.push(x);
+ const a=loader()('lib/analytics.ts');a.trackPageView();a.trackPageView();
+ assert.equal(calls.filter(x=>x[1]==='page_view').length,0);assert.equal(pixels.filter(x=>x[1]==='PageView').length,1);
+ window.location.pathname='/designs/prestige';a.trackPageView();a.trackPageView();
+ assert.equal(calls.filter(x=>x[1]==='page_view').length,1);assert.equal(pixels.filter(x=>x[1]==='PageView').length,2);
+});

@@ -143,15 +143,19 @@ export default function RootLayout({
             forwards funnel events to window.gtag once this is on the page. */}
         {GA_ID && (
           <>
-            <Script
-              src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
-              strategy="afterInteractive"
-            />
             <Script id="ga-init" strategy="beforeInteractive">
               {`window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
-gtag('config', '${GA_ID}', {send_page_view: false});
+// The hosting layer can install this same Google tag before the app starts.
+window.__ccGaExternalPageView = Array.isArray(window.google_tags_first_party) && window.google_tags_first_party.includes('${GA_ID}');
+if (!window.__ccGaExternalPageView) {
+  gtag('js', new Date());
+  gtag('config', '${GA_ID}', {send_page_view: false});
+  var gaScript = document.createElement('script');
+  gaScript.async = true;
+  gaScript.src = 'https://www.googletagmanager.com/gtag/js?id=${GA_ID}';
+  document.head.appendChild(gaScript);
+}
 window.dispatchEvent(new Event('cc:ga-ready'));`}
             </Script>
           </>
