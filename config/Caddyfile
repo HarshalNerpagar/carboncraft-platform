@@ -104,6 +104,14 @@
 
     @website host carboncraft.in www.carboncraft.in
     handle @website {
+        # Isolated catalogue review. Current /designs and checkout remain on Next.js.
+        redir /catalogue-preview /catalogue-preview/ 308
+        handle_path /catalogue-preview/* {
+            header Cache-Control "no-store"
+            header X-Robots-Tag "noindex, nofollow"
+            reverse_proxy carboncraft_catalogue_preview:80
+        }
+
         # Enable compression with zstd (best) and gzip fallback
         encode zstd gzip {
             minimum_length 512
