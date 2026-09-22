@@ -104,12 +104,16 @@
 
     @website host carboncraft.in www.carboncraft.in
     handle @website {
-        # Isolated catalogue review. Current /designs and checkout remain on Next.js.
-        redir /catalogue-preview /catalogue-preview/ 308
-        handle_path /catalogue-preview/* {
+        # Native review build of the existing Next.js app, with shared site chrome.
+        # Keep its chunks isolated from the unchanged production build.
+        handle_path /catalogue-preview/_build/* {
+            reverse_proxy carboncraft_catalogue_next:3000
+        }
+        @catalogue_review path /catalogue-preview /catalogue-preview/* /catalogue-preview-assets/*
+        handle @catalogue_review {
             header Cache-Control "no-store"
             header X-Robots-Tag "noindex, nofollow"
-            reverse_proxy carboncraft_catalogue_preview:80
+            reverse_proxy carboncraft_catalogue_next:3000
         }
 
         # Enable compression with zstd (best) and gzip fallback

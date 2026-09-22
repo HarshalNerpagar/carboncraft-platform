@@ -12,6 +12,12 @@ const nextConfig: NextConfig = {
   // Standalone server output for the Docker runner (minimal server.js + traced
   // node_modules; public/ and .next/static are copied in by the Dockerfile).
   output: "standalone",
+  // Dedicated static namespace for the isolated review deployment. Normal builds
+  // retain their existing URLs; the preview uses the same app and shared chrome.
+  ...(process.env.CATALOGUE_PREVIEW_BUILD === "1" ? {
+    assetPrefix: "/catalogue-preview/_build",
+    deploymentId: "catalogue-preview-v3",
+  } : {}),
   images: {
     // Card renders + customer product images are served from the Shopify CDN.
     remotePatterns: [
