@@ -28,7 +28,14 @@ import MessageList from './MessageList';
 import MessageInput from './MessageInput';
 import type { Message } from '../../types';
 
+// Lead desk drafts stay in memory only, never browser storage or analytics.
+const leadDeskDrafts = new Map<string, string>();
+
 interface ChatPanelProps {
+  draftKey?: string;
+  hideHeader?: boolean;
+  composerBlockedReason?: string;
+  onMessageSent?: () => void;
   onShowTransferModal: () => void;
   onShowCustomerPanel?: () => void;
   onBack?: () => void;
@@ -38,6 +45,10 @@ interface ChatPanelProps {
 }
 
 function ChatPanel({
+  draftKey,
+  hideHeader = false,
+  composerBlockedReason,
+  onMessageSent,
   onShowTransferModal,
   onShowCustomerPanel,
   onBack,
@@ -83,7 +94,12 @@ function ChatPanel({
   }, [selectedConversationId, isConnected, subscribe, unsubscribe]);
 
   // Message input state
-  const [messageInput, setMessageInput] = useState('');
+  const [messageInput, setMessageInput] = useState(() => draftKey ? leadDeskDrafts.get(draftKey) || '' : '');
+  useEffect(() => {
+    if (!draftKey) return;
+    if (messageInput) leadDeskDrafts.set(draftKey, messageInput);
+    else leadDeskDrafts.delete(draftKey);
+  }, [draftKey, messageInput]);
 
   // Reply-to-message state
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
@@ -130,7 +146,7 @@ function ChatPanel({
 
   // Handlers
   const handleSendMessage = useCallback(async () => {
-    if (!messageInput.trim() || !selectedConversationId) return;
+    if (composerBlockedReason || !messageInput.trim() || !selectedConversationId) return;
 
     try {
       await sendMessageMutation.mutateAsync({
@@ -138,26 +154,29 @@ function ChatPanel({
         content: messageInput,
         replyToMessageId: replyToMessage?.id,
       });
+      if (draftKey) leadDeskDrafts.delete(draftKey);
       setMessageInput('');
       setReplyToMessage(null); // Clear reply state after sending
+      onMessageSent?.();
     } catch (error) {
       console.error('Failed to send message:', error);
     }
-  }, [messageInput, selectedConversationId, sendMessageMutation, replyToMessage]);
+  }, [messageInput, selectedConversationId, sendMessageMutation, replyToMessage, composerBlockedReason, onMessageSent, draftKey]);
 
   // Send the MetalExpress catalogue carousel (Instagram only) to the customer.
   const handleSendCatalogue = useCallback(async () => {
-    if (!selectedConversationId) return;
+    if (composerBlockedReason || !selectedConversationId) return;
     if (!window.confirm('Send the MetalExpress catalogue (5 designs) to this customer?')) return;
     try {
       await sendCatalogueMutation.mutateAsync({ conversationId: selectedConversationId });
+      onMessageSent?.();
     } catch (error: any) {
       console.error('Failed to send catalogue:', error);
       const detail = error?.response?.data?.detail;
       const msg = typeof detail === 'string' ? detail : (detail?.message ?? 'Please try again.');
       alert('Could not send catalogue: ' + msg);
     }
-  }, [selectedConversationId, sendCatalogueMutation]);
+  }, [selectedConversationId, sendCatalogueMutation, composerBlockedReason, onMessageSent]);
 
   // Handle reply to message
   const handleReplyToMessage = useCallback((message: Message) => {
@@ -173,7 +192,7 @@ function ChatPanel({
   const handleFileSelect = useCallback(
     async (event: React.ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
-      if (!file || !selectedConversationId) return;
+      if (composerBlockedReason || !file || !selectedConversationId) return;
 
       // Validate file size (16MB max)
       if (file.size > 16 * 1024 * 1024) {
@@ -186,6 +205,7 @@ function ChatPanel({
           conversationId: selectedConversationId,
           file,
         });
+        onMessageSent?.();
       } catch (error: any) {
         console.error('Failed to upload file:', error);
         alert('Failed to upload file. Please try again.');
@@ -194,7 +214,7 @@ function ChatPanel({
       // Reset input
       event.target.value = '';
     },
-    [selectedConversationId, uploadFileMutation]
+    [selectedConversationId, uploadFileMutation, composerBlockedReason, onMessageSent]
   );
 
   const handleAssignToMe = useCallback(async () => {
@@ -280,7 +300,7 @@ function ChatPanel({
         </div>
       )}
       {/* Chat Header */}
-      <ChatHeader
+      {!hideHeader && <ChatHeader
         conversation={selectedConversation}
         agents={agents}
         currentAgentId={agent?.id}
@@ -296,7 +316,7 @@ function ChatPanel({
         onReopen={handleReopen}
         onMarkUnread={handleMarkUnread}
         isResolving={updateConversationMutation.isPending}
-      />
+      />}
 
       <OrderContextBar context={selectedConversation.order_context} onShowHistory={onShowCustomerPanel} />
 
@@ -312,7 +332,9 @@ function ChatPanel({
         keyboardVisible={keyboardVisible}
       />
 
-      {/* Message Input */}
+      {/* Lead desk ownership guard is opt-in; the regular Inbox is unchanged. */}
+      {composerBlockedReason && <p role="status" className="shrink-0 border-t border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-900">{composerBlockedReason}</p>}
+      <fieldset disabled={!!composerBlockedReason} className="m-0 min-w-0 shrink-0 border-0 p-0">
       <MessageInput
         value={messageInput}
         onChange={setMessageInput}
@@ -326,6 +348,7 @@ function ChatPanel({
         onSendCatalogue={handleSendCatalogue}
         isSendingCatalogue={sendCatalogueMutation.isPending}
       />
+      </fieldset>
     </div>
   );
 }

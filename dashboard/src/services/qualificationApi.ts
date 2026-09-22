@@ -11,6 +11,8 @@ export interface QualificationFilters {
   days: number;
   version: string;
   cohort: string;
+  owner?: "all" | "mine" | "unassigned";
+  search?: string;
 }
 export interface QualificationLead {
   conversation_id: string;
@@ -20,11 +22,23 @@ export interface QualificationLead {
   priority_score: number;
   priority_reasons: string[];
   status: string;
+  response_state:
+    | "needs_reply"
+    | "waiting_customer"
+    | "bot_active"
+    | "recovery"
+    | "resolved"
+    | "stopped";
+  waiting_since?: string | null;
+  last_human_reply_at?: string | null;
+  last_customer_preview?: string | null;
   assigned_agent_id?: string | null;
   assigned_agent_name?: string | null;
   stage: string;
   language: string | null;
   service?: string | null;
+  colour?: string | null;
+  product_family?: string | null;
   design?: string | null;
   last_activity_at: string | null;
   button_selections: number;
@@ -38,6 +52,7 @@ export interface QualificationOverview {
   rollout: { enabled: boolean; version: string; cohort: string };
   totals: {
     people: number;
+    conversations?: number;
     awaiting_team: number;
     ready: number;
     button_selections: number;
@@ -48,6 +63,12 @@ export interface QualificationOverview {
     delivered_messages?: number;
     read_messages?: number;
     failed_messages?: number;
+    provider_rejected_messages?: number;
+    local_validation_failures?: number;
+    ambiguous_messages?: number;
+    cancelled_messages?: number;
+    receipt_failed_messages?: number;
+    pending_messages?: number;
   };
   queues: Record<string, number>;
   steps: {
@@ -57,8 +78,21 @@ export interface QualificationOverview {
     selected: number;
     people: number;
   }[];
+  cards?: {
+    key: string;
+    label: string;
+    sent: number;
+    selected: number;
+    people: number;
+  }[];
   actions: { key: string; label: string; selections: number; people: number }[];
-  links: { key: string; label: string; opens: number; people: number }[];
+  links: {
+    key: string;
+    label: string;
+    opens: number;
+    people: number;
+    accepted_recipients?: number;
+  }[];
   versions: string[];
   cohorts: string[];
 }
