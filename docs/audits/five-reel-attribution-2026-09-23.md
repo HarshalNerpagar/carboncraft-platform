@@ -1,0 +1,7 @@
+# Five-Reel Sales attribution — 23 September 2026
+
+Founder authorized five-creative website Sales launch at₹2,500/day. Added five bounded D02 creative labels (`ace-hv23`, `crown-hv23`, `millionaires-hv23`, `bitcoin-hv23`, `company-hv23`) to website WhatsApp assistance decorator. Exact paid ad/set/campaign IDs already persisted in the first-touch record; labels now retain corresponding inferred WhatsApp assistance. Replacing an earlier tag stays idempotent. No customer sends, payment creation, pricing or CAPI changes.
+
+25 isolated website acquisition/payment tests and TypeScript passed; production Docker build passed. Deployed only website-next, verified healthy. Rollback image `carboncraft-website-next:before-five-reels-20260923`. Live 390px browser checks passed all five using actual prepared Meta IDs: catalogue→new product→checkout retains exact identity, pointerdown adds correct WhatsApp marker, no premature Purchase, no runtime errors. External tracking/non-GET requests intercepted; no financial transaction or WhatsApp navigation performed. Evidence `/tmp/cc-five-live-browser-result.json`. Initial browser assertion checked SSR href before the existing interaction-time decorator; corrected the test to dispatch pointerdown. This was not an observed customer-facing bug.
+
+Current server-side Purchase receipt coverage remains unverified. Verified CRM payments remain primary acquisition truth. Root ads execution and ID manifest are in `/opt/carboncraft-ads/docs/experiments/d02-five-launch-2026-09-23.md`.

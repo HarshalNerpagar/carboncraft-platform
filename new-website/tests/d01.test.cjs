@@ -390,3 +390,17 @@ test('a hosting-installed Google tag owns only the initial document view; app na
  window.location.pathname='/designs/prestige';a.trackPageView();a.trackPageView();
  assert.equal(calls.filter(x=>x[1]==='page_view').length,1);assert.equal(pixels.filter(x=>x[1]==='PageView').length,2);
 });
+
+
+test("five-Reel Sales restart retains distinct assistance markers and first-touch IDs", () => {
+  const a = loader()("lib/acquisition.ts");
+  for (const key of ["ace-hv23", "crown-hv23", "millionaires-hv23", "bitcoin-hv23", "company-hv23"]) {
+    const q = query.replaceAll("D01", "D02").replaceAll("d01", "d02").replace("ace-control", key);
+    const s = storage(); const first = a.captureAcquisition(s, q, "/designs");
+    assert.equal(first.utm_content, key);
+    assert.equal(a.captureAcquisition(s, "", "/checkout").ad_id, first.ad_id);
+    const help = a.attributedWhatsAppUrl("https://wa.me/918999010753?text=Help%20%5Bad%3Aweb-d02-prospecting-ace-control%5D", first);
+    assert.equal(new URL(help).searchParams.get("text"), `Help [ad:web-d02-prospecting-${key}]`);
+    assert.equal(a.attributedWhatsAppUrl(help, first), help);
+  }
+});
