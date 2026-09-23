@@ -40,3 +40,13 @@ UPI intent acceptance depends on the app, browser and receiving account; persona
 `backend/tests/test_upi_checkout.py` runs only against the isolated `*_qualification_runtime_test_20260921` PostgreSQL database; it refuses production. Covers actual HTTP, API-key exemption, permissions, concurrency, ledger preservation, duplicate references and expiry/recipient/balance changes. Run `test_d01_payment_truth.py` alongside it for existing money semantics.
 
 Migration `direct_upi_001` adds only two new tables. Rollback by restoring previous backend/dashboard images while retaining tables and audit records; do not drop tables after real receipts are recorded. Pre-change git checkpoint: `d89f9fe`.
+
+## Release 2026-09-24
+
+Feature commit: `fbf96ce` (the backend request/model groundwork was also captured by the concurrent workspace checkpoint `d03e1ae`).
+
+Deployed backend/dashboard tags: `carboncraft-backend:direct-upi-20260924`, `carboncraft-dashboard:direct-upi-20260924`. Rollback tags: corresponding `before-direct-upi-20260924` tags. Both services verified healthy; public checkout HTML returns 200 with private/no-index headers, invalid tokens return 404 without requiring staff login. Migration applied to `direct_upi_001`; CarbonCraft profile enabled with the user-supplied recipient and production WhatsApp destination.
+
+Because unrelated UAE work was progressing in the shared checkout, release artifacts preserve the previously running backend and dashboard and overlay the UPI feature only. The dashboard release context is `/tmp/cc-upi-dashboard/dashboard`; backend context is `/tmp/cc-upi-release`. This avoids shipping incomplete unrelated currency work. The shared Git history retains both sets of work.
+
+Validation: 19 backend checks passed (UPI integration plus payment truth tests); browser checkout and CRM component checks passed. No real customer payment requests or outbound messages were generated. Physical-device UPI app acceptance for the personal receiving ID remains a user acceptance check; no real money transfer was performed.
