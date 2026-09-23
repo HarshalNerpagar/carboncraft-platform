@@ -15,7 +15,10 @@ import { WhatsAppIcon } from "@/components/ui";
 import { WhatsAppLink } from "@/components/home/WhatsAppLink";
 import { cn } from "@/lib/cn";
 
+import { marketPath, type Market, formatAED, UAE_PRICE } from "@/lib/market";
+
 interface HeaderNavProps {
+  market?: Market;
   totalDesigns: number;
   totalReviews: number;
 }
@@ -37,14 +40,16 @@ function isActive(pathname: string, def: NavLinkDef): boolean {
 
 function Wordmark({
   onDark = false,
+  market = "IN",
   onClick,
 }: {
   onDark?: boolean;
+  market?: Market;
   onClick?: () => void;
 }) {
   return (
     <Link
-      href="/"
+      href={marketPath("/", market)}
       onClick={onClick}
       className={cn("shrink-0", onDark ? "text-paper" : "text-ink")}
     >
@@ -90,14 +95,14 @@ function DesktopLink({ def, active }: { def: NavLinkDef; active: boolean }) {
   );
 }
 
-export function HeaderNav({ totalDesigns, totalReviews }: HeaderNavProps) {
+export function HeaderNav({ totalDesigns, totalReviews, market = "IN" }: HeaderNavProps) {
   const pathname = usePathname() ?? "/";
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
   const hamburgerRef = useRef<HTMLButtonElement>(null);
 
-  const links: NavLinkDef[] = [
+  const rawLinks: NavLinkDef[] = [
     {
       label: "Designs",
       href: "/designs",
@@ -126,8 +131,9 @@ export function HeaderNav({ totalDesigns, totalReviews }: HeaderNavProps) {
     { label: "Contact", href: "/contact", match: ["/contact"] },
     { label: "Track order", href: "/track", match: ["/track"] },
   ];
+  const links = rawLinks.map(l => ({...l, href: marketPath(l.href, market), match: l.match.map(p => marketPath(p, market))}));
   // Desktop keeps /custom inside the Designs index instead of the top row.
-  const desktopLinks = links.filter((l) => l.href !== "/custom");
+  const desktopLinks = links.filter((l) => l.href !== marketPath("/custom", market));
 
   // Close every open surface on navigation (state adjustment during render —
   // covers browser back/forward, which never fires the links' onClick).
@@ -193,7 +199,7 @@ export function HeaderNav({ totalDesigns, totalReviews }: HeaderNavProps) {
         )}
       >
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <Wordmark />
+          <Wordmark market={market} />
 
           {/* Desktop nav — plain links only (category browsing lives on /designs). */}
           <nav aria-label="Primary" className="hidden md:block">
@@ -210,7 +216,7 @@ export function HeaderNav({ totalDesigns, totalReviews }: HeaderNavProps) {
           <div className="flex items-center gap-2 sm:gap-3">
             <WhatsAppButton />
             <Link
-              href="/designs"
+              href={marketPath("/designs", market)}
               className="hidden min-h-[44px] items-center rounded-[var(--radius-pill)] bg-ink px-5 text-sm font-semibold text-paper transition-colors hover:bg-black active:scale-[0.98] md:inline-flex"
             >
               {COPY.ctaChooseDesign}
@@ -255,7 +261,7 @@ export function HeaderNav({ totalDesigns, totalReviews }: HeaderNavProps) {
           className="drawer-in fixed inset-0 z-50 flex flex-col bg-ink-deep md:hidden"
         >
           <div className="flex items-center justify-between border-b border-spotlight-border px-4 py-3">
-            <Wordmark onDark onClick={() => setMenuOpen(false)} />
+            <Wordmark market={market} onDark onClick={() => setMenuOpen(false)} />
             <button
               data-autofocus
               type="button"
@@ -323,11 +329,11 @@ export function HeaderNav({ totalDesigns, totalReviews }: HeaderNavProps) {
 
           <div className="border-t border-spotlight-border px-4 pb-6 pt-4">
             <p className="text-xs text-spotlight-muted">
-              {formatINR(PRICING.classic.self)} every design · free India shipping
+              {market === "AE" ? `${formatAED(UAE_PRICE)} · shipping and import charges included` : `${formatINR(PRICING.classic.self)} every design · free India shipping`}
             </p>
             <div className="mt-3 flex flex-col gap-2.5">
               <Link
-                href="/designs"
+                href={marketPath("/designs", market)}
                 onClick={() => setMenuOpen(false)}
                 className="inline-flex min-h-[48px] items-center justify-center rounded-[var(--radius-pill)] bg-paper px-6 text-base font-semibold text-ink active:scale-[0.98]"
               >

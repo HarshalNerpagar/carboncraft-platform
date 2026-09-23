@@ -7,9 +7,10 @@ import { getAllDesigns } from "@/components/catalog/catalog-data";
 import reviews from "@/lib/data/reviews.json";
 import { HeaderNav } from "./HeaderNav";
 
-export function Header() {
+export function Header({ market = "IN" }: { market?: "IN" | "AE" }) {
   return (
     <HeaderNav
+      market={market}
       totalDesigns={getAllDesigns().length}
       totalReviews={(reviews as unknown[]).length}
     />

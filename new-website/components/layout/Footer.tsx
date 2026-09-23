@@ -14,6 +14,8 @@ import { WhatsAppLink } from "@/components/home/WhatsAppLink";
 import { LockIcon, WhatsAppIcon } from "@/components/ui";
 import { jsonLdString } from "@/lib/seo/jsonld";
 
+import { marketPath, type Market } from "@/lib/market";
+
 const POLICIES = [
   { label: "Contact", href: "/contact" },
   { label: "Refunds", href: "/refund-policy" },
@@ -23,7 +25,7 @@ const POLICIES = [
 ];
 
 /** Organization JSON-LD — ONE phone (plan/05 SEO), Nashik workshop. */
-function OrganizationJsonLd() {
+function OrganizationJsonLd({market}: {market: Market}) {
   const data = {
     "@context": "https://schema.org",
     "@type": "Organization",
@@ -37,7 +39,7 @@ function OrganizationJsonLd() {
       "@type": "ContactPoint",
       telephone: `+${WHATSAPP_NUMBER}`,
       contactType: "customer support",
-      areaServed: "IN",
+      areaServed: market,
       availableLanguage: ["en", "hi"],
     },
     email: "carboncraft.internal@gmail.com",
@@ -62,15 +64,15 @@ function OrganizationJsonLd() {
   );
 }
 
-export function Footer() {
+export function Footer({market = "IN"}: {market?: Market}) {
   return (
     <footer className="border-t border-steel-light bg-paper">
-      <OrganizationJsonLd />
+      <OrganizationJsonLd market={market} />
       {/* Extra bottom padding below md clears the fixed bottom reserve bar. */}
       <div className="mx-auto max-w-[1200px] px-4 py-8 pb-28 sm:px-6 md:pb-8">
         {/* Brand + contact */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <Link href="/" className="text-ink">
+          <Link href={marketPath("/", market)} className="text-ink">
             <span className="display text-lg leading-none">
               Carbon<span className="text-text-muted">Craft</span>
             </span>
@@ -99,7 +101,7 @@ export function Footer() {
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
             {POLICIES.map((l) => (
               <li key={l.href}>
-                <Link href={l.href} className="hover:text-ink">
+                <Link href={marketPath(l.href, market)} className="hover:text-ink">
                   {l.label}
                 </Link>
               </li>

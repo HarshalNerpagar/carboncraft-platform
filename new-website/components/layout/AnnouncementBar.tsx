@@ -3,11 +3,13 @@
 // away — we do neither: this never rotates.
 import { formatINR, PRICING, GUARANTEES } from "@/lib/constants";
 
-export function AnnouncementBar() {
+import { type Market, formatAED, UAE_PRICE } from "@/lib/market";
+
+export function AnnouncementBar({market = "IN"}: {market?: Market}) {
   const items = [
-    "Free India shipping",
-    `${formatINR(PRICING.classic.self)} every design`,
-    GUARANTEES.chipSafe,
+    market === "AE" ? "UAE shipping & import charges included" : "Free India shipping",
+    market === "AE" ? formatAED(UAE_PRICE) : `${formatINR(PRICING.classic.self)} every design`,
+    market === "AE" ? "Self-transfer kit" : GUARANTEES.chipSafe,
   ];
   return (
     <div className="w-full border-b border-steel-light bg-surface">
