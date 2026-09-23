@@ -413,10 +413,10 @@ export function ProductConfigurator({
               variant="primary"
               className="w-full"
             >
-              {market === "AE" ? "View UAE order preview" : COPY.ctaReserveDesign(tier)}
+              {market === "AE" ? "Reserve this design for AED 49" : COPY.ctaReserveDesign(tier)}
               <ArrowRightIcon size={18} />
             </Button>
-            <p className="mt-3 text-sm text-text-muted">{market === "AE" ? "UAE preview · AED 49 advance refundable until engraving starts. Payment is not currently available." : purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
+            <p className="mt-3 text-sm text-text-muted">{market === "AE" ? "AED 349 total · AED 300 before dispatch · AED 49 advance refundable until engraving starts." : purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
           </div>
         </div>
       </div>
@@ -426,7 +426,7 @@ export function ProductConfigurator({
         className="lg:hidden"
         action={
           <Button href={purchaseEnabled ? checkoutHref : undefined} disabled={!purchaseEnabled} onClick={onReserve} variant="primary">
-            {market === "AE" ? "View order preview" : `Reserve for ${formatINR(depositFor(tier))}`}
+            {market === "AE" ? "Reserve for AED 49" : `Reserve for ${formatINR(depositFor(tier))}`}
             <ArrowRightIcon size={16} />
           </Button>
         }
