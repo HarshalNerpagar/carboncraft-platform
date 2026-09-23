@@ -197,6 +197,10 @@ class OrderTrackingUpdate(BaseModel):
 
 
 class OrderResponse(BaseModel):
+    currency: str = "INR"
+    market: str = "IN"
+    shipping_country: str = "IN"
+
     """Full order response schema (extended for CRM)."""
 
     id: UUID

@@ -47,3 +47,18 @@ class CaptureCurrencyTests(unittest.TestCase):
         self.assertEqual((built.market,built.currency,built.shipping_country),('AE','AED','AE'))
         self.assertEqual(built.website_advance_amount,Decimal('49'))
         self.assertEqual(built.subtotal,Decimal('349'))
+
+class BalanceMintTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_aed_balance_works_with_new_checkout_disabled(self):
+        from app.api.website import orders as api
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock,patch,Mock
+        from uuid import uuid4
+        b=SimpleNamespace(slug='carboncraft',id=uuid4())
+        existing=SimpleNamespace(brand_id=b.id,amount=Decimal('349'),advance_paid=Decimal('49'),balance_paid=Decimal('0'),currency='AED')
+        client=Mock();client.order.create.return_value={'id':'order_balance_test'}
+        with patch.object(api.settings,'uae_checkout_enabled',False),patch.object(api.settings,'razorpay_key_id','test'),patch.object(api.settings,'razorpay_key_secret','test'),patch.object(api.OrderService,'get_order_by_number',AsyncMock(return_value=existing)),patch.object(api.razorpay,'Client',return_value=client):
+            result=await api.create_razorpay_order_for_checkout(amount=300,order={'kind':'balance','orderNumber':'CC-TEST','market':'AE','currency':'AED'},db=AsyncMock(),brand=b)
+        self.assertEqual(result.currency,'AED')
+        self.assertEqual(client.order.create.call_args.args[0]['amount'],30000)
+        self.assertEqual(client.order.create.call_args.args[0]['currency'],'AED')

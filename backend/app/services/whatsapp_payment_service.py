@@ -1109,6 +1109,9 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
         if not order:
             raise WhatsAppPaymentError(f"Order {order_id} not found")
 
+        if (getattr(order, "currency", None) or "INR") != "INR":
+            raise WhatsAppPaymentError("Use the international Razorpay balance link for this order; in-chat INR payments are unavailable.")
+
         if not order.customer:
             raise WhatsAppPaymentError("Order has no customer")
 
@@ -1232,6 +1235,9 @@ Our team will contact you shortly for design confirmation. Thank you for choosin
 
         if not order:
             raise WhatsAppPaymentError(f"Order {order_id} not found")
+
+        if (getattr(order, "currency", None) or "INR") != "INR":
+            raise WhatsAppPaymentError("Use the international Razorpay balance link for this order; in-chat INR payments are unavailable.")
 
         if not order.customer:
             raise WhatsAppPaymentError("Order has no customer")
@@ -1365,6 +1371,9 @@ Payment link sent via WhatsApp.
 
         if not order:
             raise WhatsAppPaymentError(f"Order {order_id} not found")
+
+        if (getattr(order, "currency", None) or "INR") != "INR":
+            raise WhatsAppPaymentError("Use the international Razorpay balance link for this order; in-chat INR payments are unavailable.")
 
         if not order.customer:
             raise WhatsAppPaymentError("Order has no customer")

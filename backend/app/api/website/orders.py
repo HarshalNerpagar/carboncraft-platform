@@ -91,6 +91,7 @@ class PaymentDetails(BaseModel):
 class WebsiteOrderCreate(BaseModel):
     """Matches React frontend StreamlinedOrderForm payload."""
 
+    method: Optional[str] = None
     market: str = Field(default="IN", pattern="^(IN|AE)$")
     currency: str = Field(default="INR", pattern="^(INR|AED)$")
     shippingCountry: str = Field(default="IN", pattern="^(IN|AE)$")
@@ -1119,7 +1120,7 @@ async def create_website_order(
                 product_name=data.product.name,
                 amount=verified_payment.amount if verified_payment else Decimal(str(data.paymentDetails.payNow)),
                 payment_type=payment_option,
-                estimated_delivery=delivery_date.strftime("%d %B %Y"),
+                estimated_delivery=delivery_date.strftime("%d %B %Y") if data.market == "IN" else None,
                 brand_id=brand.id,
                 brand_name=brand.name,
                 brand_color=brand.color,
@@ -1141,7 +1142,7 @@ async def create_website_order(
             order_id=order_id_numeric,
             order_number=order.order_number,
             message="Order created successfully",
-            delivery_date=delivery_date.strftime("%Y-%m-%d"),
+            delivery_date=delivery_date.strftime("%Y-%m-%d") if data.market == "IN" else "",
             payment_verified=verified_payment is not None,
             verified_amount=float(verified_payment.amount) if verified_payment else None,
             verified_currency=(order.currency or "INR") if verified_payment else None,
@@ -1242,7 +1243,7 @@ async def complete_order_details(
     # Now that we reliably have email + address, send the branded email confirmation.
     email_to = data.email or (order.customer.email if order.customer else None)
     if email_to:
-        estimated = (
+        estimated = None if (order.market or "IN") == "AE" else (
             order.estimated_delivery.strftime("%d %B %Y") if order.estimated_delivery else "soon"
         )
         asyncio.create_task(
@@ -1303,6 +1304,7 @@ async def card_link_info(
         # QR/UPI orders ask the customer to attach their payment screenshot.
         "collect_payment_proof": bool(order.awaiting_payment_verification),
         # Read-only price summary for the page.
+        "currency": order.currency or "INR", "market": order.market or "IN", "shipping_country": order.shipping_country or "IN",
         "amount": float(order.amount) if order.amount is not None else None,
         "advance_amount": float(order.advance_amount) if order.advance_amount is not None else None,
         "advance_paid": float(order.advance_paid) if order.advance_paid is not None else None,
@@ -1471,6 +1473,7 @@ async def track_order(
             "product": order.card_design,
             "card_type": order.card_type.value if order.card_type else None,
             "total": float(order.amount),
+            "currency": order.currency or "INR", "market": order.market or "IN", "shipping_country": order.shipping_country or "IN",
             "payment_status": order.payment_status.value,
             "tracking_number": order.tracking_number,
             "courier": order.courier,
@@ -1517,18 +1520,6 @@ async def create_razorpay_order_for_checkout(
     requested = Decimal(str(amount))
     market = (order or {}).get("market", "IN")
     currency = (order or {}).get("currency", "INR")
-    if market == "AE":
-        if brand.slug != "carboncraft" or not settings.uae_checkout_enabled:
-            raise HTTPException(status_code=403, detail="UAE checkout is not enabled.")
-        try:
-            validate_market_cart(order, settings.uae_checkout_price_aed)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        if requested != Decimal("49"):
-            raise HTTPException(status_code=400, detail="Amount does not match the UAE offer.")
-    elif market != "IN" or currency != "INR":
-        raise HTTPException(status_code=400, detail="Unsupported market or currency.")
-
     # --- Balance payment mint (new site's /track "pay balance") -----------------
     # The cart body carries {kind: "balance", orderNumber}: validate the amount
     # against THAT order's outstanding balance (server-side truth, not the catalog)
@@ -1584,6 +1575,18 @@ async def create_razorpay_order_for_checkout(
             amount=int(requested * 100),
             currency=existing.currency or "INR",
         )
+
+    if market == "AE":
+        if brand.slug != "carboncraft" or not settings.uae_checkout_enabled:
+            raise HTTPException(status_code=403, detail="UAE checkout is not enabled.")
+        try:
+            validate_market_cart(order, settings.uae_checkout_price_aed)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if requested != Decimal("49"):
+            raise HTTPException(status_code=400, detail="Amount does not match the UAE offer.")
+    elif market != "IN" or currency != "INR":
+        raise HTTPException(status_code=400, detail="Unsupported market or currency.")
 
     # --- Standard checkout mint: validate amount against the brand catalog ------
     # Accepted: any full-payment amount inside a product's min..base(+pickup) range,
@@ -1832,6 +1835,7 @@ async def record_website_balance_payment(
         "payment_status": order.payment_status.value,
         "payment_verified": True,
         "verified_amount": float(payment.amount),
+        "verified_currency": order.currency or "INR",
     }
 
 

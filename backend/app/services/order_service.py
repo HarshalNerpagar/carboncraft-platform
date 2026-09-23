@@ -228,7 +228,7 @@ class OrderService:
             shipping_pincode=data.shipping_pincode,
             razorpay_order_id=data.razorpay_order_id,
             razorpay_payment_id=data.razorpay_payment_id,
-            estimated_delivery=estimated_delivery,
+            estimated_delivery=None if data.market == "AE" else estimated_delivery,
             source=source,
             acquisition=data.acquisition.attribution_dict() if data.acquisition else None,
             confirmed_at=datetime.utcnow() if paid_on_create else None,

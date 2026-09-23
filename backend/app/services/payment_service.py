@@ -806,6 +806,17 @@ Thank you for choosing CarbonCraft! 🙏"""
             razorpay_payment_id, order
         )
 
+        if rz_response.get("status") != "captured":
+            raise ValueError("Balance payment capture is pending")
+        if (getattr(order, "currency", None) or "INR") == "AED":
+            provider_order = self.razorpay_client.order.fetch(rz_response.get("order_id"))
+            notes = provider_order.get("notes") or {}
+            if notes.get("order_number") != order.order_number or provider_order.get("currency") != "AED":
+                raise ValueError("Balance payment does not belong to this order")
+            balance_due = order.amount - (order.advance_paid or Decimal("0")) - (order.balance_paid or Decimal("0"))
+            if not Decimal("0") < verified_amount <= balance_due:
+                raise ValueError("Balance amount exceeds outstanding balance")
+
         if payment is None:
             # Link created outside the normal flow — create the row now.
             payment = Payment(
@@ -817,6 +828,7 @@ Thank you for choosing CarbonCraft! 🙏"""
             )
             self.db.add(payment)
 
+        payment.currency = getattr(order, "currency", None) or "INR"
         payment.amount = verified_amount
         payment.verified_amount = verified_amount
         payment.razorpay_payment_id = razorpay_payment_id

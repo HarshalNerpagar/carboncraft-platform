@@ -272,7 +272,7 @@ async def _capture_website_order(
                 await _send_order_confirmation_notification(
                     phone=notify_phone, customer_name=notify_name, order_number=onum,
                     product_name=notify_product, amount=amount, payment_type="advance",
-                    estimated_delivery=deliv, brand_id=brand.id, brand_name=brand.name,
+                    estimated_delivery=deliv if (order.market or "IN") == "IN" else None, brand_id=brand.id, brand_name=brand.name,
                     brand_color=brand.color, brand_slug=brand.slug, email=notify_email,
                     send_whatsapp=True, send_email=bool(notify_email),
                     razorpay_order_id=razorpay_order_id,
@@ -318,7 +318,7 @@ async def _reconcile_existing_website_order(db, order, payment_id: str, razorpay
             phone=order.shipping_phone, customer_name=order.shipping_name or "Customer",
             order_number=order.order_number, product_name=order.card_design or "your metal card",
             amount=payment.amount, payment_type="advance",
-            estimated_delivery=(date.today() + timedelta(days=7)).strftime("%d %B %Y"),
+            estimated_delivery=(date.today() + timedelta(days=7)).strftime("%d %B %Y") if (order.market or "IN") == "IN" else None,
             brand_id=brand.id, brand_name=brand.name, brand_color=brand.color,
             brand_slug=brand.slug, email=None, send_whatsapp=True, send_email=False,
             razorpay_order_id=razorpay_order_id,

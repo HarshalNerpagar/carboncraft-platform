@@ -24,7 +24,7 @@ def validate_market_cart(cart, price):
         raise ValueError("UAE offer is not configured")
     if cart.get("tier") != "classic" or cart.get("service") != "diy" or cart.get("paymentOption") != "advance":
         raise ValueError("UAE checkout supports Classic self-transfer with an AED 49 advance only")
-    if cart.get("needsPickup") or cart.get("kind") == "custom" or cart.get("customImageRefs"):
+    if cart.get("method") not in (None,"self") or cart.get("needsPickup") or cart.get("kind") == "custom" or cart.get("customImageRefs"):
         raise ValueError("Pickup and custom artwork are unavailable in UAE checkout")
     details = cart.get("paymentDetails") or {}
     try:
