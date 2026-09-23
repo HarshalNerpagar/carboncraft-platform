@@ -96,6 +96,16 @@ class EvidenceSQLTests(unittest.TestCase):
         self.assertEqual(r["orders"][0]["payment_evidence"],"provider_captured")
         self.assertEqual(r["orders"][0]["verified_upfront_inr"],1000)
 
+    def test_unmigrated_schema_keeps_india_measurement_available(self):
+        old=SCHEMAS["orders"]
+        try:
+            SCHEMAS["orders"]=old.replace("currency text,market text,", "")
+            r=read_fixture([fixture_order()],[fixture_payment()])
+            self.assertEqual(r["orders"][0]["verified_upfront_inr"],1000)
+            self.assertEqual(r["orders"][0]["currency"],"INR")
+        finally:
+            SCHEMAS["orders"]=old
+
     def test_aed_receipts_separated_and_currency_mismatch_rejected(self):
         o=fixture_order(currency="AED",market="AE",amount=349,advance_amount=349,advance_paid=349)
         p=fixture_payment(currency="AED",amount=349,verified_amount=349,

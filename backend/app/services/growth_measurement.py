@@ -87,7 +87,7 @@ WITH scoped_orders AS (
  SELECT p.*,o.order_number,
   coalesce(p.brand_id=o.brand_id AND p.status::text='success'
    AND p.payment_type::text IN ('advance','full')
-   AND p.currency=coalesce(o.currency,'INR') AND p.currency IN ('INR','AED')
+   AND p.currency=coalesce(to_jsonb(o)->>'currency','INR') AND p.currency IN ('INR','AED')
    AND p.verified_at IS NOT NULL AND p.verified_at <= '{end}'::timestamptz
    AND p.amount>0
    AND p.amount=CASE WHEN p.payment_type::text='full' THEN o.amount ELSE o.advance_amount END
@@ -122,7 +122,7 @@ WITH scoped_orders AS (
  SELECT * FROM qualified WHERE receipt_rank=1 AND verified_at >= '{since}'::timestamptz
 ), report_orders AS (
  SELECT o.order_number,o.created_at,o.source::text AS checkout_source,
- fp.verified_at AS first_paid_at,fp.currency AS currency,coalesce(o.market,'IN') AS market,
+ fp.verified_at AS first_paid_at,fp.currency AS currency,coalesce(to_jsonb(o)->>'market','IN') AS market,
  fp.amount AS verified_upfront,o.amount AS order_value,
  o.advance_paid AS recorded_advance,o.balance_paid AS recorded_balance,
  CASE WHEN fp.currency='INR' THEN fp.amount END AS verified_upfront_inr,
