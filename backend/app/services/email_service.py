@@ -51,6 +51,7 @@ class EmailService:
         amount: Decimal,
         estimated_delivery: Optional[str] = None,
         track_url: Optional[str] = None,
+        currency: str = "INR",
     ) -> bool:
         """
         Send a branded HTML order-confirmation email. Returns True if sent.
@@ -98,7 +99,7 @@ class EmailService:
       <table style="width:100%;border-collapse:collapse;font-size:14px;color:#333">
         <tr><td style="padding:6px 0;color:#888">Order number</td><td style="padding:6px 0;text-align:right"><strong>{order_number}</strong></td></tr>
         <tr><td style="padding:6px 0;color:#888">Product</td><td style="padding:6px 0;text-align:right">{product_name}</td></tr>
-        <tr><td style="padding:6px 0;color:#888">Amount paid</td><td style="padding:6px 0;text-align:right">&#8377;{amount:,.0f}</td></tr>
+        <tr><td style="padding:6px 0;color:#888">Amount paid</td><td style="padding:6px 0;text-align:right">{currency} {amount:,.2f}</td></tr>
       </table>
       {delivery_html}
       {track_html}

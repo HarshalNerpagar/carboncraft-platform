@@ -146,7 +146,8 @@ async def _capture_website_order(
         amount = Decimal(str(paise)) / Decimal("100")
         if brand.slug == "carboncraft" and (
             pay.get("status") != "captured" or pay.get("order_id") != razorpay_order_id
-            or pay.get("currency") != "INR"
+            or pay.get("currency") != (rzp_order.get("currency") or "INR")
+            or pay.get("currency") not in ("INR", "AED")
         ):
             raise ValueError("Website capture is not yet verified")
         contact = pay.get("contact") or ""
@@ -168,6 +169,8 @@ async def _capture_website_order(
         except Exception as e:
             logger.warning("Razorpay webhook: stash read failed", razorpay_order_id=razorpay_order_id, error=str(e))
 
+        if pay.get("currency") == "AED" and not (stash and isinstance(stash.get("order"), dict)):
+            raise ValueError("AED checkout requires its original cart for reconciliation")
         order = None
         # Try the COMPLETE path from the stashed cart, via the SAME builder the browser
         # uses. Any parse/build error here must NOT lose the payment — fall through to the
@@ -206,6 +209,8 @@ async def _capture_website_order(
 
         # Fall back to a minimal, FLAGGED placeholder (no usable stash). enrich_if_exists
         # =False so a race never downgrades a real order the website already finalized.
+        if order is None and pay.get("currency") == "AED":
+            raise ValueError("AED checkout cart could not be rebuilt; retry reconciliation")
         if order is None:
             notify_name, notify_phone, notify_email = "there", customer_phone, email
             notify_product = "your metal card"
@@ -271,6 +276,7 @@ async def _capture_website_order(
                     brand_color=brand.color, brand_slug=brand.slug, email=notify_email,
                     send_whatsapp=True, send_email=bool(notify_email),
                     razorpay_order_id=razorpay_order_id,
+                    currency=order.currency or "INR",
                 )
             except Exception as e:
                 logger.warning("Razorpay webhook: order_confirm send failed", order_number=onum, error=str(e))
@@ -316,6 +322,7 @@ async def _reconcile_existing_website_order(db, order, payment_id: str, razorpay
             brand_id=brand.id, brand_name=brand.name, brand_color=brand.color,
             brand_slug=brand.slug, email=None, send_whatsapp=True, send_email=False,
             razorpay_order_id=razorpay_order_id,
+            currency=order.currency or "INR",
         )
     await schedule_card_details_request(order, brand_slug=brand.slug)
     return True

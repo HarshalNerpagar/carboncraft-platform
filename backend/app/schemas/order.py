@@ -77,6 +77,10 @@ class OrderCreate(BaseModel):
     Supports both dashboard creation (minimal fields) and website creation (full fields).
     """
 
+    currency: str = Field(default="INR", pattern="^(INR|AED)$")
+    market: str = Field(default="IN", pattern="^(IN|AE)$")
+    shipping_country: str = Field(default="IN", pattern="^(IN|AE)$")
+
     # Customer (either existing ID or new customer info)
     customer_id: Optional[UUID] = None
     customer_name: Optional[str] = Field(None, max_length=100)

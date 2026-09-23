@@ -10,6 +10,7 @@ IMPORTANT: This module follows the NO PATCH FIX rule:
 - Clear error messages showing exactly what's missing
 """
 
+from decimal import Decimal
 from functools import lru_cache
 from typing import List, Optional
 import os
@@ -80,6 +81,9 @@ PLACEHOLDER_VALUES = {
 
 
 class Settings(BaseSettings):
+    uae_checkout_enabled: bool = False
+    uae_checkout_price_aed: Decimal = Decimal("349")
+
     """
     Application settings loaded from environment variables.
 

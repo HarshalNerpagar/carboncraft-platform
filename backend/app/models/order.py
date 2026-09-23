@@ -321,6 +321,10 @@ class Order(Base):
         nullable=False,
         comment="Agent verified conversation history before agreeing to price claim",
     )
+    currency: Mapped[str] = mapped_column(String(3), default="INR", server_default="INR", nullable=False)
+    market: Mapped[str] = mapped_column(String(2), default="IN", server_default="IN", nullable=False)
+    shipping_country: Mapped[str] = mapped_column(String(2), default="IN", server_default="IN", nullable=False)
+
     amount: Mapped[Decimal] = mapped_column(
         Numeric(10, 2),
         nullable=False,

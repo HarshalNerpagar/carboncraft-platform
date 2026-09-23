@@ -36,6 +36,7 @@ from app.schemas.order import OrderCreate
 from app.schemas.acquisition import WebsiteAcquisition
 from app.utils.phone import normalize_phone_for_db, to_wa_send_number
 from app.services.order_service import OrderService
+from app.services.market_checkout import validate_market_cart, validate_uae_address
 from app.services.payment_service import (
     PaymentService,
     get_accepted_pickup_fees,
@@ -89,6 +90,10 @@ class PaymentDetails(BaseModel):
 
 class WebsiteOrderCreate(BaseModel):
     """Matches React frontend StreamlinedOrderForm payload."""
+
+    market: str = Field(default="IN", pattern="^(IN|AE)$")
+    currency: str = Field(default="INR", pattern="^(INR|AED)$")
+    shippingCountry: str = Field(default="IN", pattern="^(IN|AE)$")
 
     # Optional so the storefront can defer contact details until AFTER payment
     # (pay-first checkout). When omitted, phone/email are read from the Razorpay
@@ -151,6 +156,7 @@ class WebsiteOrderResponse(BaseModel):
     delivery_date: str
     payment_verified: bool = False
     verified_amount: Optional[float] = None
+    verified_currency: Optional[str] = None
     first_paid_event_id: Optional[str] = None
     # Pay-first flow: a stateless token authorising the post-payment details
     # update, plus any contact captured from Razorpay (to prefill that form).
@@ -166,6 +172,8 @@ class OrderCompleteDetails(BaseModel):
 
     orderNumber: str
     orderToken: str
+    market: Optional[str] = None
+    shippingCountry: Optional[str] = None
     customerName: Optional[str] = Field(None, max_length=100)
     email: Optional[str] = Field(None, max_length=255)
     shippingAddress: Optional[str] = Field(None, max_length=500)
@@ -626,6 +634,7 @@ async def _send_order_confirmation_notification(
     send_whatsapp: bool = True,
     send_email: bool = True,
     razorpay_order_id: Optional[str] = None,
+    currency: str = "INR",
 ) -> None:
     """
     Background task: send branded WhatsApp + HTML email order confirmations.
@@ -684,6 +693,7 @@ async def _send_order_confirmation_notification(
                     brand_slug=brand_slug,
                     confirmation_payment_id=razorpay_order_id,
                     card_link_token=card_link_token,
+                    currency=currency,
                 )
                 whatsapp_sent = success
                 logger.info(
@@ -711,6 +721,7 @@ async def _send_order_confirmation_notification(
                 amount=amount,
                 estimated_delivery=estimated_delivery,
                 track_url=track_url,
+                currency=currency,
             )
         except Exception as e:
             logger.error(
@@ -739,6 +750,7 @@ def _build_website_order_create(
     (create_website_order) and the Razorpay webhook's stash-based capture, so both build
     an identical order and the pricing (COD surcharge, pickup fee) can never diverge.
     """
+    validate_market_cart(data.model_dump(), settings.uae_checkout_price_aed)
     service_type = ServiceType.DIY if data.service == "diy" else ServiceType.FULL_SERVICE
     payment_option = "advance"
     if data.paymentOption == "full-payment":
@@ -749,7 +761,7 @@ def _build_website_order_create(
     # subtotal = (card price [+20% COD, applied server-side]) + brand pickup fee if chosen.
     # New-site carts carry a tier: their deposit is tier-based and COD adds +20% on the
     # BALANCE only (the deposit is exempt). Legacy carts keep the original model.
-    tier_deposit = WEBSITE_TIER_DEPOSITS.get(data.tier or "")
+    tier_deposit = Decimal("49") if data.market == "AE" else WEBSITE_TIER_DEPOSITS.get(data.tier or "")
     pickup_fee = get_pickup_fee(brand.slug)
     if brand.slug == "carboncraft" and not tier_deposit:
         # Legacy CarbonCraft carts (retired site, stash lives ≤48h) charged ₹350.
@@ -774,6 +786,7 @@ def _build_website_order_create(
         website_advance = tier_deposit + (pickup_fee if data.needsPickup else Decimal("0"))
 
     return OrderCreate(
+        currency=data.currency, market=data.market, shipping_country=data.shippingCountry,
         customer_name=resolved_name,
         customer_phone=resolved_phone,
         customer_email=resolved_email,
@@ -991,9 +1004,12 @@ async def create_website_order(
     # same one the Razorpay webhook uses for its stash-based capture, so both paths
     # produce an identical order.
     order_service = OrderService(db)
-    order_data = _build_website_order_create(
-        data, brand, resolved_name, resolved_phone, resolved_email
-    )
+    try:
+        order_data = _build_website_order_create(
+            data, brand, resolved_name, resolved_phone, resolved_email
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     service_type = order_data.service_type
     payment_option = order_data.payment_option
 
@@ -1112,6 +1128,7 @@ async def create_website_order(
                 send_whatsapp=bool(resolved_phone),
                 send_email=bool(data.email),
                 razorpay_order_id=data.razorpayOrderId,
+                currency=order.currency or "INR",
             )
         )
 
@@ -1127,6 +1144,7 @@ async def create_website_order(
             delivery_date=delivery_date.strftime("%Y-%m-%d"),
             payment_verified=verified_payment is not None,
             verified_amount=float(verified_payment.amount) if verified_payment else None,
+            verified_currency=(order.currency or "INR") if verified_payment else None,
             first_paid_event_id=f"cc-first-paid-{order.id}" if verified_payment else None,
             order_token=_make_order_token(order.id),
             card_link_token=_make_card_link_token(order.id),
@@ -1182,6 +1200,14 @@ async def complete_order_details(
             },
         )
 
+    if (data.market is not None and data.market != (order.market or "IN")) or (data.shippingCountry is not None and data.shippingCountry != (order.shipping_country or "IN")):
+        raise HTTPException(status_code=400, detail="Destination cannot change after checkout")
+    if (getattr(order, "market", None) or "IN") == "AE":
+        try:
+            validate_uae_address({"shippingCountry": "AE", "shippingState": data.shippingState or order.shipping_state, "shippingAddress": data.shippingAddress or order.shipping_address, "shippingCity": data.shippingCity or order.shipping_city})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     if data.customerName:
         order.shipping_name = data.customerName
         if order.customer and (not order.customer.name or order.customer.name == "Customer"):
@@ -1226,7 +1252,8 @@ async def complete_order_details(
                 or (order.customer.name if order.customer else "Customer"),
                 order_number=order.order_number,
                 product_name=order.card_design or "Metal Card",
-                amount=order.amount,
+                amount=order.advance_paid + order.balance_paid,
+                currency=order.currency or "INR",
                 payment_type=(order.payment_status.value if order.payment_status else "advance"),
                 estimated_delivery=estimated,
                 brand_id=brand.id,
@@ -1488,6 +1515,19 @@ async def create_razorpay_order_for_checkout(
         )
 
     requested = Decimal(str(amount))
+    market = (order or {}).get("market", "IN")
+    currency = (order or {}).get("currency", "INR")
+    if market == "AE":
+        if brand.slug != "carboncraft" or not settings.uae_checkout_enabled:
+            raise HTTPException(status_code=403, detail="UAE checkout is not enabled.")
+        try:
+            validate_market_cart(order, settings.uae_checkout_price_aed)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if requested != Decimal("49"):
+            raise HTTPException(status_code=400, detail="Amount does not match the UAE offer.")
+    elif market != "IN" or currency != "INR":
+        raise HTTPException(status_code=400, detail="Unsupported market or currency.")
 
     # --- Balance payment mint (new site's /track "pay balance") -----------------
     # The cart body carries {kind: "balance", orderNumber}: validate the amount
@@ -1518,7 +1558,7 @@ async def create_razorpay_order_for_checkout(
             razorpay_order = client.order.create(
                 {
                     "amount": int(requested * 100),
-                    "currency": "INR",
+                    "currency": existing.currency or "INR",
                     "receipt": f"bal_{order_number}"[:40],
                     "notes": {
                         "brand": brand.slug,
@@ -1542,7 +1582,7 @@ async def create_razorpay_order_for_checkout(
             razorpay_order_id=razorpay_order["id"],
             razorpay_key_id=settings.razorpay_key_id,
             amount=int(requested * 100),
-            currency="INR",
+            currency=existing.currency or "INR",
         )
 
     # --- Standard checkout mint: validate amount against the brand catalog ------
@@ -1555,7 +1595,7 @@ async def create_razorpay_order_for_checkout(
         d + p for d in deposits for p in (Decimal("0"), *accepted_pickup_fees)
     }
 
-    amount_valid = requested in valid_advance_amounts
+    amount_valid = market == "AE" or requested in valid_advance_amounts
     if not amount_valid:
         for product_key, prices in PRODUCT_PRICE_CATALOG.items():
             base = prices["base"]
@@ -1589,13 +1629,13 @@ async def create_razorpay_order_for_checkout(
         razorpay_order = client.order.create(
             {
                 "amount": amount_paise,
-                "currency": "INR",
+                "currency": currency,
                 "receipt": f"web_{int(datetime.now().timestamp())}",
                 # Tag the order so the Razorpay webhook can (a) attribute the brand
                 # and (b) tell a website checkout apart from an agent razorpay.me
                 # link, and create the order server-side if the browser callback
                 # never fires (the UPI silent-leakage fix).
-                "notes": {"brand": brand.slug, "kind": "website_order"},
+                "notes": {"brand": brand.slug, "kind": "website_order", "market": market, "currency": currency},
             }
         )
 
@@ -1618,7 +1658,7 @@ async def create_razorpay_order_for_checkout(
             razorpay_order_id=razorpay_order["id"],
             razorpay_key_id=settings.razorpay_key_id,
             amount=amount_paise,
-            currency="INR",
+            currency=currency,
         )
 
     except Exception as e:

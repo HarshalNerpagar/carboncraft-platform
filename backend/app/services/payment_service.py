@@ -166,7 +166,10 @@ class PaymentService:
                 f"Payment {razorpay_payment_id} status is '{rz_status}', not captured"
             )
 
-        # Extract actual amount from Razorpay (in paise → rupees)
+        if rz_payment.get("currency") != (getattr(order, "currency", None) or "INR"):
+            raise ValueError("Payment currency does not match order")
+
+        # Extract actual amount from Razorpay (in minor units)
         rz_amount_paise = rz_payment.get("amount", 0)
         actual_amount = Decimal(str(rz_amount_paise)) / 100
 
@@ -324,7 +327,7 @@ class PaymentService:
         razorpay_order = self.razorpay_client.order.create(
             {
                 "amount": amount_paise,
-                "currency": "INR",
+                "currency": getattr(order, "currency", None) or "INR",
                 "receipt": order.order_number,
                 "notes": notes
                 or {
@@ -351,7 +354,7 @@ class PaymentService:
             "razorpay_order_id": razorpay_order["id"],
             "razorpay_key_id": settings.razorpay_key_id,
             "amount": amount_paise,
-            "currency": "INR",
+            "currency": getattr(order, "currency", None) or "INR",
             "order_number": order.order_number,
             "prefill": {"name": order.shipping_name, "contact": order.shipping_phone},
         }
@@ -429,6 +432,7 @@ class PaymentService:
         payment = Payment(
             order_id=order_id,
             amount=verified_amount,
+            currency=getattr(order, "currency", None) or "INR",
             payment_type=payment_type,
             razorpay_payment_id=razorpay_payment_id,
             razorpay_order_id=razorpay_order_id,
@@ -585,6 +589,7 @@ class PaymentService:
             order_id=order_id,
             brand_id=order.brand_id,
             amount=verified_amount,
+            currency=getattr(order, "currency", None) or "INR",
             payment_type=payment_type,
             razorpay_payment_id=razorpay_payment_id,
             razorpay_order_id=razorpay_order_id,
@@ -654,7 +659,7 @@ class PaymentService:
         """Validate the first-paid website signal against the captured provider row."""
         if provider.get("status") != "captured":
             raise ValueError("Payment capture is still pending")
-        if provider.get("order_id") != razorpay_order_id or provider.get("currency") != "INR":
+        if provider.get("order_id") != razorpay_order_id or provider.get("currency") != (getattr(order, "currency", None) or "INR"):
             raise ValueError("Captured payment does not match this checkout")
         if Decimal(str(provider.get("amount", 0))) != amount * 100:
             raise ValueError("Captured payment amount is inconsistent")
@@ -689,7 +694,7 @@ class PaymentService:
         payment_link = self.razorpay_client.payment_link.create(
             {
                 "amount": amount_paise,
-                "currency": "INR",
+                "currency": getattr(order, "currency", None) or "INR",
                 "accept_partial": False,
                 "description": description,
                 "customer": {
@@ -1186,6 +1191,7 @@ Thank you for choosing CarbonCraft! 🙏"""
         # Create refund record
         refund_payment = Payment(
             order_id=payment.order_id,
+            currency=payment.currency,
             amount=-refund_amount,  # Negative amount for refund
             payment_type=PaymentType.REFUND,
             razorpay_payment_id=refund["id"],

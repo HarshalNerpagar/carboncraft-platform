@@ -82,6 +82,7 @@ class NotificationService:
         brand_slug: str = "carboncraft",
         confirmation_payment_id: Optional[str] = None,
         card_link_token: Optional[str] = None,
+        currency: str = "INR",
     ) -> Optional[bool]:
         """
         Send order confirmation message to customer via WhatsApp.
@@ -117,19 +118,20 @@ class NotificationService:
 
         # Summary of the actual template fields; the delivery webhook determines
         # whether the customer received it after Meta accepts the request.
+        formatted_amount = f"₹{amount:,.0f}" if currency == "INR" else f"{currency} {amount:,.2f}"
         template_content = f"""🎉 Order confirmed
 
 Customer: {customer_name}
 Order: {order_number}
 Design: {product_name}
-Amount paid: ₹{amount:,.0f}
+Amount paid: {formatted_amount}
 
 [Template: order_confirm]"""
         if brand_slug == "carboncraft":
             from app.services.order_message_templates import combined_order_summary
 
             template_content = combined_order_summary(
-                customer_name, order_number, product_name, f"₹{amount:,.0f}",
+                customer_name, order_number, product_name, (f"₹{amount:,.0f}" if currency == "INR" else f"{currency} {amount:,.2f}"),
             )
 
         try:
@@ -142,6 +144,7 @@ Amount paid: ₹{amount:,.0f}
                 brand_slug=brand_slug,
                 client=wa,
                 card_link_token=card_link_token,
+                currency=currency,
             )
             messages = result.get("messages") if isinstance(result, dict) else None
             whatsapp_msg_id = messages[0].get("id") if messages else None
@@ -218,6 +221,7 @@ Amount paid: ₹{amount:,.0f}
         brand_slug: str = "carboncraft",
         client: Optional[WhatsAppClient] = None,
         card_link_token: Optional[str] = None,
+        currency: str = "INR",
     ) -> dict:
         """CarbonCraft combines confirmation + details; other brands retain their template."""
         from app.services.order_message_templates import (
@@ -234,7 +238,7 @@ Amount paid: ₹{amount:,.0f}
                 {"type": "text", "text": self._confirmation_name(customer_name)},
                 {"type": "text", "text": order_number},
                 {"type": "text", "text": (product_name or "").strip() or "Metal Card"},
-                {"type": "text", "text": f"₹{amount:,.0f}"},
+                {"type": "text", "text": (f"₹{amount:,.0f}" if currency == "INR" else f"{currency} {amount:,.2f}")},
             ],
         }]
         if combined:

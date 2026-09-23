@@ -210,6 +210,7 @@ class OrderService:
             discount=discount,
             discount_code=data.discount_code if hasattr(data, "discount_code") else None,
             amount=total,
+            currency=data.currency, market=data.market, shipping_country=data.shipping_country,
             advance_amount=advance_amount,
             advance_paid=advance_paid,
             product_id=data.product_id,
