@@ -8,7 +8,8 @@ import { ProductFAQ } from "./ProductFAQ";
 import { SectionEyebrow } from "@/components/ui";
 
 /** Shared product-page structure for the live catalogue and the new collection. */
-export function ProductPageTemplate({ design, rating, related, children, catalogueHref = "/designs", categoryHref, purchaseEnabled = true, galleryViews }: {
+export function ProductPageTemplate({ design, rating, related, children, catalogueHref = "/designs", categoryHref, purchaseEnabled = true, galleryViews, market = "IN" }: {
+  market?: "IN" | "AE";
   design: CatalogDesign;
   rating: { average: string; count: number };
   related?: ReactNode;
@@ -37,6 +38,7 @@ export function ProductPageTemplate({ design, rating, related, children, catalog
       <PdpSelectionProvider>
         {/* BEAT 1 · THE DESIGN + BEAT 2 · THE CHOICE (reads ?tier/?method/?campaign client-side) */}
         <ProductConfigurator
+          market={market}
           design={design}
           rating={rating}
           purchaseEnabled={purchaseEnabled}
@@ -59,7 +61,7 @@ export function ProductPageTemplate({ design, rating, related, children, catalog
       <section className="mt-12">
         <SectionEyebrow>QUICK ANSWERS</SectionEyebrow>
         <div className="mt-4">
-          <ProductFAQ />
+          <ProductFAQ market={market} />
         </div>
       </section>
 

@@ -38,7 +38,15 @@ const QAS: QA[] = [
   },
 ];
 
-export function ProductFAQ() {
+const UAE_QAS: QA[] = [
+  { q: "Does my bank card fit?", a: "Chip and card compatibility must be checked before ordering. This is a metal body for your existing bank card, not a new bank account." },
+  { q: "Is my card safe?", a: "With self-transfer your bank card stays with you. Use the supplied kit and video to transfer the chip. Never share your PIN, OTP or bank login." },
+  { q: "What if I need help with the transfer?", a: "Contact us before attempting the transfer if you are unsure. We provide the transfer instructions and support. Full-service transfer is available in India only." },
+  { q: "Will tap-to-pay work?", a: "Physical tap-to-pay does not carry over to the Classic metal card. The UAE offer is Classic self-transfer only." },
+  { q: "How do payment and shipping work?", a: "AED 349 total: AED 49 advance and AED 300 before dispatch. Shipping and import charges are included. The advance is refundable until engraving starts." },
+];
+
+export function ProductFAQ({ market = "IN" }: { market?: "IN" | "AE" }) {
   const [open, setOpen] = useState<Record<number, boolean>>({ 0: true });
   const firedFor = useRef<Set<string>>(new Set());
 
@@ -55,7 +63,7 @@ export function ProductFAQ() {
 
   return (
     <div className="divide-y divide-steel-light rounded-[var(--radius-card)] border border-steel-light bg-surface">
-      {QAS.map((item, i) => (
+      {(market === "AE" ? UAE_QAS : QAS).map((item, i) => (
         <div key={item.q}>
           <button
             type="button"

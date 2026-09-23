@@ -342,7 +342,17 @@ export function ProductConfigurator({
             </div>
           )}
 
-          {market === "AE" ? <div className="mt-6 rounded-xl border border-steel-light bg-surface p-5"><h2 className="font-semibold">Classic · Self-transfer kit</h2><p className="mt-2 text-sm text-text-muted">Your bank card stays with you. Transfer the chip at home. Physical tap-to-pay is not retained.</p><p className="mt-3 text-sm text-text-muted">Full service and TapNpay are available in India only.</p><p className="mt-3 text-sm text-text-muted">AED 49 advance + AED 300 before dispatch. Shipping and import charges included. Delivery and compatibility must be confirmed before checkout opens.</p></div> : <>
+          {market === "AE" ? <>
+            <div className="mt-6">
+              <div className="rounded-full border border-steel-light bg-surface p-3 text-center font-semibold">Classic {formatAED(total)}</div>
+              <p className="mt-2 text-sm text-text-muted">Physical tap-to-pay is not retained.</p>
+            </div>
+            <div className="mt-5 grid gap-3">
+              <MethodRadioCard name="method" value="self" label="Self-Transfer" subline="Your bank card stays with you · kit and video included" price={formatAED(total)} recommended selected onSelect={() => {}} />
+              <p className="text-sm text-text-muted">Full-Service and TapNpay are available for Indian customers only.</p>
+              <p className="text-sm text-text-muted">AED 49 advance + AED 300 before dispatch. Shipping and import charges included.</p>
+            </div>
+          </> : <>
           {/* Tier — slim segmented control + one switching context line */}
           <div className="mt-6">
             <TierSegment
