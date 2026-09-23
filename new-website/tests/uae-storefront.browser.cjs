@@ -11,11 +11,11 @@ const base = process.env.PREVIEW_URL || "http://localhost:3098";
     r.request().url().startsWith(base) ? r.continue() : r.abort(),
   );
   await p.goto(base + "/ae");
-  await p.getByRole("link", { name: "Explore the collection →" }).click();
+  await p.locator('main a[href="/ae/designs"]').first().click();
   await p.waitForURL("**/ae/designs");
   await p.locator("a.card-visual").first().click();
   await p.waitForURL("**/ae/design/**");
-  assert(await p.getByText("Classic · Self-transfer kit").isVisible());
+  assert(await p.getByText("Self-Transfer", {exact:true}).isVisible());
   assert.equal(await p.getByRole("button", { name: /TapNpay/ }).count(), 0);
   await p.getByRole("link", { name: "View UAE order preview" }).click();
   await p.waitForURL("**/ae/checkout?**");
