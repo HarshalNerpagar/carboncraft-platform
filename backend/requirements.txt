@@ -57,3 +57,6 @@ httpx>=0.26.0
 
 # Migration (from Laravel MySQL)
 mysql-connector-python==8.3.0
+
+# Local QR rendering: no customer/payment data sent to a QR service.
+qrcode==8.2

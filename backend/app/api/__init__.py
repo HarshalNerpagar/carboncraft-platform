@@ -44,3 +44,7 @@ api_router.include_router(bridge_api.router)
 
 # Ads engine label push (bearer-auth; router carries its own /api/v1/ads prefix)
 api_router.include_router(ads_api.router)
+
+from app.api.upi import admin_router as upi_admin_router, public_router as upi_public_router
+api_router.include_router(upi_admin_router)
+api_router.include_router(upi_public_router)

@@ -124,3 +124,5 @@ __all__ = [
 ]
 
 from app.models.qualification import QualificationSession, QualificationEvent, QualificationOutbox
+
+from app.models.upi_request import UpiProfile, UpiRequest
