@@ -62,3 +62,23 @@ class BalanceMintTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.currency,'AED')
         self.assertEqual(client.order.create.call_args.args[0]['amount'],30000)
         self.assertEqual(client.order.create.call_args.args[0]['currency'],'AED')
+
+class UAECardDetailsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_emirate_rejected_before_mutation(self):
+        from app.api.website import orders as api
+        from app.models.order import OrderStatus
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock,patch
+        from fastapi import HTTPException
+        order=SimpleNamespace(market='AE',shipping_country='AE',status=OrderStatus.CONFIRMED,shipping_state='Dubai',shipping_address='Test building',shipping_city='Dubai')
+        db=AsyncMock()
+        with patch.object(api,'_order_from_card_token',AsyncMock(return_value=order)):
+            with self.assertRaises(HTTPException) as ctx:
+                await api.submit_card_details(api.CardDetailsSubmit(token='test',shippingState='Delhi'),db=db,brand=SimpleNamespace(slug='carboncraft'))
+        self.assertEqual(ctx.exception.status_code,400)
+        db.commit.assert_not_awaited()
+        self.assertEqual(order.shipping_state,'Dubai')
+    def test_prepaid_phone_preserves_country(self):
+        from app.api.website.orders import WebsiteOrderCreate
+        cart=UAEQuoteTests().cart();cart['product']['name']='Design';cart['whatsappNumber']='+971501234567'
+        self.assertEqual(WebsiteOrderCreate(**cart).whatsappNumber,'+971501234567')

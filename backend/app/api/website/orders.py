@@ -1342,6 +1342,19 @@ async def submit_card_details(
             },
         )
 
+    if (getattr(order, "market", None) or "IN") == "AE":
+        try:
+            validate_uae_address({
+                "shippingCountry": getattr(order, "shipping_country", None),
+                "shippingState": data.shippingState or order.shipping_state,
+                "shippingAddress": data.shippingAddress or order.shipping_address,
+                "shippingCity": data.shippingCity or order.shipping_city,
+            })
+            if data.shippingPhone:
+                data.shippingPhone = normalize_phone_for_db(data.shippingPhone)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     if data.nameOnCard and data.nameOnCard.strip():
         order.name_on_card = data.nameOnCard.strip()
     order.card_number_enc = encrypt_field((data.cardNumber or "").strip() or None)
