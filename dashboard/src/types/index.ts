@@ -109,6 +109,9 @@ export type PaymentStatus = 'pending' | 'partial' | 'paid' | 'refunded';
 export type PaymentMethod = 'razorpay' | 'upi' | 'bank_transfer' | 'cod' | 'other';
 
 export interface Order {
+  currency?: string;
+  market?: string;
+  shipping_country?: string;
   id: string;
   order_number: string;
   customer_id: string;

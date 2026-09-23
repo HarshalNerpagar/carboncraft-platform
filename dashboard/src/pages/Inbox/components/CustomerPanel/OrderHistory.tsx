@@ -1,3 +1,4 @@
+import {formatMoney, totalsByCurrency} from '../../../../utils/money';
 import UpiPaymentPanel from '../../../../components/payments/UpiPaymentPanel';
 /**
  * CarbonCraft Inbox - Orders & payment
@@ -24,7 +25,7 @@ const statusConfig: Record<string, { tone: string; icon: ElementType; label: str
   cancelled: { tone: 'bg-status-urgent-tint text-status-urgent', icon: AlertCircle, label: 'Cancelled' },
 };
 
-const inr = (v: string | number) => `₹${Number(v).toLocaleString('en-IN')}`;
+
 const balanceOf = (o: Order) =>
   !['paid', 'fully_paid', 'refunded'].includes(o.payment_status) && !['cancelled', 'refunded'].includes(o.status) && o.balance_amount != null
     ? Math.max(0, Number(o.balance_amount))
@@ -44,7 +45,7 @@ function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
   const sorted = (orders ?? []).slice().sort((a, b) =>
     new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
   );
-  const outstanding = sorted.reduce((sum, o) => sum + balanceOf(o), 0);
+  const outstanding = Object.entries(totalsByCurrency(sorted, balanceOf)).filter(([, amount]) => amount > 0);
 
   return (
     <div>
@@ -63,12 +64,12 @@ function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
       ) : (
         <div className="space-y-2">
           {/* Outstanding balance — the hero follow-up signal */}
-          {outstanding > 0 && (
+          {outstanding.length > 0 && (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-status-urgent-tint">
               <IndianRupee className="w-4 h-4 text-status-urgent flex-shrink-0" />
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-status-urgent tabular-nums leading-tight">
-                  {inr(outstanding)} balance due
+                  {outstanding.map(([currency, amount]) => formatMoney(amount, currency)).join(' + ')} balance due
                 </p>
                 <p className="text-[11px] text-status-urgent/80 leading-tight">Collect before dispatch</p>
               </div>
@@ -99,16 +100,16 @@ function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
                   <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${config.tone}`}>
                     {order.needs_payment_verification ? 'Verify payment' : config.label}
                   </span>
-                  {order.amount && <span className="text-xs font-medium text-ink tabular-nums">{inr(order.amount)}</span>}
+                  {order.amount && <span className="text-xs font-medium text-ink tabular-nums">{formatMoney(Number(order.amount), order.currency)}</span>}
                 </div>
                 {bal > 0 && (
                   <div className="mt-1.5 text-xs font-medium text-status-urgent tabular-nums">
-                    {inr(bal)} due
+                    {formatMoney(bal, order.currency)} due
                   </div>
                 )}
               </Link>
-              {(bal > 0 || paymentOrderId === order.id) && <button className="mt-1 text-xs text-accent" onClick={() => setPaymentOrderId(paymentOrderId === order.id ? null : order.id)}>{paymentOrderId === order.id ? 'Hide payment links' : 'Collect via UPI'}</button>}
-              {paymentOrderId === order.id && <UpiPaymentPanel key={order.id} orderId={order.id} orderNumber={order.order_number || order.id.slice(0, 8)} />}
+              {(!order.currency || order.currency === 'INR') && (bal > 0 || paymentOrderId === order.id) && <button className="mt-1 text-xs text-accent" onClick={() => setPaymentOrderId(paymentOrderId === order.id ? null : order.id)}>{paymentOrderId === order.id ? 'Hide payment links' : 'Collect via UPI'}</button>}
+              {(!order.currency || order.currency === 'INR') && paymentOrderId === order.id && <UpiPaymentPanel key={order.id} orderId={order.id} orderNumber={order.order_number || order.id.slice(0, 8)} />}
               </div>
             );
           })}

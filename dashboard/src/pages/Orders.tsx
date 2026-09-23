@@ -1,3 +1,4 @@
+import {parseMoney as parseAmount, formatMoney as formatCurrency} from '../utils/money';
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -108,6 +109,8 @@ const filterToBackendStatus: Record<string, string | undefined> = {
 
 // Define a type for order items from API
 interface OrderItem {
+  currency?: string;
+  market?: string;
   id: string;
   order_number?: string;
   customer_id: string;
@@ -141,18 +144,6 @@ interface OrderItem {
 function isShippable(order: OrderItem): boolean {
   return !order.shipment_id && !['shipped', 'delivered', 'cancelled'].includes(order.status);
 }
-
-// Helper to parse amount string to number
-const parseAmount = (amount: string | number | undefined): number => {
-  if (amount === undefined || amount === null) return 0;
-  if (typeof amount === 'number') return amount;
-  return parseFloat(amount.replace(/[₹,]/g, '')) || 0;
-};
-
-// Helper to format currency
-const formatCurrency = (amount: number): string => {
-  return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-};
 
 // Stat Card Component
 function StatCard({
@@ -549,7 +540,7 @@ export default function Orders() {
                       <div>
                         <p className="text-xs text-gray-500">Amount</p>
                         <p className="text-sm font-semibold text-gray-900">
-                          {formatCurrency(parseAmount(order.amount))}
+                          {formatCurrency(parseAmount(order.amount), order.currency)}
                         </p>
                       </div>
                       <div>
@@ -558,7 +549,7 @@ export default function Orders() {
                           'text-sm font-semibold',
                           totalPaid > 0 ? 'text-green-600' : 'text-gray-400'
                         )}>
-                          {totalPaid > 0 ? formatCurrency(totalPaid) : '—'}
+                          {totalPaid > 0 ? formatCurrency(totalPaid, order.currency) : '—'}
                         </p>
                       </div>
                       <div>
@@ -567,7 +558,7 @@ export default function Orders() {
                           'text-sm font-semibold',
                           balance === 0 ? 'text-green-600' : 'text-orange-600'
                         )}>
-                          {balance === 0 ? '₹0' : formatCurrency(balance)}
+                          {formatCurrency(balance, order.currency)}
                         </p>
                       </div>
                     </div>
@@ -678,7 +669,7 @@ export default function Orders() {
                         </td>
                         <td className="px-6 py-4">
                           <span className="text-sm font-semibold text-gray-900">
-                            {formatCurrency(parseAmount(order.amount))}
+                            {formatCurrency(parseAmount(order.amount), order.currency)}
                           </span>
                         </td>
                         <td className="px-6 py-4">
@@ -686,7 +677,7 @@ export default function Orders() {
                             'text-sm font-medium',
                             totalPaid > 0 ? 'text-green-600' : 'text-gray-400'
                           )}>
-                            {totalPaid > 0 ? formatCurrency(totalPaid) : '—'}
+                            {totalPaid > 0 ? formatCurrency(totalPaid, order.currency) : '—'}
                           </span>
                         </td>
                         <td className="px-6 py-4">
@@ -694,7 +685,7 @@ export default function Orders() {
                             'text-sm font-medium',
                             balance === 0 ? 'text-green-600' : 'text-orange-600'
                           )}>
-                            {balance === 0 ? '₹0' : formatCurrency(balance)}
+                            {formatCurrency(balance, order.currency)}
                           </span>
                         </td>
                         <td className="px-6 py-4">

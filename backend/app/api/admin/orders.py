@@ -232,6 +232,7 @@ def _order_to_response(order) -> OrderResponse:
         subtotal=order.subtotal,
         discount=order.discount,
         amount=order.amount,
+        currency=order.currency, market=order.market, shipping_country=order.shipping_country,
         advance_amount=order.advance_amount,
         advance_paid=order.advance_paid,
         balance_paid=order.balance_paid,
@@ -387,9 +388,10 @@ async def get_my_performance(
             func.count(Order.id).filter(
                 Order.status.in_([OrderStatus.CANCELLED, OrderStatus.REFUNDED])
             ).label("cancelled_orders"),
-            func.coalesce(func.sum(Order.amount), Decimal("0")).label("total_revenue"),
+            func.coalesce(func.sum(Order.amount).filter(Order.currency == "INR"), Decimal("0")).label("total_revenue"),
             func.coalesce(
                 func.sum(Order.amount).filter(
+                    Order.currency == "INR",
                     Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
                 ),
                 Decimal("0")
@@ -1006,7 +1008,7 @@ async def update_order_status(
         balance_due = order.balance_due
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot ship order - balance due: ₹{balance_due:,.0f}. Please collect remaining payment first.",
+            detail=f"Cannot ship order - balance due: {order.currency} {balance_due:,.2f}. Please collect remaining payment first.",
         )
 
     try:
@@ -1154,7 +1156,7 @@ async def add_order_tracking(
         balance_due = order.balance_due
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot ship order - balance due: ₹{balance_due:,.0f}. Please collect remaining payment first.",
+            detail=f"Cannot ship order - balance due: {order.currency} {balance_due:,.2f}. Please collect remaining payment first.",
         )
 
     try:
@@ -1332,9 +1334,10 @@ async def get_agent_performance(
             func.count(Order.id).filter(
                 Order.status.in_([OrderStatus.CANCELLED, OrderStatus.REFUNDED])
             ).label("cancelled_orders"),
-            func.coalesce(func.sum(Order.amount), Decimal("0")).label("total_revenue"),
+            func.coalesce(func.sum(Order.amount).filter(Order.currency == "INR"), Decimal("0")).label("total_revenue"),
             func.coalesce(
                 func.sum(Order.amount).filter(
+                    Order.currency == "INR",
                     Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
                 ),
                 Decimal("0")
@@ -1432,7 +1435,7 @@ async def send_balance_payment_request(
 
         return {
             "status": "success",
-            "message": f"Balance payment request sent for ₹{balance_due:,.0f}",
+            "message": f"Balance payment request sent for {order.currency} {balance_due:,.2f}",
             "order_id": str(order_id),
             "balance_due": float(balance_due),
         }

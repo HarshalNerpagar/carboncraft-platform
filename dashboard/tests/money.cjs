@@ -1,0 +1,12 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const m={exports:{}};
+new Function('module','exports',ts.transpileModule(fs.readFileSync('src/utils/money.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(m,m.exports);
+const {parseMoney,formatMoney,totalsByCurrency}=m.exports;
+assert.equal(parseMoney('AED 300.00'),300);
+assert.equal(parseMoney('₹2,999'),2999);
+assert.equal(formatMoney(49,'AED'),'AED 49');
+assert.equal(formatMoney(2999),'₹2,999');
+assert.deepEqual(totalsByCurrency([{currency:'AED',balance:300},{currency:'INR',balance:1999},{currency:'AED',balance:50}],o=>o.balance),{AED:350,INR:1999});
+console.log('native currency and separate totals checks passed');
