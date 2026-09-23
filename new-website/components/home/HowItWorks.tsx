@@ -4,9 +4,10 @@
 // section sits inside one crisp white card (bg-surface) with a hairline edge on the off-white
 // paper page, which reads clearly separated from the hero while staying light. The scroller +
 // synced dashes live in the ProcessSlides client island. English only, no em dashes.
+import { type Market } from "@/lib/market";
 import { ProcessSlides } from "./ProcessSlides";
 
-export function HowItWorks() {
+export function HowItWorks({ market = "IN" }: { market?: Market } = {}) {
   return (
     <section id="how-it-works" className="scroll-mt-20 py-10 sm:py-16">
       <div className="mx-4 rounded-[var(--radius-card)] border border-steel-light bg-surface px-5 py-8 shadow-feather sm:mx-auto sm:max-w-[1200px] sm:px-10 sm:py-12">
@@ -18,7 +19,7 @@ export function HowItWorks() {
           How your card becomes metal
         </h2>
 
-        <ProcessSlides />
+        <ProcessSlides market={market} />
       </div>
     </section>
   );

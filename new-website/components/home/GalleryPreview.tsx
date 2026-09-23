@@ -3,13 +3,14 @@
 // tile leads with Millionaires Society. Price appears ONCE, in the sub. Server component
 // (FadeImage is a tiny client leaf for the plan/07 shimmer + fade). No priority tile:
 // this block sits below the fold, and a preload here would compete with the hero LCP.
+import { type Market, marketPath, formatAED, UAE_PRICE } from "@/lib/market";
 import Link from "next/link";
 import { FadeImage } from "@/components/ui/CardImage";
 import { formatINR, PRICING } from "@/lib/constants";
 import { SectionEyebrow } from "@/components/ui";
 import { homepageDesignCount, homepageFeaturedDesigns } from "./featured-designs";
 
-export function GalleryPreview() {
+export function GalleryPreview({ market = "IN" }: { market?: Market } = {}) {
   const tiles = homepageFeaturedDesigns;
 
   return (
@@ -21,11 +22,10 @@ export function GalleryPreview() {
           <h2 className="display display-h2 text-ink">One of these is yours.</h2>
           <p className="mt-2 text-base text-text-muted">
             {homepageDesignCount} designs · every one from{" "}
-            <span className="price-lockup text-ink">{formatINR(PRICING.classic.self)}</span> · free
-            shipping
+            <span className="price-lockup text-ink">{market === "AE" ? formatAED(UAE_PRICE) : formatINR(PRICING.classic.self)}</span> · {market === "AE" ? "shipping and import charges included" : "free shipping"}
           </p>
         </div>
-        <Link href="/designs" className="link shrink-0 text-sm font-semibold text-ink">
+        <Link href={marketPath("/designs", market)} className="link shrink-0 text-sm font-semibold text-ink">
           View all designs →
         </Link>
       </div>
@@ -35,7 +35,7 @@ export function GalleryPreview() {
           caption, no card wrapper, no plate, no dots. */}
       <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
         {tiles.map((d) => (
-          <Link key={d.href} href={d.href} className="group block">
+          <Link key={d.href} href={marketPath(d.href, market)} className="group block">
             <div className="relative aspect-[1.53/1] w-full overflow-hidden rounded-lg bg-surface">
               {d.thumb ? (
                 <FadeImage

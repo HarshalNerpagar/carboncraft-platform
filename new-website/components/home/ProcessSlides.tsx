@@ -7,6 +7,7 @@
 // squares) is synced to the scroll via IntersectionObserver and is tappable. md+ drops the
 // slider for a quiet 4-column row. The Self-transfer / Full-service toggle swaps the whole
 // deck. English only, no em dashes.
+import { type Market, marketPath } from "@/lib/market";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
@@ -70,13 +71,18 @@ const PILL: Record<Method, string> = {
   full: "Tracked door to door, both ways.",
 };
 
-export function ProcessSlides() {
+export function ProcessSlides({ market = "IN" }: { market?: Market } = {}) {
   const scroller = useRef<HTMLDivElement>(null);
   const cards = useRef<(HTMLElement | null)[]>([]);
   const reduced = useRef(false);
   const [active, setActive] = useState(0);
   const [flow, setFlow] = useState<Method>("self");
-  const steps = STEPS[flow];
+  const steps = market === "AE" ? [
+    {title: "Order your design", line: "Pick your design. AED 49 books your AED 349 order; the advance is refundable until engraving starts."},
+    {title: "We craft your metal card", line: "We engrave your design in our Indian workshop. Pay the remaining AED 300 before dispatch."},
+    {title: "Your self-transfer kit arrives", line: "Shipping and import charges are included. We confirm the delivery estimate before accepting your order."},
+    STEPS.self[3],
+  ] : STEPS[flow];
 
   // Switching the method swaps the deck: jump back to slide 1 so the story restarts.
   const selectFlow = (f: Method) => {
@@ -133,7 +139,7 @@ export function ProcessSlides() {
               { m: "self" as Method, label: "Self-transfer", recommended: true },
               { m: "full" as Method, label: "Full-service", recommended: false },
             ]
-          ).map((opt) => {
+          ).filter(opt => market !== "AE" || opt.m === "self").map((opt) => {
             const on = flow === opt.m;
             return (
               <button
@@ -157,7 +163,7 @@ export function ProcessSlides() {
             );
           })}
         </div>
-        <p className="text-sm text-text-muted">{FLOW_LINE[flow]}</p>
+        <p className="text-sm text-text-muted">{market === "AE" ? "Full service is available for Indian customers only." : FLOW_LINE[flow]}</p>
       </div>
 
       {/* Mobile: one full-width typographic slide per view, native scroll-snap. Scrollbar
@@ -230,7 +236,7 @@ export function ProcessSlides() {
         <span className="inline-flex items-center rounded-[var(--radius-pill)] bg-warning-bg px-3 py-1.5 text-sm font-semibold text-ink">
           {PILL[flow]}
         </span>
-        <Link href="/how-it-works" className="link text-sm font-semibold text-ink">
+        <Link href={marketPath("/how-it-works", market)} className="link text-sm font-semibold text-ink">
           Full walkthrough →
         </Link>
       </div>

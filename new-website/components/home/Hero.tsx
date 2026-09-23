@@ -3,6 +3,7 @@
 // showcase (HeroShowcase) leads the first impression: each render's own baked shadow floats
 // directly on the paper background, with no decorative panel (above the copy on mobile, right
 // column on desktop, 55/45). Client only for the view_lp analytics ping.
+import { type Market, marketPath, formatAED, UAE_PRICE } from "@/lib/market";
 import { useEffect } from "react";
 import { COPY, PRICING, formatINR } from "@/lib/constants";
 import { track } from "@/lib/analytics";
@@ -10,7 +11,7 @@ import { Button, PriceLockup } from "@/components/ui";
 import { HeroShowcase } from "./HeroShowcase";
 import type { HomepageDesign } from "./featured-designs";
 
-export function Hero({ designs }: { designs: HomepageDesign[] }) {
+export function Hero({ designs, market = "IN" }: { designs: HomepageDesign[]; market?: Market }) {
   useEffect(() => {
     track({ name: "view_lp", campaign: "home" });
   }, []);
@@ -20,20 +21,20 @@ export function Hero({ designs }: { designs: HomepageDesign[] }) {
       <div className="grid items-center gap-2 md:grid-cols-[55fr_45fr] md:gap-10">
         {/* SHOWCASE — above title on mobile, right column on desktop */}
         <div className="order-1 md:order-2">
-          <HeroShowcase slides={designs} />
+          <HeroShowcase slides={designs.map(d => ({...d, href: marketPath(d.href, market)}))} />
         </div>
 
         {/* COPY — no eyebrow: it duplicated the H1 word for word (owner review) */}
         <div className="order-2 flex flex-col md:order-1">
           <h1 className="display display-h1 text-ink">{COPY.heroH1}</h1>
 
-          <p className="mt-4 max-w-md text-base text-text-muted sm:text-lg">{COPY.heroSub}</p>
+          <p className="mt-4 max-w-md text-base text-text-muted sm:text-lg">{market === "AE" ? "Your existing card, hand-finished in metal. Transfer the chip yourself, at home. Shipping and import charges included for the UAE." : COPY.heroSub}</p>
 
           <div className="mt-5">
             <PriceLockup
               prefix="from"
-              price={formatINR(PRICING.classic.self)}
-              anchor={formatINR(PRICING.classic.anchor)}
+              price={market === "AE" ? formatAED(UAE_PRICE) : formatINR(PRICING.classic.self)}
+              anchor={market === "AE" ? undefined : formatINR(PRICING.classic.anchor)}
               size="lg"
             />
           </div>
@@ -42,14 +43,14 @@ export function Hero({ designs }: { designs: HomepageDesign[] }) {
               paths side by side on ONE row at every width. */}
           <div className="mt-6 flex items-center gap-3">
             <Button
-              href="/designs"
+              href={marketPath("/designs", market)}
               variant="primary"
               className="flex-1 px-4 text-sm sm:w-auto sm:flex-none sm:px-6 sm:text-base"
             >
               {COPY.ctaPremade}
             </Button>
             <Button
-              href="/custom"
+              href={marketPath("/custom", market)}
               variant="secondary"
               className="flex-1 px-4 text-sm sm:w-auto sm:flex-none sm:px-6 sm:text-base"
             >

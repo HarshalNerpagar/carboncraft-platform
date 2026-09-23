@@ -1,6 +1,7 @@
 // components/home/HonestPart.tsx — Block 4 THE HONEST PART. Ink-deep spotlight block
 // (inverse tokens, plan/07). The objection section: one lead line → 4 short scoped-safety
 // cards → one quiet link to the full guarantee. English only. Server component.
+import { type Market, marketPath } from "@/lib/market";
 import Link from "next/link";
 import { SectionEyebrow } from "@/components/ui";
 import { formatINR, depositFor } from "@/lib/constants";
@@ -27,7 +28,7 @@ const CARDS: { title: string; body: string }[] = [
   },
 ];
 
-export function HonestPart() {
+export function HonestPart({ market = "IN" }: { market?: Market } = {}) {
   return (
     <section id="honest" data-on-dark className="on-dark bg-ink-deep py-10 text-paper sm:py-16">
       <div className="mx-auto max-w-[1200px] px-4 sm:px-6">
@@ -43,7 +44,10 @@ export function HonestPart() {
         </p>
 
         <div className="mt-8 grid gap-3 sm:grid-cols-2">
-          {CARDS.map((c) => (
+          {(market === "AE" ? [CARDS[0], CARDS[1],
+            {title: "Is my money safe?", body: "You pay AED 49 to book, through Razorpay. Your advance is refundable until engraving starts. AED 300 is payable before dispatch."},
+            {title: "What if I need help?", body: "Contact our team before transferring your chip. We can help you check compatibility and follow the kit instructions. Full-service transfer is available in India only."},
+          ] : CARDS).map((c) => (
             <article
               key={c.title}
               className="rounded-[var(--radius-card)] border border-spotlight-border bg-white/[0.02] p-5"
@@ -55,10 +59,10 @@ export function HonestPart() {
         </div>
 
         <Link
-          href="/faq"
+          href={marketPath("/faq", market)}
           className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-paper underline underline-offset-2"
         >
-          Read the guarantee →
+          {market === "AE" ? "Read the UAE answers →" : "Read the guarantee →"}
         </Link>
       </div>
     </section>

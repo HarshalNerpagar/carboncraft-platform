@@ -1,6 +1,7 @@
 // components/home/Reviews.tsx — Block 7. One compact computed stat line + a horizontal
 // row of real customer photo cards (English-only text, photos resolved to the actual
 // .webp files by ReviewPhoto). Max 6 cards + an "All reviews" link. Server component.
+import { type Market, marketPath } from "@/lib/market";
 import reviewsInitial from "@/lib/data/reviews_initial.json";
 import { reviewSummary, isEnglishText } from "./data";
 import { ReviewPhoto } from "./ReviewPhoto";
@@ -26,7 +27,7 @@ function Stars({ n }: { n: number }) {
   );
 }
 
-export function Reviews() {
+export function Reviews({ market = "IN" }: { market?: Market } = {}) {
   const { average2, count } = reviewSummary();
   const cards = (reviewsInitial as unknown as InitialReview[])
     .filter((r) => r.photo && isEnglishText(r.text))
@@ -42,7 +43,7 @@ export function Reviews() {
             {CLAIMS.subscribers} YouTube family
           </p>
         </div>
-        <Link href="/reviews" className="link shrink-0 text-sm font-semibold text-ink">
+        <Link href={marketPath("/reviews", market)} className="link shrink-0 text-sm font-semibold text-ink">
           All reviews →
         </Link>
       </div>
