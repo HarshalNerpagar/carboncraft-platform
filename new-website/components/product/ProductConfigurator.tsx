@@ -26,6 +26,7 @@ import {
   formatINR,
 } from "@/lib/constants";
 import { track } from "@/lib/analytics";
+import { formatAED, UAE_PRICE } from "@/lib/market";
 import { cn } from "@/lib/cn";
 import { CardImage } from "@/components/ui/CardImage";
 import { shopifySized, shopifySrcSet } from "@/lib/shopify-image";
@@ -112,9 +113,11 @@ export function ProductConfigurator({
   rating,
   purchaseEnabled = true,
   galleryViews,
+  market = "IN",
 }: {
   design: CatalogDesign;
   rating: { average: string; count: number };
+  market?: "IN" | "AE";
   purchaseEnabled?: boolean;
   galleryViews?: ProductGalleryView[];
 }) {
@@ -196,11 +199,12 @@ export function ProductConfigurator({
     const m = q.get("method");
     const c = q.get("campaign");
     /* eslint-disable react-hooks/set-state-in-effect -- one-time read syncing from the URL (external source) */
-    if (isTier(t)) setTier(t);
-    if (isMethod(m)) setMethod(m);
+    if (market === "AE") { setTier("classic"); setMethod("self"); }
+    else if (isTier(t)) setTier(t);
+    if (market !== "AE" && isMethod(m)) setMethod(m);
     if (isMethod(m) && t !== "tapnpay") setLastClassicMethod(m);
     // TapNpay is full-service only: silently normalise ?method=self (or absent) to full.
-    if (t === "tapnpay") setMethod("full");
+    if (market !== "AE" && t === "tapnpay") setMethod("full");
     if (c) setCampaign(c);
     /* eslint-enable react-hooks/set-state-in-effect */
     // setTier/setMethod are stable useState setters from usePdpSelection; this is a
@@ -209,14 +213,14 @@ export function ProductConfigurator({
   }, [design.slug, purchaseEnabled]);
 
   const premium = fullServicePremium(tier);
-  const total = methodTotal(tier, method);
-  const checkoutHref = buildCheckoutHref(design.slug, tier, method, campaign);
+  const total = market === "AE" ? UAE_PRICE : methodTotal(tier, method);
+  const checkoutHref = market === "AE" ? `/ae/checkout?design=${encodeURIComponent(design.slug)}` : buildCheckoutHref(design.slug, tier, method, campaign);
 
   function onTier(t: Tier) {
     setTier(t);
     // TapNpay has no self-transfer — force full without firing method_selected (not a
     // user method choice). Back on Classic, restore the user's own last method.
-    if (t === "tapnpay") setMethod("full");
+    if (market !== "AE" && t === "tapnpay") setMethod("full");
     else setMethod(lastClassicMethod);
     if (purchaseEnabled) track({ name: "tier_selected", tier: t, surface: "pdp" });
   }
@@ -322,8 +326,8 @@ export function ProductConfigurator({
 
           <PriceLockup
             className="mt-3"
-            price={formatINR(total)}
-            anchor={design.showPriceAnchor === false ? undefined : formatINR(PRICING[tier].anchor)}
+            price={market === "AE" ? formatAED(total) : formatINR(total)}
+            anchor={market === "AE" || design.showPriceAnchor === false ? undefined : formatINR(PRICING[tier].anchor)}
             size="lg"
           />
 
@@ -338,6 +342,7 @@ export function ProductConfigurator({
             </div>
           )}
 
+          {market === "AE" ? <div className="mt-6 rounded-xl border border-steel-light bg-surface p-5"><h2 className="font-semibold">Classic · Self-transfer kit</h2><p className="mt-2 text-sm text-text-muted">Your bank card stays with you. Transfer the chip at home. Physical tap-to-pay is not retained.</p><p className="mt-3 text-sm text-text-muted">Full service and TapNpay are available in India only.</p><p className="mt-3 text-sm text-text-muted">AED 49 advance + AED 300 before dispatch. Shipping and import charges included. Delivery and compatibility must be confirmed before checkout opens.</p></div> : <>
           {/* Tier — slim segmented control + one switching context line */}
           <div className="mt-6">
             <TierSegment
@@ -389,6 +394,7 @@ export function ProductConfigurator({
             </div>
           )}
 
+          </>}
           {/* Reserve CTA + one trust line */}
           <div className="mt-6">
             <Button
@@ -397,10 +403,10 @@ export function ProductConfigurator({
               variant="primary"
               className="w-full"
             >
-              {COPY.ctaReserveDesign(tier)}
+              {market === "AE" ? "View UAE order preview" : COPY.ctaReserveDesign(tier)}
               <ArrowRightIcon size={18} />
             </Button>
-            <p className="mt-3 text-sm text-text-muted">{purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
+            <p className="mt-3 text-sm text-text-muted">{market === "AE" ? "UAE preview · AED 49 advance refundable until engraving starts. Payment is not currently available." : purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
           </div>
         </div>
       </div>
@@ -410,12 +416,12 @@ export function ProductConfigurator({
         className="lg:hidden"
         action={
           <Button href={purchaseEnabled ? checkoutHref : undefined} disabled={!purchaseEnabled} onClick={onReserve} variant="primary">
-            Reserve for {formatINR(depositFor(tier))}
+            {market === "AE" ? "View order preview" : `Reserve for ${formatINR(depositFor(tier))}`}
             <ArrowRightIcon size={16} />
           </Button>
         }
       >
-        <PriceLockup price={formatINR(total)} size="sm" />
+        <PriceLockup price={market === "AE" ? formatAED(total) : formatINR(total)} size="sm" />
         <span className="block truncate text-xs text-text-muted">
           {design.name} · {tier === "classic" ? "Classic" : "TapNpay"} ·{" "}
           {method === "self" ? "Self" : "Full"}
