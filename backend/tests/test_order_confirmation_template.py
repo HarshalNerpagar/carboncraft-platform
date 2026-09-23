@@ -47,6 +47,18 @@ class OrderConfirmationTemplateTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(field, logged["content"])
         self.client.send_text_message.assert_not_awaited()
 
+    async def test_uae_advance_template_and_inbox_preserve_aed(self):
+        args={**self.args,"phone":"+971501234567","amount":Decimal("49"),"currency":"AED"}
+        self.assertTrue(await self.service.send_order_confirmation(**args,db=object(),brand_id="cc"))
+        call=self.client.send_template_message.await_args.kwargs
+        self.assertEqual(call["to"],"971501234567")
+        self.assertEqual(call["components"][0]["parameters"][3]["text"],"AED 49.00")
+        logged=self.service._save_outbound_message.await_args.kwargs["content"]
+        self.assertIn("AED 49.00",logged)
+        self.assertNotIn("₹",logged)
+        self.assertNotIn("COD",logged)
+        self.client.send_text_message.assert_not_awaited()
+
     async def test_metalexpress_keeps_its_language_payload_and_sending_client(self):
         brand_client = SimpleNamespace(send_template_message=AsyncMock(
             return_value={"messages": [{"id": "wamid.mx"}]},
