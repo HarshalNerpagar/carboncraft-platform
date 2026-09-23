@@ -26,6 +26,7 @@ import {
 import ChatHeader from './ChatHeader';
 import MessageList from './MessageList';
 import MessageInput from './MessageInput';
+import PasteImageDialog from './PasteImageDialog';
 import type { Message } from '../../types';
 
 // Lead desk drafts stay in memory only, never browser storage or analytics.
@@ -95,6 +96,14 @@ function ChatPanel({
 
   // Message input state
   const [messageInput, setMessageInput] = useState(() => draftKey ? leadDeskDrafts.get(draftKey) || '' : '');
+  const [pastedImage, setPastedImage] = useState<{ file: File; conversationId: string; caption: string } | null>(null);
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const activeConversationRef = useRef(selectedConversationId);
+  activeConversationRef.current = selectedConversationId;
+  useEffect(() => {
+    setPastedImage(null);
+    setPasteError(null);
+  }, [selectedConversationId]);
   useEffect(() => {
     if (!draftKey) return;
     if (messageInput) leadDeskDrafts.set(draftKey, messageInput);
@@ -143,6 +152,35 @@ function ChatPanel({
   const unassignMutation = useUnassignConversation();
   const updateConversationMutation = useUpdateConversation();
   const markNeedsAttentionMutation = useMarkNeedsAttention();
+
+  const handlePaste = useCallback((event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(event.clipboardData.items);
+    let images = items.filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+      .map(item => item.getAsFile()).filter((file): file is File => !!file);
+    if (!images.length) images = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
+    if (!images.length) return; // Preserve native text/URL pasting.
+    event.preventDefault();
+    if (composerBlockedReason || !selectedConversationId || uploadFileMutation.isPending || sendMessageMutation.isPending) return;
+    setPasteError(null);
+    if (images.length !== 1) { setPasteError('Please paste one image at a time.'); return; }
+    const file = images[0];
+    if (!['image/png', 'image/jpeg'].includes(file.type)) { setPasteError('Please copy a PNG or JPEG image.'); return; }
+    if (!file.size || file.size > 5 * 1024 * 1024) { setPasteError('Please use an image smaller than 5 MB.'); return; }
+    const named = new File([file], `screenshot-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`, { type: file.type });
+    setPastedImage({ file: named, conversationId: selectedConversationId, caption: messageInput });
+  }, [composerBlockedReason, selectedConversationId, messageInput, uploadFileMutation.isPending, sendMessageMutation.isPending]);
+
+  const sendPastedImage = async (caption: string) => {
+    const pending = pastedImage;
+    if (!pending || composerBlockedReason || pending.conversationId !== activeConversationRef.current) {
+      throw new Error('Conversation changed');
+    }
+    await uploadFileMutation.mutateAsync({ conversationId: pending.conversationId, file: pending.file, caption });
+    if (activeConversationRef.current !== pending.conversationId) return;
+    setPastedImage(current => current === pending ? null : current);
+    setMessageInput(current => current === pending.caption ? '' : current);
+    onMessageSent?.();
+  };
 
   // Handlers
   const handleSendMessage = useCallback(async () => {
@@ -336,11 +374,17 @@ function ChatPanel({
       {/* Lead desk ownership guard is opt-in; the regular Inbox is unchanged. */}
       {composerBlockedReason && <p role="status" className="shrink-0 border-t border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-900">{composerBlockedReason}</p>}
       <fieldset disabled={!!composerBlockedReason} className="m-0 min-w-0 shrink-0 border-0 p-0">
+      {pasteError && <p role="alert" className="px-4 py-2 text-sm text-red-600">{pasteError}</p>}
+      {pastedImage?.conversationId === selectedConversationId && !composerBlockedReason && <PasteImageDialog
+        file={pastedImage.file} initialCaption={pastedImage.caption}
+        recipient={selectedConversation.customer?.name || selectedConversation.customer?.phone || 'customer'}
+        onClose={() => setPastedImage(null)} onSend={sendPastedImage} />}
       <MessageInput
         value={messageInput}
         onChange={setMessageInput}
         onSend={handleSendMessage}
         onFileSelect={handleFileSelect}
+        onPaste={handlePaste}
         isSending={sendMessageMutation.isPending}
         isUploading={uploadFileMutation.isPending}
         replyToMessage={replyToMessage}

@@ -46,3 +46,11 @@ navigation with bounded context requests, unavailable media, live replies, and
 cancellation when switching conversations. Backend coverage lives in
 `test_message_media.py` and `test_quoted_images_postgres.py`; the latter runs only
 against the explicitly named isolated qualification runtime test database.
+
+## Clipboard screenshots
+
+Run `node tests/clipboard-image.mjs`. A local Vite server and synthetic API exercise
+native Chromium clipboard-image paste, local preview, cancellation, captions,
+failed-send retry, duplicate-send protection, plain text paste, validation, and
+object-URL cleanup. All customer-facing requests are intercepted; nothing is sent
+to WhatsApp. The app uses the user's paste event, not background clipboard reads.

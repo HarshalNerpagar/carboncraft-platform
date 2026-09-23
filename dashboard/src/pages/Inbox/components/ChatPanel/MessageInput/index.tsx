@@ -21,6 +21,7 @@ interface MessageInputProps {
   onChange: (value: string) => void;
   onSend: () => void;
   onFileSelect: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   isSending: boolean;
   isUploading: boolean;
   replyToMessage?: Message | null;
@@ -35,6 +36,7 @@ function MessageInput({
   onChange,
   onSend,
   onFileSelect,
+  onPaste,
   isSending,
   isUploading,
   replyToMessage,
@@ -321,6 +323,7 @@ function MessageInput({
             value={value}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
+            onPaste={onPaste}
             placeholder={isMobile ? 'Type a message…' : 'Type a message... (Shift+Enter for new line)'}
             rows={1}
             className="w-full px-3 sm:px-4 py-2.5 sm:py-2 border border-hairline rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent text-base pr-2 sm:pr-12 resize-none overflow-hidden text-ink placeholder:text-ink-faint"
