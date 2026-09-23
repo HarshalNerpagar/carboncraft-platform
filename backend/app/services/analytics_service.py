@@ -1,3 +1,4 @@
+# Legacy monetary aggregates are INR-only; operational order counts include all currencies.
 """
 CarbonCraft - Analytics Service (rebuilt)
 
@@ -67,7 +68,7 @@ class AnalyticsService:
             f"""
             SELECT COUNT(*) AS orders,
                    COUNT(*) FILTER (WHERE payment_status IN ('advance_paid','fully_paid')) AS paid,
-                   COALESCE(SUM(amount) FILTER (WHERE status NOT IN {REVENUE_EXCLUDED_SQL}), 0) AS booked
+                   COALESCE(SUM(amount) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR' AND status NOT IN {REVENUE_EXCLUDED_SQL}), 0) AS booked
             FROM orders
             WHERE created_at BETWEEN :start AND :end {brand_o}
             """
@@ -75,7 +76,7 @@ class AnalyticsService:
 
         cash = (await db.execute(text(
             f"""
-            SELECT COALESCE(SUM(amount), 0) AS collected
+            SELECT COALESCE(SUM(amount) FILTER (WHERE currency='INR'), 0) AS collected
             FROM payments
             WHERE status = 'success'
               AND COALESCE(verified_at, created_at) BETWEEN :start AND :end {brand_o}
@@ -283,8 +284,8 @@ class AnalyticsService:
             SELECT COUNT(*) AS created,
                    COUNT(*) FILTER (WHERE payment_status IN ('advance_paid','fully_paid')) AS advance_paid,
                    COUNT(*) FILTER (WHERE payment_status = 'fully_paid') AS fully_paid,
-                   COALESCE(AVG(amount) FILTER (WHERE status NOT IN {REVENUE_EXCLUDED_SQL}), 0) AS aov,
-                   COALESCE(SUM(amount) FILTER (WHERE status NOT IN {REVENUE_EXCLUDED_SQL}), 0) AS booked
+                   COALESCE(AVG(amount) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR' AND status NOT IN {REVENUE_EXCLUDED_SQL}), 0) AS aov,
+                   COALESCE(SUM(amount) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR' AND status NOT IN {REVENUE_EXCLUDED_SQL}), 0) AS booked
             FROM orders WHERE created_at BETWEEN :start AND :end {brand_o}
             """
         ), params)).mappings().one()
@@ -299,14 +300,14 @@ class AnalyticsService:
         # Collected cash by payment_type + by method (success payments in window).
         type_rows = (await db.execute(text(
             f"""
-            SELECT payment_type, COALESCE(SUM(amount),0) AS amount, COUNT(*) AS n
+            SELECT payment_type, COALESCE(SUM(amount) FILTER (WHERE currency='INR'),0) AS amount, COUNT(*) AS n
             FROM payments WHERE status='success' AND COALESCE(verified_at,created_at) BETWEEN :start AND :end {brand_o}
             GROUP BY payment_type
             """
         ), params)).mappings().all()
         method_rows = (await db.execute(text(
             f"""
-            SELECT method, COALESCE(SUM(amount),0) AS amount, COUNT(*) AS n
+            SELECT method, COALESCE(SUM(amount) FILTER (WHERE currency='INR'),0) AS amount, COUNT(*) AS n
             FROM payments WHERE status='success' AND COALESCE(verified_at,created_at) BETWEEN :start AND :end {brand_o}
             GROUP BY method
             """
@@ -316,7 +317,7 @@ class AnalyticsService:
         aov_brand = (await db.execute(text(
             f"""
             SELECT COALESCE(b.slug,'unknown') AS brand,
-                   COALESCE(AVG(o.amount) FILTER (WHERE o.status NOT IN {REVENUE_EXCLUDED_SQL}),0) AS aov,
+                   COALESCE(AVG(o.amount) FILTER (WHERE coalesce(to_jsonb(o)->>'currency','INR')='INR' AND o.status NOT IN {REVENUE_EXCLUDED_SQL}),0) AS aov,
                    COUNT(*) FILTER (WHERE o.status NOT IN {REVENUE_EXCLUDED_SQL}) AS n
             FROM orders o LEFT JOIN brands b ON b.id = o.brand_id
             WHERE o.created_at BETWEEN :start AND :end {('AND o.brand_id = :brand_id' if brand_id is not None else '')}
@@ -337,7 +338,7 @@ class AnalyticsService:
         booked_m = (await db.execute(text(
             f"""
             SELECT to_char(date_trunc('month', created_at AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM') AS m,
-                   COALESCE(SUM(amount) FILTER (WHERE status NOT IN {REVENUE_EXCLUDED_SQL}),0) AS booked
+                   COALESCE(SUM(amount) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR' AND status NOT IN {REVENUE_EXCLUDED_SQL}),0) AS booked
             FROM orders WHERE created_at >= :tstart {brand_o}
             GROUP BY m
             """
@@ -345,7 +346,7 @@ class AnalyticsService:
         collected_m = (await db.execute(text(
             f"""
             SELECT to_char(date_trunc('month', COALESCE(verified_at,created_at) AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM') AS m,
-                   COALESCE(SUM(amount),0) AS collected
+                   COALESCE(SUM(amount) FILTER (WHERE currency='INR'),0) AS collected
             FROM payments WHERE status='success' AND COALESCE(verified_at,created_at) >= :tstart {brand_o}
             GROUP BY m
             """

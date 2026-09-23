@@ -1,3 +1,4 @@
+# Legacy monetary aggregates are INR-only; operational order counts include all currencies.
 """
 Agent Performance Service (rebuilt)
 
@@ -218,7 +219,7 @@ class PerformanceService:
             SELECT created_by_agent_id::text AS agent_id,
                    COUNT(*) AS orders_created,
                    COUNT(*) FILTER (WHERE payment_status IN ('advance_paid','fully_paid')) AS paid_orders,
-                   COALESCE(SUM(amount), 0) AS total_order_value
+                   COALESCE(SUM(amount) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR'), 0) AS total_order_value
             FROM orders
             WHERE created_by_agent_id IS NOT NULL
               AND created_at BETWEEN :start AND :end
@@ -241,8 +242,8 @@ class PerformanceService:
         sql = text(
             f"""
             SELECT o.created_by_agent_id::text AS agent_id,
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.payment_type = 'advance'), 0) AS advance_collected,
-                   COALESCE(SUM(p.amount), 0) AS revenue_collected
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.currency='INR' AND p.payment_type = 'advance'), 0) AS advance_collected,
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.currency='INR'), 0) AS revenue_collected
             FROM payments p
             JOIN orders o ON o.id = p.order_id
             WHERE p.status = 'success'
@@ -465,8 +466,8 @@ class PerformanceService:
         ), params)).mappings().one()
         team_money = (await db.execute(text(
             f"""
-            SELECT COALESCE(SUM(p.amount) FILTER (WHERE p.payment_type='advance'),0) AS advance_collected,
-                   COALESCE(SUM(p.amount),0) AS revenue_collected
+            SELECT COALESCE(SUM(p.amount) FILTER (WHERE p.currency='INR' AND p.payment_type='advance'),0) AS advance_collected,
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.currency='INR'),0) AS revenue_collected
             FROM payments p JOIN orders o ON o.id = p.order_id
             WHERE p.status='success' AND o.created_by_agent_id IS NOT NULL
               AND COALESCE(p.verified_at, p.created_at) BETWEEN :start AND :end
@@ -646,7 +647,7 @@ class PerformanceService:
         money = (await db.execute(text(
             f"""
             SELECT (COALESCE(p.verified_at, p.created_at) AT TIME ZONE 'Asia/Kolkata')::date AS d,
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.payment_type='advance'),0) AS advance_collected
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.currency='INR' AND p.payment_type='advance'),0) AS advance_collected
             FROM payments p JOIN orders o ON o.id = p.order_id
             WHERE o.created_by_agent_id = :agent_id AND p.status='success'
               AND COALESCE(p.verified_at, p.created_at) >= :start {brand_only_o}

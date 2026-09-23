@@ -1,3 +1,4 @@
+# Legacy monetary aggregates are INR-only; operational order counts include all currencies.
 """
 Website Analytics service — aggregations over website_events (+ orders for the
 money truth), powering the admin-only Website Analytics dashboard.
@@ -101,8 +102,8 @@ class WebsiteAnalyticsService:
             await db.execute(
                 text(f"""
                     SELECT COUNT(*) FILTER (WHERE advance_paid > 0 OR razorpay_payment_id IS NOT NULL) AS paid_orders,
-                           COALESCE(SUM(advance_paid), 0)                                              AS advance_collected,
-                           COALESCE(SUM(advance_paid + COALESCE(balance_paid, 0)), 0)                  AS collected
+                           COALESCE(SUM(advance_paid) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR'), 0)                                              AS advance_collected,
+                           COALESCE(SUM(advance_paid + COALESCE(balance_paid, 0)) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR'), 0)                  AS collected
                     FROM orders
                     WHERE created_at >= :ts AND created_at < :te
                       AND source = 'website' {oc}
@@ -388,7 +389,7 @@ class WebsiteAnalyticsService:
                 text(f"""
                     SELECT initcap(trim(shipping_state))                            AS state,
                            COUNT(*)                                                 AS orders,
-                           COALESCE(SUM(advance_paid + COALESCE(balance_paid,0)),0) AS collected
+                           COALESCE(SUM(advance_paid + COALESCE(balance_paid,0)) FILTER (WHERE coalesce(to_jsonb(orders)->>'currency','INR')='INR'),0) AS collected
                     FROM orders
                     WHERE created_at >= :ts AND created_at < :te AND source = 'website'
                       AND (advance_paid > 0 OR razorpay_payment_id IS NOT NULL)

@@ -1,3 +1,4 @@
+# Legacy monetary aggregates are INR-only; operational order counts include all currencies.
 """
 Agent Performance Snapshot Rollup
 
@@ -86,8 +87,8 @@ class SnapshotService:
             money = (await db.execute(text(
                 """
                 SELECT o.created_by_agent_id::text AS agent_id, o.brand_id::text AS brand_id,
-                       COALESCE(SUM(p.amount) FILTER (WHERE p.payment_type='advance'),0) AS advance,
-                       COALESCE(SUM(p.amount),0) AS revenue
+                       COALESCE(SUM(p.amount) FILTER (WHERE p.currency='INR' AND p.payment_type='advance'),0) AS advance,
+                       COALESCE(SUM(p.amount) FILTER (WHERE p.currency='INR'),0) AS revenue
                 FROM payments p JOIN orders o ON o.id = p.order_id
                 WHERE p.status='success' AND o.created_by_agent_id IS NOT NULL
                   AND COALESCE(p.verified_at, p.created_at) >= :s
