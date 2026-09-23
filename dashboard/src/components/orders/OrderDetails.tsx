@@ -1,3 +1,4 @@
+import {parseMoney as parseAmount, formatMoney} from '../../utils/money';
 import { useState } from 'react';
 import {
   X,
@@ -96,16 +97,6 @@ const formatCardName = (s?: string | null): string => {
     : s;
 };
 
-const parseAmount = (amount: string | number | undefined): number => {
-  if (amount === undefined || amount === null) return 0;
-  if (typeof amount === 'number') return amount;
-  return parseFloat(amount.replace(/[₹,]/g, '')) || 0;
-};
-
-const formatCurrency = (amount: number): string => {
-  return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-};
-
 export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set(['details', 'customer', 'payments', 'shipping'])
@@ -118,6 +109,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
   const [isSendingBalanceRequest, setIsSendingBalanceRequest] = useState(false);
 
   const { data: order, isLoading: orderLoading, refetch: refetchOrder } = useOrder(orderId);
+  const formatCurrency = (amount: number) => formatMoney(amount, order?.currency);
   const { data: timeline } = useOrderTimeline(orderId);
   const { data: payments, refetch: refetchPayments } = useOrderPayments(orderId);
   const { data: attachments } = useOrderAttachments(orderId);
@@ -325,7 +317,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                       Balance payment required before shipping
                     </p>
                     <p className="text-xs text-orange-600 mt-0.5">
-                      Remaining balance: ₹{balanceDue.toLocaleString('en-IN')}
+                      Remaining balance: {formatCurrency(balanceDue)}
                     </p>
                   </div>
                   <button
@@ -475,8 +467,8 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                 <DetailRow label="Advance Paid" value={order.advance_paid} highlight="green" />
                 <DetailRow
                   label="Balance Due"
-                  value={order.balance_due || '₹0'}
-                  highlight={order.balance_due && order.balance_due !== '₹0' ? 'orange' : undefined}
+                  value={formatCurrency(parseAmount(order.balance_due))}
+                  highlight={order.balance_due && parseAmount(order.balance_due) > 0 ? 'orange' : undefined}
                 />
               </div>
               {(order.customization_notes || order.design_description) && (
@@ -991,6 +983,7 @@ interface PaymentSummaryProps {
 }
 
 function PaymentSummary({ order, payments, onRecordPayment, onSendBalanceRequest, isSendingRequest }: PaymentSummaryProps) {
+  const formatCurrency = (amount: number) => formatMoney(amount, order.currency);
   const totalAmount = parseAmount(order.amount);
   const advanceRequired = parseAmount(order.advance_amount) || 1000;
   const advancePaid = parseAmount(order.advance_paid);
@@ -1200,6 +1193,7 @@ interface RecordPaymentModalProps {
 }
 
 function RecordPaymentModal({ order, paymentType, onClose, onSuccess }: RecordPaymentModalProps) {
+  const formatCurrency = (amount: number) => formatMoney(amount, order.currency);
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'upi' | 'bank_transfer' | 'razorpay' | 'cod' | 'other'>('upi');
   const [referenceNumber, setReferenceNumber] = useState('');
@@ -1276,7 +1270,7 @@ function RecordPaymentModal({ order, paymentType, onClose, onSuccess }: RecordPa
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Amount</label>
             <div className="relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 font-medium">₹</span>
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 font-medium">{order.currency === 'AED' ? 'AED' : '₹'}</span>
               <input
                 type="number"
                 value={amount}

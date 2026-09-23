@@ -1,3 +1,4 @@
+import UpiPaymentPanel from '../../../../components/payments/UpiPaymentPanel';
 /**
  * CarbonCraft Inbox - Orders & payment
  *
@@ -38,6 +39,7 @@ interface OrderHistoryProps {
 function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
   const { data: orders, isLoading, isError, refetch } = useCustomerOrders(customerId, brandId);
   const [showAll, setShowAll] = useState(false);
+  const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
 
   const sorted = (orders ?? []).slice().sort((a, b) =>
     new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
@@ -83,7 +85,7 @@ function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
             const bal = balanceOf(order);
 
             return (
-              <Link key={order.id} to={`/orders?order=${encodeURIComponent(order.id)}`} aria-label={`Open order ${order.order_number}`} className="block p-2.5 bg-surface-subtle rounded-lg hover:bg-accent-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+              <div key={order.id}><Link to={`/orders?order=${encodeURIComponent(order.id)}`} aria-label={`Open order ${order.order_number}`} className="block p-2.5 bg-surface-subtle rounded-lg hover:bg-accent-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 min-w-0">
                     <StatusIcon className="w-3.5 h-3.5 flex-shrink-0 text-ink-faint" />
@@ -105,6 +107,9 @@ function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
                   </div>
                 )}
               </Link>
+              {(bal > 0 || paymentOrderId === order.id) && <button className="mt-1 text-xs text-accent" onClick={() => setPaymentOrderId(paymentOrderId === order.id ? null : order.id)}>{paymentOrderId === order.id ? 'Hide payment links' : 'Collect via UPI'}</button>}
+              {paymentOrderId === order.id && <UpiPaymentPanel key={order.id} orderId={order.id} orderNumber={order.order_number || order.id.slice(0, 8)} />}
+              </div>
             );
           })}
           {!showAll && sorted.length > 5 && <button onClick={() => setShowAll(true)} className="text-xs text-accent hover:underline">View all {sorted.length} orders</button>}

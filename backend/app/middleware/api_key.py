@@ -53,6 +53,8 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         "/api/v1/greeting-links/",
         # Live qualification links validate their own signature and fixed target.
         "/api/v1/flow-links/",
+        # Private high-entropy checkout tokens authorize public UPI pages.
+        "/api/v1/upi/",
         "/uploads/",
     )
 

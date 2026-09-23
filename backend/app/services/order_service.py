@@ -628,6 +628,7 @@ class OrderService:
         # Total revenue (from paid orders)
         total_revenue_result = await self.db.execute(
             select(func.sum(Order.amount)).where(
+                Order.currency == "INR",
                 Order.payment_status.in_([PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID])
             )
         )
@@ -636,6 +637,7 @@ class OrderService:
         # Today's revenue
         today_revenue_result = await self.db.execute(
             select(func.sum(Order.amount)).where(
+                Order.currency == "INR",
                 and_(
                     Order.created_at >= today_start,
                     Order.created_at <= today_end,
@@ -650,6 +652,7 @@ class OrderService:
         # Pending payments (balance due on advance-paid orders)
         pending_payments_result = await self.db.execute(
             select(func.sum(Order.amount - Order.advance_paid - Order.balance_paid)).where(
+                Order.currency == "INR",
                 Order.payment_status == PaymentStatus.ADVANCE_PAID
             )
         )
