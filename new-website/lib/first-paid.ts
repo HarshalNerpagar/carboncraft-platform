@@ -2,6 +2,7 @@ export type VerifiedFirstPayment = {
   success: true;
   payment_verified: true;
   verified_amount: number;
+  verified_currency?: "INR" | "AED";
   first_paid_event_id: string;
 };
 
@@ -9,6 +10,7 @@ export function isVerifiedFirstPayment(value: unknown): value is VerifiedFirstPa
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
   return v.success === true && v.payment_verified === true &&
+    (v.verified_currency === undefined || v.verified_currency === "INR" || v.verified_currency === "AED") &&
     typeof v.verified_amount === "number" && Number.isFinite(v.verified_amount) && v.verified_amount > 0 &&
     typeof v.first_paid_event_id === "string" && /^cc-first-paid-[a-f0-9-]{36}$/i.test(v.first_paid_event_id);
 }

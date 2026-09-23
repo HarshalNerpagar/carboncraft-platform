@@ -61,6 +61,7 @@ export type CheckoutResult =
       contact?: string;
       paymentVerified: true;
       verifiedAmount: number;
+      verifiedCurrency: "INR" | "AED";
       firstPaidEventId?: string;
     }
   | { status: "processing"; message: string; paymentId: string }
@@ -173,7 +174,8 @@ export async function startCheckout(params: StartParams): Promise<CheckoutResult
             body: JSON.stringify(orderPayload),
           });
           const data = await r.json();
-          const firstPaid = isVerifiedFirstPayment(data);
+          const firstPaid = isVerifiedFirstPayment(data) &&
+            (data.verified_currency ?? "INR") === (order.currency ?? "INR");
           const verified = persistPath === "/api/orders/create" ? firstPaid :
             data?.success === true && data?.payment_verified === true &&
             typeof data?.verified_amount === "number" && Number.isFinite(data.verified_amount) && data.verified_amount > 0;
@@ -188,6 +190,7 @@ export async function startCheckout(params: StartParams): Promise<CheckoutResult
               contact: data.customer_phone,
               paymentVerified: true,
               verifiedAmount: data.verified_amount,
+              verifiedCurrency: data.verified_currency ?? "INR",
               firstPaidEventId: firstPaid ? data.first_paid_event_id : undefined,
             });
           } else {

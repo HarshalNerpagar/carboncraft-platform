@@ -404,3 +404,28 @@ test("five-Reel Sales restart retains distinct assistance markers and first-touc
     assert.equal(a.attributedWhatsAppUrl(help, first), help);
   }
 });
+
+test('UAE public routes keep attribution without replacing an earlier India touch', () => {
+ const a=loader()('lib/acquisition.ts'), s=storage();
+ for(const route of ['/ae','/ae/designs','/ae/design/crown-7']) {
+   assert.ok(a.acquisitionFromUrl(query,route));
+ }
+ for(const route of ['/ae/checkout','/ae/order/private-token','/ae/design/crown?secret=x']) {
+   assert.equal(a.acquisitionFromUrl(query,route),undefined);
+ }
+ const india=a.captureAcquisition(s,query,'/designs');
+ const later=a.captureAcquisition(s,query.replace('ace-control','uae-creative'),'/ae/designs');
+ assert.deepEqual(later,india);
+});
+
+test('AED verified Purchase uses AED; missing UAE currency cannot become INR', () => {
+ const pixels=browser(); window.location.pathname='/ae/checkout';
+ const a=loader()('lib/analytics.ts');
+ const event={name:'payment_success',plan:'deposit',value:349,paymentVerified:true,eventId};
+ a.track(event);
+ assert.equal(pixels.filter(x=>x[1]==='Purchase').length,0);
+ a.track({...event,currency:'AED',market:'AE'});
+ const purchases=pixels.filter(x=>x[1]==='Purchase');
+ assert.equal(purchases.length,1);
+ assert.deepEqual(purchases[0][2],{value:349,currency:'AED'});
+});

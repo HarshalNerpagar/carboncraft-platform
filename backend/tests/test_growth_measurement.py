@@ -22,7 +22,7 @@ END = datetime.fromisoformat("2026-09-15T00:00:00+00:00")
 
 def fixture_order(**changes):
     o = dict(id="o1",brand_id="b1",customer_id="c1",order_number="TEST-1",
-             created_at="2026-09-14T01:00:00Z",source="website",amount=2999,
+             created_at="2026-09-14T01:00:00Z",source="website",amount=2999,currency="INR",market="IN",
              advance_amount=1000,advance_paid=1000,balance_paid=0,
              status="confirmed",payment_status="advance_paid",service_type="diy",
              card_type="matte_black",razorpay_order_id="rp1",verified_by_agent_id=None,
@@ -48,7 +48,7 @@ def fixture_payment(**changes):
 SCHEMAS={
  "brands":"id text, slug text",
  "agents":"id text",
- "orders":"id text,brand_id text,customer_id text,order_number text,created_at timestamptz,source text,amount numeric,advance_amount numeric,advance_paid numeric,balance_paid numeric,status text,payment_status text,service_type text,card_type text,razorpay_order_id text,verified_by_agent_id text,awaiting_payment_verification boolean,acquisition jsonb",
+ "orders":"id text,brand_id text,customer_id text,order_number text,created_at timestamptz,source text,amount numeric,currency text,market text,advance_amount numeric,advance_paid numeric,balance_paid numeric,status text,payment_status text,service_type text,card_type text,razorpay_order_id text,verified_by_agent_id text,awaiting_payment_verification boolean,acquisition jsonb",
  "payments":"id text,order_id text,brand_id text,amount numeric,currency text,payment_type text,status text,created_at timestamptz,verified_at timestamptz,verified_amount numeric,refunded_at timestamptz,razorpay_payment_id text,razorpay_order_id text,gateway_response jsonb",
  "ad_referrals":"conversation_id text,customer_id text,brand_id text,received_at timestamptz,channel text,source_type text,source_id text,ad_slug text",
  "conversations":"id text,brand_id text,channel text,status text,last_customer_message_at timestamptz,last_agent_reply_at timestamptz",
@@ -95,6 +95,19 @@ class EvidenceSQLTests(unittest.TestCase):
         self.assertEqual(len(r["orders"]),1)
         self.assertEqual(r["orders"][0]["payment_evidence"],"provider_captured")
         self.assertEqual(r["orders"][0]["verified_upfront_inr"],1000)
+
+    def test_aed_receipts_separated_and_currency_mismatch_rejected(self):
+        o=fixture_order(currency="AED",market="AE",amount=349,advance_amount=349,advance_paid=349)
+        p=fixture_payment(currency="AED",amount=349,verified_amount=349,
+          gateway_response={"status":"captured","currency":"AED","amount":34900,"order_id":"rp1","id":"pay1"})
+        r=read_fixture([o],[p])
+        self.assertEqual(r["orders"],[])
+        self.assertEqual(len(r["international_orders"]),1)
+        row=r["international_orders"][0]
+        self.assertEqual((row["currency"],row["market"],row["verified_upfront"]),("AED","AE",349))
+        self.assertIsNone(row["verified_upfront_inr"])
+        for wrong in [{**p,"currency":"INR"},{**p,"gateway_response":{**p["gateway_response"],"currency":"INR"}}]:
+            self.assertEqual(read_fixture([o],[wrong])["international_orders"],[])
 
     def test_manual_requires_verifier_expected_amount_and_verification(self):
         o=fixture_order(source="dashboard",verified_by_agent_id="a1",razorpay_order_id=None)

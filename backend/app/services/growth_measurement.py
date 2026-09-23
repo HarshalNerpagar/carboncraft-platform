@@ -86,13 +86,14 @@ WITH scoped_orders AS (
 ), payment_checks AS (
  SELECT p.*,o.order_number,
   coalesce(p.brand_id=o.brand_id AND p.status::text='success'
-   AND p.payment_type::text IN ('advance','full') AND p.currency='INR'
+   AND p.payment_type::text IN ('advance','full')
+   AND p.currency=coalesce(o.currency,'INR') AND p.currency IN ('INR','AED')
    AND p.verified_at IS NOT NULL AND p.verified_at <= '{end}'::timestamptz
    AND p.amount>0
    AND p.amount=CASE WHEN p.payment_type::text='full' THEN o.amount ELSE o.advance_amount END
    AND (p.verified_amount IS NULL OR p.verified_amount=p.amount),false) AS valid_initial,
   coalesce(p.gateway_response->>'status'='captured'
-   AND p.gateway_response->>'currency'='INR'
+   AND p.gateway_response->>'currency'=p.currency
    AND p.gateway_response->>'order_id'=o.razorpay_order_id
    AND p.gateway_response->>'id'=p.razorpay_payment_id
    AND p.razorpay_order_id=o.razorpay_order_id
@@ -121,9 +122,13 @@ WITH scoped_orders AS (
  SELECT * FROM qualified WHERE receipt_rank=1 AND verified_at >= '{since}'::timestamptz
 ), report_orders AS (
  SELECT o.order_number,o.created_at,o.source::text AS checkout_source,
- fp.verified_at AS first_paid_at,fp.amount AS verified_upfront_inr,
- o.amount AS order_value_inr,o.advance_paid AS recorded_advance_inr,
- o.balance_paid AS recorded_balance_inr,o.status::text AS order_status,
+ fp.verified_at AS first_paid_at,fp.currency AS currency,coalesce(o.market,'IN') AS market,
+ fp.amount AS verified_upfront,o.amount AS order_value,
+ o.advance_paid AS recorded_advance,o.balance_paid AS recorded_balance,
+ CASE WHEN fp.currency='INR' THEN fp.amount END AS verified_upfront_inr,
+ CASE WHEN fp.currency='INR' THEN o.amount END AS order_value_inr,
+ CASE WHEN fp.currency='INR' THEN o.advance_paid END AS recorded_advance_inr,
+ CASE WHEN fp.currency='INR' THEN o.balance_paid END AS recorded_balance_inr,o.status::text AS order_status,
  o.payment_status::text AS payment_status,o.service_type::text AS service_type,
  o.card_type::text AS card_type,fp.payment_type::text AS first_payment_type,
  fp.payment_evidence,jsonb_strip_nulls(jsonb_build_object(
@@ -140,7 +145,9 @@ WITH scoped_orders AS (
  FROM scoped_orders o JOIN first_receipts fp ON fp.order_id=o.id
 )
 SELECT json_build_object(
- 'orders',(SELECT coalesce(json_agg(x ORDER BY x.first_paid_at),'[]'::json) FROM report_orders x),
+ 'orders',(SELECT coalesce(json_agg(x ORDER BY x.first_paid_at),'[]'::json) FROM report_orders x WHERE x.currency='INR' AND x.market='IN'),
+ 'international_orders',(SELECT coalesce(json_agg(x ORDER BY x.first_paid_at),'[]'::json)
+  FROM report_orders x WHERE x.currency!='INR' OR x.market!='IN'),
  'diagnostics',json_build_object(
   'refund_review',(SELECT count(DISTINCT p.order_id) FROM payment_checks p
     JOIN review_orders r ON r.order_id=p.order_id

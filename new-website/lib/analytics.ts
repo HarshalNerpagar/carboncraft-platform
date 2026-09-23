@@ -7,7 +7,7 @@ import { sendGoogleEvent } from "./google-analytics";
 import { analyticsSession, getAcquisition } from "./acquisition";
 import { pixelPageContext, sendMetaEvent } from "./meta-pixel";
 
-export type FunnelEvent =
+export type FunnelEvent = ({ currency?: "INR" | "AED"; market?: "IN" | "AE" } & (
   | { name: "view_lp"; campaign: string }
   | { name: "view_design"; slug: string }
   | { name: "compat_check_opened"; slug?: string }
@@ -31,7 +31,7 @@ export type FunnelEvent =
   | { name: "video_play"; id: string; context: string }
   | { name: "faq_open"; q: string }
   | { name: "proof_video_progress"; percent: 25 | 50 | 75 | 100 }
-  | { name: "ticker_pause" };
+  | { name: "ticker_pause" }));
 
 type GtagWindow = Window & {
   gtag?: (...args: unknown[]) => void;
@@ -54,7 +54,8 @@ const TRACK_URL = "/api/track";
 function beacon(name: string, params: Record<string, unknown>): void {
   try {
     const session = analyticsSession(window.sessionStorage, window.location.search);
-    const value = typeof params.value === "number" ? params.value : undefined;
+    // Legacy analytics value aggregates are INR-only; AED remains labelled in metadata.
+    const value = typeof params.value === "number" && params.currency !== "AED" ? params.value : undefined;
     // The event store has campaign columns but no utm_content column. Keep the
     // bounded creative label in its supported metadata field for cell reporting.
     const meta = { ...params, ...(session.utm.utm_content ? { utm_content: session.utm.utm_content } : {}) };
@@ -123,26 +124,33 @@ export function track(event: FunnelEvent): void {
   getAcquisition(); // Also covers a tagged entry on the same pathname before navigation.
   if (event.name === "payment_success" && (event.paymentVerified !== true ||
       !/^cc-first-paid-[a-f0-9-]{36}$/i.test(event.eventId) || !Number.isFinite(event.value) || event.value <= 0)) return;
+  const isUae = /^\/ae(?:\/|$)/.test(window.location.pathname);
+  // Monetary UAE events must carry verified currency; never infer payment money from URL.
+  if ("value" in event && isUae && !event.currency) return;
+  if (event.currency !== undefined && event.currency !== "INR" && event.currency !== "AED") return;
+  const currency = event.currency ?? (isUae ? "AED" : "INR");
+  const market = event.market ?? (isUae ? "AE" : "IN");
   const w = window as GtagWindow;
-  const { name, ...params } = event;
+  const { name, ...rawParams } = event;
+  const params = { ...rawParams, currency, market };
   try {
     const id = event.name === 'payment_success' ? event.eventId : undefined;
-    const gaParams:Record<string,unknown> = {...params,...('value' in params && typeof params.value === 'number' ? {currency:'INR'} : {})};
+    const gaParams:Record<string,unknown> = {...params,...('value' in params && typeof params.value === 'number' ? {currency} : {})};
     sendGoogleEvent(name,gaParams,id);
     if(event.name === 'view_design' || event.name === 'checkout_started') {
-      sendGoogleEvent(event.name === 'view_design' ? 'view_item' : 'begin_checkout', {currency:'INR',items:[{item_id:event.slug}]});
+      sendGoogleEvent(event.name === 'view_design' ? 'view_item' : 'begin_checkout', {currency,items:[{item_id:event.slug}]});
     }
     if(event.name === 'payment_success') {
-      sendGoogleEvent('purchase',{transaction_id:event.eventId,value:event.value,currency:'INR',...(event.slug ? {items:[{item_id:event.slug,quantity:1}]} : {})},event.eventId);
+      sendGoogleEvent('purchase',{transaction_id:event.eventId,value:event.value,currency,...(event.slug ? {items:[{item_id:event.slug,quantity:1}]} : {})},event.eventId);
     }
     w.dataLayer?.push({ event: name, ...params });
   } catch { /* A failing analytics sink must not suppress the other sinks. */ }
   try {
       const fbParams: Record<string, unknown> = { ...params, ...pixelPageContext() };
-      // Meta requires currency alongside value (Purchase etc.); all values are INR.
-      if (typeof fbParams.value === "number") fbParams.currency = "INR";
+      // Value and currency travel together; order money is never silently relabelled.
+      if (typeof fbParams.value === "number") fbParams.currency = currency;
       if (name === "view_design" || name === "checkout_started") {
-        fbParams.currency = "INR";
+        fbParams.currency = currency;
         if ("slug" in event && event.slug) {
           fbParams.content_ids = [event.slug];
           fbParams.content_type = "product";
@@ -150,7 +158,7 @@ export function track(event: FunnelEvent): void {
       }
       const standard = META_STANDARD_EVENTS[name];
       if (name === "payment_success" && event.name === "payment_success") {
-        sendMetaEvent("track", "Purchase", { value: event.value, currency: "INR" }, event.eventId);
+        sendMetaEvent("track", "Purchase", { value: event.value, currency }, event.eventId);
       } else if (standard) sendMetaEvent("track", standard, fbParams);
       else sendMetaEvent("trackCustom", name, fbParams);
   } catch { /* analytics must never break the funnel */ }

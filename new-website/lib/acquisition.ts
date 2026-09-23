@@ -49,7 +49,7 @@ export function normalizeAcquisition(value: unknown, now = Date.now()): Acquisit
       timestamp > now + 60_000 || now - timestamp > ACQUISITION_WINDOW_MS) return undefined;
   const path = typeof v.landing_path === "string" ? v.landing_path : "";
   // Public catalogue routes only: never retain checkout/order tokens or query strings.
-  if (!/^\/(?:design\/[a-z0-9-]+|designs(?:\/[a-z0-9-]+)?|go\/[a-z0-9-]+)?$/.test(path) || path.length > 200) return undefined;
+  if (!/^\/(?:ae(?:\/|$))?(?:design\/[a-z0-9-]+|designs(?:\/[a-z0-9-]+)?|go\/[a-z0-9-]+)?$/.test(path) || path.length > 200) return undefined;
   const out: Acquisition = {
     first_touch_at: new Date(timestamp).toISOString(), landing_path: path, provenance: "website_click",
   };
