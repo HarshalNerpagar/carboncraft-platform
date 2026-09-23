@@ -1904,6 +1904,12 @@ async def get_order_status(
         "status": order.status.value,
         "status_display": order.status.value.replace("_", " ").title(),
         "payment_status": order.payment_status.value,
+        "currency": order.currency or "INR",
+        "market": order.market or "IN",
+        "shipping_country": order.shipping_country or "IN",
+        "total": float(order.amount),
+        "advance_paid": float(order.advance_paid or 0),
+        "balance_due": float(order.balance_due),
         "tracking_number": order.tracking_number,
         "courier": order.courier,
     }
