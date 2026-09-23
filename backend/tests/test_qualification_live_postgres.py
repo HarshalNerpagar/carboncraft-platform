@@ -358,8 +358,7 @@ async def test_concurrent_first_messages_reuse_one_conversation():
     await engine.dispose()
 
 
-async def test_reply_claim_blocks_competing_agent_before_mutation():
-    from fastapi import HTTPException
+async def test_reply_claim_allows_teammates_without_reassigning():
     from app.models import Agent
     from app.services.qualification_flow import initial_state
     async with async_session_maker() as db:
@@ -384,17 +383,19 @@ async def test_reply_claim_blocks_competing_agent_before_mutation():
         await db.commit()
         conv=await db.get(Conversation,cid)
         assert conv.assigned_to_id==first_id and conv.assigned_at is not None
-        original_state=dict((await db.get(Session,sid)).state)
+        assigned_at=conv.assigned_at
         original_events=list(await db.scalars(select(Event.id).where(Event.session_id==sid)))
     async with async_session_maker() as db:
-        with pytest.raises(HTTPException) as rejected:
-            await live.human_takeover(db,cid,agent_id=second_id,reason='agent_reply')
-        assert rejected.value.status_code==409
-        # Even if an outer handler committed, rejection mutated no flow records.
+        assert await live.human_takeover(db,cid,agent_id=second_id,reason='agent_reply')
         await db.commit()
         assert (await db.get(Conversation,cid)).assigned_to_id==first_id
-        assert (await db.get(Session,sid)).state==original_state
-        assert list(await db.scalars(select(Event.id).where(Event.session_id==sid)))==original_events
+        assert (await db.get(Conversation,cid)).assigned_at==assigned_at
+        session=await db.get(Session,sid)
+        assert session.status=='handoff' and session.state['suppression'] is True
+        events=list(await db.scalars(select(Event).where(Event.session_id==sid)))
+        new_events=[event for event in events if event.id not in original_events]
+        assert len(new_events)==1
+        assert new_events[0].details['agent_id']==str(second_id)
         # The same owner may continue; non-flow inbox behavior stays unchanged.
         assert await live.human_takeover(db,cid,agent_id=first_id,reason='agent_reply')
         assert await live.human_takeover(db,plain_id,agent_id=second_id,reason='agent_reply') is False

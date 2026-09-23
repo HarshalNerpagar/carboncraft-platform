@@ -373,8 +373,8 @@ try {
   );
   assert.equal(
     await draft.isDisabled(),
-    true,
-    "unassigned lead must be claimed before composing",
+    false,
+    "unassigned lead allows composing before first-reply assignment",
   );
   await p.getByRole("button", { name: "Claim lead", exact: true }).click();
   await p
@@ -421,8 +421,8 @@ try {
   assert.deepEqual(desktop.state.mutations, ["claim", "release"]);
   assert.equal(
     await p.locator("textarea").first().isDisabled(),
-    true,
-    "release disables composer and preserves draft",
+    false,
+    "release keeps composer available",
   );
   await p.screenshot({
     path: "/tmp/lead-desk-workspace-desktop.png",
@@ -548,16 +548,16 @@ try {
   desktop.state.first.assigned_agent_id = "other-agent";
   desktop.state.first.assigned_agent_name = "Another teammate";
   await p.getByRole("button", { name: "Refresh Lead desk" }).click();
-  await p
-    .getByText(
-      "Another teammate owns this conversation. Transfer it before replying.",
-    )
-    .waitFor();
+  await p.getByText("Another teammate", { exact: true }).first().waitFor();
   assert.equal(
     await p.locator("textarea").first().isDisabled(),
-    true,
-    "other-owner composer is blocked",
+    false,
+    "teammates can compose without transferring ownership",
   );
+  await p.locator("textarea").first().fill("Urgent update from a teammate");
+  await p.locator("textarea").first().press("Enter");
+  await until(async () => (await p.locator("textarea").first().inputValue()) === "", "teammate reply accepted");
+  assert.equal(desktop.state.first.assigned_agent_id, "other-agent", "reply preserves owner");
   assert.deepEqual(desktop.errors, []);
   const mobile = await fixture({ mobile: true });
   await mobile.page.getByRole("button", { name: /Synthetic Lead/ }).click();
@@ -570,7 +570,7 @@ try {
   );
   assert.equal(
     await mobile.page.locator("textarea").first().isDisabled(),
-    true,
+    false,
   );
   await mobile.page
     .getByRole("button", { name: "Claim lead", exact: true })
@@ -631,7 +631,7 @@ try {
   assert.equal(await empty.page.getByText("N/A", { exact: true }).count(), 4);
   assert.deepEqual(empty.errors, []);
   console.log(
-    "PASS: clickable priority, direct chat, owner/search count filters, claim/release/conflict and other-owner guard, accepted/failed send queue movement, stable open chat, customer-specific draft restoration, context, URL persistence, analytics denominators/errors, mobile full-height/back, viewer role, empty/error states. Synthetic APIs only.",
+    "PASS: clickable priority, direct chat, owner/search count filters, claim/release/conflict and shared replies, accepted/failed send queue movement, stable open chat, customer-specific draft restoration, context, URL persistence, analytics denominators/errors, mobile full-height/back, viewer role, empty/error states. Synthetic APIs only.",
   );
 } finally {
   if (browser) await browser.close();

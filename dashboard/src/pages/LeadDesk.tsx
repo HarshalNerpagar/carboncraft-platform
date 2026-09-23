@@ -862,11 +862,7 @@ function LeadDetail({ id, onClose }: { id: string; onClose: () => void }) {
                       composerBlockedReason={
                         lead.status === "resolved" || lead.queue === "stopped"
                           ? "This request is closed. Reopen it in the inbox before replying."
-                          : !mine
-                            ? otherOwner
-                              ? "Another teammate owns this conversation. Transfer it before replying."
-                              : "Claim this lead above to reply. Opening the chat does not claim it."
-                            : undefined
+                          : undefined
                       }
                     />
                   </Suspense>

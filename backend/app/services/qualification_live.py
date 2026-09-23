@@ -148,10 +148,10 @@ async def human_takeover(db, conversation_id, *, agent_id=None, reason='agent_re
     if not session:
         return False
     if reason == 'agent_reply' and agent_id is not None:
-        from fastapi import HTTPException
         sender_id = UUID(str(agent_id))
-        if conv.assigned_to_id is not None and conv.assigned_to_id != sender_id:
-            raise HTTPException(status_code=409, detail='This conversation is assigned to another agent. Ask them to release or transfer it before replying.')
+        # Assignment tracks responsibility, not permission to help a customer.
+        # The conversation row lock makes the first reply's claim atomic;
+        # subsequent replies from teammates keep that original assignment.
         if conv.assigned_to_id is None:
             conv.assigned_to_id = sender_id
             conv.assigned_at = utcnow()
