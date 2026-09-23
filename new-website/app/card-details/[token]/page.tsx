@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
+import { UAE_EMIRATES } from "@/lib/market";
 import { useParams } from "next/navigation";
 
 /**
@@ -54,6 +55,9 @@ type Boot = {
   card_type?: string;
   name_on_card?: string;
   member_since?: string;
+  currency?: string;
+  market?: string;
+  shipping_country?: string;
   amount?: number | null;
   advance_amount?: number | null;
   advance_paid?: number | null;
@@ -153,7 +157,15 @@ export default function CompleteOrderPage() {
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const collectProof = !!boot?.collect_payment_proof;
+  const isUae = boot?.market === "AE" || boot?.shipping_country === "AE";
+  const collectProof = !!boot?.collect_payment_proof && !isUae;
+  const money = (amount?: number | null) => {
+    if (amount == null || !Number.isFinite(Number(amount))) return "—";
+    const currency = boot?.currency || (isUae ? "" : "INR");
+    if (currency === "INR" && !isUae) return inr(amount);
+    if (currency === "AED") return `AED ${Number(amount).toLocaleString("en-AE", {maximumFractionDigits: 2})}`;
+    return "Amount awaiting confirmation";
+  };
 
   useEffect(() => {
     let on = true;
@@ -188,7 +200,7 @@ export default function CompleteOrderPage() {
 
   const set =
     (k: keyof Form, fmt?: (v: string) => string) =>
-    (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
       setForm((f) => ({ ...f, [k]: fmt ? fmt(e.target.value) : e.target.value }));
 
   const onPickProof = (e: ChangeEvent<HTMLInputElement>) => {
@@ -205,8 +217,9 @@ export default function CompleteOrderPage() {
     !!form.shippingAddress.trim() &&
     !!form.shippingCity.trim() &&
     !!form.shippingState.trim() &&
-    form.shippingPincode.trim().length === 6 &&
-    form.shippingPhone.trim().length >= 10;
+    (isUae
+      ? (UAE_EMIRATES as readonly string[]).includes(form.shippingState) && /^\+?971[1-9]\d{7,8}$/.test(form.shippingPhone.replace(/[\s()-]/g, ""))
+      : form.shippingPincode.trim().length === 6 && form.shippingPhone.trim().length >= 10);
 
   const submit = async () => {
     setSubmitting(true);
@@ -229,7 +242,7 @@ export default function CompleteOrderPage() {
           shippingAddress: form.shippingAddress.trim(),
           shippingCity: form.shippingCity.trim(),
           shippingState: form.shippingState.trim(),
-          shippingPincode: form.shippingPincode.trim(),
+          shippingPincode: isUae ? undefined : form.shippingPincode.trim(),
         }),
       });
       const d = await r.json();
@@ -333,7 +346,7 @@ export default function CompleteOrderPage() {
               : " Our studio will engrave it exactly as you entered. We'll keep you posted on WhatsApp."}
           </p>
           <a
-            href="https://carboncraft.in"
+            href={isUae ? "/ae" : "/"}
             className="mt-5 inline-flex items-center gap-2 rounded-full bg-neutral-900 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
           >
             Back to CarbonCraft <Arrow />
@@ -352,7 +365,7 @@ export default function CompleteOrderPage() {
       ["Front 4-digit code", form.frontCode || "—"],
       ["Member since", form.memberSince || "—"],
     ];
-    const shipLine = [form.shippingAddress, form.shippingCity, form.shippingState, form.shippingPincode]
+    const shipLine = [form.shippingAddress, form.shippingCity, form.shippingState, isUae ? "United Arab Emirates" : form.shippingPincode]
       .filter(Boolean)
       .join(", ");
     return (
@@ -440,15 +453,15 @@ export default function CompleteOrderPage() {
           <div className="mt-4 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3">
             <div className="flex items-center justify-between py-1 text-[14px]">
               <span className="text-neutral-500">Total</span>
-              <span className="font-medium text-neutral-900">{inr(boot.amount)}</span>
+              <span className="font-medium text-neutral-900">{money(boot.amount)}</span>
             </div>
             <div className="flex items-center justify-between py-1 text-[14px]">
               <span className="text-neutral-500">{collectProof ? "Advance (paid by QR)" : "Advance paid"}</span>
-              <span className="font-medium text-neutral-900">{inr(advanceShown)}</span>
+              <span className="font-medium text-neutral-900">{money(advanceShown)}</span>
             </div>
             <div className="flex items-center justify-between border-t border-neutral-200 py-1.5 text-[14px]">
               <span className="text-neutral-500">Balance due</span>
-              <span className="font-semibold text-neutral-900">{inr(boot.balance_due)}</span>
+              <span className="font-semibold text-neutral-900">{money(boot.balance_due)}</span>
             </div>
             {collectProof && (
               <p className="mt-1 text-[12px] text-neutral-500">
@@ -522,7 +535,7 @@ export default function CompleteOrderPage() {
             </div>
             <div>
               <label className={LABEL}>Phone</label>
-              <input className={INPUT} value={form.shippingPhone} onChange={set("shippingPhone", formatPhone)} placeholder="10-digit mobile" inputMode="numeric" autoComplete="off" maxLength={12} />
+              <input className={INPUT} value={form.shippingPhone} onChange={set("shippingPhone", formatPhone)} placeholder={isUae ? "+971 mobile number" : "10-digit mobile"} inputMode="numeric" autoComplete="off" maxLength={12} />
             </div>
           </div>
           <div>
@@ -535,14 +548,14 @@ export default function CompleteOrderPage() {
               <input className={INPUT} value={form.shippingCity} onChange={set("shippingCity")} placeholder="City" />
             </div>
             <div>
-              <label className={LABEL}>State</label>
-              <input className={INPUT} value={form.shippingState} onChange={set("shippingState")} placeholder="State" />
+              <label className={LABEL}>{isUae ? "Emirate" : "State"}</label>
+              {isUae ? <select className={INPUT} value={form.shippingState} onChange={set("shippingState")}><option value="">Select emirate</option>{UAE_EMIRATES.map(emirate => <option key={emirate}>{emirate}</option>)}</select> : <input className={INPUT} value={form.shippingState} onChange={set("shippingState")} placeholder="State" />}
             </div>
           </div>
-          <div className="w-1/2 pr-1.5">
+          {isUae ? <p className="text-sm text-neutral-500">United Arab Emirates · No pincode required.</p> : <div className="w-1/2 pr-1.5">
             <label className={LABEL}>Pincode</label>
             <input className={INPUT} value={form.shippingPincode} onChange={set("shippingPincode", formatPincode)} placeholder="6-digit" inputMode="numeric" autoComplete="off" maxLength={6} />
-          </div>
+          </div>}
         </div>
 
         {collectProof && (
