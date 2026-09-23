@@ -342,17 +342,11 @@ export function ProductConfigurator({
             </div>
           )}
 
-          {market === "AE" ? <>
-            <div className="mt-6">
-              <div className="rounded-full border border-steel-light bg-surface p-3 text-center font-semibold">Classic {formatAED(total)}</div>
-              <p className="mt-2 text-sm text-text-muted">Physical tap-to-pay is not retained.</p>
-            </div>
-            <div className="mt-5 grid gap-3">
-              <MethodRadioCard name="method" value="self" label="Self-Transfer" subline="Your bank card stays with you · kit and video included" price={formatAED(total)} recommended selected onSelect={() => {}} />
-              <p className="text-sm text-text-muted">Full-Service and TapNpay are available for Indian customers only.</p>
-              <p className="text-sm text-text-muted">AED 49 advance + AED 300 before dispatch. Shipping and import charges included.</p>
-            </div>
-          </> : <>
+          {market === "AE" ? <div className="mt-6 rounded-[var(--radius-card)] border border-steel-light bg-surface p-5">
+            <h2 className="font-semibold text-ink">Self-transfer kit included</h2>
+            <p className="mt-2 text-sm text-text-muted">Your bank card stays with you. Kit, video guide, shipping and import charges included.</p>
+            <p className="mt-2 text-sm text-text-muted">Chip transfer required · No physical tap-to-pay.</p>
+          </div> : <>
           {/* Tier — slim segmented control + one switching context line */}
           <div className="mt-6">
             <TierSegment
@@ -416,7 +410,7 @@ export function ProductConfigurator({
               {market === "AE" ? "Reserve this design for AED 49" : COPY.ctaReserveDesign(tier)}
               <ArrowRightIcon size={18} />
             </Button>
-            <p className="mt-3 text-sm text-text-muted">{market === "AE" ? "AED 349 total · AED 300 before dispatch · AED 49 advance refundable until engraving starts." : purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
+            <p className="mt-3 text-sm text-text-muted">{market === "AE" ? "AED 300 before dispatch · Advance refundable until engraving starts." : purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
           </div>
         </div>
       </div>
@@ -433,8 +427,7 @@ export function ProductConfigurator({
       >
         <PriceLockup price={market === "AE" ? formatAED(total) : formatINR(total)} size="sm" />
         <span className="block truncate text-xs text-text-muted">
-          {design.name} · {tier === "classic" ? "Classic" : "TapNpay"} ·{" "}
-          {method === "self" ? "Self" : "Full"}
+          {design.name}{market === "AE" ? " · Self-transfer" : ` · ${tier === "classic" ? "Classic" : "TapNpay"} · ${method === "self" ? "Self" : "Full"}`}
         </span>
       </StickyBar>
     </>
