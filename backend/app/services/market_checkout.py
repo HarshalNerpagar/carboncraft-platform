@@ -35,4 +35,7 @@ def validate_market_cart(cart, price):
         raise ValueError("Invalid UAE quote")
     if any(value != price for value in amounts) or discount != 0 or Decimal(str(details.get("payNow", 0))) != Decimal("49"):
         raise ValueError("Amount does not match the UAE offer")
-    validate_uae_address(cart)
+    # Pay first, collect delivery and engraving details after verified capture.
+    # Destination stays server-bound even while its street address is pending.
+    if cart.get("shippingCountry") != "AE":
+        raise ValueError("UAE checkout requires UAE delivery")

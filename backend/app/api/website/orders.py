@@ -158,6 +158,7 @@ class WebsiteOrderResponse(BaseModel):
     payment_verified: bool = False
     verified_amount: Optional[float] = None
     verified_currency: Optional[str] = None
+    details_pending: bool = False
     first_paid_event_id: Optional[str] = None
     # Pay-first flow: a stateless token authorising the post-payment details
     # update, plus any contact captured from Razorpay (to prefill that form).
@@ -176,6 +177,7 @@ class OrderCompleteDetails(BaseModel):
     market: Optional[str] = None
     shippingCountry: Optional[str] = None
     customerName: Optional[str] = Field(None, max_length=100)
+    whatsappNumber: Optional[str] = Field(None, max_length=20)
     email: Optional[str] = Field(None, max_length=255)
     shippingAddress: Optional[str] = Field(None, max_length=500)
     shippingAddress2: Optional[str] = Field(None, max_length=255)
@@ -802,7 +804,7 @@ def _build_website_order_create(
         shipping_address=data.shippingAddress or "To be collected",
         shipping_city=data.shippingCity or "To be collected",
         shipping_state=data.shippingState or "To be collected",
-        shipping_pincode=data.shippingPincode or "000000",
+        shipping_pincode=data.shippingPincode or ("" if data.market == "AE" else "000000"),
         subtotal=subtotal,
         discount=Decimal(str(data.paymentDetails.discount or 0)),
         payment_option=payment_option,
@@ -1146,6 +1148,7 @@ async def create_website_order(
             payment_verified=verified_payment is not None,
             verified_amount=float(verified_payment.amount) if verified_payment else None,
             verified_currency=(order.currency or "INR") if verified_payment else None,
+            details_pending=data.market == "AE" and not (data.shippingAddress and data.shippingCity and data.shippingState and data.nameOnCard),
             first_paid_event_id=f"cc-first-paid-{order.id}" if verified_payment else None,
             order_token=_make_order_token(order.id),
             card_link_token=_make_card_link_token(order.id),
@@ -1208,6 +1211,15 @@ async def complete_order_details(
             validate_uae_address({"shippingCountry": "AE", "shippingState": data.shippingState or order.shipping_state, "shippingAddress": data.shippingAddress or order.shipping_address, "shippingCity": data.shippingCity or order.shipping_city})
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    if data.whatsappNumber:
+        try:
+            normalized_phone = normalize_phone_for_db(data.whatsappNumber)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        # Delivery contact may be corrected with this order's token. Do not rewrite
+        # the CRM customer's identity or merge WhatsApp histories implicitly.
+        order.shipping_phone = normalized_phone
 
     if data.customerName:
         order.shipping_name = data.customerName
