@@ -60,6 +60,13 @@ export function withCatalogImage(order: Record<string, unknown>): Record<string,
   const slug = typeof product?.id === "string" ? product.id : null;
   const design = rest.kind === "custom" ? null : getCheckoutDesign(slug);
   const image = design?.image ?? null;
+  // UAE quote is enforced by the backend; never apply domestic INR pricing here.
+  if (rest.market === "AE") {
+    if (!design) return rest;
+    rest.product = { ...product, id: design.slug, sku: design.slug, name: design.name };
+    if (design.finish) rest.selectedColor = design.finish;
+    return image ? { ...rest, productImage: image } : rest;
+  }
   // Fulfilment uses the canonical finish/name, never arbitrary browser-sent artwork.
   if (design?.finish) {
     rest.selectedColor = design.finish;

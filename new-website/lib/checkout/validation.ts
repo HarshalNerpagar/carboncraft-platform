@@ -4,6 +4,7 @@
 // payloads before they reach the backend), tiny surface. If zod is later added to
 // package.json (see report "requests"), these can be swapped 1:1.
 import { normalizeAcquisition } from "../acquisition";
+import { UAE_EMIRATES } from "../market";
 
 export type Ok<T> = { ok: true; data: T };
 export type Err = { ok: false; errors: string[] };
@@ -35,6 +36,17 @@ export const isPhone = (v: string) => /^\d{10}$/.test(v);
 export const isPincode = (v: string) => /^\d{6}$/.test(v);
 export const isEmail = (v: string) => /^\S+@\S+\.\S+$/.test(v);
 
+/** Reject cross-market combinations before proxying; backend prices remain authoritative. */
+function validateMarket(b: Record<string, unknown>): string[] {
+  if (b.market === "AE") {
+    const errors: string[] = [];
+    if (b.currency !== "AED" || b.shippingCountry !== "AE") errors.push("UAE orders require AED and UAE delivery.");
+    if (b.tier !== "classic" || b.service !== "diy" || b.method !== "self" || b.paymentOption !== "advance" || b.needsPickup === true || b.kind === "custom") errors.push("UAE checkout supports Classic self-transfer with an advance only.");
+    return errors;
+  }
+  return (b.market != null && b.market !== "IN") || (b.currency != null && b.currency !== "INR") || (b.shippingCountry != null && b.shippingCountry !== "IN") ? ["Unsupported checkout market or currency."] : [];
+}
+
 /* ─────────────────────────  create-order proxy  ──────────────────────────── */
 
 export type CreateOrderPayload = {
@@ -45,9 +57,10 @@ export type CreateOrderPayload = {
 export function validateCreateRazorpayOrder(body: unknown): Result<CreateOrderPayload> {
   const b = asObj(body);
   const errors: string[] = [];
-  const amount = Math.round(Number(b.amount ?? 0));
-  if (!isNum(amount) || amount < 100) errors.push("amount must be at least ₹1 (100 paise).");
+  const amount = Number(b.amount ?? 0);
+  if (!isNum(amount) || !Number.isSafeInteger(amount) || amount < 100) errors.push("amount must be a valid integer in minor currency units.");
   const inputOrder = asObj(b.order);
+  errors.push(...validateMarket(inputOrder));
   const order = { ...inputOrder, acquisition: normalizeAcquisition(inputOrder.acquisition) };
   if (Object.keys(inputOrder).length === 0) errors.push("order context is required.");
   if (errors.length) return { ok: false, errors };
@@ -65,6 +78,7 @@ export function validateOrderCreate(body: unknown): Result<Record<string, unknow
   const b = asObj(body);
   const errors: string[] = [];
 
+  errors.push(...validateMarket(b));
   if (!isStr(b.service) || !SERVICES.has(b.service)) errors.push("service is invalid.");
   if (!isStr(b.paymentOption) || !PAYMENT_OPTIONS.has(b.paymentOption))
     errors.push("paymentOption is invalid.");
@@ -83,8 +97,8 @@ export function validateOrderCreate(body: unknown): Result<Record<string, unknow
   // Razorpay's modal captures the contact (the webhook uses that captured number). If a
   // client still sends one it must be a valid 10-digit mobile; omitted/null/"" is accepted.
   if (b.whatsappNumber != null && b.whatsappNumber !== "") {
-    if (!isStr(b.whatsappNumber) || !isPhone(normalizePhone(b.whatsappNumber)))
-      errors.push("whatsappNumber must be a 10-digit mobile.");
+    if (!isStr(b.whatsappNumber) || (b.market === "AE" ? !/^\+?[1-9]\d{7,14}$/.test(b.whatsappNumber.replace(/[ ()-]/g, "")) : !isPhone(normalizePhone(b.whatsappNumber))))
+      errors.push("whatsappNumber is invalid for this market.");
   }
 
   // Razorpay ids are required for a real (non-test) order create.
@@ -99,6 +113,8 @@ export function validateOrderCreate(body: unknown): Result<Record<string, unknow
 /* ─────────────────────────  orders/complete-details  ──────────────────────── */
 
 export type CompleteDetailsPayload = {
+  market?: "IN" | "AE";
+  shippingCountry?: "IN" | "AE";
   orderNumber: string;
   orderToken?: string;
   customerName: string;
@@ -136,7 +152,11 @@ export function validateCompleteDetails(body: unknown): Result<CompleteDetailsPa
 
   const shippingPincode = isStr(b.shippingPincode) ? normalizePhone(b.shippingPincode) : "";
   const pin = isStr(b.shippingPincode) ? b.shippingPincode.replace(/\D/g, "").slice(0, 6) : "";
-  if (!isPincode(pin)) errors.push("shippingPincode must be 6 digits.");
+  const isAE = b.market === "AE" && b.shippingCountry === "AE";
+  if (b.market != null && b.market !== "IN" && b.market !== "AE") errors.push("Unsupported market.");
+  if (b.market === "AE" && !isAE) errors.push("UAE delivery country is required.");
+  if (isAE && !(UAE_EMIRATES as readonly string[]).includes(shippingState)) errors.push("Choose a UAE emirate.");
+  if (!isAE && !isPincode(pin)) errors.push("shippingPincode must be 6 digits.");
 
   const email = isStr(b.email) && b.email.trim() ? b.email.trim() : null;
   if (email && !isEmail(email)) errors.push("email is invalid.");
@@ -147,6 +167,8 @@ export function validateCompleteDetails(body: unknown): Result<CompleteDetailsPa
   return {
     ok: true,
     data: {
+      market: isAE ? "AE" : "IN",
+      shippingCountry: isAE ? "AE" : "IN",
       orderNumber,
       orderToken: isStr(b.orderToken) ? b.orderToken : undefined,
       customerName,

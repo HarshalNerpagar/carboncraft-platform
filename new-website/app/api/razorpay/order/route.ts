@@ -30,6 +30,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, ...validationError(parsed.errors) }, { status: 400 });
   }
 
+  if (parsed.data.order.market === "AE" && process.env.UAE_CHECKOUT_ENABLED !== "true") {
+    return NextResponse.json({ ok: false, message: "UAE reservations are not open yet." }, { status: 503 });
+  }
+
   if (!WEBSITE_API_KEY) {
     // Technical detail stays in the logs; customers see a calm, actionable line.
     console.error("[razorpay/order] WEBSITE_API_KEY missing — backend not configured for live payments.");
@@ -53,11 +57,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ok:false,message:'The payment amount does not match this selection.'},{status:400});
     }
   }
-  const amountInr = parsed.data.amount / 100;
+  const amountMajor = parsed.data.amount / 100;
 
   try {
     const res = await fetch(
-      `${API_BASE_URL}/orders/create-razorpay-order?amount=${amountInr}`,
+      `${API_BASE_URL}/orders/create-razorpay-order?amount=${amountMajor}`,
       {
         method: "POST",
         headers: {
@@ -81,7 +85,7 @@ export async function POST(req: Request) {
       ok: true,
       orderId: data.razorpay_order_id,
       keyId: data.razorpay_key_id,
-      amount: data.amount, // paise
+      amount: data.amount, // minor currency units
       currency: data.currency || "INR",
     });
   } catch (err) {
