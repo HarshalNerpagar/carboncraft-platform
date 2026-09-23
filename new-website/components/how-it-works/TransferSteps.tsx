@@ -50,12 +50,17 @@ const FLOW_LINE: Record<Method, string> = {
   full: "We handle everything, tracked door to door.",
 };
 
-export function TransferSteps() {
+export function TransferSteps({ market = "IN" }: { market?: "IN" | "AE" }) {
   const [flow, setFlow] = useState<Method>("self");
-  const steps = STEPS[flow];
+  const steps = market === "AE" ? [
+    {title:"We craft your metal card",body:"We confirm your design and engrave your card. Pay AED 300 before dispatch."},
+    {title:"Your self-transfer kit ships to the UAE",body:"Your card, tools and instructions arrive together. We confirm the delivery estimate with your order."},
+    STEPS.self[2],
+  ] : STEPS[flow];
 
   return (
     <div>
+      {market === "AE" && <p className="mb-3 text-sm text-text-muted">Full-service is available only to customers in India. UAE orders use self-transfer.</p>}
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 sm:mb-4">
         <div
           role="group"
@@ -67,7 +72,7 @@ export function TransferSteps() {
               { m: "self" as Method, label: "Self-transfer", recommended: true },
               { m: "full" as Method, label: "Full-service", recommended: false },
             ]
-          ).map((opt) => {
+          ).filter((opt) => market !== "AE" || opt.m === "self").map((opt) => {
             const on = flow === opt.m;
             return (
               <button
