@@ -1,4 +1,5 @@
 import {parseMoney as parseAmount, formatMoney} from '../../utils/money';
+import UpiPaymentPanel from '../payments/UpiPaymentPanel';
 import { useState } from 'react';
 import {
   X,
@@ -631,6 +632,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
             isExpanded={expandedSections.has('payments')}
             onToggle={() => toggleSection('payments')}
           >
+            {(!order.currency || order.currency === 'INR') && <UpiPaymentPanel key={order.id} orderId={order.id} orderNumber={order.order_number} />}
             <PaymentSummary
               order={order}
               payments={payments || []}
