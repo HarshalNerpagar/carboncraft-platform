@@ -116,6 +116,7 @@ export function validateOrderCreate(body: unknown): Result<Record<string, unknow
 export type CompleteDetailsPayload = {
   market?: "IN" | "AE";
   shippingCountry?: "IN" | "AE";
+  whatsappNumber?: string;
   orderNumber: string;
   orderToken?: string;
   customerName: string;
@@ -156,6 +157,8 @@ export function validateCompleteDetails(body: unknown): Result<CompleteDetailsPa
   const isAE = b.market === "AE" && b.shippingCountry === "AE";
   if (b.market != null && b.market !== "IN" && b.market !== "AE") errors.push("Unsupported market.");
   if (b.market === "AE" && !isAE) errors.push("UAE delivery country is required.");
+  const whatsappNumber = isStr(b.whatsappNumber) ? b.whatsappNumber.replace(/[ ()-]/g, "") : undefined;
+  if (isAE && whatsappNumber && !/^\+971[1-9]\d{7,8}$/.test(whatsappNumber)) errors.push("Enter a valid UAE phone number including +971.");
   if (isAE && !(UAE_EMIRATES as readonly string[]).includes(shippingState)) errors.push("Choose a UAE emirate.");
   if (!isAE && !isPincode(pin)) errors.push("shippingPincode must be 6 digits.");
 
@@ -170,6 +173,7 @@ export function validateCompleteDetails(body: unknown): Result<CompleteDetailsPa
     data: {
       market: isAE ? "AE" : "IN",
       shippingCountry: isAE ? "AE" : "IN",
+      ...(isAE && whatsappNumber ? { whatsappNumber } : {}),
       orderNumber,
       orderToken: isStr(b.orderToken) ? b.orderToken : undefined,
       customerName,

@@ -37,7 +37,7 @@ export function FinalCta({ market = "IN" }: { market?: Market } = {}) {
           </Button>
         </div>
 
-        <p className="mt-3 max-w-md text-sm text-spotlight-muted">{market === "AE" ? "AED 49 advance, refundable until engraving starts. AED 300 before dispatch. UAE checkout is being prepared." : COPY.escapeHatch}</p>
+        <p className="mt-3 max-w-md text-sm text-spotlight-muted">{market === "AE" ? "AED 49 advance, refundable until engraving starts. AED 300 before dispatch. Add delivery and engraving details after payment." : COPY.escapeHatch}</p>
 
         <ul className="mt-6 flex flex-wrap gap-2">
           {(market === "AE" ? ["Self-transfer kit", "Shipping included", "Import charges included"] : CHIPS).map((c) => (

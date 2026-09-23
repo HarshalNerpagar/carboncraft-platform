@@ -177,6 +177,7 @@ services:
 
       # Website API
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}
+      UAE_CHECKOUT_ENABLED: ${UAE_CHECKOUT_ENABLED:-false}
       METALEXPRESS_WEBSITE_API_KEY: ${METALEXPRESS_WEBSITE_API_KEY:-}
       # Email (SMTP) for order confirmations — blank = email skipped (fail-open)
       SMTP_HOST: ${SMTP_HOST:-}
@@ -300,6 +301,7 @@ services:
       API_BASE_URL: http://backend:8000/api/v1
       # Brand API key — resolves to "carboncraft" on the backend
       WEBSITE_API_KEY: ${WEBSITE_API_KEY}
+      UAE_CHECKOUT_ENABLED: ${UAE_CHECKOUT_ENABLED:-false}
       # Razorpay (server-side only; key id comes back from the backend at runtime)
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
