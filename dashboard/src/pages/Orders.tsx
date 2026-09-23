@@ -158,7 +158,6 @@ const formatCurrency = (amount: number): string => {
 function StatCard({
   label,
   value,
-  amount,
   icon: Icon,
   iconBg,
   iconColor,
@@ -167,7 +166,6 @@ function StatCard({
 }: {
   label: string;
   value: number;
-  amount?: string;
   icon: any;
   iconBg: string;
   iconColor: string;
@@ -190,9 +188,6 @@ function StatCard({
       <div className="min-w-0">
         <p className="text-lg sm:text-2xl font-bold text-gray-900">{value}</p>
         <p className="text-xs sm:text-sm text-gray-500 truncate">{label}</p>
-        {amount && (
-          <p className="text-xs sm:text-sm font-semibold text-green-600">{amount}</p>
-        )}
       </div>
     </button>
   );
@@ -333,19 +328,11 @@ export default function Orders() {
     setSelectedIds(allSelected ? new Set() : new Set(selectableOnPage.map((o) => o.id)));
   };
 
-  // Format revenue for display
-  const formatRevenue = (amount: number) => {
-    if (amount >= 100000) return `₹${(amount / 100000).toFixed(2)}L`;
-    if (amount >= 1000) return `₹${(amount / 1000).toFixed(0)}K`;
-    return `₹${amount.toFixed(0)}`;
-  };
-
   // Stats configuration
   const stats = [
     {
       label: 'Total Orders',
       value: orderStats?.total || 0,
-      amount: formatRevenue(orderStats?.total_revenue || 0),
       icon: Package,
       iconBg: 'bg-blue-100',
       iconColor: 'text-blue-600',
@@ -430,7 +417,6 @@ export default function Orders() {
             key={stat.label}
             label={stat.label}
             value={stat.value}
-            amount={stat.amount}
             icon={stat.icon}
             iconBg={stat.iconBg}
             iconColor={stat.iconColor}
