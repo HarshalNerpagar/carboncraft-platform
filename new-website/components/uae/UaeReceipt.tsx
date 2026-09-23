@@ -1,26 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { loadUaeSession, type UaeCheckoutSession } from "./checkout-session";
 import { formatAED } from "@/lib/market";
 export function UaeReceipt({ order }: { order: string }) {
-  const [receipt, setReceipt] = useState<{
-    designName: string;
-    amount: number;
-  } | null>(null);
+  const [receipt, setReceipt] = useState<UaeCheckoutSession | null>(null);
   useEffect(() => {
-    try {
-      const r = JSON.parse(
-        sessionStorage.getItem(`cc_ae_receipt_${order}`) || "null",
-      );
-      if (
-        r?.currency === "AED" &&
-        r.orderNumber === order &&
-        Number.isFinite(r.amount)
-      )
-        setReceipt(r);
-    } catch {
-      /* no unverified success claim */
-    }
+    const s = loadUaeSession(order);
+    setReceipt(s?.orderToken ? s : null);
   }, [order]);
   return (
     <main className="mx-auto w-full max-w-2xl px-5 py-16">
@@ -37,6 +24,14 @@ export function UaeReceipt({ order }: { order: string }) {
             Advance received. AED 300 remains payable before dispatch. Keep your
             payment receipt; our team will confirm the order details with you.
           </p>
+          {!receipt.detailsComplete && (
+            <Link
+              href={`/ae/checkout/details/${encodeURIComponent(order)}`}
+              className="mt-5 inline-block underline"
+            >
+              Complete your delivery details
+            </Link>
+          )}
         </>
       ) : (
         <p className="mt-6 text-text-muted">

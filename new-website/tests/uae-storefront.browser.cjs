@@ -15,31 +15,25 @@ const base = process.env.PREVIEW_URL || "http://localhost:3098";
   await p.waitForURL("**/ae/designs");
   await p.locator("a.card-visual").first().click();
   await p.waitForURL("**/ae/design/**");
-  assert(await p.getByText("Self-Transfer", {exact:true}).isVisible());
+  assert(await p.getByText("Self-Transfer", { exact: true }).isVisible());
   assert.equal(await p.getByRole("button", { name: /TapNpay/ }).count(), 0);
   await p.getByRole("link", { name: "View UAE order preview" }).click();
   await p.waitForURL("**/ae/checkout?**");
   assert(await p.getByText("Payments are not open yet.").isVisible());
   assert(
     await p
-      .getByRole("button", { name: "UAE checkout coming soon" })
+      .getByRole("button", { name: "Reserve this design for AED 49" })
       .isDisabled(),
   );
-  assert.equal(
+  assert.equal(await p.locator("input, select, textarea").count(), 0);
+  assert(await p.getByText("AED 300", { exact: true }).isVisible());
+  await p.locator("main img").evaluate((img) => img.decode());
+  assert(await p.locator("main img").evaluate((img) => img.naturalWidth > 0));
+  assert(
     await p
-      .getByText("Pay AED 49 to book; AED 300 before dispatch.", {
-        exact: false,
-      })
-      .count(),
-    1,
+      .getByText("Advance refundable until engraving starts", { exact: false })
+      .isVisible(),
   );
-  assert.equal(
-    await p.locator('input[name="phone"]').getAttribute("placeholder"),
-    "+971 50 123 4567",
-  );
-  await p.locator("aside img").evaluate((img) => img.decode());
-  assert(await p.locator("aside img").evaluate((img) => img.naturalWidth > 0));
-  assert(await p.getByText("The AED 49 advance is refundable until engraving starts.", {exact:false}).isVisible());
   await p.screenshot({ path: "/tmp/uae-checkout-mobile.png", fullPage: true });
   await p.goto(base + "/ae/checkout/done?order=unknown");
   assert(

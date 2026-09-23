@@ -1,9 +1,9 @@
-import { UaeReceipt } from "@/components/uae/UaeReceipt";
+import { UaeDetails } from "@/components/uae/UaeDetails";
 export default async function Page({
   params,
 }: {
   params: Promise<{ order: string }>;
 }) {
   const { order } = await params;
-  return <UaeReceipt order={order} />;
+  return <UaeDetails order={order} />;
 }
