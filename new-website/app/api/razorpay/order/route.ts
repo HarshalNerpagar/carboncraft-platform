@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, ...validationError(parsed.errors) }, { status: 400 });
   }
 
-  if (parsed.data.order.market === "AE" && process.env.UAE_CHECKOUT_ENABLED !== "true") {
+  if (parsed.data.order.market === "AE" && parsed.data.order.kind !== "balance" && process.env.UAE_CHECKOUT_ENABLED !== "true") {
     return NextResponse.json({ ok: false, message: "UAE reservations are not open yet." }, { status: 503 });
   }
 

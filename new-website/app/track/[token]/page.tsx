@@ -13,6 +13,10 @@ import { track as trackEvent } from "@/lib/analytics";
 
 type StatusResp = {
   success?: boolean;
+  currency?: string;
+  market?: string;
+  balance_due?: number;
+  advance_paid?: number;
   order_number?: string;
   status?: string;
   payment_status?: string;
@@ -45,16 +49,18 @@ export default function TrackPage() {
 
   // Same-device context (method, plan, balance) — absent when opened fresh from WhatsApp.
   const session = typeof window !== "undefined" ? loadSession(token) : null;
+  const isAE = data?.market === "AE" && data?.currency === "AED";
+  const money = (n: number) => isAE ? `AED ${n.toLocaleString("en-AE", { maximumFractionDigits: 2 })}` : formatINR(n);
   const method: Method = session?.method ?? "self";
   // COD orders owe cash at the door, never an online balance (session stores their
   // balanceBeforeDispatch as 0 by design — it must never render as "Pay ₹0").
-  const isCodOrder = session?.plan === "cod";
+  const isCodOrder = !isAE && session?.plan === "cod";
   const codCashDue =
     isCodOrder && session != null && session.codCashDue > 0 ? session.codCashDue : null;
-  const rawBalance = session?.balanceBeforeDispatch;
+  const rawBalance = isAE ? data?.balance_due : session?.balanceBeforeDispatch;
   const knownBalance = !isCodOrder && rawBalance != null && rawBalance > 0 ? rawBalance : null;
   // The exact deposit already paid (tier-aware) rides the session; no site-wide constant.
-  const knownDeposit = session?.payNow ?? null;
+  const knownDeposit = isAE ? data?.advance_paid ?? null : session?.payNow ?? null;
 
   const load = useCallback(async () => {
     try {
@@ -89,12 +95,12 @@ export default function TrackPage() {
     const res = await startCheckout({
       amount: knownBalance * 100,
       description: `Balance · ${data?.order_number ?? token}`,
-      order: { orderNumber: token, kind: "balance", balance: knownBalance },
+      order: { orderNumber: token, kind: "balance", balance: knownBalance, ...(isAE ? {market:"AE",currency:"AED",shippingCountry:"AE"} : {}) },
       persistPath: "/api/orders/balance",
     });
     setPayingBalance(false);
     if (res.status === "success") {
-      trackEvent({ name: "balance_paid", value: res.verifiedAmount });
+      trackEvent({ name: "balance_paid", value: res.verifiedAmount, currency: res.verifiedCurrency, market: isAE ? "AE" : "IN" });
       void load();
     } else if (res.status === "error" || res.status === "testmode" || res.status === "processing") {
       setBalanceNote(res.message);
@@ -251,9 +257,9 @@ export default function TrackPage() {
         <div className="mt-4 rounded-[var(--radius-card)] border border-steel-light bg-surface p-5 shadow-feather">
           <SectionEyebrow className="mb-3">Balance</SectionEyebrow>
           <p className="text-sm text-text-muted">
-            Your balance of <span className="font-semibold text-ink">{formatINR(codCashDue)}</span>{" "}
+            Your balance of <span className="font-semibold text-ink">{money(codCashDue)}</span>{" "}
             is paid in cash when the courier delivers your card
-            {knownDeposit != null ? <> (deposit {formatINR(knownDeposit)} already paid)</> : null}.
+            {knownDeposit != null ? <> (deposit {money(knownDeposit)} already paid)</> : null}.
             Nothing more to pay online. We never ask you to pay a COD balance to a personal UPI.
           </p>
         </div>
@@ -263,12 +269,12 @@ export default function TrackPage() {
           <SectionEyebrow className="mb-3">Balance</SectionEyebrow>
           <p className="text-sm text-text-muted">
             {knownBalance != null
-              ? <>Your balance is <span className="font-semibold text-ink">{formatINR(knownBalance)}</span>{knownDeposit != null ? <> (deposit {formatINR(knownDeposit)} already paid)</> : null}.</>
+              ? <>Your balance is <span className="font-semibold text-ink">{money(knownBalance)}</span>{knownDeposit != null ? <> (deposit {money(knownDeposit)} already paid)</> : null}.</>
               : "Pay your remaining balance securely."}{" "}
             Pay it here or via the Razorpay link in your WhatsApp order thread, never a personal UPI.
           </p>
           <Button className="mt-4 w-full" onClick={payBalance} loading={payingBalance}>
-            {knownBalance != null ? `Pay ${formatINR(knownBalance)} balance` : "Pay balance"}
+            {knownBalance != null ? `Pay ${money(knownBalance)} balance` : "Pay balance"}
             {!payingBalance && <ArrowRightIcon size={18} />}
           </Button>
           {balanceNote && (
