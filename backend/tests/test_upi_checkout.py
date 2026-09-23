@@ -109,10 +109,22 @@ async def test_checkout_end_to_end_and_money_safety():
             pending = Payment(order_id=orders[3].id, brand_id=brand.id, amount=Decimal('500'), payment_type=PaymentType.ADVANCE,
                               method=PaymentMethod.UPI, status=TransactionStatus.PENDING)
             db.add(pending); await db.commit(); pending_id = pending.id
-        assert (await create(orders[3].id)).status_code == 409
+        # An unrelated pending manual payment no longer blocks creation or verification.
+        response = await create(orders[3].id, '100')
+        assert response.status_code == 200, response.text
+        first = response.json()
         async with async_session_maker() as db:
-            pending = await db.get(Payment, pending_id); pending.status=TransactionStatus.FAILED; await db.commit()
-        row4 = (await create(orders[3].id)).json()
+            order = await db.get(Order, orders[3].id)
+            assert order.balance_paid == 0  # creating a link does not credit money
+        receipt = {'bank_reference': str(uuid4().int)[:12], 'received_amount': '100'}
+        result = await c.post('/admin/upi/requests/'+first['id']+'/verify', json=receipt)
+        assert result.status_code == 200, result.text
+        async with async_session_maker() as db:
+            pending = await db.get(Payment, pending_id)
+            order = await db.get(Order, orders[3].id)
+            assert pending.status == TransactionStatus.PENDING
+            assert order.balance_paid == 100
+        row4 = (await create(orders[3].id, '1899')).json()
         async with async_session_maker() as db:
             order = await db.get(Order, orders[3].id); order.balance_paid=Decimal('500'); await db.commit()
         assert (await c.get('/api/v1/upi/'+row4['token'])).json()['status'] == 'superseded'

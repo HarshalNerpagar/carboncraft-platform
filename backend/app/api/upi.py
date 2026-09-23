@@ -146,22 +146,11 @@ async def requests_get(order_id: UUID, db: AsyncSession = Depends(get_db), agent
             "enabled": bool(profile and profile.enabled), "items": [request_dict(r, order, profile) for r in rows]}
 
 
-async def reject_unverified_manual_advance(db, order_id):
-    pending = (await db.execute(select(Payment.id).where(
-        Payment.order_id == order_id, Payment.status == TransactionStatus.PENDING,
-        Payment.method == PaymentMethod.UPI, Payment.razorpay_order_id.is_(None),
-        Payment.razorpay_payment_id.is_(None), Payment.payment_link_id.is_(None)
-    ).limit(1))).scalar_one_or_none()
-    if pending:
-        raise HTTPException(409, "An existing manual payment needs verification first. Review it before requesting or recording another payment")
-
-
 @admin_router.post("/requests")
 async def request_create(data: CreateInput, db: AsyncSession = Depends(get_db), agent: Agent = Depends(require_agent_or_admin)):
     order = await order_by_id(db, data.order_id, lock=True)
     if not payable_order(order) or data.amount > due(order):
         raise HTTPException(409, "Amount exceeds the current balance, or this order cannot accept payments")
-    await reject_unverified_manual_advance(db, order.id)
     profile = await db.get(UpiProfile, order.brand_id) if order.brand_id else None
     if not profile or not profile.enabled:
         raise HTTPException(409, "An admin must configure and enable UPI payments for this brand first")
@@ -211,7 +200,6 @@ async def request_verify(request_id: UUID, data: VerifyInput, db: AsyncSession =
         return {"confirmed": True}
     if req.status == "cancelled" or not payable_order(order):
         raise HTTPException(409, "This request cannot be confirmed")
-    await reject_unverified_manual_advance(db, order.id)
     if data.received_amount != req.amount or req.amount > due(order):
         raise HTTPException(409, "Received amount must match the request and fit the current balance. Reconcile any difference first")
     duplicate = (await db.execute(select(Payment.id).where(or_(Payment.bank_reference == data.bank_reference, Payment.upi_id == data.bank_reference)).limit(1))).scalar_one_or_none()

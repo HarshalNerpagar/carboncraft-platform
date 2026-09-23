@@ -9,7 +9,7 @@ Manual verification phase. No bank API, automatic settlement confirmation, or Wh
 - Customer opens `/pay/<private-token>`, checks the named recipient, pays via supported UPI intent or the locally generated QR, returns and chooses **I've paid**.
 - Customer opens the prefilled WhatsApp message, manually attaches their screenshot and presses Send. A click-to-chat link cannot attach or send that screenshot automatically.
 - Admin opens **Verify receipt**, checks the actual receiving account and the order, enters the 12-digit UPI UTR and exact received amount, and confirms. Only this step writes a successful ledger payment and updates order balances.
-- Different amounts, excess payments or unrelated pending manual payments require staff reconciliation. Never certify a payment from a screenshot alone.
+- Different amounts or excess payments require staff reconciliation. Never certify a payment from a screenshot alone.
 
 ## Configuration
 
@@ -30,7 +30,7 @@ UPI intent acceptance depends on the app, browser and receiving account; persona
 - Balance changes invalidate old payable links. Cancelled/refunded orders cannot accept new requests. INR only.
 - Reporting disables further payment controls. Profile edits and public reports do not automatically send customer messages.
 - Up to 30 most recent requests are shown per order. A second active identical request reuses the existing link; a changed requested amount closes prior unpaid requests.
-- Existing pending manual payments must be resolved before requesting/confirming another payment, to avoid crediting the same unverified advance twice.
+- Existing pending manual payments do not block creating or verifying a separate UPI request. They remain pending; generating a new link never verifies them or credits money.
 - Administrative confirmation records actor, timestamp, amount and UTR. Future bank integrations should use the same request/ledger separation.
 
 ## Validation
