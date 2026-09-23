@@ -187,6 +187,7 @@ services:
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
     volumes:
       - uploads_data:/app/uploads
+      - message_media_cache:/app/media-cache
       - ./logs/backend:/app/logs
       - /root/.claude:/home/appuser/.claude  # Claude CLI config shared from host
     healthcheck:
@@ -585,6 +586,8 @@ volumes:
     name: carboncraft_redis_data
   uploads_data:
     name: carboncraft_uploads
+  message_media_cache:
+    name: carboncraft_message_media_cache
   caddy_data:
     name: carboncraft_caddy_data
   caddy_config:

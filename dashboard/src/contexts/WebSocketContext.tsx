@@ -232,6 +232,8 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
               direction: data.data.direction,
               message_type: data.data.message_type,
               media_url: data.data.media_url || null,
+              reply_to_message_id: data.data.reply_to_message_id ?? null,
+              reply_to_message: data.data.reply_to_message ?? null,
               is_ai_generated: data.data.is_ai_generated || false,
               created_at: data.data.created_at || new Date().toISOString(),
               // WhatsApp delivery receipts (null for inbound / Instagram)

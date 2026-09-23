@@ -322,6 +322,7 @@ function ChatPanel({
 
       {/* Message List */}
       <MessageList
+        key={selectedConversationId}
         messages={messages}
         isLoading={msgsLoading}
         isUploadPending={uploadFileMutation.isPending}

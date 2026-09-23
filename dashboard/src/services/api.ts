@@ -313,10 +313,11 @@ export const getConversationMessages = async (
   conversationId: string,
   page = 1,
   pageSize = 50,
-  sortOrder = 'desc'
+  sortOrder = 'desc',
+  around?: string
 ): Promise<PaginatedResponse<Message>> => {
   const { data } = await api.get(`/conversations/${conversationId}/messages`, {
-    params: { page, page_size: pageSize, sort_order: sortOrder },
+    params: { page, page_size: pageSize, sort_order: sortOrder, around },
   });
   return data;
 };
@@ -352,20 +353,21 @@ export const getConversationMediaUrls = async (
  */
 export const getMediaUrl = (
   messageId: string,
-  mediaUrls?: Record<string, string>
+  mediaUrls?: Record<string, string>,
+  variant: 'original' | 'preview' = 'original'
 ): string => {
   // If we have a signed URL, use it
   if (mediaUrls && mediaUrls[messageId]) {
     // Ensure the URL is absolute
     const signedUrl = mediaUrls[messageId];
     if (signedUrl.startsWith('/')) {
-      return `${apiUrl.replace('/admin', '')}${signedUrl}`;
+      return `${apiUrl.replace('/admin', '')}${signedUrl}${variant === 'preview' ? `${signedUrl.includes('?') ? '&' : '?'}variant=preview` : ''}`;
     }
-    return signedUrl;
+    return `${signedUrl}${variant === 'preview' ? `${signedUrl.includes('?') ? '&' : '?'}variant=preview` : ''}`;
   }
 
   // Fallback to the legacy URL pattern (deprecated)
-  return `${apiUrl}/conversations/media/${messageId}`;
+  return `${apiUrl}/conversations/media/${messageId}${variant === 'preview' ? '?variant=preview' : ''}`;
 };
 
 export const sendMessage = async (

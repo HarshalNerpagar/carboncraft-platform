@@ -311,6 +311,9 @@ export function useKeyboardShortcuts({
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
       if (!enabled) return;
+      // Modal dialogs own their keyboard handling (including Escape). Do not
+      // resolve/switch conversations or swallow Escape behind an image viewer.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 
       // Check if we're in an input field
       const inInput = isInputElement(document.activeElement);

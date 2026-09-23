@@ -437,6 +437,7 @@ async def process_incoming_messages(
 
                 # Extract reply context if customer is replying to a specific message
                 reply_to_message_id = None
+                reply_msg = None
                 if message.context:
                     logger.info(
                         "Message has reply context",
@@ -444,7 +445,8 @@ async def process_incoming_messages(
                     )
                     # Look up our internal message ID from WhatsApp message ID
                     reply_msg_result = await db.execute(
-                        select(Message).where(Message.whatsapp_message_id == message.context.id)
+                        select(Message).where(Message.whatsapp_message_id == message.context.id,
+                                              Message.conversation_id == conversation.id)
                     )
                     reply_msg = reply_msg_result.scalar_one_or_none()
                     if reply_msg:
@@ -539,6 +541,7 @@ async def process_incoming_messages(
                 # === BROADCAST VIA WEBSOCKET ===
                 # Full message to conversation subscribers + lightweight list update to all
                 try:
+                    from app.services.message_media import quoted_message
                     ws_event = NewMessageEvent.create(
                         message_id=str(incoming_msg.id),
                         conversation_id=str(conversation.id),
@@ -550,6 +553,8 @@ async def process_incoming_messages(
                         media_url=media_url,
                         created_at=incoming_msg.created_at.isoformat() if incoming_msg.created_at else None,
                         is_ai_generated=False,
+                        reply_to_message_id=str(reply_to_message_id) if reply_to_message_id else None,
+                        reply_to_message=quoted_message(reply_msg),
                     )
                     ws_list_event = ConversationListUpdateEvent.create(
                         conversation_id=str(conversation.id),

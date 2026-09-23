@@ -152,6 +152,8 @@ export interface Message {
     id: string;
     content: string | null;
     direction: 'inbound' | 'outbound';
+    message_type?: MessageType;
+    has_media?: boolean;
   } | null;
   // WhatsApp message ID for reply context
   whatsapp_message_id?: string | null;

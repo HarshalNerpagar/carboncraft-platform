@@ -5,12 +5,15 @@
  * reactions and reply threading.
  */
 
-import { memo, useRef, useEffect, Fragment } from 'react';
+import { memo, useRef, useEffect, useState, useMemo, Fragment } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Loader2, Reply } from 'lucide-react';
 import clsx from 'clsx';
 import type { Message } from '../../types';
-import { getMediaUrl } from '../../../../services/api';
+import { getMediaUrl, getConversationMessages } from '../../../../services/api';
+import { MessageImage, MessageImageViewer } from './MessageImage';
+import { useBackDismiss } from '../../contexts/InboxContext';
 import MessageStatusTicks from './MessageStatusTicks';
 import MessageLinkStatus from './MessageLinkStatus';
 
@@ -56,6 +59,56 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
   const prevMessagesLengthRef = useRef(0);
   const prevScrollHeightRef = useRef(0);
   const isLoadingOlderRef = useRef(false);
+  const queryClient = useQueryClient();
+  const [history, setHistory] = useState<Message[] | null>(null);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const [openingOriginal, setOpeningOriginal] = useState(false);
+  const [navigationError, setNavigationError] = useState<string | null>(null);
+  const [imageId, setImageId] = useState<string | null>(null);
+  useBackDismiss(!!imageId, () => setImageId(null));
+  const navigationRef = useRef(0);
+  const latestScrollRef = useRef(0);
+  const displayed = history ?? messages;
+  const messageIndex = useMemo(() => new Map(displayed.map(m => [m.id, m])), [displayed]);
+  useEffect(() => () => { navigationRef.current++; }, []);
+
+  const scrollToMessage = (id: string) => {
+    requestAnimationFrame(() => {
+      parentRef.current?.querySelector(`[data-message-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
+  };
+  useEffect(() => { if (highlighted) scrollToMessage(highlighted); }, [history, highlighted]);
+
+  const openOriginal = async (id: string) => {
+    const requestId = ++navigationRef.current;
+    setNavigationError(null);
+    if (messageIndex.has(id)) {
+      setOpeningOriginal(false);
+      setHighlighted(id);
+      scrollToMessage(id);
+      return;
+    }
+    const conversationId = messages[0]?.conversation_id;
+    if (!conversationId) return;
+    setOpeningOriginal(true);
+    try {
+      const page = await queryClient.fetchQuery({
+        queryKey: ['conversation', conversationId, 'message-context', id],
+        queryFn: () => getConversationMessages(conversationId, 1, 50, 'desc', id),
+        staleTime: 60000,
+      });
+      if (navigationRef.current !== requestId) return;
+      if (!page.items.some(m => m.id === id)) throw new Error('Original not found');
+      if (!history) latestScrollRef.current = parentRef.current?.scrollTop ?? 0;
+      setHistory([...page.items].reverse() as Message[]);
+      setHighlighted(id);
+    } catch {
+      if (navigationRef.current === requestId) setNavigationError('Original message unavailable. Please try again.');
+    } finally {
+      if (navigationRef.current === requestId) setOpeningOriginal(false);
+    }
+  };
 
   // Virtual list configuration
   const virtualizer = useVirtualizer({
@@ -69,6 +122,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
   // Smart scroll: preserve position when older messages are prepended,
   // scroll to bottom on initial load or new messages at the end
   useEffect(() => {
+    if (history) return;
     if (!parentRef.current || messages.length === 0) return;
     const container = parentRef.current;
     const newLength = messages.length;
@@ -105,6 +159,18 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
 
   return (
     <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum p-4 space-y-3 relative">
+      {imageId && <MessageImageViewer key={imageId} id={imageId} onClose={() => setImageId(null)} />}
+      {history && <div className="sticky top-0 z-10 bg-surface border border-hairline rounded-lg p-2 text-sm">
+        Viewing earlier messages. <button className="text-accent font-medium" onClick={() => {
+          navigationRef.current++;
+          setOpeningOriginal(false);
+          setHistory(null);
+          setHighlighted(null);
+          requestAnimationFrame(() => { if (parentRef.current) parentRef.current.scrollTop = latestScrollRef.current; });
+        }}>Back to latest messages</button>
+      </div>}
+      {openingOriginal && <p role="status" className="text-sm text-ink-muted">Finding original message…</p>}
+      {navigationError && <p role="alert" className="text-sm text-red-600">{navigationError}</p>}
       {/* Upload Progress Overlay */}
       {isUploadPending && (
         <div className="absolute inset-0 bg-surface/80 backdrop-blur-sm z-10 flex items-center justify-center">
@@ -130,7 +196,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
         </div>
       ) : (
         <>
-          {hasOlderMessages && (
+          {hasOlderMessages && !history && (
             <div className="flex justify-center py-2">
               <button
                 onClick={() => {
@@ -154,8 +220,8 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
               </button>
             </div>
           )}
-          {messages.map((msg, i) => {
-            const showSep = i === 0 || !sameDay(messages[i - 1].created_at, msg.created_at);
+          {displayed.map((msg, i) => {
+            const showSep = i === 0 || !sameDay(displayed[i - 1].created_at, msg.created_at);
             return (
               <Fragment key={msg.id}>
                 {showSep && msg.created_at && (
@@ -165,7 +231,8 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
                     </span>
                   </div>
                 )}
-                <MessageBubble message={msg} onReply={onReplyToMessage} allMessages={messages} />
+                <MessageBubble message={msg} onReply={onReplyToMessage} messageIndex={messageIndex}
+                  highlighted={highlighted === msg.id} onOpenOriginal={openOriginal} onOpenImage={setImageId} />
               </Fragment>
             );
           })}
@@ -181,20 +248,23 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
 interface MessageBubbleProps {
   message: Message;
   onReply?: (message: Message) => void;
-  allMessages?: Message[];
+  messageIndex: Map<string, Message>;
+  highlighted: boolean;
+  onOpenOriginal: (id: string) => void;
+  onOpenImage: (id: string) => void;
 }
 
-const MessageBubble = memo(function MessageBubble({ message, onReply, allMessages }: MessageBubbleProps) {
+const MessageBubble = memo(function MessageBubble({ message, onReply, messageIndex, highlighted, onOpenOriginal, onOpenImage }: MessageBubbleProps) {
   const isOutbound = message.direction === 'outbound';
   const isMedia = ['image', 'video', 'audio'].includes(message.message_type);
   const isInbound = message.direction === 'inbound';
 
   // Find the quoted message from allMessages or use reply_to_message
-  const quotedMessage = message.reply_to_message ||
-    (message.reply_to_message_id && allMessages?.find(m => m.id === message.reply_to_message_id));
+  const quotedMessage = (message.reply_to_message_id && messageIndex.get(message.reply_to_message_id)) || message.reply_to_message;
+  const quotedImage = quotedMessage?.message_type === 'image';
 
   return (
-    <div className={clsx('flex group', isOutbound ? 'justify-end' : 'justify-start')}>
+    <div data-message-id={message.id} className={clsx('flex group rounded-xl', highlighted && 'ring-2 ring-accent ring-offset-2', isOutbound ? 'justify-end' : 'justify-start')}>
       {/* Reply button - appears on left for inbound messages */}
       {isInbound && onReply && (
         <button
@@ -222,31 +292,29 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, allMessage
         {quotedMessage && (
           <div
             className={clsx(
-              'text-xs px-3 py-2 mb-2 rounded-lg border-l-2',
+              'flex gap-3 items-center text-xs px-3 py-2 mb-2 rounded-lg border-l-2',
               isOutbound
                 ? 'bg-white/60 border-primary-300 text-ink-muted'
                 : 'bg-surface-subtle border-hairline text-ink-muted'
             )}
           >
+            {quotedImage && <MessageImage key={quotedMessage.id} id={quotedMessage.id} compact onOpen={onOpenImage} />}
+            <button type="button" onClick={() => onOpenOriginal(quotedMessage.id)} className="text-left min-w-0" aria-label="View original message">
             <p className="font-medium text-[10px] uppercase tracking-wide mb-0.5">
               {quotedMessage.direction === 'inbound' ? 'Customer' : 'You'}
             </p>
             <p className="line-clamp-2 break-words">
-              {quotedMessage.content || '[Media]'}
+              {quotedImage && (!quotedMessage.content || /^\[image\]$/i.test(quotedMessage.content)) ? 'Photo' : (quotedMessage.content || '[Media]')}
             </p>
+            <span className="text-[10px] text-accent">View original message</span>
+            </button>
           </div>
         )}
 
         {/* Image Message */}
         {message.message_type === 'image' && message.media_url ? (
           <div className="p-1.5">
-            <img
-              src={getMediaUrl(message.id)}
-              alt="Image"
-              className="w-56 max-w-full h-auto max-h-72 object-cover rounded-xl cursor-pointer hover:opacity-90 transition-opacity"
-              onClick={() => window.open(getMediaUrl(message.id), '_blank')}
-              loading="lazy"
-            />
+            <MessageImage key={message.id} id={message.id} onOpen={onOpenImage} />
             {/* Only show caption if it's a real caption */}
             {message.content &&
               !message.content.startsWith('[IMAGE]') &&

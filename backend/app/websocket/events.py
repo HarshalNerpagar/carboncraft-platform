@@ -81,6 +81,8 @@ class NewMessageEvent(WebSocketEvent):
         created_at: Optional[str] = None,
         is_ai_generated: bool = False,
         delivery_status: Optional[str] = None,
+        reply_to_message_id: Optional[str] = None,
+        reply_to_message: Optional[dict] = None,
     ) -> "NewMessageEvent":
         return cls(
             data={
@@ -97,6 +99,8 @@ class NewMessageEvent(WebSocketEvent):
                 # WhatsApp tick for outbound messages ("sent" right after send);
                 # None for customer messages and Instagram conversations.
                 "delivery_status": delivery_status,
+                "reply_to_message_id": reply_to_message_id,
+                "reply_to_message": reply_to_message,
             }
         )
 

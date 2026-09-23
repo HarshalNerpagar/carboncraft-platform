@@ -62,8 +62,8 @@ WORKDIR /app
 COPY --chown=appuser:appgroup . .
 
 # Create necessary directories
-RUN mkdir -p /app/uploads /app/logs && \
-    chown -R appuser:appgroup /app/uploads /app/logs
+RUN mkdir -p /app/uploads /app/logs /app/media-cache && \
+    chown -R appuser:appgroup /app/uploads /app/logs /app/media-cache
 
 # Switch to non-root user
 USER appuser

@@ -29,6 +29,7 @@ from app.integrations.instagram_client import instagram_client_for, InstagramAPI
 from app.core.config import settings
 from app.services.whatsapp_service import WhatsAppService
 from app.services.memory_service import memory_service
+from app.services.message_media import quoted_message
 from app.services.catalogue import (
     build_metalexpress_elements,
     catalogue_summary_text,
@@ -920,6 +921,7 @@ async def get_conversation_messages(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=200, ge=1, le=500),
     sort_order: str = Query(default="desc", pattern="^(asc|desc)$"),
+    around: Optional[UUID] = Query(default=None, description="Return the page containing this message"),
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
@@ -945,6 +947,24 @@ async def get_conversation_messages(
     total_result = await db.execute(count_query)
     total = total_result.scalar() or 0
 
+    # Locate an older quoted message without downloading every intervening page.
+    # Include the id as a tie-breaker so same-timestamp messages stay on one page.
+    if around:
+        target = (await db.execute(select(Message).where(
+            Message.id == around, Message.conversation_id == conv_uuid,
+        ))).scalar_one_or_none()
+        if target is None:
+            raise HTTPException(status_code=404, detail="Original message unavailable")
+        ahead = or_(Message.created_at > target.created_at,
+                    and_(Message.created_at == target.created_at, Message.id > target.id))
+        if sort_order == 'asc':
+            ahead = or_(Message.created_at < target.created_at,
+                        and_(Message.created_at == target.created_at, Message.id < target.id))
+        rank = (await db.execute(select(func.count()).select_from(Message).where(
+            Message.conversation_id == conv_uuid, ahead,
+        ))).scalar_one()
+        page = rank // page_size + 1
+
     # Get messages with pagination
     # Use selectinload to eagerly load reply_to_message relationship
     from sqlalchemy.orm import selectinload
@@ -960,7 +980,7 @@ async def get_conversation_messages(
         select(Message)
         .options(selectinload(Message.reply_to_message))
         .where(Message.conversation_id == conv_uuid)
-        .order_by(order_clause)
+        .order_by(order_clause, Message.id.desc() if sort_order == 'desc' else Message.id.asc())
         .offset(offset)
         .limit(page_size)
     )
@@ -983,14 +1003,7 @@ async def get_conversation_messages(
         is_ai_generated = msg.sender_type == SenderType.AI
 
         # Build reply_to_message info if present
-        reply_to_message_data = None
-        if msg.reply_to_message:
-            reply_direction = "inbound" if msg.reply_to_message.sender_type == SenderType.CUSTOMER else "outbound"
-            reply_to_message_data = {
-                "id": str(msg.reply_to_message.id),
-                "content": msg.reply_to_message.content,
-                "direction": reply_direction,
-            }
+        reply_to_message_data = quoted_message(msg.reply_to_message)
 
         items.append({
             "id": str(msg.id),
@@ -1227,6 +1240,8 @@ async def send_message(
             created_at=message.created_at.isoformat() if message.created_at else None,
             is_ai_generated=False,
             delivery_status=message.delivery_status,
+            reply_to_message_id=str(reply_to_message_uuid) if reply_to_message_uuid else None,
+            reply_to_message=quoted_message(reply_to_msg) if reply_to_message_uuid else None,
         )
         ws_list_event = ConversationListUpdateEvent.create(
             conversation_id=str(conv.id),
@@ -1909,7 +1924,9 @@ async def get_conversation_media_urls(
 @router.get("/media/{message_id}")
 async def get_media(
     message_id: str,
+    request: Request,
     token: Optional[str] = Query(default=None, description="Signed access token"),
+    variant: str = Query(default='original', pattern='^(original|preview)$'),
     current_agent: Agent = Depends(require_agent_or_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1947,6 +1964,8 @@ async def get_media(
                 token=token,
                 requesting_agent_id=current_agent.id,
             )
+            if grant.message_id != msg_uuid:
+                raise MediaAccessDeniedError('Token does not match requested message')
 
             # Token validated, grant.media_url contains the media reference
             media_url = grant.media_url
@@ -2004,6 +2023,38 @@ async def get_media(
             )
 
         media_url = msg.media_url
+
+    # Authorization always precedes cache access and conditional 304 responses.
+    msg = (await db.execute(select(Message).where(Message.id == msg_uuid))).scalar_one_or_none()
+    if msg is None:
+        raise HTTPException(status_code=404, detail='Message not found')
+    if msg.message_type == MessageType.IMAGE:
+        from fastapi.responses import FileResponse
+        from app.services.message_media import image_resource
+        async def download_image(ref):
+            conv = (await db.execute(select(Conversation).options(
+                selectinload(Conversation.channel_account)
+            ).where(Conversation.id == msg.conversation_id))).scalar_one()
+            client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
+            return await client.download_media(ref)
+        try:
+            resource, content_type, etag = await image_resource(
+                msg_uuid, media_url, UPLOADS_DIR, variant, download_image,
+            )
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail='Image unavailable')
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        headers = {'Cache-Control': 'private, max-age=300', 'ETag': etag,
+                   'X-Content-Type-Options': 'nosniff', 'Vary': 'Cookie, Authorization'}
+        matches = [value.strip().removeprefix('W/') for value in request.headers.get('if-none-match', '').split(',')]
+        if '*' in matches or etag.removeprefix('W/') in matches:
+            return Response(status_code=304, headers=headers)
+        if isinstance(resource, bytes):
+            return Response(resource, media_type=content_type or 'image/jpeg', headers=headers)
+        return FileResponse(resource, media_type=content_type, headers=headers)
+    if variant == 'preview':
+        raise HTTPException(status_code=400, detail='Preview is available for images only')
 
     # Now serve the media based on media_url
     if media_url.startswith("local:"):

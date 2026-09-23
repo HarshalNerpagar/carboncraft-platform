@@ -34,3 +34,15 @@ Validation: all six browser scenarios passed against both the development app
 and the built production Docker image. TypeScript and the Vite production build
 also passed. The browser reproduction retained scrollTop=2500 and content height
 7640 throughout chat selection, rather than collapsing to scrollTop=0.
+
+## Quoted images
+
+Run `node tests/quoted-images.mjs`. It serves synthetic API/media responses on
+localhost:5197 and the dashboard on localhost:5196. Unlike request interception,
+this exercises real browser HTTP caching. External DNS is blocked and WebSockets
+are synthetic. Checks include desktop/mobile previews, one preview download for
+repeated references, full images loaded on demand and reused, earlier-message
+navigation with bounded context requests, unavailable media, live replies, and
+cancellation when switching conversations. Backend coverage lives in
+`test_message_media.py` and `test_quoted_images_postgres.py`; the latter runs only
+against the explicitly named isolated qualification runtime test database.
