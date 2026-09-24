@@ -19,6 +19,7 @@ For raster generation/editing, use the available built-in image-generation tool 
 
 - The four approved appearance masters are immutable. Use their original files, not recalled descriptions or earlier rejected versions. Their registry includes hashes.
 - Gold chip on every mockup; artwork colour follows the material. Preserve chip location, card shape, surface finish, lighting and approved back typography.
+- Engraving output is a **marking mask**, not a conventional monochrome illustration: black pixels are engraved. On black/gold mockups, gold highlights must become black marks and dark panels must become white. Verify actual output regions against the reference, not just the prompt. See the polarity checklist in `references/engraving.md`.
 - Full-card designs are welcome. Arrange artwork around the physical chip; never engrave a chip illustration or assume the visual mockup is a measured exclusion mask.
 - Premium identity, confidence and personal meaning lead the creative direction. Maintain variety in subject, composition and illustration style; do not default to Indian heritage or right-side portraits.
 - Do not promise that generated fine lines reproduce an original pixel-for-pixel, that raster upscaling restores detail, or that a mockup proves manufacturability. State what was actually checked.

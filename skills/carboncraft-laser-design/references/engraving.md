@@ -15,6 +15,23 @@ For an explicitly requested calibrated machine file, ask only for missing produc
 
 For raster extraction/editing use the available image-generation tool, following its edit rules. Request preservation explicitly and inspect the result against the original. If exact recovery is required and an editable original is missing, explain that a generated reconstruction cannot guarantee every original stroke. Use a deterministic/manual tracing or conversion route only where authorized and supported by the current tools/instructions. Never silently substitute a new griffin, ornament or font.
 
+## Mandatory polarity check — founder correction, 24 September 2026
+
+The first Arrival export was rejected because it depicted conventional black shadows and white highlights. A good-looking monochrome drawing is not necessarily the correct laser mask. **Black input is engraved and exposes the engraving colour.** The prompt already requested correct polarity, but the generated output did not obey it; checking the wording alone is insufficient.
+
+| Reference finish | Output BLACK (engrave) | Output WHITE (untouched) |
+|---|---|---|
+| CC-BLANK-01 matte black brass | Gold design strokes/highlights | Black card, dark scene panels |
+| CC-BLANK-02 matte black steel | Silver design strokes/highlights | Black card, dark scene panels |
+| CC-BLANK-03 brushed gold steel | Black engraved design | Gold substrate |
+| CC-BLANK-04 brushed silver steel | Black engraved design | Silver substrate |
+
+Physical chips, contact lines, card rims, material reflections and background shadows are excluded from the mask even if their colour resembles engraving. Source metal grain is not automatically artwork.
+
+For The Arrival, inspect corresponding regions side by side: gold shoulder stripe -> black band; dark door and triangular intake -> predominantly white; gold wheel rims/spokes -> black; dark wheel gaps -> white; gold diagonal runway stripes -> black; gold ground reflections -> black; empty black sky -> white; gold title -> black. Do not add conventional shadow hatching to dark body panels. The goal is that recolouring output black marks to the finish's engraving colour and output white to the substrate reconstructs the reference's distribution of light/dark, rather than a newly shaded drawing.
+
+Do not simply invert a rejected monochrome picture globally: that would turn the blank sky black and retain invented detail. Return to the approved colour original and map its intended engraving regions. Mark wrong-polarity outputs rejected/superseded while preserving provenance. Do not describe an unchecked mask as laser-ready. For an AI-generated correction, still distinguish a visually checked polarity proof from an exact extracted or physically tested mask.
+
 ## Artwork requirements
 
 Remove metallic gradients, grain, physical rim, shadows, glare, gold chip and contact lines. Preserve decorative borders as artwork, distinguishing them from the physical card edge. Leave the chip region unmarked; a cosmetic white gap alone is not a calibrated machine exclusion mask. No backside dummy numbers in a front-face export. Do not accidentally include a placement guide or cut outline in the engraving layer.
