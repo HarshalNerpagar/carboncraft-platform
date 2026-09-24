@@ -1,3 +1,4 @@
+import { orderCardTier } from '../utils/cardTier';
 import {parseMoney as parseAmount, formatMoney as formatCurrency} from '../utils/money';
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -107,6 +108,14 @@ const filterToBackendStatus: Record<string, string | undefined> = {
   delivered: 'delivered',
 };
 
+function CardTierBadge({ notes }: { notes?: string | null }) {
+  const tier = orderCardTier(notes);
+  return <span className={clsx(
+    'inline-flex mt-1.5 px-2 py-0.5 text-[11px] font-medium rounded-full whitespace-nowrap',
+    tier === 'tapnpay' ? 'bg-violet-50 text-violet-700' : tier === 'classic' ? 'bg-slate-100 text-slate-700' : 'bg-amber-50 text-amber-700'
+  )}>{tier === 'tapnpay' ? 'Tap-and-pay card' : tier === 'classic' ? 'Classic metal card' : 'Card type not specified'}</span>;
+}
+
 // Define a type for order items from API
 interface OrderItem {
   currency?: string;
@@ -117,6 +126,7 @@ interface OrderItem {
   customer?: { name: string | null; phone: string };
   conversation_id: string | null;
   card_type: string;
+  customization_notes?: string | null;
   service_type?: string;
   amount: string;
   advance_paid?: string;
@@ -536,6 +546,10 @@ export default function Orders() {
                         )}
                       </div>
                     </div>
+                    <div className="mb-3">
+                      <CreatedByBadge type={order.created_by_type} agent={order.created_by_agent} />
+                      <CardTierBadge notes={order.customization_notes} />
+                    </div>
                     <div className="grid grid-cols-3 gap-2 text-center bg-gray-50 rounded-lg p-2">
                       <div>
                         <p className="text-xs text-gray-500">Amount</p>
@@ -704,6 +718,7 @@ export default function Orders() {
                             type={order.created_by_type}
                             agent={order.created_by_agent}
                           />
+                          <CardTierBadge notes={order.customization_notes} />
                         </td>
                         <td className="px-6 py-4">
                           <div className="relative">
