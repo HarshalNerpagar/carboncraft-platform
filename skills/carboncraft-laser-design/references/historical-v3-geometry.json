@@ -1,0 +1,108 @@
+{
+  "units": "mm",
+  "card": {
+    "width": 85.6,
+    "height": 53.98,
+    "radius": 3.18
+  },
+  "chip": {
+    "x": 9.56,
+    "y": 18.46,
+    "width": 11,
+    "height": 8.32,
+    "radius": 1.1,
+    "centre": [
+      15.06,
+      22.62
+    ],
+    "style": "compact six-contact, illustrative gold module"
+  },
+  "contacts": [
+    {
+      "id": "C1",
+      "x": 10.25,
+      "y": 19.23,
+      "w": 2,
+      "h": 1.7
+    },
+    {
+      "id": "C2",
+      "x": 10.25,
+      "y": 21.77,
+      "w": 2,
+      "h": 1.7
+    },
+    {
+      "id": "C3",
+      "x": 10.25,
+      "y": 24.31,
+      "w": 2,
+      "h": 1.7
+    },
+    {
+      "id": "C5",
+      "x": 17.87,
+      "y": 19.23,
+      "w": 2,
+      "h": 1.7
+    },
+    {
+      "id": "C6",
+      "x": 17.87,
+      "y": 21.77,
+      "w": 2,
+      "h": 1.7
+    },
+    {
+      "id": "C7",
+      "x": 17.87,
+      "y": 24.31,
+      "w": 2,
+      "h": 1.7
+    }
+  ],
+  "back": {
+    "stripe": {
+      "x": 2.2,
+      "y": 4.2,
+      "w": 81.2,
+      "h": 9
+    },
+    "signature": {
+      "x": 4,
+      "y": 18.2,
+      "w": 43,
+      "h": 7.3
+    },
+    "number": {
+      "x": 4,
+      "y": 32.6,
+      "size": 3.9
+    },
+    "name": {
+      "x": 4,
+      "y": 44.9,
+      "size": 2.8
+    }
+  },
+  "dummy": {
+    "number": "5555 5555 5555 5555",
+    "expiry": "05/30",
+    "cvv": "555",
+    "name": "YOUR NAME"
+  },
+  "composition": {
+    "width": 95.6,
+    "height": 123.96,
+    "front": [
+      5,
+      5
+    ],
+    "back": [
+      5,
+      64.98
+    ],
+    "scale": 20
+  },
+  "scope": "Nominal 2D mockup geometry; back layout derived from founder photo. Not measured manufacturing cavity data or EMV certification."
+}

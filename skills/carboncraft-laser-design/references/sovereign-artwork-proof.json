@@ -1,0 +1,23 @@
+{
+  "design_id": "CC-N370",
+  "name": "Sovereign",
+  "date": "2026-09-24",
+  "finish_id": "CC-BLANK-04",
+  "source": "/opt/carboncraft/docs/research/catalogue-india-2026-09-18/creative-sprint-96/core-desire/cc-n370-sovereign.png",
+  "tool": "built-in image_gen.imagegen",
+  "deliverable": "sovereign-black-on-white-final.png",
+  "pixels": [
+    1575,
+    998
+  ],
+  "format": "Opaque RGB PNG, anti-aliased black-on-white artwork; not a one-bit bitmap or vector",
+  "status": "AI-cleaned artwork proof; software preparation handled by founder; not physical-sample-approved",
+  "fidelity": "Retains overall griffin, border, ornaments and lettering. Generative reconstruction is not pixel-identical to original; fine strokes can differ.",
+  "generation_prompts": [
+    "generation-prompt.txt",
+    "chip-cleanup-prompt.txt"
+  ],
+  "sha256": "b7688bda2c1b80fdc07080e8e675b305b66ae1410848c6fa56ad44c247ad8836",
+  "founder_report": "Two customers ordered this design on its first day, reported 2026-09-24; not independently verified.",
+  "setup_report": "LightBurn; standard credit-card size; mockup chip position accepted as reference. Founder handles size/position/software adjustments."
+}

@@ -1,0 +1,15 @@
+# Brand memory — recorded 24 September 2026
+
+CarbonCraft converts customers' existing bank cards into metal cards. The founder wants artwork people are proud to carry and show: wealth/status, confidence, ambition, belonging and personal identity. Amex was given as an example of perceived status, not a request to copy a bank seal or falsely imply bank membership. Millionaires Club/Society and exclusive-club language were well liked. Aspirational cars, motorsport, travel maps, signatures/initials, zodiac, trading/crypto, meaningful messages, professions, devotion, anime/cartoon-like treatments, sport and music all belong in the creative range.
+
+The founder repeatedly corrected two biases: too much India-only heritage and too many right-hand-only portraits. Use the complete card when composition benefits, maintaining chip clearance; vary dense intricate engraving with whitespace, typography, geometric abstraction, expressive illustration, playful cartoons and confident emblems. Personalization should look deliberate, not like a name pasted into leftover space.
+
+Four approved core finishes collectively represent approximately 80% of sales, founder reported on 18 September; matte-black brass/gold engraving was reported the strongest of those four. Period and individual shares were not supplied. Keep this distinct from motif demand.
+
+On 24 September the founder reported that **two customers ordered Sovereign on the first day** and requested a detailed black-and-white engraving artwork. This is founder-reported early evidence, not an independently checked sales ledger or a broad conversion claim. Exact identity: **CC-N370 Sovereign**, brushed silver steel/black engraving, a left-facing winged griffin, guilloche border, rosettes and SOVEREIGN lettering. Do not confuse it with Saanvi Sovereign Signature, Sovereign Columns, Sovereign Driver or Sovereign Lion.
+
+Working preferences: execute concrete authorized work; avoid repeated approvals for ordinary reversible design work. During large explicitly requested batches, save continuously and let the founder shortlist later. A past request for 50–100 designs does not make every new task an unlimited batch. Use parallel agents only when the current instructions authorize them. Prefer a browsable collection to losing images across chat messages. Use the real carboncraft.in domain for authorized website deployment; the founder rejected using a ChatGPT-hosted preview as the final site.
+
+Do not reproduce real customer card numbers, CVVs or personal data in visual references, skill assets or public mockups. Approved back details are dummy examples only.
+
+Latest workflow correction, 24 September: the founder will handle LightBurn sizing, placement and software adjustments. For ordinary engraving requests, prioritize a detailed full-quality black-on-white image; do not stall on machine setup questions or produce elaborate calibration packages unless specifically requested. The confirmed software/nominal dimensions remain useful context, not a reason to overcomplicate delivery.

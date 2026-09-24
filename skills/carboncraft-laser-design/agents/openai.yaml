@@ -1,0 +1,4 @@
+interface:
+  display_name: "CarbonCraft Laser Design"
+  short_description: "Consistent card mockups and engraving artwork"
+  default_prompt: "Use $carboncraft-laser-design to create CarbonCraft artwork using our approved card mockups and engraving standards."

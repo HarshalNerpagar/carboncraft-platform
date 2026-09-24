@@ -1,0 +1,64 @@
+{
+  "logged_on": "2026-09-18",
+  "status": "approved",
+  "scope": "Blank-front visual mockups with standard dummy back details",
+  "layout_master": "CC-BLANK-01",
+  "assets": [
+    {
+      "finish": "Matte Black",
+      "substrate": "Brass",
+      "engraving": "Gold",
+      "file": "assets/blanks/CC-BLANK-01.png",
+      "id": "CC-BLANK-01",
+      "status": "approved",
+      "sha256": "6f68a496466b47fda2c630486056101afe0e76bda2f8591cf9b8018cba6dda74",
+      "pixels": [
+        1100,
+        1429
+      ],
+      "original_file": "/opt/carboncraft/docs/research/catalogue-india-2026-09-18/mockups-v5/matte-black-brass-back-alignment-v5.png"
+    },
+    {
+      "finish": "Matte Black",
+      "substrate": "Stainless steel",
+      "engraving": "Silver",
+      "file": "assets/blanks/CC-BLANK-02.png",
+      "id": "CC-BLANK-02",
+      "status": "approved",
+      "sha256": "baf0901e5469f9c1699c66eb3ff7c2238d7797c1dd7932d7cfe4926a39201e30",
+      "pixels": [
+        1100,
+        1430
+      ],
+      "original_file": "/opt/carboncraft/docs/research/catalogue-india-2026-09-18/mockups-v6/matte-black-steel-front-back.png"
+    },
+    {
+      "finish": "Brushed Gold",
+      "substrate": "Stainless steel",
+      "engraving": "Black",
+      "file": "assets/blanks/CC-BLANK-03.png",
+      "id": "CC-BLANK-03",
+      "status": "approved",
+      "sha256": "e306ce80436ce27247431fff1046386ccf829a792198606969a72e43480df009",
+      "pixels": [
+        1100,
+        1430
+      ],
+      "original_file": "/opt/carboncraft/docs/research/catalogue-india-2026-09-18/mockups-v6/brushed-gold-steel-front-back.png"
+    },
+    {
+      "finish": "Brushed Silver",
+      "substrate": "Stainless steel",
+      "engraving": "Black",
+      "file": "assets/blanks/CC-BLANK-04.png",
+      "id": "CC-BLANK-04",
+      "status": "approved",
+      "sha256": "e4a820b94ffc20815115129e1fb3556af420df0ae044d7689ba577d86c723a1e",
+      "pixels": [
+        1100,
+        1429
+      ],
+      "original_file": "/opt/carboncraft/docs/research/catalogue-india-2026-09-18/mockups-v6/brushed-silver-steel-front-back.png"
+    }
+  ]
+}

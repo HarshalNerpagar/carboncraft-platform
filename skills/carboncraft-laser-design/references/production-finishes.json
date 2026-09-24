@@ -1,0 +1,277 @@
+{
+  "version": 1,
+  "updated_date": "2026-09-18",
+  "authority": "Founder-supplied production specification overrides imported catalogue illustrations and filename guesses. Physical appearance observations do not independently establish substrate or engraving results.",
+  "profiles": [
+    {
+      "finish_id": "matte-black-steel",
+      "reference_id": "02",
+      "display_name": "Matte Black",
+      "base_material": "stainless steel",
+      "surface": "matte",
+      "allowed_engraving_colours": [
+        "silver"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "core_high_selling",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "",
+      "real_photo_file": null,
+      "sales_priority_source": "founder statement, 18 September 2026"
+    },
+    {
+      "finish_id": "matte-black-brass",
+      "reference_id": "03",
+      "display_name": "Matte Black",
+      "base_material": "brass",
+      "surface": "matte",
+      "allowed_engraving_colours": [
+        "gold"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "bestseller",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "",
+      "real_photo_file": null,
+      "sales_priority_source": "founder statement, 18 September 2026"
+    },
+    {
+      "finish_id": "carbonfibre-steel",
+      "reference_id": "04",
+      "display_name": "CarbonFibre",
+      "base_material": "stainless steel",
+      "surface": "carbon-fibre pattern",
+      "allowed_engraving_colours": [
+        "silver"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "CarbonFibre is the finish name; base material is stainless steel, not a carbon-fibre composite body.",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "brushed-blue-steel",
+      "reference_id": "05",
+      "display_name": "Brushed Blue",
+      "base_material": "stainless steel",
+      "surface": "brushed",
+      "allowed_engraving_colours": [
+        "silver",
+        "black"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "No primary engraving colour specified; select one explicitly for each artwork.",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "mirror-gold-steel",
+      "reference_id": "08",
+      "display_name": "Mirror Gold",
+      "base_material": "stainless steel",
+      "surface": "mirror",
+      "allowed_engraving_colours": [
+        "black"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "Founder explicitly corrects the old mockup: engraving is black, not silver.",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "mirror-black-steel",
+      "reference_id": "09",
+      "display_name": "Mirror Black",
+      "base_material": "stainless steel",
+      "surface": "mirror",
+      "allowed_engraving_colours": [
+        "silver"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "brushed-gold-steel",
+      "reference_id": "11",
+      "display_name": "Brushed Gold",
+      "base_material": "stainless steel",
+      "surface": "brushed",
+      "allowed_engraving_colours": [
+        "black",
+        "white"
+      ],
+      "primary_engraving_colour": "black",
+      "sales_priority": "core_high_selling",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "Black is the main result; white is possible. Do not rename white as silver.",
+      "real_photo_file": null,
+      "sales_priority_source": "founder statement, 18 September 2026"
+    },
+    {
+      "finish_id": "mirror-red-steel",
+      "reference_id": "12",
+      "display_name": "Mirror Red",
+      "base_material": "stainless steel",
+      "surface": "mirror",
+      "allowed_engraving_colours": [
+        "silver",
+        "black"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "Founder name normalized from mirro red. Supplied red photographs show directional grain; exact blank-to-profile association and front/back surface treatment remain unresolved.",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "rainbow-steel",
+      "reference_id": "13",
+      "display_name": "Rainbow Card",
+      "base_material": "stainless steel",
+      "surface": "rainbow",
+      "allowed_engraving_colours": [
+        "silver",
+        "black"
+      ],
+      "primary_engraving_colour": "black",
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "Black is the main engraving result. No unconfirmed texture classification added.",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "brushed-silver-steel",
+      "reference_id": "14",
+      "display_name": "Brushed Silver",
+      "base_material": "stainless steel",
+      "surface": "brushed",
+      "allowed_engraving_colours": [
+        "black"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "core_high_selling",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "",
+      "real_photo_file": null,
+      "sales_priority_source": "founder statement, 18 September 2026"
+    },
+    {
+      "finish_id": "matte-white-steel",
+      "reference_id": "16",
+      "display_name": "Matte White",
+      "base_material": "stainless steel",
+      "surface": "matte",
+      "allowed_engraving_colours": [
+        "black",
+        "grey"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "matte-white-brass",
+      "reference_id": null,
+      "display_name": "Matte White",
+      "base_material": "brass",
+      "surface": "matte",
+      "allowed_engraving_colours": [
+        "gold"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "Additional founder-confirmed variant; no original numbered image specifically establishes its brass substrate.",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    },
+    {
+      "finish_id": "frosted-black-brass",
+      "reference_id": "18",
+      "display_name": "Frosted Black",
+      "base_material": "brass",
+      "surface": "frosted",
+      "allowed_engraving_colours": [
+        "gold"
+      ],
+      "primary_engraving_colour": null,
+      "sales_priority": "not_ranked",
+      "source": "founder message in this task, 18 September 2026",
+      "confirmation_status": "founder_confirmed",
+      "notes": "Spelling normalized from Forsted Black. Keep textured/frosted appearance separate from smooth matte black.",
+      "real_photo_file": null,
+      "sales_priority_source": null
+    }
+  ],
+  "unconfirmed_reference_ids": [
+    "06",
+    "07",
+    "10",
+    "15",
+    "17"
+  ],
+  "preview_only_reference_ids": [
+    "01"
+  ],
+  "photo_access": {
+    "inline_images_visually_reviewed": true,
+    "original_files_archived": false,
+    "reason": "Provided /Users/king/Downloads paths are unavailable on the Linux workspace; matching JPEGs were not found in accessible attachments. Photos are visible in the conversation.",
+    "filename_to_finish_mapping": "not confirmed"
+  },
+  "generation_rules": [
+    "Use separate material profiles for the same finish on stainless steel and brass.",
+    "Choose one explicitly supported engraving colour per requested render; an either/or list does not authorize a multicolour design.",
+    "For brushed gold and rainbow use the founder-stated primary black unless an allowed alternative is intentionally chosen.",
+    "Mirror gold must use black engraving; do not copy silver engraving from old mockup.",
+    "Use real photo texture and reflections; never infer engraving colour from an unengraved blank.",
+    "Do not show an empty chip recess as an installed chip. Preserve blank versus finished-product state.",
+    "Do not infer Classic/TapNpay compatibility from finish photos.",
+    "References 06/07/10/15/17 remain unconfirmed, not discontinued.",
+    "Sales priority remains unknown for every profile."
+  ],
+  "sales_mix": {
+    "source": "founder statement in this task",
+    "source_date": "2026-09-18",
+    "evidence_type": "founder_reported",
+    "core_finish_ids": [
+      "brushed-gold-steel",
+      "brushed-silver-steel",
+      "matte-black-brass",
+      "matte-black-steel"
+    ],
+    "approximate_combined_sales_share": 0.8,
+    "bestselling_finish_id": "matte-black-brass",
+    "individual_shares": null,
+    "ranking_among_other_three": null,
+    "measurement_window": null,
+    "note": "Approximately 80% of sales collectively across these four. Do not assign 80% to Matte Black brass alone, infer equal shares, or infer a rank among the other three. Sales count versus revenue basis was not specified."
+  }
+}
