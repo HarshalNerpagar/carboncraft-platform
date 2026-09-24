@@ -13,3 +13,5 @@ Working preferences: execute concrete authorized work; avoid repeated approvals 
 Do not reproduce real customer card numbers, CVVs or personal data in visual references, skill assets or public mockups. Approved back details are dummy examples only.
 
 Latest workflow correction, 24 September: the founder will handle LightBurn sizing, placement and software adjustments. For ordinary engraving requests, prioritize a detailed full-quality black-on-white image; do not stall on machine setup questions or produce elaborate calibration packages unless specifically requested. The confirmed software/nominal dimensions remain useful context, not a reason to overcomplicate delivery.
+
+On 24 September the founder also reported an order for **CC-N385 The Arrival** (matte-black brass/gold engraving) and requested a black-on-white front artwork. The original scene is a low left-facing supercar, a small rightward-climbing private jet, runway reflections, right-hand hangar and upper-right THE ARRIVAL lettering. Treat this as founder-reported paid demand, not an independently verified transaction.

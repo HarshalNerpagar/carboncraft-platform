@@ -23,3 +23,5 @@ On the current server, repository root is `/opt/carboncraft`. If moved, use the 
 Public routes last confirmed 22 September 2026: `https://carboncraft.in/designs`, `/design/cc-n370`, and `/legacy-designs`. The old ChatGPT artwork gallery is historical review infrastructure, not the production catalogue. Re-check routes before claiming a new deployment.
 
 Latest artwork example: `assets/examples/CC-N370-black-white-artwork-proof.png` is the 24 September AI-cleaned raster proof, 1575×998; it is not a replacement for the approved mockup or a production-approved master. `references/sovereign-artwork-proof.json` records provenance and limitations. Extraction and cleanup prompts are in `references/sovereign-extraction-prompt.txt` and `references/sovereign-cleanup-prompt.txt`. Founder handles LightBurn adjustment.
+
+The Arrival **CC-N385** original: `creative-sprint-96/dream-lifestyle/cc-n385-the-arrival.png` under the research root, with sibling prompt/JSON. Black-on-white handoff: `output/laser-engraving/CC-N385-the-arrival-2026-09-24/`. Gold artwork converts to black marks; matte-black surface becomes white negative space.
