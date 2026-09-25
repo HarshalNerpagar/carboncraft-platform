@@ -1,7 +1,7 @@
 // components/home/FinalCta.tsx — Block 8 closer. Short ink-deep block: restated offer +
 // Reserve CTA (escape hatch beneath) + three small guarantee chips linking to /faq.
 // No drops opt-in, no second WhatsApp entry. English only. Server component.
-import { type Market, marketPath, formatAED, UAE_PRICE } from "@/lib/market";
+import { type Market, marketPath, formatAED, UAE_PRICE, UAE_ADVANCE } from "@/lib/market";
 import Link from "next/link";
 import { COPY, formatINR, PRICING, RE_TRANSFER_PRICE } from "@/lib/constants";
 import { Button, ArrowRightIcon } from "@/components/ui";
@@ -32,12 +32,12 @@ export function FinalCta({ market = "IN" }: { market?: Market } = {}) {
 
         <div className="mt-6">
           <Button href={marketPath("/designs", market)} variant="onDark">
-            {market === "AE" ? "Choose your design" : COPY.ctaReserve}
+            {market === "AE" ? `Reserve yours from ${formatAED(UAE_ADVANCE)}` : COPY.ctaReserve}
             <ArrowRightIcon size={18} />
           </Button>
         </div>
 
-        <p className="mt-3 max-w-md text-sm text-spotlight-muted">{market === "AE" ? "AED 49 advance, refundable until engraving starts. AED 300 before dispatch. Add delivery and engraving details after payment." : COPY.escapeHatch}</p>
+        <p className="mt-3 max-w-md text-sm text-spotlight-muted">{market === "AE" ? "Refundable until engraving starts · Secured by Razorpay" : COPY.escapeHatch}</p>
 
         <ul className="mt-6 flex flex-wrap gap-2">
           {(market === "AE" ? ["Self-transfer kit", "Shipping included", "Import charges included"] : CHIPS).map((c) => (

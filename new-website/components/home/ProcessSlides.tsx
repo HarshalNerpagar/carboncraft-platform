@@ -7,7 +7,7 @@
 // squares) is synced to the scroll via IntersectionObserver and is tappable. md+ drops the
 // slider for a quiet 4-column row. The Self-transfer / Full-service toggle swaps the whole
 // deck. English only, no em dashes.
-import { type Market, marketPath } from "@/lib/market";
+import { type Market, marketPath, UAE_ADVANCE, formatAED } from "@/lib/market";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
@@ -78,9 +78,9 @@ export function ProcessSlides({ market = "IN" }: { market?: Market } = {}) {
   const [active, setActive] = useState(0);
   const [flow, setFlow] = useState<Method>("self");
   const steps = market === "AE" ? [
-    {title: "Order your design", line: "Pick your design. AED 49 books your AED 349 order; the advance is refundable until engraving starts."},
-    {title: "We craft your metal card", line: "We engrave your design in our Indian workshop. Pay the remaining AED 300 before dispatch."},
-    {title: "Your self-transfer kit arrives", line: "Shipping and import charges are included. We confirm the delivery estimate before accepting your order."},
+    {...ORDER_STEP, line: `Pick a design and pay ${formatAED(UAE_ADVANCE)} to book it. Fully refundable until engraving starts.`},
+    STEPS.self[1],
+    {...STEPS.self[2], title: "Your kit arrives"},
     STEPS.self[3],
   ] : STEPS[flow];
 
@@ -163,7 +163,7 @@ export function ProcessSlides({ market = "IN" }: { market?: Market } = {}) {
             );
           })}
         </div>
-        <p className="text-sm text-text-muted">{market === "AE" ? "Full service is available for Indian customers only." : FLOW_LINE[flow]}</p>
+        <p className="text-sm text-text-muted">{FLOW_LINE[flow]}</p>
       </div>
 
       {/* Mobile: one full-width typographic slide per view, native scroll-snap. Scrollbar
