@@ -131,3 +131,27 @@ class UAEIdempotencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.payments[0].currency,'AED')
         self.assertEqual(o.advance_paid,Decimal('49'))
         self.assertEqual(o.amount-o.advance_paid-o.balance_paid,Decimal('300'))
+
+class UAECustomQuoteTests(unittest.TestCase):
+    def cart(self):
+        cart=UAEQuoteTests().cart()
+        cart.update(kind='custom',customImageRefs=['12345678-1234-1234-1234-123456789abc'],requirements='Minimal engraving')
+        cart['product']={'name':'Your custom design','price':449}
+        cart['paymentDetails']={'price':449,'total':449,'payNow':49}
+        return cart
+    def test_custom_quote_and_builder(self):
+        from app.api.website.orders import WebsiteOrderCreate,_build_website_order_create
+        from types import SimpleNamespace
+        cart=self.cart()
+        validate_market_cart(cart,349)
+        built=_build_website_order_create(WebsiteOrderCreate(**cart),SimpleNamespace(slug='carboncraft',id=None),'Test',None,None)
+        self.assertEqual(built.subtotal,Decimal('449'))
+        self.assertEqual(built.website_advance_amount,Decimal('49'))
+        self.assertEqual(built.subtotal-built.website_advance_amount,Decimal('400'))
+        self.assertEqual(built.currency,'AED')
+    def test_custom_tampering_rejected(self):
+        for patch in ({'customImageRefs':[]},{'customImageRefs':['x']*6},{'kind':'catalog'},{'service':'full-service'}):
+            with self.subTest(patch=patch),self.assertRaises(ValueError):
+                validate_market_cart({**self.cart(),**patch},349)
+        cart=self.cart();cart['paymentDetails']['total']=349
+        with self.assertRaises(ValueError):validate_market_cart(cart,349)

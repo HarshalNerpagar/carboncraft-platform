@@ -24,8 +24,15 @@ def validate_market_cart(cart, price):
         raise ValueError("UAE offer is not configured")
     if cart.get("tier") != "classic" or cart.get("service") != "diy" or cart.get("paymentOption") != "advance":
         raise ValueError("UAE checkout supports Classic self-transfer with an AED 49 advance only")
-    if cart.get("method") not in (None,"self") or cart.get("needsPickup") or cart.get("kind") == "custom" or cart.get("customImageRefs"):
-        raise ValueError("Pickup and custom artwork are unavailable in UAE checkout")
+    if cart.get("method") not in (None,"self") or cart.get("needsPickup"):
+        raise ValueError("Pickup is unavailable in UAE checkout")
+    if cart.get("kind") == "custom":
+        price = Decimal("449")  # Founder-approved UAE custom offer, 26 September.
+        refs = cart.get("customImageRefs")
+        if not isinstance(refs, list) or not 1 <= len(refs) <= 5 or any(not isinstance(ref, str) or not ref.strip() for ref in refs):
+            raise ValueError("Upload between one and five custom design files")
+    elif cart.get("customImageRefs"):
+        raise ValueError("Custom artwork requires the custom offer")
     details = cart.get("paymentDetails") or {}
     try:
         amounts = [Decimal(str(details.get(key))) for key in ("price", "total")]
