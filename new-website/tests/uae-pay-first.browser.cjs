@@ -131,7 +131,7 @@ const base = process.env.PREVIEW_URL || "http://localhost:3099";
       assert.equal(payBody.order.kind, "custom");
       assert.equal(payBody.order.customImageRefs.length, 1);
       assert.equal(payBody.order.requirements, "Minimal artwork");
-      assert((await page.locator("body").innerText()).includes("AED 400 remains payable"));
+      await page.getByText("AED 400 remains payable", {exact: false}).waitFor();
     }
     assert(!("shippingAddress" in payBody.order));
     assert(!("nameOnCard" in payBody.order));
