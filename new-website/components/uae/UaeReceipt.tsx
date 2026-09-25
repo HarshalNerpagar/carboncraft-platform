@@ -21,7 +21,7 @@ export function UaeReceipt({ order }: { order: string }) {
             {receipt.designName} · {formatAED(receipt.amount)}
           </p>
           <p className="mt-3 text-text-muted">
-            Advance received. AED 300 remains payable before dispatch. Keep your
+            Advance received. {formatAED((receipt.total ?? 349) - receipt.amount)} remains payable before dispatch. Keep your
             payment receipt; our team will confirm the order details with you.
           </p>
           {!receipt.detailsComplete && (

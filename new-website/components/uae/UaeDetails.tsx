@@ -140,7 +140,7 @@ export function UaeDetails({ order }: { order: string }) {
         <h1 className="display display-h2">Order confirmed</h1>
         <p className="mt-2 text-sm text-text-muted">
           {formatAED(session.amount)} advance received. Add the name to engrave
-          and where to ship your card. AED 300 remains payable before dispatch.
+          and where to ship your card. {formatAED((session.total ?? 349) - session.amount)} remains payable before dispatch.
         </p>
       </div>
       <div className="rounded-[var(--radius-card)] border border-steel-light bg-surface p-5 shadow-feather sm:p-6">

@@ -26,7 +26,7 @@ import {
   formatINR,
 } from "@/lib/constants";
 import { track } from "@/lib/analytics";
-import { formatAED, UAE_PRICE } from "@/lib/market";
+import { formatAED, UAE_REGULAR_PRICE, UAE_PRICE } from "@/lib/market";
 import { cn } from "@/lib/cn";
 import { CardImage } from "@/components/ui/CardImage";
 import { shopifySized, shopifySrcSet } from "@/lib/shopify-image";
@@ -327,7 +327,7 @@ export function ProductConfigurator({
           <PriceLockup
             className="mt-3"
             price={market === "AE" ? formatAED(total) : formatINR(total)}
-            anchor={market === "AE" || design.showPriceAnchor === false ? undefined : formatINR(PRICING[tier].anchor)}
+            anchor={market === "AE" ? formatAED(UAE_REGULAR_PRICE) : design.showPriceAnchor === false ? undefined : formatINR(PRICING[tier].anchor)}
             size="lg"
           />
 

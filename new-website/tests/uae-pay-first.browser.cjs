@@ -7,7 +7,7 @@ const base = process.env.PREVIEW_URL || "http://localhost:3099";
     headless: true,
     args: ["--no-sandbox"],
   });
-  for (const mode of ["success", "missing-token", "pending"]) {
+  for (const mode of ["success", "custom", "missing-token", "pending"]) {
     const page = await browser.newPage();
     let payBody, detailsBody;
     await page.addInitScript(() => {
@@ -52,7 +52,7 @@ const base = process.env.PREVIEW_URL || "http://localhost:3099";
                     "cc-first-paid-12345678-1234-1234-1234-123456789abc",
                   order_number: "SYNTHETIC-" + mode,
                   order_token:
-                    mode === "success" ? "synthetic_secret" : undefined,
+                    mode !== "missing-token" ? "synthetic_secret" : undefined,
                   customer_phone: "+971501234567",
                   customer_email: "test@example.invalid",
                 },
@@ -65,7 +65,10 @@ const base = process.env.PREVIEW_URL || "http://localhost:3099";
         return r.abort();
       return r.continue();
     });
-    await page.goto(base + "/ae/checkout?design=cc-n365");
+    if (mode === "custom") {
+      await page.addInitScript(() => sessionStorage.setItem("cc_custom_draft_ae", JSON.stringify({refs:[{ref:"12345678-1234-1234-1234-123456789abc",name:"design.png"}],note:"Minimal artwork"})));
+    }
+    await page.goto(base + "/ae/checkout?design=" + (mode === "custom" ? "custom" : "cc-n365"));
     assert.equal(await page.locator("input,select,textarea").count(), 0);
     await page
       .getByRole("button", {
@@ -123,7 +126,13 @@ const base = process.env.PREVIEW_URL || "http://localhost:3099";
       }
     }
     assert.equal(payBody.amount, 4900);
-    assert.equal(payBody.order.paymentDetails.total, 349);
+    assert.equal(payBody.order.paymentDetails.total, mode === "custom" ? 449 : 349);
+    if (mode === "custom") {
+      assert.equal(payBody.order.kind, "custom");
+      assert.equal(payBody.order.customImageRefs.length, 1);
+      assert.equal(payBody.order.requirements, "Minimal artwork");
+      assert((await page.locator("body").innerText()).includes("AED 400 remains payable"));
+    }
     assert(!("shippingAddress" in payBody.order));
     assert(!("nameOnCard" in payBody.order));
     await page.close();

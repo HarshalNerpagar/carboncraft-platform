@@ -3,7 +3,7 @@
 // showcase (HeroShowcase) leads the first impression: each render's own baked shadow floats
 // directly on the paper background, with no decorative panel (above the copy on mobile, right
 // column on desktop, 55/45). Client only for the view_lp analytics ping.
-import { type Market, marketPath, formatAED, UAE_PRICE } from "@/lib/market";
+import { type Market, marketPath, formatAED, UAE_REGULAR_PRICE, UAE_PRICE } from "@/lib/market";
 import { useEffect } from "react";
 import { COPY, PRICING, formatINR } from "@/lib/constants";
 import { track } from "@/lib/analytics";
@@ -34,7 +34,7 @@ export function Hero({ designs, market = "IN" }: { designs: HomepageDesign[]; ma
             <PriceLockup
               prefix="from"
               price={market === "AE" ? formatAED(UAE_PRICE) : formatINR(PRICING.classic.self)}
-              anchor={market === "AE" ? undefined : formatINR(PRICING.classic.anchor)}
+              anchor={market === "AE" ? formatAED(UAE_REGULAR_PRICE) : formatINR(PRICING.classic.anchor)}
               size="lg"
             />
           </div>

@@ -83,17 +83,17 @@ export type CustomDraft = {
 
 const CUSTOM_DRAFT_KEY = "cc_custom_draft";
 
-export function saveCustomDraft(d: CustomDraft): void {
+export function saveCustomDraft(d: CustomDraft, market: "IN" | "AE" = "IN"): void {
   try {
-    sessionStorage.setItem(CUSTOM_DRAFT_KEY, JSON.stringify(d));
+    sessionStorage.setItem(market === "AE" ? `${CUSTOM_DRAFT_KEY}_ae` : CUSTOM_DRAFT_KEY, JSON.stringify(d));
   } catch {
     /* private mode / disabled storage — checkout degrades to the WhatsApp-collect path */
   }
 }
 
-export function loadCustomDraft(): CustomDraft | null {
+export function loadCustomDraft(market: "IN" | "AE" = "IN"): CustomDraft | null {
   try {
-    const raw = sessionStorage.getItem(CUSTOM_DRAFT_KEY);
+    const raw = sessionStorage.getItem(market === "AE" ? `${CUSTOM_DRAFT_KEY}_ae` : CUSTOM_DRAFT_KEY);
     return raw ? (JSON.parse(raw) as CustomDraft) : null;
   } catch {
     return null;

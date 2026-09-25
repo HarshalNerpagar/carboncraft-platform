@@ -1,7 +1,7 @@
 // components/home/FinalCta.tsx — Block 8 closer. Short ink-deep block: restated offer +
 // Reserve CTA (escape hatch beneath) + three small guarantee chips linking to /faq.
 // No drops opt-in, no second WhatsApp entry. English only. Server component.
-import { type Market, marketPath, formatAED, UAE_PRICE, UAE_ADVANCE } from "@/lib/market";
+import { type Market, marketPath, formatAED, UAE_REGULAR_PRICE, UAE_PRICE, UAE_ADVANCE } from "@/lib/market";
 import Link from "next/link";
 import { COPY, formatINR, PRICING, RE_TRANSFER_PRICE } from "@/lib/constants";
 import { Button, ArrowRightIcon } from "@/components/ui";
@@ -25,8 +25,8 @@ export function FinalCta({ market = "IN" }: { market?: Market } = {}) {
           <span className="price-lockup text-[2rem] text-paper sm:text-[2.5rem]">
             {market === "AE" ? formatAED(UAE_PRICE) : formatINR(PRICING.classic.self)}
           </span>
-          {market !== "AE" && <span className="price-strike text-lg text-spotlight-muted sm:text-xl">
-            {formatINR(PRICING.classic.anchor)}
+          {<span className="price-strike text-lg text-spotlight-muted sm:text-xl">
+            {market === "AE" ? formatAED(UAE_REGULAR_PRICE) : formatINR(PRICING.classic.anchor)}
           </span>}
         </div>
 

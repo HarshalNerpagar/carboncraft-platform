@@ -8,9 +8,11 @@
 import { PageShell } from "@/components/legal/PageShell";
 import { CustomStudio } from "@/components/custom/CustomStudio";
 import { SectionEyebrow } from "@/components/ui";
-import { depositFor, formatINR, waLink } from "@/lib/constants";
+import { depositFor, formatINR } from "@/lib/constants";
 
 
+
+import { UAE_ADVANCE, formatAED } from "@/lib/market";
 
 const DEPOSIT = formatINR(depositFor("classic")); // ₹1,000
 
@@ -24,19 +26,20 @@ const NEXT_STEPS = [
 ];
 
 export default function CustomPage({market="IN"}:{market?:"IN"|"AE"}) {
- const steps=market === "AE" ? ["Send your artwork and preferred finish to our workshop.","We confirm feasibility and any custom-artwork quote before payment.","Approve your preview before engraving. UAE orders use self-transfer."] : NEXT_STEPS;
+ const deposit = market === "AE" ? formatAED(UAE_ADVANCE) : DEPOSIT;
+ const steps = market === "AE" ? [NEXT_STEPS[0], NEXT_STEPS[1], `Not happy? Your ${deposit} comes back. Refundable until engraving starts.`] : NEXT_STEPS;
   return (
     <PageShell waContext="Hi! I'd like a custom CarbonCraft design">
       <div className="mx-auto w-full max-w-[560px] px-5 py-10 md:py-14">
         <SectionEyebrow>YOUR DESIGN</SectionEyebrow>
         <h1 className="display display-h2 mt-4 text-ink">Your idea. Your card. Real metal.</h1>
         <p className="mt-3 text-lg text-text-muted">
-          {market === "AE" ? "Share your artwork with us. We confirm feasibility, pricing and your design preview before engraving." : <>Upload your design, book for {DEPOSIT}, and we send a preview on WhatsApp before we engrave anything.</>}
+          Upload your design, book for {deposit}, and we send a preview on WhatsApp before we engrave anything.
         </p>
 
         {/* The whole flow: upload → pick method → book. */}
         <div className="mt-8">
-          {market === "AE" ? <a className="inline-flex min-h-[44px] items-center rounded-[var(--radius-pill)] bg-ink px-6 font-semibold text-paper" href={waLink("Hi! I would like a UAE self-transfer custom design. Please confirm feasibility and quote.")} target="_blank" rel="noopener noreferrer">Share your design on WhatsApp →</a> : <CustomStudio />}
+          <CustomStudio market={market} />
         </div>
 
         {/* What happens next — quiet Step lines. */}

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getCatalogueDesign } from "@/lib/catalogue-designs";
 import { UaeCheckout } from "@/components/uae/UaeCheckout";
-import { UAE_PRICE } from "@/lib/market";
+import { UAE_PRICE, UAE_CUSTOM_PRICE } from "@/lib/market";
 export const dynamic = "force-dynamic";
 export default async function Page({
   searchParams,
@@ -9,6 +9,8 @@ export default async function Page({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const q = await searchParams;
+  const custom = q.design === "custom";
+  if (custom) return <UaeCheckout design={{slug: "custom", name: "Your custom design", image: "", finish: "Custom artwork"}} enabled={process.env.UAE_CHECKOUT_ENABLED === "true"} price={UAE_CUSTOM_PRICE} />;
   const sourceDesign =
     typeof q.design === "string" ? getCatalogueDesign(q.design) : undefined;
   if (!sourceDesign) notFound();

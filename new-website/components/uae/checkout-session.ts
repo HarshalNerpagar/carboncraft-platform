@@ -5,6 +5,7 @@ export type UaeCheckoutSession = {
   designName: string;
   designSlug: string;
   amount: number;
+  total?: number;
   currency: "AED";
   phone?: string;
   email?: string;

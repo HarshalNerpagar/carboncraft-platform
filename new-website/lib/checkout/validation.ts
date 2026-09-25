@@ -42,7 +42,7 @@ function validateMarket(b: Record<string, unknown>): string[] {
     const errors: string[] = [];
     if (b.currency !== "AED" || b.shippingCountry !== "AE") errors.push("UAE orders require AED and UAE delivery.");
     if (b.kind === "balance") return errors; // Stored order determines balance/currency server-side.
-    if (b.tier !== "classic" || b.service !== "diy" || b.method !== "self" || b.paymentOption !== "advance" || b.needsPickup === true || b.kind === "custom") errors.push("UAE checkout supports Classic self-transfer with an advance only.");
+    if (b.tier !== "classic" || b.service !== "diy" || b.method !== "self" || b.paymentOption !== "advance" || b.needsPickup === true) errors.push("UAE checkout supports Classic self-transfer with an advance only.");
     return errors;
   }
   return (b.market != null && b.market !== "IN") || (b.currency != null && b.currency !== "INR") || (b.shippingCountry != null && b.shippingCountry !== "IN") ? ["Unsupported checkout market or currency."] : [];

@@ -53,8 +53,8 @@ const FLOW_LINE: Record<Method, string> = {
 export function TransferSteps({ market = "IN" }: { market?: "IN" | "AE" }) {
   const [flow, setFlow] = useState<Method>("self");
   const steps = market === "AE" ? [
-    {title:"We craft your metal card",body:"We confirm your design and engrave your card. Pay AED 300 before dispatch."},
-    {title:"Your self-transfer kit ships to the UAE",body:"Your card, tools and instructions arrive together. We confirm the delivery estimate with your order."},
+    {title:"We craft your metal card",body:"We engrave your design on solid metal and send it with a self-transfer kit."},
+    {title:"Your kit arrives in 6 to 8 days",body:"Your card, tools and instructions arrive together via FedEx or DHL."},
     STEPS.self[2],
   ] : STEPS[flow];
 

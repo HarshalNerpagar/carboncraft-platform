@@ -20,6 +20,7 @@ import { ImageUploader } from "./ImageUploader";
 import type { Method } from "@/lib/types";
 import { MAX_CUSTOM_IMAGES, PRICING, customTotal, formatINR, depositFor } from "@/lib/constants";
 import { saveCustomDraft } from "@/lib/checkout/session";
+import { type Market, marketPath, UAE_CUSTOM_PRICE, UAE_PRICE, UAE_ADVANCE, formatAED } from "@/lib/market";
 import { track } from "@/lib/analytics";
 
 // Custom is Classic-only in V1. The base custom price is the self total (2,999 + 1,000 = 3,999);
@@ -29,7 +30,10 @@ const DEPOSIT = depositFor("classic"); // ₹1,000 — the owner's "₹1,000 to 
 
 type UploadedRef = { ref: string; name: string; size?: number };
 
-export function CustomStudio() {
+export function CustomStudio({ market = "IN" }: { market?: Market }) {
+  const isAE = market === "AE";
+  const money = isAE ? formatAED : formatINR;
+  const deposit = isAE ? UAE_ADVANCE : DEPOSIT;
   const router = useRouter();
 
   const [files, setFiles] = useState<File[]>([]);
@@ -74,10 +78,10 @@ export function CustomStudio() {
     saveCustomDraft({
       refs: uploaded.map((u) => ({ ref: u.ref, name: u.name })),
       note: note.trim(),
-    });
+    }, market);
 
-    router.push(`/checkout?design=custom&method=${method}&custom=1`);
-  }, [busy, files, note, method, router]);
+    router.push(`${marketPath("/checkout", market)}?design=custom&method=${method}&custom=1`);
+  }, [busy, files, note, method, router, market]);
 
   return (
     <div>
@@ -108,15 +112,15 @@ export function CustomStudio() {
       {/* PRICE BLOCK — the custom price, anchored to the catalog price so the +₹1,000 is plain. */}
       <div className="mt-8 flex items-baseline justify-between gap-4">
         <span className="font-semibold text-ink">Custom design</span>
-        <span className="price-lockup text-2xl text-ink">{formatINR(BASE_TOTAL)}</span>
+        <span className="price-lockup text-2xl text-ink">{money(isAE ? UAE_CUSTOM_PRICE : BASE_TOTAL)}</span>
       </div>
       <p className="mt-1.5 text-sm text-text-muted">
-        Catalog designs are {formatINR(PRICING.classic.self)}. Custom adds {formatINR(DEPOSIT)} for
+        Catalog designs are {money(isAE ? UAE_PRICE : PRICING.classic.self)}. Custom adds {money(isAE ? UAE_CUSTOM_PRICE - UAE_PRICE : DEPOSIT)} for
         the design work.
       </p>
 
       {/* METHOD — Classic tier, two fulfilment choices. */}
-      <div className="mt-4 grid gap-3">
+      {isAE ? <p className="mt-4 text-sm text-text-muted">Self-transfer kit, shipping and import charges included.</p> : <div className="mt-4 grid gap-3">
         <MethodRadioCard
           name="custom-method"
           value="self"
@@ -136,11 +140,11 @@ export function CustomStudio() {
           selected={method === "full"}
           onSelect={() => setMethod("full")}
         />
-      </div>
+      </div>}
 
       {/* BOOK — pays nothing here; uploads, then routes to checkout for the ₹1,000 deposit. */}
       <Button className="mt-6 w-full" onClick={onBook} loading={busy}>
-        {busy ? "Uploading your design…" : `Book your custom card for ${formatINR(DEPOSIT)}`}
+        {busy ? "Uploading your design…" : `Book your custom card for ${money(deposit)}`}
         {!busy && <ArrowRightIcon size={18} />}
       </Button>
       <p className="mt-2.5 text-center text-xs text-text-muted">

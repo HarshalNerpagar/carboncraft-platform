@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { formatAED, UAE_ADVANCE, UAE_BALANCE } from "@/lib/market";
+import { formatAED, UAE_ADVANCE } from "@/lib/market";
 import { getAcquisition } from "@/lib/acquisition";
 import { startCheckout } from "@/lib/checkout/razorpay";
 import { track } from "@/lib/analytics";
 import { Button, SectionEyebrow } from "@/components/ui";
+import { loadCustomDraft } from "@/lib/checkout/session";
 import { saveUaeSession } from "./checkout-session";
 
 export function UaeCheckout({
@@ -19,6 +20,7 @@ export function UaeCheckout({
   price: number;
 }) {
   const router = useRouter();
+  const custom = design.slug === "custom";
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -44,6 +46,8 @@ export function UaeCheckout({
   }
   async function reserve() {
     if (!enabled || busy || pending) return;
+    const draft = custom ? loadCustomDraft("AE") : null;
+    if (custom && !draft?.refs?.length) { setMessage("Please return to your design and upload your artwork first."); return; }
     try {
       sessionStorage.setItem(pendingKey, "1");
     } catch {
@@ -57,7 +61,8 @@ export function UaeCheckout({
       shippingCountry: "AE",
       tier: "classic",
       method: "self",
-      kind: "catalog",
+      kind: custom ? "custom" : "catalog",
+      ...(custom ? {customImageRefs: draft!.refs.map(r => r.ref), requirements: draft!.note} : {}),
       service: "diy",
       paymentOption: "advance",
       needsPickup: false,
@@ -109,6 +114,7 @@ export function UaeCheckout({
             designName: design.name,
             designSlug: design.slug,
             amount: result.verifiedAmount,
+            total: price,
             currency: "AED",
             phone: result.contact,
             email: result.email,
@@ -148,7 +154,7 @@ export function UaeCheckout({
   return (
     <main className="mx-auto w-full max-w-md px-5 py-8 sm:py-12">
       <Link
-        href={`/ae/design/${design.slug}`}
+        href={custom ? "/ae/custom" : `/ae/design/${design.slug}`}
         className="text-sm text-text-muted"
       >
         ← Back to your design
@@ -170,7 +176,7 @@ export function UaeCheckout({
         </div>
       )}
       <div className="mt-6 rounded-[var(--radius-card)] border border-steel-light bg-surface p-5 shadow-feather">
-        <div className="relative aspect-[1.53] overflow-hidden rounded-lg">
+        {!custom && <div className="relative aspect-[1.53] overflow-hidden rounded-lg">
           <img
             src={design.image}
             alt={design.name}
@@ -178,7 +184,7 @@ export function UaeCheckout({
             height="780"
             className="absolute left-0 top-0 h-auto w-full"
           />
-        </div>
+        </div>}
         <h2 className="mt-4 text-lg font-semibold">{design.name}</h2>
         <p className="mt-1 text-sm text-text-muted">
           {design.finish} · Classic self-transfer
@@ -195,7 +201,7 @@ export function UaeCheckout({
           </div>
           <div className="flex justify-between">
             <dt>Balance before dispatch</dt>
-            <dd>{formatAED(UAE_BALANCE)}</dd>
+            <dd>{formatAED(price - UAE_ADVANCE)}</dd>
           </div>
         </dl>
         <p className="mt-5 text-sm text-text-muted">

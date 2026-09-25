@@ -80,7 +80,7 @@ export function ProcessSlides({ market = "IN" }: { market?: Market } = {}) {
   const steps = market === "AE" ? [
     {...ORDER_STEP, line: `Pick a design and pay ${formatAED(UAE_ADVANCE)} to book it. Fully refundable until engraving starts.`},
     STEPS.self[1],
-    {...STEPS.self[2], title: "Your kit arrives"},
+    {...STEPS.self[2], title: "Your kit arrives in 6 to 8 days", line: `${STEPS.self[2].line} Delivered via FedEx or DHL.`},
     STEPS.self[3],
   ] : STEPS[flow];
 
