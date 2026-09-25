@@ -104,9 +104,10 @@ export function HeroShowcase({ slides }: { slides: HomepageDesign[] }) {
 
   return (
     <div>
-      {/* Show the front half of the catalogue front/back mockup. */}
+      {/* Blend the white catalogue canvas into the paper background for both markets.
+          Apply to the carousel group so opacity/transform slide layers do not isolate it. */}
       <div
-        className="relative -mx-2 aspect-[1.53/1] touch-pan-y select-none overflow-hidden"
+        className="relative -mx-2 aspect-[1.53/1] touch-pan-y select-none overflow-hidden mix-blend-multiply"
         onPointerEnter={() => setHovering(true)}
         onPointerLeave={() => {
           setHovering(false);
