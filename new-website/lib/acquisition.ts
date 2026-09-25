@@ -26,6 +26,7 @@ const EXPERIMENTS = {
   D02: ["prospecting"],
   P03: ["prospecting"],
   T01: ["prospecting"],
+  AE01: ["prospecting"],
 } as const;
 const D02_CREATIVES = new Set([
   "ace-control", "trader-challenger", "lucky-number",
@@ -74,7 +75,7 @@ export function acquisitionFromUrl(search: string, pathname: string, now = Date.
   const q = new URLSearchParams(search);
   return normalizeAcquisition({
     ...Object.fromEntries([...UTM_FIELDS, "experiment", "arm", "campaign_id", "adset_id", "ad_id"].map(k => [k, q.get(k)])),
-    experiment: q.get("experiment") ?? ({ "cc-web-d01": "D01", "cc-web-d02": "D02", "cc-web-p03": "P03", "cc-web-t01": "T01" } as Record<string, string>)[q.get("campaign") ?? ""],
+    experiment: q.get("experiment") ?? ({ "cc-web-d01": "D01", "cc-web-d02": "D02", "cc-web-p03": "P03", "cc-web-t01": "T01", "cc-web-ae01": "AE01" } as Record<string, string>)[q.get("campaign") ?? ""],
     arm: q.get("arm") ?? q.get("cc_arm"),
     campaign_id: q.get("campaign_id") ?? q.get("cc_campaign_id"),
     adset_id: q.get("adset_id") ?? q.get("cc_adset_id"),

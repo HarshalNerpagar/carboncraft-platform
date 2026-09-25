@@ -429,3 +429,11 @@ test('AED verified Purchase uses AED; missing UAE currency cannot become INR', (
  assert.equal(purchases.length,1);
  assert.deepEqual(purchases[0][2],{value:349,currency:'AED'});
 });
+
+test('UAE funded cells retain AE01 identity through catalogue navigation', () => {
+  const m=loader()('lib/acquisition.ts'); const s=storage();
+  const q='?experiment=AE01&arm=prospecting&utm_source=instagram&utm_medium=paid_social&utm_campaign=cc-web-ae01&campaign_id=120250812800830429&adset_id=120000000000002&ad_id=120000000000003';
+  const first=m.captureAcquisition(s,q,'/ae');
+  assert.equal(first.experiment,'AE01'); assert.equal(first.arm,'prospecting');
+  assert.deepEqual(m.captureAcquisition(s,'','/ae/designs'),first);
+});
