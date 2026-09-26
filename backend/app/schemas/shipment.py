@@ -137,6 +137,7 @@ class ShipmentOrderRef(BaseModel):
 
 class ShipmentSummary(BaseModel):
     """Compact shipment view embedded in an OrderResponse (drives ShipmentPanel)."""
+    provider: str = "shiprocket"
     id: UUID
     shipment_number: str
     status: ShipmentStatus
@@ -158,6 +159,7 @@ class ShipmentSummary(BaseModel):
 
 class ShipmentResponse(BaseModel):
     """Full shipment detail (logistics page + GET /shipments/{id})."""
+    provider: str = "shiprocket"
     id: UUID
     shipment_number: str
     status: ShipmentStatus

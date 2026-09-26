@@ -19,6 +19,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import Button from '../ui/Button';
+import DtdcPanel from './DtdcPanel';
 import CreateShipmentDialog from './CreateShipmentDialog';
 import PrintLabelButton from './PrintControls';
 import {
@@ -54,6 +55,8 @@ export default function ShipmentPanel({ order }: { order: Order }) {
   const refreshMut = useRefreshShipmentTracking();
   const docsMut = useGenerateShipmentDocuments();
 
+  if (s?.provider === "dtdc") return <DtdcPanel order={order} />;
+
   // ---- No shipment yet ----
   if (!s) {
     const blocked = ['shipped', 'delivered', 'cancelled'].includes(order.status);
@@ -61,6 +64,7 @@ export default function ShipmentPanel({ order }: { order: Order }) {
     if (blocked) return null; // legacy manual tracking handled by the parent card
     return (
       <>
+        <DtdcPanel order={order} />
         <div className="bg-gray-50 rounded-xl p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 bg-primary-100 rounded-lg flex items-center justify-center">

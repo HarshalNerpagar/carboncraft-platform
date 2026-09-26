@@ -25,3 +25,6 @@ website_router.include_router(shipping_router)
 website_router.include_router(events_router)
 website_router.include_router(greeting_links_router)
 website_router.include_router(qualification_links_router)
+
+from app.api.website.dtdc import router as dtdc_router
+website_router.include_router(dtdc_router)

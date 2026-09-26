@@ -262,6 +262,7 @@ class OrderResponse(BaseModel):
     # Shipping
     shipping_name: Optional[str] = None
     shipping_phone: Optional[str] = None
+    shipping_landmark: Optional[str] = None
     shipping_address: Optional[str] = None
     shipping_city: Optional[str] = None
     shipping_state: Optional[str] = None

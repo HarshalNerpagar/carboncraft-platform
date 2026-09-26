@@ -89,6 +89,7 @@ function beacon(name: string, params: Record<string, unknown>): void {
 let lastPixelPath: string | undefined;
 /** One explicit page view per pathname transition for both SDKs. */
 export function trackPageView(): void {
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/delivery/address/")) return;
   if (typeof window === "undefined") return;
   getAcquisition();
   if (lastPixelPath !== window.location.pathname) {
@@ -120,6 +121,7 @@ const META_STANDARD_EVENTS: Partial<Record<FunnelEvent["name"], string>> = {
 
 /** Fire a funnel event to every configured sink. Safe to call anywhere client-side. */
 export function track(event: FunnelEvent): void {
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/delivery/address/")) return;
   if (typeof window === "undefined") return;
   getAcquisition(); // Also covers a tagged entry on the same pathname before navigation.
   if (event.name === "payment_success" && (event.paymentVerified !== true ||

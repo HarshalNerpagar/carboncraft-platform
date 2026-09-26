@@ -68,6 +68,8 @@ class Shipment(Base):
 
     __tablename__ = "shipments"
 
+    provider: Mapped[str] = mapped_column(String(20), default="shiprocket", server_default="shiprocket", nullable=False)
+
     # Primary Key
     id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),

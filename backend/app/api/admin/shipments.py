@@ -59,6 +59,7 @@ def _shipment_to_response(s: Shipment) -> ShipmentResponse:
         for o in (s.orders or [])
     ]
     return ShipmentResponse(
+        provider=s.provider,
         id=s.id,
         shipment_number=s.shipment_number,
         status=s.status,
@@ -346,6 +347,15 @@ async def refresh_tracking(
     shipment = await service.get_shipment(shipment_id)
     if not shipment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shipment not found")
+    if shipment.provider == "dtdc":
+        from app.models.dtdc import DtdcIntent
+        from app.services.dtdc_service import now
+        from sqlalchemy import select
+        intent = (await db.execute(select(DtdcIntent).where(DtdcIntent.shipment_id == shipment_id).with_for_update())).scalar_one()
+        if intent.state in ("booked", "uncertain") and (not intent.next_run_at or (intent.next_run_at - now()).total_seconds() > 300):
+            intent.next_run_at = now()
+            await db.commit()
+        return _shipment_to_response(shipment)
     if not shipment.shiprocket_shipment_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Shipment has no AWB yet")
 

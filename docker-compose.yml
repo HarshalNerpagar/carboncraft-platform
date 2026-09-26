@@ -103,6 +103,11 @@ services:
       redis:
         condition: service_healthy
     environment:
+      DTDC_ENABLED: ${DTDC_ENABLED:-false}
+      DTDC_API_KEY: ${DTDC_API_KEY:-}
+      DTDC_CUSTOMER_CODE: ${DTDC_CUSTOMER_CODE:-PO4362}
+      DTDC_PUBLIC_URL: ${DTDC_PUBLIC_URL:-https://carboncraft.in}
+      DTDC_COD_ENABLED: ${DTDC_COD_ENABLED:-false}
       # Database
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
       REDIS_URL: redis://redis:6379
@@ -442,6 +447,11 @@ services:
       redis:
         condition: service_healthy
     environment:
+      DTDC_ENABLED: ${DTDC_ENABLED:-false}
+      DTDC_API_KEY: ${DTDC_API_KEY:-}
+      DTDC_CUSTOMER_CODE: ${DTDC_CUSTOMER_CODE:-PO4362}
+      DTDC_PUBLIC_URL: ${DTDC_PUBLIC_URL:-https://carboncraft.in}
+      DTDC_COD_ENABLED: ${DTDC_COD_ENABLED:-false}
       # Database
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
       REDIS_URL: redis://redis:6379
@@ -510,6 +520,11 @@ services:
       redis:
         condition: service_healthy
     environment:
+      DTDC_ENABLED: ${DTDC_ENABLED:-false}
+      DTDC_API_KEY: ${DTDC_API_KEY:-}
+      DTDC_CUSTOMER_CODE: ${DTDC_CUSTOMER_CODE:-PO4362}
+      DTDC_PUBLIC_URL: ${DTDC_PUBLIC_URL:-https://carboncraft.in}
+      DTDC_COD_ENABLED: ${DTDC_COD_ENABLED:-false}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-carboncraft}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carboncraft_db}
       REDIS_URL: redis://redis:6379
       WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}

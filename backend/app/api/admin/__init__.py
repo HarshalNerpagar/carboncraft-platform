@@ -51,3 +51,6 @@ admin_router.include_router(quick_replies.router)
 admin_router.include_router(brands.router)
 admin_router.include_router(comments.router)
 admin_router.include_router(qualification.router)
+
+from app.api.admin.dtdc import router as dtdc_router
+admin_router.include_router(dtdc_router)

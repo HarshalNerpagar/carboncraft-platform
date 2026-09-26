@@ -78,7 +78,12 @@ class PrintJobService:
         if not shipment:
             raise PrintJobError("Shipment not found")
         # Label must exist or be regenerable (needs a Shiprocket shipment id).
-        if not shipment.label_url and not shipment.shiprocket_shipment_id:
+        if shipment.provider == "dtdc":
+            from app.models.dtdc import DtdcIntent
+            ready = await self.db.scalar(select(DtdcIntent.label_ready).where(DtdcIntent.shipment_id == shipment.id))
+            if not ready:
+                raise PrintJobError("DTDC label is still being prepared")
+        if shipment.provider != "dtdc" and not shipment.label_url and not shipment.shiprocket_shipment_id:
             raise PrintJobError("Label not available yet — create the shipment/AWB first")
 
         existing = (
@@ -190,6 +195,13 @@ class PrintJobService:
         if not shipment:
             raise PrintJobError("Shipment not found")
 
+        if shipment.provider == "dtdc":
+            from app.services.dtdc_service import DtdcService
+            from fastapi import HTTPException
+            try:
+                return await DtdcService(self.db).label_bytes(shipment.id)
+            except HTTPException as exc:
+                raise PrintJobError(str(exc.detail)) from exc
         if not shipment.label_url:
             await self._regenerate_label(shipment.id)
             shipment = await self._load_shipment(job.shipment_id)

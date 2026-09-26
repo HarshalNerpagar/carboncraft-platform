@@ -146,6 +146,7 @@ def _loaded_shipment(order) -> Optional[ShipmentSummary]:
     except Exception:
         order_count = 1
     return ShipmentSummary(
+        provider=shipment.provider,
         id=shipment.id,
         shipment_number=shipment.shipment_number,
         status=shipment.status,
@@ -238,6 +239,7 @@ def _order_to_response(order) -> OrderResponse:
         balance_paid=order.balance_paid,
         shipping_name=order.shipping_name,
         shipping_phone=order.shipping_phone,
+        shipping_landmark=order.shipping_landmark,
         shipping_address=order.shipping_address,
         shipping_city=order.shipping_city,
         shipping_state=order.shipping_state,

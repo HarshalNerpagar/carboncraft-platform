@@ -166,7 +166,7 @@ class ShipmentService:
                 selectinload(Order.brand),
                 selectinload(Order.shipment),
             )
-            .where(Order.id.in_(order_ids))
+            .where(Order.id.in_(order_ids)).order_by(Order.id).with_for_update()
         )
         by_id = {o.id: o for o in result.scalars().all()}
         # Preserve the caller's order (anchor = first selected eligible order).
@@ -685,6 +685,8 @@ class ShipmentService:
         ).scalar_one_or_none()
         if not shipment:
             raise ShipmentError("Shipment not found")
+        if shipment.provider == "dtdc":
+            raise ShipmentError("Use the DTDC booking controls for this shipment")
         if shipment.status in (ShipmentStatus.CANCELLED, ShipmentStatus.DELIVERED):
             raise ShipmentError(f"Cannot retry a {shipment.status.value} shipment")
         await self._fulfill(shipment)
@@ -698,6 +700,8 @@ class ShipmentService:
         ).scalar_one_or_none()
         if not shipment:
             raise ShipmentError("Shipment not found")
+        if shipment.provider == "dtdc":
+            raise ShipmentError("Use the DTDC booking controls for this shipment")
         if not shipment.shiprocket_shipment_id:
             raise ShipmentError("Shipment has no Shiprocket shipment id yet")
         data = await shiprocket_client.generate_pickup([shipment.shiprocket_shipment_id])
@@ -719,6 +723,8 @@ class ShipmentService:
         ).scalar_one_or_none()
         if not shipment:
             raise ShipmentError("Shipment not found")
+        if shipment.provider == "dtdc":
+            raise ShipmentError("Use the DTDC booking controls for this shipment")
         sid = shipment.shiprocket_shipment_id
         if label and sid:
             d = await shiprocket_client.generate_label([sid])
@@ -741,6 +747,8 @@ class ShipmentService:
         ).scalar_one_or_none()
         if not shipment:
             raise ShipmentError("Shipment not found")
+        if shipment.provider == "dtdc":
+            raise ShipmentError("Use the DTDC booking controls for this shipment")
         if shipment.status == ShipmentStatus.CANCELLED:
             return await self.get_shipment(shipment_id)
 
@@ -984,6 +992,7 @@ class ShipmentService:
             select(Shipment)
             .where(
                 Shipment.awb_code.isnot(None),
+                Shipment.provider == "shiprocket",
                 Shipment.status.notin_([ShipmentStatus.DELIVERED, ShipmentStatus.CANCELLED]),
             )
             .order_by(Shipment.last_tracked_at.asc().nulls_first())

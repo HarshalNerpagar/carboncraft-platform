@@ -1,3 +1,4 @@
+import { DtdcLabelButton } from '../components/orders/DtdcPanel';
 /**
  * Logistics — fulfillment cockpit.
  *
@@ -305,6 +306,7 @@ export default function Logistics() {
 
   const renderActions = (s: Shipment) => (
     <div className="flex flex-wrap items-center gap-2">
+      {s.provider === "dtdc" && s.awb_code && <DtdcLabelButton shipmentId={s.id} />}
       {s.label_url && (
         <a href={s.label_url} target="_blank" rel="noopener noreferrer">
           <Button variant="secondary" size="sm">
@@ -313,7 +315,7 @@ export default function Logistics() {
         </a>
       )}
       {canPrintShipment(s) && <PrintLabelButton shipmentId={s.id} canPrint />}
-      {s.awb_code && (
+      {s.awb_code && s.provider !== "dtdc" && (
         <a href={`https://shiprocket.co/tracking/${s.awb_code}`} target="_blank" rel="noopener noreferrer">
           <Button variant="ghost" size="sm">
             Track <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
@@ -435,7 +437,7 @@ export default function Logistics() {
                 <RefreshCw className="w-3.5 h-3.5 mr-1.5" />Refresh
               </Button>
             )}
-            {isRto(s) && s.awb_code && (
+            {isRto(s) && s.awb_code && s.provider !== "dtdc" && (
               <a href={`https://shiprocket.co/tracking/${s.awb_code}`} target="_blank" rel="noopener noreferrer">
                 <Button variant="secondary" size="sm">
                   Track <ExternalLink className="w-3.5 h-3.5 ml-1.5" />

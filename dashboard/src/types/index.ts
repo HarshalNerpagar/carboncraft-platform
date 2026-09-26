@@ -148,6 +148,7 @@ export interface Order {
   shipping_phone?: string;
   shipping_city?: string;
   shipping_state?: string;
+  shipping_landmark?: string | null;
   shipping_pincode?: string;
   design_description: string | null;
   customization_notes?: string;
@@ -314,6 +315,7 @@ export type ShipmentStatus =
   | 'failed';
 
 export interface ShipmentSummary {
+  provider?: "shiprocket" | "dtdc";
   id: string;
   shipment_number: string;
   status: ShipmentStatus;
@@ -407,6 +409,7 @@ export interface ShipmentOrderRef {
 }
 
 export interface Shipment {
+  provider?: "shiprocket" | "dtdc";
   id: string;
   shipment_number: string;
   status: ShipmentStatus;

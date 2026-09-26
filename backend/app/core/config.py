@@ -298,6 +298,20 @@ class Settings(BaseSettings):
         description="Shiprocket tracking-webhook shared secret; validated against the "
         "inbound 'x-api-key' header (set the same value in Shiprocket Settings -> API -> Webhooks)",
     )
+    # Direct DTDC: opt-in, outward only. No production activation on deploy by default.
+    dtdc_enabled: bool = False
+    dtdc_api_key: str = ""
+    dtdc_customer_code: str = "PO4362"
+    dtdc_brand_slug: str = "carboncraft"
+    dtdc_public_url: str = "https://carboncraft.in"
+    dtdc_cod_enabled: bool = False
+    dtdc_origin_name: str = "CarbonCraft"
+    dtdc_origin_phone: str = "8087549593"
+    dtdc_origin_address: str = "Flat No. 203, B Wing, GeetaGokulam, Nandur Naka Rd"
+    dtdc_origin_address_2: str = "Sri Ram Nagar, Konark Nagar"
+    dtdc_origin_pincode: str = "422003"
+    dtdc_origin_city: str = "Nashik"
+    dtdc_origin_state: str = "Maharashtra"
     # Office print bridge (prints shipping labels on the office printer)
     print_bridge_token: str = Field(
         default="",

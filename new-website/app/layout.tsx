@@ -144,7 +144,8 @@ export default function RootLayout({
         {GA_ID && (
           <>
             <Script id="ga-init" strategy="beforeInteractive">
-              {`window.dataLayer = window.dataLayer || [];
+              {`if (!location.pathname.startsWith("/delivery/address/")) {
+window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 // The hosting layer can install this same Google tag before the app starts.
 window.__ccGaExternalPageView = Array.isArray(window.google_tags_first_party) && window.google_tags_first_party.includes('${GA_ID}');
@@ -156,7 +157,8 @@ if (!window.__ccGaExternalPageView) {
   gaScript.src = 'https://www.googletagmanager.com/gtag/js?id=${GA_ID}';
   document.head.appendChild(gaScript);
 }
-window.dispatchEvent(new Event('cc:ga-ready'));`}
+window.dispatchEvent(new Event('cc:ga-ready'));
+}`}
             </Script>
           </>
         )}
@@ -165,7 +167,8 @@ window.dispatchEvent(new Event('cc:ga-ready'));`}
         {META_PIXEL_ID && (
           <>
             <Script id="meta-pixel" strategy="beforeInteractive">
-              {`!function(f,b,e,v,n,t,s)
+              {`if (!location.pathname.startsWith("/delivery/address/")) {
+!function(f,b,e,v,n,t,s)
 {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
 if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
@@ -174,7 +177,8 @@ t.src=v;s=b.getElementsByTagName(e)[0];
 s.parentNode.insertBefore(t,s)}(window, document,'script',
 'https://connect.facebook.net/en_US/fbevents.js');
 fbq('init', '${META_PIXEL_ID}');
-window.dispatchEvent(new Event('cc:meta-ready'));`}
+window.dispatchEvent(new Event('cc:meta-ready'));
+}`}
             </Script>
             <noscript>
               {/* eslint-disable-next-line @next/next/no-img-element */}
