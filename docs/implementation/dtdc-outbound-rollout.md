@@ -1,6 +1,6 @@
 # DTDC outbound release
 
-This release adds a DTDC panel to CRM order details, direct booking with a saved address, and unique customer address links at `/delivery/address/<token>`. It covers workshop-to-customer shipping only. It has not been deployed by the implementation task.
+This release adds a DTDC panel to CRM order details, direct booking with a saved address, and unique customer address links at `/delivery/address/<token>`. It covers workshop-to-customer shipping only. It was deployed to production on 2026-09-26 after the user requested deployment.
 
 ## Configuration and deployment order
 
@@ -54,3 +54,12 @@ Verified during implementation (2026-09-26):
 - Alembic upgrade passed on the disposable database and seeded exactly one used and 29 available dockets.
 - Browser tests exercised customer address entry/review/confirmation/reload and CRM link replacement/direct booking. The mocked carrier received one booking per operation, followed by delayed label retrieval.
 - No production migration, deployment, customer message, or live carrier booking was performed during this implementation.
+
+## Production deployment — 2026-09-26
+
+- Deployed application commit `0b1507b`; rebuilt/recreated backend, queue-worker, scheduler, dashboard and website-next. All five services are healthy.
+- Pre-deployment backup: `backups/hourly/backup_20260926_212000.tar.gz`, with checksum. Previous images retained as `carboncraft-rollback-dtdc:<service>` tags.
+- Applied `dtdc_outbound_001`; API key stored only in the protected VPS environment. Outbound enabled; COD disabled.
+- Authenticated production config reports 29 available and one used docket. Backend readiness and DTDC worker cron execution passed.
+- Browser verification: Orders → open an eligible CarbonCraft order → Shipping & Tracking → DTDC · Delivery to customer. Both Create address link and Book with saved address are visible.
+- Public address API rejects invalid tokens with 404. No live booking, address-link creation or customer notification was triggered by verification.
