@@ -405,6 +405,22 @@ test("five-Reel Sales restart retains distinct assistance markers and first-touc
   }
 });
 
+test('portfolio entrants retain first identity and replace repeated new/old WhatsApp markers', () => {
+ const a=loader()('lib/acquisition.ts');
+ for(const key of ['name-crown-p27','scrooge-p27']) {
+   const q=query.replaceAll('D01','D02').replaceAll('d01','d02').replace('ace-control',key);
+   const s=storage(), first=a.captureAcquisition(s,q,'/designs');
+   assert.equal(first.utm_content,key);
+   assert.deepEqual(a.captureAcquisition(s,query,'/designs'),first);
+   for(const old of ['company-hv23','name-crown-p27','scrooge-p27']) {
+     const input='https://wa.me/918999010753?text='+encodeURIComponent(`Help [ad:web-d02-prospecting-${old}]`);
+     const decorated=a.attributedWhatsAppUrl(input,first);
+     assert.equal(new URL(decorated).searchParams.get('text'),`Help [ad:web-d02-prospecting-${key}]`);
+     assert.equal(a.attributedWhatsAppUrl(decorated,first),decorated);
+   }
+ }
+});
+
 test('UAE public routes keep attribution without replacing an earlier India touch', () => {
  const a=loader()('lib/acquisition.ts'), s=storage();
  for(const route of ['/ae','/ae/designs','/ae/design/crown-7']) {
