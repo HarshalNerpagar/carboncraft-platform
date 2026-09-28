@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Single-flight, subscription-only bridge worker. Never log customer/model data."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+
+
+MAX_INPUT_BYTES = 1_000_000
+MAX_OUTPUT_BYTES = 64_000
+MODEL_TIMEOUT_SECONDS = 45
+DISABLED_FEATURES = (
+    "shell_tool", "unified_exec", "apps", "plugins", "multi_agent",
+    "computer_use", "browser_use", "image_generation", "view_image", "hooks",
+    "skill_search", "goals", "sleep_tool",
+)
+ALLOWED_MODELS = frozenset({"gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-luna"})
+
+
+class WorkerError(Exception):
+    """An explicitly safe error code, never an upstream exception message."""
+
+
+def log(code, **metrics):
+    print(json.dumps({"event": code, **metrics}), flush=True)
+
+
+def private_read(path, limit):
+    # Do not follow links or accept an accidentally world-readable secret.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                raise WorkerError("secret_permissions")
+            if info.st_uid != os.getuid():
+                raise WorkerError("secret_owner")
+            data = handle.read(limit + 1)
+    except (OSError, ValueError):
+        raise WorkerError("secret_unavailable") from None
+    if len(data) > limit:
+        raise WorkerError("secret_too_large")
+    return data
+
+
+@dataclass(frozen=True)
+class Config:
+    base_url: str
+    token_file: Path
+    codex_home: Path
+    work_dir: Path
+    codex_bin: Path
+    home: Path
+    poll_seconds: float = 3.0
+
+    @classmethod
+    def from_env(cls):
+        home = Path(os.environ.get("HOME", "/var/lib/carboncraft-pilot"))
+        try:
+            config = cls(
+                base_url=os.environ.get("CUSTOMER_PILOT_BASE_URL", "http://127.0.0.1:8000").rstrip("/"),
+                token_file=Path(os.environ["CUSTOMER_PILOT_TOKEN_FILE"]),
+                codex_home=Path(os.environ["CUSTOMER_PILOT_CODEX_HOME"]),
+                work_dir=Path(os.environ.get("CUSTOMER_PILOT_WORK_DIR", str(home / "work"))),
+                codex_bin=Path(os.environ.get("CUSTOMER_PILOT_CODEX_BIN", "/usr/local/bin/carboncraft-codex")),
+                home=home,
+                poll_seconds=float(os.environ.get("CUSTOMER_PILOT_POLL_SECONDS", "3")),
+            )
+        except (KeyError, ValueError):
+            raise WorkerError("configuration_invalid") from None
+        config.validate()
+        return config
+
+    def validate(self):
+        try:
+            parsed = urllib.parse.urlsplit(self.base_url)
+            # Bridge authentication is only sent over host loopback. No proxy use.
+            if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+                    or parsed.username or parsed.password or parsed.query or parsed.fragment
+                    or parsed.path not in {"", "/"}):
+                raise WorkerError("bridge_url_invalid")
+            if not 1 <= self.poll_seconds <= 60:
+                raise WorkerError("poll_interval_invalid")
+            if any(not path.is_absolute() for path in
+                   (self.home, self.token_file, self.codex_home, self.work_dir, self.codex_bin)):
+                raise WorkerError("configuration_paths_invalid")
+            if self.home == Path("/root") or self.codex_home == Path("/root/.codex"):
+                raise WorkerError("dedicated_home_required")
+        except ValueError:
+            raise WorkerError("bridge_url_invalid") from None
+
+
+def check_subscription_auth(config):
+    try:
+        auth = json.loads(private_read(config.codex_home / "auth.json", 1_000_000))
+        if not isinstance(auth, dict):
+            raise WorkerError("subscription_auth_required")
+        if auth.get("OPENAI_API_KEY") or auth.get("auth_mode") not in {None, "chatgpt"}:
+            raise WorkerError("subscription_auth_required")
+        tokens = auth.get("tokens")
+        if not isinstance(tokens, dict) or not isinstance(tokens.get("access_token"), str) or not tokens["access_token"]:
+            raise WorkerError("subscription_auth_required")
+    except (ValueError, TypeError):
+        raise WorkerError("subscription_auth_invalid") from None
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise WorkerError("bridge_redirect_rejected")
+
+
+class Bridge:
+    def __init__(self, config):
+        self.base = config.base_url + "/internal/customer-pilot"
+        try:
+            self.token = private_read(config.token_file, 4096).decode("ascii").strip()
+        except UnicodeError:
+            raise WorkerError("bridge_token_invalid") from None
+        if not self.token or any(char.isspace() for char in self.token):
+            raise WorkerError("bridge_token_invalid")
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+    def post(self, path, payload, timeout=15):
+        request = urllib.request.Request(
+            self.base + path, data=json.dumps(payload).encode("utf-8"), method="POST",
+            headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"},
+        )
+        try:
+            with self.opener.open(request, timeout=timeout) as response:
+                raw = response.read(MAX_INPUT_BYTES + 1)
+            if len(raw) > MAX_INPUT_BYTES:
+                raise WorkerError("bridge_response_too_large")
+            result = json.loads(raw) if raw else {}
+            if not isinstance(result, dict):
+                raise WorkerError("bridge_response_invalid")
+            return result
+        except WorkerError:
+            raise
+        except urllib.error.HTTPError as error:
+            # A superseded lease is expected during message bursts, not a network timeout.
+            if error.code == 409:
+                raise WorkerError("job_superseded") from None
+            raise WorkerError("bridge_http_" + str(error.code)) from None
+        except (OSError, ValueError, urllib.error.URLError):
+            raise WorkerError("bridge_request_failed") from None
+
+
+def job_identity(job):
+    if not isinstance(job, dict):
+        raise WorkerError("job_invalid")
+    identifier, lease = job.get("id"), job.get("lease_token")
+    # IDs form a URL path segment, never arbitrary paths.
+    if not isinstance(identifier, str) or not identifier or len(identifier) > 128 or any(
+        char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in identifier
+    ):
+        raise WorkerError("job_identity_invalid")
+    if not isinstance(lease, str) or not lease or len(lease) > 1024:
+        raise WorkerError("job_identity_invalid")
+    return identifier, lease
+
+
+def model_command(config, job, workspace, schema_path, result_path):
+    command = [str(config.codex_bin), "exec", "--ignore-user-config", "--ignore-rules",
+               "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+               "--output-schema", str(schema_path), "--output-last-message", str(result_path),
+               "--json", "--color", "never", "-C", str(workspace), "-m", job["model"]]
+    for feature in DISABLED_FEATURES:
+        command.extend(["--disable", feature])
+    for setting in ('forced_login_method="chatgpt"', 'web_search="disabled"',
+                    'model_reasoning_effort="low"', 'approval_policy="never"'):
+        command.extend(["-c", setting])
+    return command + ["-"]
+
+
+def kill_process_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
+
+def read_metrics(events_path, errors_path, started, prompt):
+    """Keep numeric usage and fixed event/error categories, never response text."""
+    metrics = {"input_bytes": len(prompt.encode("utf-8")), "elapsed_ms": round((time.monotonic() - started) * 1000)}
+    raw = events_path.read_bytes()[:2_000_000]
+    failure_text = errors_path.read_bytes()[:64000].decode("utf-8", "replace").casefold()
+    types = {"thread.started", "turn.started", "turn.completed", "turn.failed", "item.started", "item.completed", "error"}
+    for line in raw.splitlines():
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") in types:
+                metrics["last_event"] = event["type"]
+            if event.get("type") in {"turn.failed", "error"}:
+                failure_text += json.dumps(event).casefold()
+            if event.get("type") == "turn.completed":
+                for key in ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens"):
+                    value = (event.get("usage") or {}).get(key)
+                    if type(value) is int and 0 <= value < 1_000_000_000:
+                        metrics[key] = value
+        except (ValueError, TypeError, AttributeError):
+            continue
+    if "429" in failure_text or "rate limit" in failure_text or "usage limit" in failure_text:
+        metrics["failure_category"] = "usage_limit"
+    elif "unauthorized" in failure_text or "401" in failure_text or "token expired" in failure_text:
+        metrics["failure_category"] = "authentication"
+    elif "websocket" in failure_text or "stream disconnected" in failure_text or "connection" in failure_text:
+        metrics["failure_category"] = "connection"
+    return metrics
+
+
+def infer(config, job):
+    if job.get("model") not in ALLOWED_MODELS:
+        raise WorkerError("model_not_allowed")
+    prompt, schema = job.get("prompt"), job.get("schema")
+    if not isinstance(prompt, str) or not prompt or len(prompt.encode("utf-8")) > MAX_INPUT_BYTES:
+        raise WorkerError("prompt_invalid")
+    if not isinstance(schema, dict) or len(json.dumps(schema).encode("utf-8")) > MAX_OUTPUT_BYTES:
+        raise WorkerError("schema_invalid")
+    check_subscription_auth(config)
+    config.work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="turn-", dir=config.work_dir) as directory:
+        temp = Path(directory)
+        workspace = temp / "workspace"
+        workspace.mkdir(mode=0o700)
+        schema_path, result_path = temp / "schema.json", temp / "result.json"
+        events_path, errors_path = temp / "events.jsonl", temp / "stderr.txt"
+        schema_path.write_text(json.dumps(schema), encoding="utf-8")
+        # No bridge credentials, production secrets, API keys, proxy vars, or user
+        # configuration reach the model process. Auth comes from dedicated HOME.
+        environment = {"HOME": str(config.home), "CODEX_HOME": str(config.codex_home),
+                       "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
+        started = time.monotonic()
+        with events_path.open("wb") as events, errors_path.open("wb") as errors:
+            try:
+                process = subprocess.Popen(
+                    model_command(config, job, workspace, schema_path, result_path),
+                    stdin=subprocess.PIPE, stdout=events, stderr=errors,
+                    cwd=workspace, env=environment, start_new_session=True,
+                )
+            except OSError:
+                raise WorkerError("model_start_failed") from None
+            try:
+                process.communicate(input=prompt.encode("utf-8"), timeout=MODEL_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                kill_process_group(process)
+                events.flush(); errors.flush()
+                job["_metrics"] = read_metrics(events_path, errors_path, started, prompt)
+                raise WorkerError("model_timeout") from None
+            except BaseException:
+                kill_process_group(process)
+                raise
+        job["_metrics"] = read_metrics(events_path, errors_path, started, prompt)
+        latency = round((time.monotonic() - started) * 1000)
+        if process.returncode != 0:
+            raise WorkerError("model_" + job["_metrics"].get("failure_category", "failed"))
+        try:
+            with result_path.open("rb") as handle:
+                raw = handle.read(MAX_OUTPUT_BYTES + 1)
+            if len(raw) > MAX_OUTPUT_BYTES:
+                raise WorkerError("model_output_too_large")
+            proposal = json.loads(raw)
+            if not isinstance(proposal, dict):
+                raise WorkerError("model_output_invalid")
+        except (OSError, ValueError):
+            raise WorkerError("model_output_invalid") from None
+        return proposal, latency
+
+
+def process_one(config, bridge):
+    response = bridge.post("/claim", {})
+    if "job" not in response:
+        raise WorkerError("claim_response_invalid")
+    job = response["job"]
+    if job is None:
+        return False
+    identifier, lease = job_identity(job)
+    try:
+        proposal, latency = infer(config, job)
+    except WorkerError as error:
+        code = str(error)
+        log("inference_failed", job_id=identifier, model=job["model"], error_code=code, **job.get("_metrics", {}))
+        # One inference attempt only. Backend decides whether a later, explicitly
+        # requested retry is appropriate. No automatic inference fallback.
+        body = {"lease_token": lease, "error_code": code}
+        if job.get("_metrics"):
+            body["metrics"] = job["_metrics"]
+        bridge.post("/jobs/" + identifier + "/fail", body)
+        raise
+    # A transport error here has ambiguous delivery. Do not retry inference or
+    # mark failure: backend lease/outbox recovery owns this reconciliation.
+    completion = {
+        "lease_token": lease, "proposal": proposal, "model": job["model"], "latency_ms": latency,
+    }
+    if job.get("_metrics"):
+        completion["metrics"] = job["_metrics"]
+    result = bridge.post("/jobs/" + identifier + "/complete", completion, timeout=180)
+    log("job_completed", job_id=identifier, model=job["model"], status=result.get("status"), latency_ms=latency, **job.get("_metrics", {}))
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="Claim and process at most one job, then exit")
+    parser.add_argument("--check", action="store_true", help="Check local configuration/auth only; no model or HTTP calls")
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        config = Config.from_env()
+        check_subscription_auth(config)
+        bridge = Bridge(config)
+        if not config.codex_bin.is_file() or not os.access(config.codex_bin, os.X_OK):
+            raise WorkerError("codex_binary_unavailable")
+        if args.check:
+            log("configuration_valid")
+            return 0
+        while True:
+            try:
+                process_one(config, bridge)
+            except WorkerError as error:
+                log(str(error))
+                if args.once:
+                    return 1
+            if args.once:
+                return 0
+            time.sleep(config.poll_seconds)
+    except WorkerError as error:
+        log(str(error))
+        return 1
+    except KeyboardInterrupt:
+        return 0
+    except Exception:
+        # Tracebacks can contain customer text/HTTP response bodies; never emit.
+        log("worker_unexpected_error")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

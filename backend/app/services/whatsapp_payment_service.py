@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
@@ -824,184 +824,208 @@ If you have any questions, please contact us. We're here to help!"""
         transaction_id: str,
         status: str,
         amount_paise: int,
+        currency: Optional[str] = None,
+        amount_offset: int = 100,
+        phone_number_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Reconcile a signed native receipt once, then notify once.
+
+        Order -> Payment locks serialize receipts for one order. A transaction
+        advisory lock prevents reuse across native references concurrently.
+        Accounting commits before notification; ambiguous sends are not retried.
         """
-        Process payment status update from WhatsApp webhook.
-
-        Args:
-            reference_id: Payment reference ID
-            transaction_id: UPI transaction ID
-            status: Payment status (success, failed)
-            amount_paise: Amount in paise
-
-        Returns:
-            Processing result
-        """
-        # Find payment by reference_id
-        result = await self.db.execute(
-            select(Payment).where(Payment.bank_reference == reference_id)
+        matches = (await self.db.execute(
+            select(Payment.id, Payment.order_id).where(Payment.bank_reference == reference_id)
+        )).all()
+        if len(matches) != 1:
+            return {"success": False, "error": "Payment reference missing or ambiguous"}
+        payment_id, order_id = matches[0]
+        status = str(status or "unknown").lower()
+        status = {"completed": "success", "declined": "failed"}.get(status, status)
+        transaction_id = str(transaction_id or "").strip()
+        if transaction_id:
+            await self.db.execute(text(
+                "SELECT pg_advisory_xact_lock(hashtextextended(:receipt_key, 0))"
+            ), {"receipt_key": "whatsapp-native-receipt:" + transaction_id})
+        order = await self.db.scalar(
+            select(Order).where(Order.id == order_id).with_for_update().execution_options(populate_existing=True)
         )
-        payment = result.scalar_one_or_none()
-
-        if not payment:
-            logger.warning(
-                "Payment not found for reference_id",
-                reference_id=reference_id,
-            )
-            return {"success": False, "error": "Payment not found"}
-
-        # Get order
-        result = await self.db.execute(
-            select(Order).where(Order.id == payment.order_id)
+        payment = await self.db.scalar(
+            select(Payment).where(Payment.id == payment_id).with_for_update().execution_options(populate_existing=True)
         )
-        order = result.scalar_one_or_none()
+        if not order or not payment:
+            return {"success": False, "error": "Payment order not found"}
 
-        if not order:
-            return {"success": False, "error": "Order not found"}
+        def result(**extra):
+            return {"success": True, "order_id": str(order.id), "order_number": order.order_number,
+                    "payment_status": payment.status.value, "order_status": order.status.value, **extra}
 
-        # Get customer for notification
-        result = await self.db.execute(
-            select(Customer).where(Customer.id == order.customer_id)
-        )
-        customer = result.scalar_one_or_none()
+        metadata = dict(payment.gateway_response or {})
+        binding = metadata.get("pilot") or {}
+        event = {"transaction_id": transaction_id, "status": status, "amount_paise": amount_paise,
+                 "currency": currency, "offset": amount_offset}
 
-        webhook_amount = Decimal(amount_paise) / 100
-
-        # SECURITY: Validate webhook amount against stored payment record
-        # The payment.amount was set when the payment order was created (from catalog)
-        # The webhook amount should match — if not, it's suspicious
-        expected_amount = payment.amount
-        if expected_amount and webhook_amount != expected_amount:
-            logger.critical(
-                "WEBHOOK_AMOUNT_MISMATCH: Webhook amount differs from payment record",
-                reference_id=reference_id,
-                webhook_amount=float(webhook_amount),
-                expected_amount=float(expected_amount),
-                difference=float(webhook_amount - expected_amount),
-            )
-            # Use the STORED expected amount, not the webhook amount
-            # This prevents attackers from spoofing a different amount
-            amount = expected_amount
-
-            # Flag the order for manual review
+        async def reconciliation(reason):
+            # Preserve operations holds, quote and original successful receipt.
             order.flagged_for_review = True
-            order.flag_reason = (
-                f"Webhook amount mismatch: received ₹{webhook_amount}, "
-                f"expected ₹{expected_amount}"
-            )
+            note = "Native payment review: " + reason
+            if note not in (order.flag_reason or ""):
+                order.flag_reason = (((order.flag_reason + "\n") if order.flag_reason else "") + note)[:500]
+            payment.error_code = "receipt_reconciliation"
+            payment.error_description = reason
+            payment.gateway_response = {**metadata, "reconciliation": {"reason": reason, "event": event}}
+            await self.db.commit()
+            return result(success=False, reconciliation_required=True, error=reason)
+
+        channel = None
+        if phone_number_id:
+            channel = await self.db.scalar(select(Channel).where(Channel.phone_number_id == phone_number_id))
+            if (not channel or channel.channel_type != ConversationChannel.WHATSAPP
+                    or (order.brand_id and channel.brand_id != order.brand_id)):
+                return await reconciliation("Receipt sender channel does not match order")
+        if binding:
+            conversation = await self.db.get(Conversation, order.conversation_id) if order.conversation_id else None
+            if (not channel or not conversation or str(channel.id) != binding.get("channel_id")
+                    or str(order.customer_id) != binding.get("customer_id")
+                    or str(conversation.id) != binding.get("conversation_id")
+                    or conversation.customer_id != order.customer_id
+                    or conversation.brand_id != order.brand_id or conversation.channel_id != channel.id):
+                return await reconciliation("Pilot receipt identity binding does not match")
+
+        # Preserve trusted receipts against late failures or unknown events. A
+        # second successful transaction on a settled reference needs review.
+        if payment.status in (TransactionStatus.SUCCESS, TransactionStatus.REFUNDED):
+            if status == "success":
+                if transaction_id != payment.upi_id:
+                    return await reconciliation("Additional transaction for settled reference")
+                if (type(amount_paise) is not int or Decimal(amount_paise) / 100 != payment.amount
+                        or amount_offset != 100 or (currency is not None and str(currency).upper() != payment.currency)):
+                    return await reconciliation("Conflicting receipt for settled reference")
+            await self.db.commit()
+            return result(duplicate=True, ignored=True)
+        if status not in ("success", "failed"):
+            await self.db.commit()
+            return result(ignored=True)
+        if status == "failed":
+            payment.status = TransactionStatus.FAILED
+            payment.error_code = "provider_failed"
+            payment.error_description = "Provider reported payment failed"
+            payment.gateway_response = {**metadata, "last_failure": event}
+            await self.db.commit()
+            return result()
+
+        if not transaction_id or len(transaction_id) > 100:
+            return await reconciliation("Missing or invalid transaction identity")
+        if (type(amount_paise) is not int or amount_paise <= 0 or type(amount_offset) is not int
+                or amount_offset != 100):
+            return await reconciliation("Invalid amount or currency offset")
+        amount = Decimal(amount_paise) / Decimal(100)
+        if payment.amount is None or payment.amount <= 0 or amount != payment.amount:
+            return await reconciliation("Received amount differs from expected payment")
+        expected_currency = str(payment.currency or "").upper()
+        if (expected_currency != "INR" or expected_currency != str(order.currency or "").upper()
+                or (currency is not None and str(currency).upper() != expected_currency)
+                or (binding and currency is None)):
+            return await reconciliation("Receipt currency does not match payment and order")
+        if payment.brand_id is not None and payment.brand_id != order.brand_id:
+            return await reconciliation("Payment brand does not match order")
+        if payment.payment_type not in (PaymentType.ADVANCE, PaymentType.FULL, PaymentType.BALANCE):
+            return await reconciliation("Receipt is not a supported collection purpose")
+        if order.status in (OrderStatus.CANCELLED, OrderStatus.REFUNDED):
+            return await reconciliation("Receipt received for cancelled or refunded order")
+
+        other_receipt = await self.db.scalar(select(Payment.id).where(
+            Payment.id != payment.id, Payment.upi_id == transaction_id,
+            Payment.status.in_([TransactionStatus.SUCCESS, TransactionStatus.REFUNDED]),
+        ).limit(1))
+        if other_receipt:
+            return await reconciliation("Transaction already credited to another payment")
+        total_before = (order.advance_paid or Decimal(0)) + (order.balance_paid or Decimal(0))
+        if total_before + amount > order.amount:
+            return await reconciliation("Receipt exceeds remaining order amount")
+
+        payment.status = TransactionStatus.SUCCESS
+        payment.upi_id = transaction_id
+        payment.verified_amount = amount
+        payment.verified_at = datetime.utcnow()
+        payment.error_code = None
+        payment.error_description = None
+        if payment.payment_type == PaymentType.BALANCE:
+            order.balance_paid = (order.balance_paid or Decimal(0)) + amount
         else:
-            amount = expected_amount or webhook_amount
-
-        if status == "success":
-            payment.status = TransactionStatus.SUCCESS
-            payment.upi_id = transaction_id
-            payment.verified_at = datetime.utcnow()
-            payment.gateway_response = {
-                "transaction_id": transaction_id,
-                "amount_paise": amount_paise,
-                "webhook_amount": float(webhook_amount),
-                "expected_amount": float(expected_amount) if expected_amount else None,
-                "status": status,
-            }
-
-            # Update correct payment field based on payment type
-            if payment.payment_type == PaymentType.BALANCE:
-                order.balance_paid += amount  # Add to existing balance
-            else:
-                # ADVANCE or FULL payment
-                order.advance_paid = amount
+            order.advance_paid = (order.advance_paid or Decimal(0)) + amount
+            # Payment never establishes artwork approval, QA or dispatch.
+            if order.status == OrderStatus.PENDING and not binding.get("fulfilment_hold"):
                 order.status = OrderStatus.CONFIRMED
                 order.confirmed_at = datetime.utcnow()
+        total_paid = order.advance_paid + order.balance_paid
+        order.payment_status = PaymentStatus.FULLY_PAID if total_paid == order.amount else PaymentStatus.ADVANCE_PAID
 
-            # Calculate total paid and update payment status
-            total_paid = order.advance_paid + order.balance_paid
-            if total_paid >= order.amount:
-                order.payment_status = PaymentStatus.FULLY_PAID
-            elif order.advance_paid > 0:
-                order.payment_status = PaymentStatus.ADVANCE_PAID
-
-            # Send success notification with different message for advance vs balance
-            if customer:
-                try:
-                    if payment.payment_type == PaymentType.BALANCE:
-                        # Balance payment confirmation
-                        success_message = f"""✅ Balance Payment Received!
-
-Thank you for completing your payment.
-
-Order ID: {order.order_number}
-Balance Paid: ₹{amount:,.0f}
-
-Your order is now fully paid and ready for shipping. We'll notify you once it's dispatched. Thank you for choosing CarbonCraft!"""
-                        template_name = "balance_payment_success"
-                    else:
-                        # Advance payment confirmation
-                        success_message = f"""✅ Payment Received!
-
-Your CarbonCraft order is confirmed.
-
-Order ID: {order.order_number}
-Amount: ₹{amount:,.0f}
-
-Our team will contact you shortly for design confirmation. Thank you for choosing CarbonCraft!"""
-                        template_name = "advance_payment_success"
-
-                    status_payload = self._build_order_status_payload(
-                        customer_phone=customer.phone,
-                        reference_id=reference_id,
-                        status="completed",
-                        message=success_message,
-                    )
-                    result = await self._send_whatsapp_message(status_payload)
-                    whatsapp_msg_id = result.get("messages", [{}])[0].get("id")
-
-                    # Save to inbox
-                    await self._save_outbound_message(
-                        customer_phone=customer.phone,
-                        content=f"{success_message}\n\n[Template: {template_name}]",
-                        whatsapp_message_id=whatsapp_msg_id,
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "Failed to send payment success notification",
-                        order_id=str(order.id),
-                        error=str(e),
-                    )
-
-            logger.info(
-                "Payment successful",
-                order_id=str(order.id),
-                reference_id=reference_id,
-                transaction_id=transaction_id,
-                amount=float(amount),
-            )
-
-        else:
-            payment.status = TransactionStatus.FAILED
-            payment.error_code = status
-            payment.error_description = f"Payment failed: {status}"
-            payment.gateway_response = {
-                "transaction_id": transaction_id,
-                "amount_paise": amount_paise,
-                "status": status,
-            }
-
-            logger.warning(
-                "Payment failed",
-                order_id=str(order.id),
-                reference_id=reference_id,
-                status=status,
-            )
-
+        customer = await self.db.get(Customer, order.customer_id)
+        if channel is None:
+            channel = await self.db.scalar(select(Channel).where(Channel.phone_number_id == self.phone_number_id))
+        can_notify = bool(customer and channel and channel.is_active
+                          and (not order.brand_id or channel.brand_id == order.brand_id))
+        # Claim one attempt durably before leaving the accounting transaction.
+        # A crash after commit needs manual reconciliation, never a blind retry.
+        payment.gateway_response = {**metadata, "receipt": event,
+                                    "receipt_notification": {"status": "attempted" if can_notify else "not_sent"}}
+        payment_id, order_number, brand_id = payment.id, order.order_number, order.brand_id
+        response = result()
+        remaining = order.amount - total_paid
         await self.db.commit()
 
-        return {
-            "success": True,
-            "order_id": str(order.id),
-            "order_number": order.order_number,
-            "payment_status": payment.status.value,
-            "order_status": order.status.value,
-        }
+        if can_notify:
+            text_body = (f"✅ *Payment received*\n\nOrder: {order_number}\n"
+                         f"Received: ₹{amount:,.2f}\nRemaining: ₹{remaining:,.2f}")
+            if binding.get("fulfilment_hold"):
+                text_body += "\n\nThis is a real payment in the founder pilot. Fulfilment remains on hold for your team's review."
+            elif remaining == 0:
+                text_body += "\n\nYour payment is complete. Dispatch updates will follow when your order is ready."
+            else:
+                text_body += "\n\nThank you. The remaining balance is shown above."
+            message_id = None
+            notification_status = "unknown"
+            try:
+                client = whatsapp_client_for(channel)
+                async with httpx.AsyncClient(timeout=20.0) as http:
+                    base_url = client.base_url.replace("/v18.0/", "/v21.0/")
+                    sent = await http.post(f"{base_url}/messages", headers=client._get_headers(), json={
+                        "messaging_product": "whatsapp", "recipient_type": "individual",
+                        "to": format_phone_number(customer.phone), "type": "text", "text": {"body": text_body},
+                    })
+                sent_data = await self._handle_response(sent)
+                message_id = (sent_data.get("messages") or [{}])[0].get("id")
+                notification_status = "accepted" if message_id else "unknown"
+            except WhatsAppPaymentError:
+                notification_status = "rejected"
+                logger.warning("Native receipt confirmation rejected", payment_id=str(payment_id))
+            except Exception:
+                logger.warning("Native receipt confirmation needs review", payment_id=str(payment_id))
+            # Merge under the same locks to preserve concurrent review evidence.
+            order = await self.db.scalar(select(Order).where(Order.id == order_id).with_for_update()
+                                         .execution_options(populate_existing=True))
+            if notification_status != "accepted":
+                order.flagged_for_review = True
+                note = "Payment verified; receipt confirmation " + notification_status + ". Review before resend."
+                if note not in (order.flag_reason or ""):
+                    order.flag_reason = (((order.flag_reason + "\n") if order.flag_reason else "") + note)[:500]
+            payment = await self.db.scalar(select(Payment).where(Payment.id == payment_id).with_for_update()
+                                           .execution_options(populate_existing=True))
+            payment.gateway_response = {**(payment.gateway_response or {}), "receipt_notification": {
+                "status": notification_status, "whatsapp_message_id": message_id,
+            }}
+            await self.db.commit()
+            if message_id:
+                if binding:
+                    self.db.add(Message(conversation_id=order.conversation_id, sender_type=SenderType.AGENT,
+                                        message_type=MessageType.TEXT, content=text_body,
+                                        whatsapp_message_id=message_id))
+                else:
+                    await self._save_outbound_message(customer_phone=customer.phone, content=text_body,
+                                                      whatsapp_message_id=message_id, brand_id=brand_id)
+                await self.db.commit()
+        return response
 
     async def get_payment_orders(
         self,

@@ -14,11 +14,13 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.api.deps import get_current_agent
+from app.api.deps import get_current_agent, require_admin
 from app.models.agent import Agent
+from app.models.payment import Payment
 from app.services.whatsapp_payment_service import (
     WhatsAppPaymentError,
     WhatsAppPaymentService,
@@ -660,6 +662,9 @@ class PaymentWebhookPayload(BaseModel):
     transaction_id: str
     status: str
     amount_paise: int
+    currency: Optional[str] = None
+    amount_offset: int = 100
+    phone_number_id: Optional[str] = None
 
 
 @router.post("/webhook/payment-status")
@@ -667,20 +672,26 @@ async def payment_status_webhook(
     payload: PaymentWebhookPayload,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: Agent = Depends(get_current_agent),
+    _: Agent = Depends(require_admin),
 ):
     """
     Webhook endpoint for receiving payment status updates.
 
-    SECURITY: requires an authenticated agent (this router IS publicly
-    reachable via /admin — the previous "internal network only" claim was
-    incorrect, leaving a writable payment endpoint unauthenticated).
+    SECURITY: legacy manual admin-only reconciliation. Founder pilot payments
+    require the signed provider ingress and cannot be verified through this route.
 
     NOTE: this endpoint currently has no callers — the live payment flow calls
     WhatsAppPaymentService.process_payment_webhook directly from the WhatsApp
     webhook processor (api/webhooks/whatsapp.py). Candidate for removal in the
     dead-code cleanup phase.
     """
+    payment_metadata = list(await db.scalars(select(Payment.gateway_response).where(
+        Payment.bank_reference == payload.reference_id
+    )))
+    if any(isinstance(meta, dict) and meta.get("pilot") for meta in payment_metadata):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Founder pilot payments require a verified provider receipt")
+
     # Log source for audit trail
     client_ip = request.client.host if request.client else "unknown"
     logger.info(
@@ -699,6 +710,9 @@ async def payment_status_webhook(
         transaction_id=payload.transaction_id,
         status=payload.status,
         amount_paise=payload.amount_paise,
+        currency=payload.currency,
+        amount_offset=payload.amount_offset,
+        phone_number_id=payload.phone_number_id,
     )
 
     return result

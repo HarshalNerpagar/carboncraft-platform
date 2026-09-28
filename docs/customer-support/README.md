@@ -1,0 +1,41 @@
+# WhatsApp sales and support project
+
+Status: founder-only conversation pilot deployed and enabled, 29 September 2026. Latest: [business understanding, sample library and custom previews](UNDERSTANDING-AND-SAMPLES-2026-09-29.md). Previous: [clearer conversations and advance before address](CONVERSATION-REFINEMENT-2026-09-29.md), with current validation/deployment in [SESSION-STATE.md](SESSION-STATE.md). Earlier [implementation](PILOT-IMPLEMENTATION-2026-09-29.md) and [conversation/payment revision](PILOT-QUALITY-2026-09-29.md) preserve the founder’s explicit real-payment authorization and historical milestones. The broader architecture is still a plan. Historical audit documents describe the earlier read-only discovery phase.
+
+The founder wants a commercially thoughtful assistant that understands CarbonCraft, converses naturally in English/Hinglish, helps customers choose designs, resolves objections, creates accurate orders, and follows through after payment. The pilot must use the existing Codex subscription; a paid API migration is a later decision.
+
+## Reading order
+
+1. [MEMORY.md](MEMORY.md): durable requirements and evidence hierarchy.
+2. [AUDIT-2026-09-29.md](AUDIT-2026-09-29.md): measured coverage, findings, limitations, and source map.
+3. [ARCHITECTURE.md](ARCHITECTURE.md): proposed runtime, tools, state, and failure handling.
+4. [PLAYBOOK.md](PLAYBOOK.md): proposed sales behavior and follow-up rules.
+5. [EVALUATION.md](EVALUATION.md): replay, pilot gates, and measurement.
+6. [DECISIONS.md](DECISIONS.md): unresolved commercial and operational decisions.
+
+Current founder answers are consolidated in [COMMERCIAL-RULES.md](COMMERCIAL-RULES.md). Read it before interpreting earlier pending questions or proposed discount restrictions. New priorities are [checkout recovery](CHECKOUT-RECOVERY-2026-09-29.md) and the [operations desk](OPERATIONS-DESK-2026-09-29.md), including staff tasks that do not automatically take over the customer's chat.
+
+The founder's latest payment preference and the existing mechanism's required corrections are in [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md): official payment requests/links through WhatsApp, tied to the accepted order and reconciled exactly once.
+
+## Start the founder pilot
+
+Read [FOUNDER-PILOT-PLAN.md](FOUNDER-PILOT-PLAN.md) for the WhatsApp-first customer journey, implementation stages, founder-only test recipient, acceptance scenarios and eventual replacement of the old flow. Current Meta research is captured in [releases](META-RELEASES-2026-09-29.md), [native journeys](WHATSAPP-NATIVE-JOURNEYS-2026-09-29.md), and [rollout rules](WHATSAPP-ROLLOUT-RULES-2026-09-29.md). Public feature availability is separate from this account's tested capability. Check the time-sensitive October 2026 messaging-pricing/billing update before launch.
+
+## Expanded discovery after the founder's business brief
+
+- [OPERATING-SYSTEM.md](OPERATING-SYSTEM.md): acquisition-to-delivery scope, workshop events, dashboard assistant and durable memory.
+- [FULFILMENT-AUDIT-2026-09-29.md](FULFILMENT-AUDIT-2026-09-29.md): address/pickup/Shiprocket connection gaps and proposed inbound/outbound workflows.
+- [GROWTH-INTEGRATION-2026-09-29.md](GROWTH-INTEGRATION-2026-09-29.md): existing growth operator, acquisition evidence and stricter booking measurement.
+- [MEDIA-CAPABILITIES-2026-09-29.md](MEDIA-CAPABILITIES-2026-09-29.md): existing image/voice infrastructure, design skill and unverified integrations.
+- [MODEL-SELECTION-2026-09-29.md](MODEL-SELECTION-2026-09-29.md): actual local model inventory and proposed comparison.
+- [SESSION-STATE.md](SESSION-STATE.md): where to resume and pending founder answers.
+
+Historical conversations are evidence of customer needs, not approved business policy. Proposed behavior in these documents is not an implemented feature or a founder-approved discount schedule.
+
+## Private evidence
+
+The local evidence directory is `/opt/carboncraft/output/sales-agent-audit-2026-09-29/`. It contains read-only extraction SQL/scripts, a pseudonymized dataset, aggregate metrics, and a private case index that maps the examples back to orders/conversations. It must stay out of Git and external sharing. Redaction is best effort; the data remains personal/confidential. No original images, voice recordings, encrypted card fields, or credentials were extracted.
+
+Snapshot: 28 September 2026, 18:37:53 UTC / 29 September, 00:07:53 IST. Source checkout: `94adc8e4f38468270c204f68d3195ae216c602d3`. The four core qualification/order/context service files inspected were also hash-matched against the running backend.
+
+For future work, update this memory with dated evidence and explicit decisions. Keep observations, proposals, approved policies, and measured results separate. Read the relevant app's instructions before implementation.

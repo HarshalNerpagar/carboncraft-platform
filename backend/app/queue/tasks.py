@@ -47,9 +47,18 @@ async def process_whatsapp_webhook_task(ctx, body: dict) -> None:
         # Idempotent (first receipt wins), so arq's at-least-once delivery is safe.
         await process_message_statuses(statuses)
 
-    for s in (statuses or []):
+    for s, payment_phone_id in payload.get_statuses_with_phone_number_id():
         if getattr(s, "payment", None):
-            await process_payment_status_update(s.payment.model_dump())
+            try:
+                await process_payment_status_update(s.payment.model_dump(), payment_phone_id)
+            except Exception:
+                from arq import Retry
+                attempt = ctx.get("job_try", 1)
+                if attempt >= 3:
+                    raise
+                # Replayed receipts are safe; do not silently lose accounting
+                # on a transient database failure after accepting the webhook.
+                raise Retry(defer=30 * attempt)
 
 
 async def process_instagram_webhook_task(ctx, events: list) -> None:

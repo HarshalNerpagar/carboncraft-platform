@@ -145,8 +145,10 @@ async def cancel_pending(db, session):
 async def human_takeover(db, conversation_id, *, agent_id=None, reason='agent_reply'):
     """Called BEFORE an inbox provider send. Caller commits before sending."""
     conv, session = await locked_session(db, conversation_id)
+    from app.services.customer_pilot import human_takeover as pilot_human_takeover
+    pilot_owned = await pilot_human_takeover(db, conversation_id)
     if not session:
-        return False
+        return pilot_owned
     if reason == 'agent_reply' and agent_id is not None:
         sender_id = UUID(str(agent_id))
         # Assignment tracks responsibility, not permission to help a customer.

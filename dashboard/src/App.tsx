@@ -22,6 +22,7 @@ import AgentPerformance from './pages/AgentPerformance';
 import Tools from './pages/Tools';
 import CommentModeration from './pages/CommentModeration';
 import LeadDesk from './pages/LeadDesk';
+import AgentPilot from './pages/AgentPilot';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -70,6 +71,7 @@ function App() {
                 <Route path="/comments" element={<CommentModeration />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/agents" element={<Agents />} />
+                <Route path="/agent-pilot" element={<AgentPilot />} />
                 <Route path="/performance" element={<Performance />} />
                 <Route path="/performance/:agentId" element={<AgentPerformance />} />
               </Route>

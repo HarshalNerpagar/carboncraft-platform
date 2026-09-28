@@ -1,0 +1,317 @@
+"""Bounded proposal contracts and India quote policy for the founder pilot.
+
+No model, database, payment, courier, or messaging calls belong here. Prices mirror
+the storefront constants plus COMMERCIAL-RULES.md (2026-09-29). These are simulated
+single-card quotes, not authority to collect payment or release production.
+"""
+
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.services.customer_pilot_payment_payload import ShippingAddress
+
+
+POLICY_VERSION = "founder-pilot-IN-2026-09-29-v1"
+
+# Conservative: redact any card-sized digit sequence, even if it fails Luhn.
+# Zero-width separators and Unicode digits must not evade this check.
+_ZERO_WIDTH = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_CARD_NUMBER = re.compile(r"(?<!\d)\d(?:[\s\-]*\d){11,18}(?![\s\-]*\d)")
+_LABELLED_SECRET = re.compile(
+    r"\b(?:cvv2?|cvc2?|otp|pin|password|passcode|security\s+code)"
+    r"(?:\s+(?:is|hai|number|code))?\s*[:=\-]?\s*"
+    r"\d(?:[\s\-]*\d){2,9}\b"
+    r"|\b(?:password|passcode)\s*(?:[:=]|\bis\b|\bhai\b)\s*[^\s,;]{3,64}",
+    re.IGNORECASE,
+)
+_URL = re.compile(r"(?:https?://|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:\b|/))", re.IGNORECASE)
+_MONEY = re.compile(
+    r"(?:₹|\bINR\b|\bRs\.?)\s*\d|\d[\d,.]*\s*(?:rupees?\b|rupaye\b|rs\b|inr\b|₹)",
+    re.IGNORECASE,
+)
+_SLOT = re.compile(r"\{\{([a-z_]+)\}\}")
+PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay",
+    "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
+    "quote_balance", "quote_discount", "quote_cod_fee"})
+LINK_SLOTS = {"order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
+              "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
+
+
+def redact_sensitive_text(text: str) -> str:
+    """Best-effort text minimization; not a complete personal-data classifier.
+
+    The caller must still exclude secure engraving fields and raw card media.
+    This intentionally errs toward removing labelled credential-like strings.
+    """
+    text = _ZERO_WIDTH.sub("", text)
+    text = _CARD_NUMBER.sub("[REDACTED_CARD_NUMBER]", text)
+    return _LABELLED_SECRET.sub("[REDACTED_SECRET]", text)
+
+
+def _validate_no_secrets(text: str) -> str:
+    if redact_sensitive_text(text) != _ZERO_WIDTH.sub("", text):
+        raise ValueError("Sensitive card or credential data is not permitted")
+    if _ZERO_WIDTH.search(text):
+        raise ValueError("Invisible formatting controls are not permitted")
+    return text
+
+
+def validate_reply_text(text: str) -> str:
+    """Reject unsafe literal output; semantic promises also require gateway review."""
+    _validate_no_secrets(text)
+    if re.search(r"\b(?:bhai|bhaiya|bro|buddy|dost|yaar)\b|भाई", text, re.I):
+        raise ValueError("Use professional customer address")
+    if _URL.search(text):
+        raise ValueError("Links must be supplied by the trusted gateway")
+    if _MONEY.search(text):
+        raise ValueError("Money amounts must come from the calculated quote")
+    slots = _SLOT.findall(text)
+    if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS for slot in slots):
+        raise ValueError("Unknown trusted reply value")
+    remaining = _SLOT.sub("", text)
+    if "{{" in remaining or "}}" in remaining:
+        raise ValueError("Malformed trusted reply value")
+    return text
+
+
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+
+class QuoteSpec(_StrictModel):
+    """All fields required; no quantity, currency, or arbitrary amount override."""
+
+    tier: Literal["classic", "tapnpay"]
+    service: Literal["self", "full"]
+    custom: bool
+    pickup: bool
+    discount: int = Field(ge=0, le=500, description="Card-only concession in whole INR")
+    payment_plan: Literal["advance", "cod", "full"]
+
+    @model_validator(mode="after")
+    def supported_combination(self) -> "QuoteSpec":
+        if self.tier == "tapnpay":
+            if self.service != "full":
+                raise ValueError("TapNpay requires full service")
+            if self.custom:
+                raise ValueError("Custom designs require Classic and design review")
+            if self.discount:
+                raise ValueError("TapNpay concessions require a human offer review")
+        if self.pickup and self.service != "full":
+            raise ValueError("Original-card pickup requires full service")
+        return self
+
+
+TaskKind = Literal[
+    "design_review", "callback", "payment_review", "pickup", "urgent_delivery",
+    "damage_loss", "order_simulation", "compatibility_review", "other",
+]
+
+
+class TaskProposal(_StrictModel):
+    kind: TaskKind
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(min_length=1, max_length=1200)
+
+    @field_validator("title", "summary")
+    @classmethod
+    def safe_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Task text cannot be blank")
+        return _validate_no_secrets(value)
+
+
+class DesignRequest(_StrictModel):
+    brief: str = Field(min_length=8, max_length=900)
+    finish_id: Literal["CC-BLANK-01", "CC-BLANK-02", "CC-BLANK-03", "CC-BLANK-04"]
+
+    @field_validator("brief")
+    @classmethod
+    def safe_brief(cls, value):
+        _validate_no_secrets(value)
+        if _URL.search(value):
+            raise ValueError("Design briefs cannot fetch external resources")
+        return value
+
+
+class PilotProposal(_StrictModel):
+    """Only proposals: no executable tools or free-form actions are accepted."""
+
+    reply: str = Field(min_length=1, max_length=1600)
+    memory_summary: str = Field(max_length=2400)
+    quote: QuoteSpec | None
+    design_ids: list[str] = Field(max_length=3)
+    design_request: DesignRequest | None
+    resource_ids: list[Literal["order_guide", "self_transfer"]] = Field(max_length=2)
+    button_ids: list[Literal["pricing", "designs", "services", "order_guide", "self_transfer", "human", "advance", "cod"]] = Field(max_length=3)
+    tasks: list[TaskProposal] = Field(max_length=3)
+    request_human: bool
+    payment_offer: bool
+    shipping_address: ShippingAddress | None
+
+    @field_validator("shipping_address")
+    @classmethod
+    def safe_address(cls, value):
+        if value:
+            for text in value.model_dump().values():
+                if text is not None:
+                    _validate_no_secrets(text)
+        return value
+
+    @field_validator("reply")
+    @classmethod
+    def safe_reply(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Reply cannot be blank")
+        return validate_reply_text(value)
+
+    @field_validator("memory_summary")
+    @classmethod
+    def safe_memory(cls, value: str) -> str:
+        return _validate_no_secrets(value)
+
+    @field_validator("design_ids")
+    @classmethod
+    def bounded_design_ids(cls, values: list[str]) -> list[str]:
+        # Actual catalogue membership must be checked against scoped retrieval.
+        if len(values) != len(set(values)):
+            raise ValueError("Design identifiers must be unique")
+        if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_\-]{0,127}", item) for item in values):
+            raise ValueError("Invalid design identifier")
+        return values
+
+
+@dataclass(frozen=True)
+class QuoteBreakdown:
+    spec: QuoteSpec
+    currency: str
+    quantity: int
+    base_price_paise: int
+    custom_surcharge_paise: int
+    discount_paise: int
+    card_total_paise: int
+    pickup_fee_paise: int
+    deposit_paise: int
+    cod_surcharge_paise: int
+    total_paise: int
+    pay_now_paise: int
+    balance_paise: int
+    policy_version: str = POLICY_VERSION
+
+
+def compute_quote(spec: QuoteSpec) -> QuoteBreakdown:
+    """Calculate a single India card in integer paise, never model arithmetic.
+
+    COD rounding matches storefront codBalance: nearest *whole rupee*, half-up.
+    Pickup is paid upfront and never discounted or subjected to COD surcharge.
+    """
+    # Revalidate: callers may have mutated a model or used model_construct().
+    spec = QuoteSpec.model_validate(spec.model_dump())
+    base = 699900 if spec.tier == "tapnpay" else (299900 if spec.service == "self" else 349900)
+    custom = 100000 if spec.custom else 0
+    discount = spec.discount * 100
+    card = base + custom - discount
+    pickup = 40000 if spec.pickup else 0
+    deposit = 200000 if spec.tier == "tapnpay" else 100000
+    surcharge = 0
+    if spec.payment_plan == "full":
+        pay_now, balance = card + pickup, 0
+    else:
+        balance = card - deposit
+        if spec.payment_plan == "cod":
+            rounded_rupees = (Decimal(balance) * Decimal("1.20") / 100).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+            cod_balance = int(rounded_rupees) * 100
+            surcharge = cod_balance - balance
+            balance = cod_balance
+        pay_now = deposit + pickup
+    return QuoteBreakdown(
+        spec=spec, currency="INR", quantity=1, base_price_paise=base,
+        custom_surcharge_paise=custom, discount_paise=discount,
+        card_total_paise=card, pickup_fee_paise=pickup, deposit_paise=deposit,
+        cod_surcharge_paise=surcharge, total_paise=pay_now + balance,
+        pay_now_paise=pay_now, balance_paise=balance,
+    )
+
+
+def _inr(paise: int) -> str:
+    rupees, remainder = divmod(paise, 100)
+    return f"₹{rupees:,}" + (f".{remainder:02d}" if remainder else "")
+
+
+def render_reply(reply: str, quote: QuoteBreakdown | None) -> str:
+    """Resolve approved prices/links inline, without requiring checkout choices.
+
+    Static values come from the same calculator as checkout-style quotes. A
+    quote-specific slot always requires a validated QuoteSpec; no model arithmetic.
+    """
+    validate_reply_text(reply)
+    values = dict(LINK_SLOTS)
+    for key, tier, service, custom in (
+        ("classic_self", "classic", "self", False), ("classic_full", "classic", "full", False),
+        ("custom_self", "classic", "self", True), ("custom_full", "classic", "full", True),
+        ("tapnpay", "tapnpay", "full", False),
+    ):
+        q = compute_quote(QuoteSpec(tier=tier, service=service, custom=custom, pickup=False, discount=0, payment_plan="advance"))
+        values[key] = _inr(q.card_total_paise)
+        if key == "classic_full":
+            values["classic_deposit"] = _inr(q.deposit_paise)
+        if key == "tapnpay":
+            values["tapnpay_deposit"] = _inr(q.deposit_paise)
+    pickup = compute_quote(QuoteSpec(tier="classic", service="full", custom=False, pickup=True, discount=0, payment_plan="advance"))
+    values["pickup_fee"] = _inr(pickup.pickup_fee_paise)
+    if quote:
+        if quote != compute_quote(quote.spec):
+            raise ValueError("Invalid quote breakdown")
+        for slot, field in {"quote_card": "card_total_paise", "quote_total": "total_paise",
+            "quote_upfront": "pay_now_paise", "quote_balance": "balance_paise",
+            "quote_discount": "discount_paise", "quote_cod_fee": "cod_surcharge_paise"}.items():
+            values[slot] = _inr(getattr(quote, field))
+    def replace(match):
+        if match[1] not in values:
+            raise ValueError("A calculated quote is required for this price")
+        return values[match[1]]
+    # Models occasionally add a currency prefix around an already formatted
+    # trusted price slot. Keep the calculated amount while avoiding ₹₹500.
+    price_names = "|".join(sorted(PRICE_SLOTS))
+    reply = re.sub(r"(?:₹|\bINR|\bRs\.?)\s*(\{\{(?:" + price_names + r")\}\})", r"\1", reply, flags=re.I)
+    rendered = _SLOT.sub(replace, reply)
+    # WhatsApp uses single-star emphasis; Markdown double stars show poorly.
+    rendered = re.sub(r"\*\*([^*\n]+)\*\*", r"*\1*", rendered)
+    return rendered
+
+
+def format_quote(quote: QuoteBreakdown) -> str:
+    """Trusted customer-visible simulated quote; never a payment confirmation."""
+    # Do not accept a caller-supplied modified amount breakdown.
+    if quote != compute_quote(quote.spec):
+        raise ValueError("Quote breakdown does not match its validated specification")
+    spec = quote.spec
+    product = "TapNpay" if spec.tier == "tapnpay" else "Classic"
+    service = "self-transfer" if spec.service == "self" else "full service"
+    lines = [f"TEST QUOTE · 1 {product} card · {service}"]
+    lines.append(f"Card: {_inr(quote.base_price_paise)}")
+    if quote.custom_surcharge_paise:
+        lines.append(f"Custom design: +{_inr(quote.custom_surcharge_paise)} (feasibility review required)")
+    if quote.discount_paise:
+        lines.append(f"Card discount: −{_inr(quote.discount_paise)}")
+    if quote.pickup_fee_paise:
+        lines.append(f"Optional doorstep pickup: +{_inr(quote.pickup_fee_paise)}")
+    elif spec.service == "full":
+        lines.append("You arrange sending your original card to us; that courier's fee is separate.")
+    lines.append("Finished-card return shipping: free")
+    if quote.cod_surcharge_paise:
+        lines.append(f"COD surcharge (20% on remaining card balance, rounded): +{_inr(quote.cod_surcharge_paise)}")
+    lines.append(f"Total: {_inr(quote.total_paise)}")
+    if spec.payment_plan == "full":
+        lines.append(f"Full payment: {_inr(quote.pay_now_paise)}")
+    else:
+        lines.append(f"Upfront: {_inr(quote.pay_now_paise)}")
+        timing = "on delivery" if spec.payment_plan == "cod" else "before dispatch"
+        lines.append(f"Remaining {timing}: {_inr(quote.balance_paise)}")
+    lines.append("Simulation only — no payment request, order, or pickup has been created.")
+    return "\n".join(lines)

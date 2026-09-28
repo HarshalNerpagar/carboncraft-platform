@@ -369,6 +369,12 @@ class WhatsAppWebhookPayload(BaseModel):
                     statuses.extend(change.value.statuses)
         return statuses
 
+    def get_statuses_with_phone_number_id(self) -> List[tuple["WhatsAppStatusUpdate", str]]:
+        """Keep payment receipts bound to their own sender in mixed batches."""
+        return [(status, change.value.metadata.phone_number_id)
+                for entry in self.entry for change in entry.changes
+                for status in (change.value.statuses or [])]
+
     def get_contact_name(self, wa_id: str) -> Optional[str]:
         """Get contact name by WhatsApp ID."""
         for entry in self.entry:

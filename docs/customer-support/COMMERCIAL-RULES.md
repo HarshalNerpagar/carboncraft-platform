@@ -1,0 +1,84 @@
+# Founder-confirmed operating rules
+
+Updated 29 September 2026 from the founder's direct answers and pricing follow-up. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. They have not yet been wired into a deployed agent or changed website pricing.
+
+## Full service and courier charges
+
+- Doorstep collection of the customer's original card is optional and costs **₹400 extra**.
+- If selected, arrange collection at the customer's provided address and generate the shipping label.
+- Customer puts the card in an envelope and attaches the label. Deliver label and packing instructions before collection; do not imply that the executive supplies packing or prints the label.
+- Shipping the finished card back from CarbonCraft to the customer is **free**. Only optional inbound pickup is an additional CarbonCraft courier charge under this explanation.
+- If pickup is not selected, the customer arranges sending the original card to CarbonCraft. Do not describe that external courier as a free CarbonCraft service or invent its fee.
+- These rupee-denominated answers concern the India workflow. Do not apply them to UAE/AED by conversion or inference.
+
+Proposed booking prerequisites remain: verified applicable payment, persisted pickup entitlement, confirmed address, serviceability and customer readiness. The founder did not explicitly define payment timing, collection cutoffs, failed-attempt fees, insurance, or inability to print a label; do not invent those policies. Resolve ordinary operational details through the actual courier result and route exceptions to the operations desk.
+
+## Discount authority
+
+The founder explicitly authorizes a **maximum ₹500 concession on card price** and has confirmed the **₹400 pickup fee is separate**. Keep current storefront list prices. Working interpretation of the price follow-up:
+
+| Service | Storefront base | Maximum concession | Working minimum |
+|---|---:|---:|---:|
+| Premade self-transfer | ₹2,999 | ₹500 | ₹2,499 |
+| Premade full service | ₹3,499 | ₹500 | ₹2,999 |
+
+The founder first used rounded ₹3,000/₹3,500 bases and ₹2,500/₹3,000 minimums. In the follow-up they accepted the 999-style amounts but typed “2,999 or 24,999.” The assistant explicitly stated it was reading “24,999” as **₹2,499**, consistent with the question and ₹500 cap. This is a recorded contextual interpretation, not a literal ₹24,999 rule; preserve this provenance if challenged.
+
+Do not ask again whether any discounts are permitted: that authority is now given. A discount is discretionary, not automatic or promised to every lead. Offer only when useful for a real price objection, record the reason, and show the accepted quote consistently across chat, checkout and order.
+
+The founder's broad “applicable for all the things” instruction supports up to ₹500 off a card quote, including a custom card, once its correct base SKU/service price is established. Do not change the custom surcharge, discount pickup, or multiply the cap by basket quantity without a defined rule. The resulting custom amounts must come from the unified quote service, not a legacy WhatsApp product price.
+
+For TapNpay, the founder expects little discount demand. Default to the standard quote with **no proactive concession**. Do not infer a particular customer's wealth or disregard an explicit budget concern because they selected TapNpay. An actual TapNpay price objection can become a discretionary-offer review; do not silently introduce a standing advertised TapNpay offer.
+
+Do not alter public list prices or encode unconfirmed combinations. Multi-card multiplication and stacking with an existing promotion need an explicit rule before automated use. No authority for unlimited bulk discounts, discounting a verified paid order retrospectively, or combining several ₹500 offers is implied.
+
+Unit costs and margin remain useful for evaluating profitability and offers. They are **not** a reason to ask the founder to reauthorize the ₹500 discretion already granted. The deployed quote service must enforce the eventual exact policy, not rely on model arithmetic.
+
+## Preferred payment collection
+
+Founder subsequently directed that the existing WhatsApp payment-request/link flow can replace the default manual-QR process. Prefer the supported official, order-bound native payment request or hosted payment link for the accepted quote. Keep provider-confirmed receipt reconciliation and payment-purpose tracking; customer screenshots/statements remain claims until verified.
+
+This direction permits designing around the existing mechanism; it does not mean a request has been sent or that old payment service paths are safe to expose unchanged. See [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md) for source findings and required fixes, including duplicate-event handling and mismatched amounts. Preserve/reconcile prior QR attempts during migration rather than generating a second charge.
+
+## Workshop work and updates
+
+- One person currently handles card receipt, compatibility checks, design preparation, engraving, quality checks and packing. The founder expects possibly two people in future.
+- Founder is willing to instruct staff to mark each step properly for accurate customer updates. Provide simple order/item-scoped buttons, actor/time evidence, and correction history.
+- Distinguish staff completing a design from the customer approving that exact revision. Distinguish courier delivery from staff physically receiving/checking the correct card.
+- Staff should see the next required action and concise customer/design context. The agent must not invent physical progress to keep a customer reassured.
+
+## Exceptions and human collaboration
+
+Founder requests an alerting workspace in the dashboard for damaged/lost cards, unusual designs, urgent delivery requests, and other human actions. Each alert should carry the relevant chat summary and specific action needed; founder/staff can review and act there.
+
+Creating an internal task does **not** automatically transfer ownership of the entire conversation. The agent can continue safe, useful conversation while the relevant decision/action is pending. Hold the dependent promise or mutation: for example, no delivery guarantee while an urgent-date request awaits confirmation, and no engraving of an unapproved unusual design.
+
+Explicit human takeover still stops autonomous customer sends. A human resolving an internal task is different from taking over the chat. Record both separately.
+
+The founder did not grant automatic refund payouts, loss compensation, damage replacement approval, arbitrary deadline guarantees, or production feasibility approval through this answer. Route the decision through the alert; implement the resulting action only under its explicit scope.
+
+## Checkout abandonment
+
+Founder explicitly requests capture and recovery of website shoppers who select a design, supply details, reach payment, and then cancel or leave. Treat them as **high-intent opportunities**, not completed orders or proven high-conversion customers.
+
+Persist an order-independent checkout intent with product/design/service, price/quote version, progress, submitted contact/address references, acquisition evidence and contact-permission state. Capture submitted fields deliberately; do not collect card-entry/payment credentials or raw typing. Payment failure, modal dismissal and inactivity are different events; none proves the customer cannot subsequently pay.
+
+An opportunity may appear in the internal recovery queue without permission for an unsolicited WhatsApp send. Contact eligibility, payment reconciliation, identity binding, duplicate suppression and opt-out checks belong to the recovery workflow. Do not confuse arrival at checkout with a recent inbound WhatsApp service window.
+
+See CHECKOUT-RECOVERY-2026-09-29.md and OPERATIONS-DESK-2026-09-29.md for source findings and proposed implementation.
+
+## Product-origin and importer information (founder update)
+
+Founder confirmed blank cards are imported from **China** and engraved by CarbonCraft in Nashik. Payment product origin is China; importer CarbonCraft. Founder directed reuse of the published workshop address at https://carboncraft.in/contact: 203, Geeta Gokulam Apartment, Vrindavan Nagar, Near Jatra Hotel, Nashik, Maharashtra 422003, India. This is importer data, not a customer's delivery address. Do not infer India origin from Indian business location or website statements about local crafting.
+
+
+## Founder answers after the 200-chat audit — 29 September 2026
+
+- Standard ATM and chip insert-and-pay work after transfer. Classic lacks tap/NFC; suggest TapNpay when needed. Routine functionality questions do not require senior escalation.
+- Magnetic stripe exists on the metal cards. Full service can activate it when the team receives the original; self-transfer leaves it inactive and still supports chip insert payments.
+- Approximate entire journey: self-transfer 3–4 days; full service 7–10 days. No invented guaranteed date or extra business-day basis.
+- Founder-reported trust facts: about three years operating, 5,000+ cards, 100k+ YouTube subscribers, 100k+ followers on older Instagram page, government registered. GST proof/older Instagram URL still needed before sending those specific documents/links. Use only relevant facts, not an obligatory pitch.
+- Customers may use dummy details for decorative printing; real banking details are not mandatory. Self-transfer keeps their original card with them. Their own chip remains necessary for banking use.
+- Damaged chip: cooperate with replacement issuance through the customer's bank; they can send the newly issued card for transfer. No blanket bank-fee reimbursement, free redo or compensation amount was authorized. Priority courier is founder-reported, not an arrival guarantee.
+- AmEx-style range has the dedicated owned site https://metalexpress.in. Suggest it and reviewed direct sample photos; do not imply a new bank account, membership or privileges. Do not invent a cross-brand order or apply unverified MetalExpress guarantees.
+- Founder explicitly requested a categorized reusable image library drawn from human-shared sample messages. Review each selected photo; exclude customer banking/identity data, payment QR codes and receipts.

@@ -801,6 +801,9 @@ Thank you for choosing CarbonCraft! 🙏"""
             )
             return None
 
+        if (payment and (payment.gateway_response or {}).get("pilot")) or str(order.order_number).startswith("CCP-"):
+            raise ValueError("Founder pilot payments require dedicated receipt reconciliation")
+
         # Verify the real captured amount with Razorpay (server-side truth).
         verified_amount, payment_method, rz_response = self._verify_razorpay_amount(
             razorpay_payment_id, order

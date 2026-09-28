@@ -84,6 +84,9 @@ services:
   # FastAPI Backend
   # ===========================================
   backend:
+    # The subscription worker can reach only its narrow bearer-auth bridge.
+    ports:
+      - "127.0.0.1:8001:8000"
     build:
       context: ./backend
       dockerfile: Dockerfile

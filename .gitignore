@@ -193,3 +193,10 @@ assets/**/*.mp4
 new-website/public/videos/*.mp4
 assets/**/*.webm
 assets/archive/
+
+# Private support evidence and runtime exports
+output/customer-support-pilot/
+output/customer-questions-200-2026-09-29/
+output/customer-samples-2026-09-29/
+output/sales-agent-audit-2026-09-29/
+*.private.json

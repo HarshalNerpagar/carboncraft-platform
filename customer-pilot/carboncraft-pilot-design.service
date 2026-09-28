@@ -1,0 +1,53 @@
+[Unit]
+Description=CarbonCraft founder-only Codex design preview worker
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=carboncraft-pilot
+Group=carboncraft-pilot
+WorkingDirectory=/var/lib/carboncraft-pilot
+Environment=HOME=/var/lib/carboncraft-pilot
+Environment=CUSTOMER_PILOT_BASE_URL=http://127.0.0.1:8001
+Environment=CUSTOMER_PILOT_TOKEN_FILE=/var/lib/carboncraft-pilot/bridge-token
+Environment=CUSTOMER_PILOT_CODEX_HOME=/var/lib/carboncraft-pilot/.codex
+Environment=CUSTOMER_PILOT_WORK_DIR=/var/lib/carboncraft-pilot/design-work
+Environment=CUSTOMER_PILOT_CODEX_BIN=/usr/local/bin/carboncraft-codex
+Environment=CUSTOMER_PILOT_POLL_SECONDS=3
+ExecStartPre=/usr/bin/python3 /usr/local/lib/carboncraft-pilot/worker.py --check
+ExecStart=/usr/bin/python3 /usr/local/lib/carboncraft-pilot/design_worker.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=10
+KillMode=control-group
+UMask=0077
+StateDirectory=carboncraft-pilot
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/carboncraft-pilot
+# The process needs code only from this subtree; hide production and audit data.
+InaccessiblePaths=-/opt/carboncraft -/opt/carboncraft-ads -/etc/carboncraft
+MemoryMax=1G
+TasksMax=64
+LimitFSIZE=10485760
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

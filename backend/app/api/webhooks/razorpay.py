@@ -370,6 +370,18 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
     )
 
     if event in HANDLED_EVENTS and razorpay_payment_id:
+        # Founder deposits have a dedicated ledger; never feed them into the
+        # legacy balance reconciler, including mismatched or uncertain receipts.
+        from app.services.customer_pilot_hosted_payment import reconcile_hosted_receipt
+        pilot_notes = {**(payment_entity.get("notes") or {}), **(link_entity.get("notes") or {})}
+        try:
+            if await reconcile_hosted_receipt(db, razorpay_payment_id,
+                    payment_link_id, link_entity.get("reference_id"), pilot_notes):
+                return {"status": "ok"}
+        except Exception as e:
+            await db.rollback()
+            logger.error("Founder payment reconciliation pending", error_type=type(e).__name__)
+            raise HTTPException(status_code=503, detail="Payment reconciliation pending") from e
         handled = False
         # Website checkout whose browser success-callback never fired (the UPI
         # silent-leakage case): create the order server-side so a captured payment

@@ -1,0 +1,64 @@
+# Founder pilot Codex worker
+
+This directory contains the isolated, single-concurrent Python standard-library worker for the founder-only WhatsApp pilot. It does not receive WhatsApp webhooks, decide recipient eligibility, send messages, create orders, charge money, or book couriers. The backend owns those decisions and must validate every returned proposal, including current ownership, conversation version, lease, recipient/channel allowlist, and simulated-action restrictions.
+
+## Runtime contract
+
+All calls use `Authorization: Bearer <private token>` and JSON. The base URL must be HTTP on host loopback; redirects and environment proxy settings are disabled.
+
+1. `POST /internal/customer-pilot/claim` with `{}` returns `{"job": null}` or a job containing string `id`, string `lease_token`, string `prompt`, object `schema`, and an approved model (`gpt-6-astra`, `gpt-5.6-terra` or `gpt-5.6-luna`).
+2. The worker runs one ephemeral Codex invocation, with a 45-second timeout, in an empty temporary workspace. Parent backend lease duration is 150 seconds.
+3. `POST /internal/customer-pilot/jobs/{id}/complete` receives `{lease_token, proposal, model, latency_ms, metrics?}`. `proposal` must be a JSON object; backend schema/business validation remains mandatory.
+4. Model failure sends `POST /internal/customer-pilot/jobs/{id}/fail` with `{lease_token, error_code, metrics?}`. There is no automatic model retry or paid API fallback.
+
+A failed/ambiguous completion HTTP response is **not** followed by a fail callback or second inference. Backend lease recovery and outbound-message reconciliation must handle this state without duplicate sending. Polling repeats every three seconds with one job at a time. Claim responses must explicitly contain `job`; a malformed response is an error rather than silent idleness.
+
+## Configuration
+
+| Variable | Required/default |
+| --- | --- |
+| `HOME` | Dedicated service account home `/var/lib/carboncraft-pilot` |
+| `CUSTOMER_PILOT_BASE_URL` | Deployed service: `http://127.0.0.1:8001` (standalone worker default: port 8000) |
+| `CUSTOMER_PILOT_TOKEN_FILE` | Required; private bearer-token file |
+| `CUSTOMER_PILOT_CODEX_HOME` | Required; dedicated Codex directory with subscription authentication |
+| `CUSTOMER_PILOT_WORK_DIR` | `$HOME/work` |
+| `CUSTOMER_PILOT_CODEX_BIN` | `/usr/local/bin/carboncraft-codex` |
+| `CUSTOMER_PILOT_POLL_SECONDS` | `3`, allowed range 1–60 |
+
+Secret files must be regular files, owned by the service user, with no group/other permission bits. Symlinks are rejected. Authentication must contain ChatGPT access tokens, with `auth_mode` absent or `chatgpt`, and no nonempty `OPENAI_API_KEY`. Do not print credentials while provisioning. Authentication refresh stays within the dedicated Codex home; the backend bridge token must never be supplied in a prompt.
+
+The child environment contains only `HOME`, `CODEX_HOME`, `PATH`, and `LANG`. Codex receives `--ignore-user-config`, `--ignore-rules`, `--ephemeral`, `--sandbox read-only`, and the explicit setting `forced_login_method="chatgpt"`. Shell, unified execution, apps, plugins, multi-agent, computer/browser use, image generation/viewing, hooks, skill search, goals and sleep tools are disabled; web search is disabled. The current worker is text-only. The backend may supply approved catalogue descriptions and identifiers; actual image understanding needs a separately scoped media integration.
+
+Prompt input goes through stdin. Raw Codex stdout and stderr are captured in private temporary files only long enough to extract numeric usage/timing metrics and fixed error categories, then deleted. Routine logs contain no customer/model text. The worker reads at most 64 KB of final output and removes temporary schema/result files after each attempt. Do not enable debug output or install extra credentials, skills, MCP servers, instructions, or plugins into this runtime. `--ephemeral` avoids Codex session persistence; maintain the dedicated home as confidential because authentication and runtime diagnostic/state files may still exist there.
+
+## Installation and service isolation
+
+Deployment is a separate operation from adding these files. The included unit expects:
+
+- A dedicated unprivileged `carboncraft-pilot` user/group and private `/var/lib/carboncraft-pilot` home.
+- Root-owned worker installed at `/usr/local/lib/carboncraft-pilot/worker.py` and a working executable at `/usr/local/bin/carboncraft-codex`. Do not point the executable into `/root`, which the service cannot access. If the CLI is a launcher, its dependencies must also be readable outside `/root`.
+- User-owned mode-0600 `/var/lib/carboncraft-pilot/bridge-token` and `.codex/auth.json`, with `.codex` mode 0700.
+- A reachable loopback backend implementing the contract. The bearer token must match the backend secret.
+
+The systemd unit hides `/root` and other home directories, the entire production checkout, private audit output, and the ads checkout. Writes are confined to the private state directory plus the service's private temporary directory. It drops capabilities and prevents privilege elevation. The worker cannot edit its installed code. `KillMode=control-group` terminates an outstanding Codex process if the service is stopped.
+
+`python3 worker.py --check` validates local configuration, credential shape/permissions, and binary availability without HTTP calls or inference. It does not prove token validity, model availability, provider eligibility, or runtime performance.
+
+`python3 worker.py --once` claims at most one job and **can run a real subscription inference**. This is not a dry run and can result in a backend-approved message if the backend is in sending mode. Keep test recipients and simulated commercial actions enforced on the backend before using it. No test inference or deployment is performed by this repository's unit tests.
+
+## Offline verification
+
+From the repository root:
+
+```sh
+python3 -m unittest discover -s customer-pilot -p test_worker.py -v
+```
+
+Tests mock both inference and bridge calls. They cover environment/credential isolation, subscription-only authentication, disabled tools, model allowlisting, timeout process-group cleanup, invalid/oversized output, completion and failure contracts, no inference retry on ambiguous completion, and log redaction. They do not replace an end-to-end founder-message test, a real authentication check, or backend authorization tests.
+
+
+## Custom-preview worker (29 September update)
+
+`design_worker.py` runs separately under `carboncraft-pilot-design.service`, using the same scoped loopback bridge and subscription authentication. Install the immutable approved blank PNGs and registry under `/usr/local/lib/carboncraft-pilot/design-assets/`, plus the official `codex-code-mode-host` companion next to the Codex binary. Only builtin image generation and its code-mode host are enabled in this worker; no paid API fallback. Its image subprocess timeout is 240 seconds with a 330-second backend lease. It receives a bounded brief/finish only, never the destination or full chat. `POST /designs/claim`, `/designs/{id}/complete` and `/designs/{id}/fail` use the existing private bearer credential. Exact generation provenance and selected images are archived under the private service home.
+
+The chat worker remains tool-free. Schema `design_request` asks the backend to queue an asynchronous concept; it does not execute a tool itself. The backend owns scope, stale-job cancellation, image validation and durable send. See `docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md` for measured capability and limitations.

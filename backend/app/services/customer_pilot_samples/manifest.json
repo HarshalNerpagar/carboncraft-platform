@@ -1,0 +1,132 @@
+[
+  {
+    "id": "sample-amex-black",
+    "name": "AmEx-style Black",
+    "category": "AmEx-style",
+    "finish": "Black / silver",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-172ad7514fb3d56da61180b0.jpg",
+    "sha256": "172ad7514fb3d56da61180b0d9e478e74d129233cfad5d8ec030fbacc7462efb",
+    "website_url": "https://metalexpress.in",
+    "link_kind": "range"
+  },
+  {
+    "id": "sample-amex-forest",
+    "name": "AmEx-style Forest",
+    "category": "AmEx-style",
+    "finish": "Black / green / silver",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-e86b5e818195cfad62e88ba9.jpg",
+    "sha256": "e86b5e818195cfad62e88ba98e8da9deedf2654a6f01305d40e5f4d5d1355ac3",
+    "website_url": "https://metalexpress.in",
+    "link_kind": "range"
+  },
+  {
+    "id": "sample-gold-trading",
+    "name": "XAU/USD Trading",
+    "category": "Trading",
+    "finish": "Black / gold",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-c1a3b7dd627fa8c37261a6d4.jpg",
+    "sha256": "c1a3b7dd627fa8c37261a6d4e4ab8893cde152852d320b6daaf31449870300e9"
+  },
+  {
+    "id": "sample-millionaire-script",
+    "name": "Millionaire Club",
+    "category": "Minimal / script",
+    "finish": "Black / gold",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-d63320ebdb7c0bb931c192e1.jpg",
+    "sha256": "d63320ebdb7c0bb931c192e133a4f9124e1719860f5ffaa9432f4e3bdf579dfd"
+  },
+  {
+    "id": "sample-rcb",
+    "name": "RCB King Kohli",
+    "category": "Sports / cricket",
+    "finish": "Black / gold",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-32a937b358ae124bc327a8d5.jpg",
+    "sha256": "32a937b358ae124bc327a8d5e3c525b7dd91e72ac32977ec4ec4b7caa67ae088"
+  },
+  {
+    "id": "sample-ram-silver",
+    "name": "Lord Ram",
+    "category": "Devotional",
+    "finish": "Silver / dark engraving",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-ec8319024d696cabdc981ba8.jpg",
+    "sha256": "ec8319024d696cabdc981ba8783159e7c525c15708399151795b078ae25a709a"
+  },
+  {
+    "id": "sample-ace-spades",
+    "name": "Ace of Spades",
+    "category": "Playing cards",
+    "finish": "Black / gold",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-b906b5a102895321a71808a2.jpg",
+    "sha256": "b906b5a102895321a71808a2b76de943d516ca57c28d55c2d84c21c9d58c1cd9"
+  },
+  {
+    "id": "sample-crown-seven",
+    "name": "Crown Seven",
+    "category": "Minimal / crown",
+    "finish": "Brushed gold / black",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-6a449e74fd1dfef6898e68bf.jpg",
+    "sha256": "6a449e74fd1dfef6898e68bf0c6a2ee9affcef42fdc33c41f3e92c7091fe18aa"
+  },
+  {
+    "id": "sample-bitcoin-circuit",
+    "name": "Bitcoin Circuit",
+    "category": "Trading / crypto",
+    "finish": "Gold / light engraving",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-b7b834616777277bff21ef61.jpg",
+    "sha256": "b7b834616777277bff21ef6123eb3af81ae37a5b07911118fd603911397e773e"
+  },
+  {
+    "id": "sample-sports-car",
+    "name": "Sports Car",
+    "category": "Cars",
+    "finish": "Gold / dark engraving",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-182898242271f95c363bbed5.jpg",
+    "sha256": "182898242271f95c363bbed5f369fb82c6e55e68318cda7194a1ad1be47862d0"
+  },
+  {
+    "id": "sample-rdr",
+    "name": "Red Dead Redemption",
+    "category": "Gaming / colour print",
+    "finish": "Red / yellow / full colour",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-8dbf6b1fa1a64e2f516b7d8d.jpg",
+    "sha256": "8dbf6b1fa1a64e2f516b7d8d17b61770fabc821a53a05e81c5516fa37bb2afac"
+  },
+  {
+    "id": "sample-bitcoin-gold",
+    "name": "Bitcoin",
+    "category": "Trading / crypto",
+    "finish": "Gold / black",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-93b31cbc3a38c9de60cf3fb8.jpg",
+    "sha256": "93b31cbc3a38c9de60cf3fb80f0a940edf9c4cbe645385393a0e2beecbd5b071"
+  },
+  {
+    "id": "sample-dragon-silver",
+    "name": "Dragon and Wolf",
+    "category": "Animals / fantasy",
+    "finish": "Silver / black",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-a73156c139c3544f23cf19f4.jpg",
+    "sha256": "a73156c139c3544f23cf19f40d73ff2a8fdd90ad9f61f4154b18d74c48fe12fe"
+  },
+  {
+    "id": "sample-marathi-seal",
+    "name": "Marathi Seal",
+    "category": "Marathi / identity",
+    "finish": "Black / gold",
+    "asset_kind": "sample_photo",
+    "filename": "pilot-sample-5a94dbbb0d341fb63c101f73.jpg",
+    "sha256": "5a94dbbb0d341fb63c101f73ca351f27919fb57f1ad851a16a351dc83cfc5463"
+  }
+]

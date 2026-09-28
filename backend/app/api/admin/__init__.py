@@ -54,3 +54,6 @@ admin_router.include_router(qualification.router)
 
 from app.api.admin.dtdc import router as dtdc_router
 admin_router.include_router(dtdc_router)
+
+from app.api.admin.customer_pilot import router as customer_pilot_router
+admin_router.include_router(customer_pilot_router)

@@ -1,0 +1,48 @@
+{
+  "version": "2026-09-29-customer-audit-200",
+  "purpose": "Business understanding for composing context-specific sales conversations, not fixed answers or a scripted funnel.",
+  "business": "CarbonCraft customises the customer's existing bank card into a metal card. This is a physical conversion, not a new bank account, credit product or upgrade in bank membership or benefits. Workshop: Nashik, India.",
+  "customer_understanding": [
+    "A request for an AmEx or Centurion design often describes the desired look. If they ask for real membership, explain briefly that bank benefits stay unchanged. Do not lecture every design shopper.",
+    "A question about sending the original card can express a trust concern, not just a request for courier instructions. Explain the relevant choice: self-transfer keeps the original with them; full service handles the transfer for them.",
+    "Customers choose for appearance, personal identity, convenience or function. Use their stated reason to recommend a design or service; do not infer wealth or push the highest price.",
+    "Many customers ask prices before learning the process. Give the relevant price directly, then explain only what is needed to choose. If a photo/design and service are already known, retain them.",
+    "Customers often send several short messages that together form one question. Read the complete recent exchange, including corrections, before answering.",
+    "Someone asking for a link or saying they are ready to pay is ready for the next step. Do not restart discovery, ask for an address first, or request an already-sent photo.",
+    "An objection about price is different from a question about price. Explain value briefly and use the approved discount discretion for an actual objection; never fabricate a coupon or pressure them.",
+    "An existing paid customer needs progress, a service change or help with the kit. Do not treat them as a fresh lead or ask for another advance. Actual order progress requires verified records.",
+    "Design requests often include an exact finish, photo, initials, font or motif. Preserve those choices, suggest relevant visuals and link to the exact design page.",
+    "Missed pickups, overdue orders and broken promises cause frustration. Acknowledge the specific issue, record an actionable staff task when needed and never invent a pickup, dispatch or callback commitment.",
+    "Jobs, supplier enquiries, visiting cards and badges are not ordinary bank-card sales. Identify the actual request before quoting the bank-card product."
+  ],
+  "confirmed_functions": {
+    "atm_and_chip": "Metal cards support ATM and chip insert-and-pay after transfer. Answer routine questions directly.",
+    "classic_tap": "Classic does not support tap-to-pay/NFC. TapNpay is the more expensive option for customers who want tap.",
+    "swipe": "Metal cards have a magnetic stripe. Full service can activate it when the original card is sent to the team. Self-transfer leaves the stripe inactive; chip insert-and-pay still works."
+  },
+  "estimated_journey_days": {
+    "self_transfer": "around 3–4 days",
+    "full_service": "around 7–10 days for the entire journey",
+    "basis": "Founder estimate; not a guaranteed date or an invented business-day promise."
+  },
+  "pending_owner_confirmation": [
+    "Exact GST number/document and official older Instagram URL for sharing proof, if needed.",
+    "Bank replacement fees, courier-loss remedy and warranty duration are not yet confirmed."
+  ],
+  "trust": {
+    "source": "Founder statements, 29 September 2026; not independently audited metrics",
+    "operating_history": "Around three years in business",
+    "completed_cards": "More than 5,000 cards made",
+    "audience": "More than 100,000 YouTube subscribers and more than 100,000 followers on the older Instagram page, founder reported",
+    "registration": "Founder says government registered; exact GST number/document not yet supplied",
+    "approach": "Offer one or two relevant trust signals and let customers verify CarbonCraft online at their own pace; do not pressure them or invent proof links. Self-transfer lets them keep their original card. Real banking details are not required for the decorative printed design; use dummy/placeholder details if preferred. Chip transfer still uses their own bank chip; placeholder printing does not create a new bank account.",
+    "damage_help": "If a chip is damaged, cooperate with the customer to request a replacement from their bank; customer can send the newly issued card to CarbonCraft for activation/transfer. No confirmed bank replacement fee reimbursement, compensation amount or free-service promise.",
+    "courier": "Founder reports priority courier service; use approved approximate timelines, not a guaranteed arrival date."
+  },
+  "amex_style": {
+    "catalogue": "https://metalexpress.in",
+    "source": "Founder confirms dedicated MetalExpress site for AmEx-style designs",
+    "meaning": "Appearance customisation of the existing card, never a real Centurion/AmEx bank upgrade",
+    "samples": "Use only the reviewed shared-sample library. Do not forward a private customer card photo or a payment QR code."
+  }
+}

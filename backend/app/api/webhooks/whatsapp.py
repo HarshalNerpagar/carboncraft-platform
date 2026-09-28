@@ -167,11 +167,11 @@ async def receive_webhook(
             # Delivery receipts -> ticks on the stored outbound messages.
             background_tasks.add_task(process_message_statuses, statuses)
         if has_payment:
-            for s in statuses:
+            for s, payment_phone_id in payload.get_statuses_with_phone_number_id():
                 if s.payment:
                     logger.info("=== PAYMENT STATUS UPDATE DETECTED ===", message_id=s.id)
                     background_tasks.add_task(
-                        process_payment_status_update, s.payment.model_dump()
+                        process_payment_status_update, s.payment.model_dump(), payment_phone_id
                     )
 
     return {"status": "ok"}
@@ -473,14 +473,22 @@ async def process_incoming_messages(
                     reply_to_message_id=reply_to_message_id,
                     commit=False,
                 )
-                from app.services.qualification_live import record_inbound
-                qualification_session_id = await record_inbound(
+                from app.services.customer_pilot import record_inbound as pilot_record_inbound
+                pilot_owned = await pilot_record_inbound(
                     db, conv_locked, channel, brand, customer, incoming_msg,
-                    reply_id=parsed.get("reply_id"),
-                    context_id=message.context.id if message.context else None,
                     provider_timestamp=message.timestamp,
+                    interactive_reply_id=(message.interactive or {}).get("button_reply", {}).get("id") if message.type == "interactive" else None,
                 )
-                if qualification_session_id is not None:
+                qualification_session_id = None
+                if not pilot_owned:
+                    from app.services.qualification_live import record_inbound
+                    qualification_session_id = await record_inbound(
+                        db, conv_locked, channel, brand, customer, incoming_msg,
+                        reply_id=parsed.get("reply_id"),
+                        context_id=message.context.id if message.context else None,
+                        provider_timestamp=message.timestamp,
+                    )
+                if pilot_owned or qualification_session_id is not None:
                     greet_ctx = None
                 # Message and durable flow event commit together before any queue/HTTP work.
                 await db.commit()
@@ -626,7 +634,7 @@ async def process_incoming_messages(
             )
 
 
-async def process_payment_status_update(payment_data: dict) -> None:
+async def process_payment_status_update(payment_data: dict, phone_number_id: str | None = None) -> None:
     """
     Process payment status update from WhatsApp UPI payments.
 
@@ -640,8 +648,8 @@ async def process_payment_status_update(payment_data: dict) -> None:
         )
 
         reference_id = payment_data.get("reference_id")
-        transaction = payment_data.get("transaction", {})
-        amount_data = payment_data.get("amount", {})
+        transaction = payment_data.get("transaction") or {}
+        amount_data = payment_data.get("amount") or {}
 
         if not reference_id:
             logger.warning("Payment update missing reference_id")
@@ -663,7 +671,7 @@ async def process_payment_status_update(payment_data: dict) -> None:
             "DECLINED": "failed",
         }
 
-        status = status_map.get(transaction_status, "failed")
+        status = status_map.get(str(transaction_status).lower(), "unknown")
 
         logger.info(
             "Payment status parsed",
@@ -681,6 +689,9 @@ async def process_payment_status_update(payment_data: dict) -> None:
                 transaction_id=transaction_id,
                 status=status,
                 amount_paise=amount_paise,
+                currency=payment_data.get("currency"),
+                amount_offset=amount_data.get("offset", 100),
+                phone_number_id=phone_number_id,
             )
 
             logger.info(
@@ -694,6 +705,9 @@ async def process_payment_status_update(payment_data: dict) -> None:
             error=str(e),
             traceback=traceback.format_exc(),
         )
+        # Let the durable queue retry transient accounting failures. Successful
+        # receipts and notification attempts are idempotent on replay.
+        raise
 
 
 # NOTE: All AI auto-reply helpers (Claude Agent dispatch, AI response

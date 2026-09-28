@@ -20,6 +20,9 @@
 :80 {
     @api host api-dashboard.carboncraft.in
     handle @api {
+        # Worker bridge is host-loopback only, never a public dashboard API.
+        @pilot_internal path /internal/customer-pilot /internal/customer-pilot/*
+        respond @pilot_internal 404
         # Allow 25MB request body for file uploads (16MB WhatsApp limit + overhead)
         request_body {
             max_size 25MB
