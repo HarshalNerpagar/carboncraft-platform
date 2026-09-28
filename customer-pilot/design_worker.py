@@ -77,6 +77,7 @@ def generate(config, job):
         environment = {"HOME": str(config.home), "CODEX_HOME": str(config.codex_home),
             "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
         started = time.time()
+        monotonic_started = time.monotonic()
         with (temp / "events").open("wb") as out, (temp / "errors").open("wb") as err:
             process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err,
                 cwd=workspace, env=environment, start_new_session=True)
@@ -89,7 +90,8 @@ def generate(config, job):
                 worker.kill_process_group(process)
                 raise
         if process.returncode != 0:
-            raise worker.WorkerError("design_generation_failed")
+            metrics = worker.read_metrics(temp / "events", temp / "errors", monotonic_started, prompt)
+            raise worker.WorkerError("design_" + metrics.get("failure_category", "generation_failed"))
         try:
             value = json.loads(result.read_bytes()[:worker.MAX_OUTPUT_BYTES])
             path, raw = generated_file(config, value.get("image_path"), started)
@@ -106,7 +108,7 @@ def generate(config, job):
         return base64.b64encode(raw).decode("ascii")
 
 
-def process_one(config, bridge):
+def process_one(config, bridge, circuit=None):
     job = bridge.post("/designs/claim", {}, timeout=90).get("job")
     if not job:
         return False
@@ -115,6 +117,8 @@ def process_one(config, bridge):
         encoded = generate(config, job)
     except Exception as exc:
         code = str(exc) if isinstance(exc, worker.WorkerError) else "design_worker_failed"
+        if circuit:
+            circuit.update(error=code)
         bridge.post("/designs/" + identifier + "/fail", {"lease_token": lease, "error_code": code})
         worker.log(code, job_id=identifier)
         return True
@@ -127,10 +131,13 @@ def main():
     os.umask(0o077)
     cfg = worker.Config.from_env()
     bridge = worker.Bridge(cfg)
+    circuit = worker.Circuit(cfg.home)
     while True:
         try:
-            process_one(cfg, bridge)
+            if circuit.ready():
+                process_one(cfg, bridge, circuit)
         except worker.WorkerError as exc:
+            circuit.update(error=str(exc))
             worker.log(str(exc))
         except Exception:
             worker.log("design_worker_unexpected_error")

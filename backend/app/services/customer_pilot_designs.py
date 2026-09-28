@@ -60,6 +60,7 @@ async def claim(db):
     candidates = (await db.execute(select(Job.id, Job.session_id).where(Job.status.in_((*ACTIVE, "sending")))
         .order_by(Job.created_at).limit(20))).all()
     for jid, sid in candidates:
+        await db.commit()
         conv, session = await pilot.lock_session(db, sid)
         job = await db.get(Job, jid, populate_existing=True)
         if job.status not in (*ACTIVE, "sending"):
@@ -103,7 +104,7 @@ async def claim(db):
             await db.flush()
             db.add(Outbound(id=uuid4(), run_id=delivery.id, ordinal=0, status="pending",
                 payload={"_local_media": job.filename, "type": "image", "image": {
-                    "caption": "🎨 *Your customised design — preview*\n\nAn AI-generated concept. Our designer will check it before production."}}))
+                    "caption": "🎨 *Your customised design: preview*\n\nAn AI-generated concept. Our designer will check it before production."}}))
             job.status, job.delivery_run_id = "sending", delivery.id
             await db.commit()
             await pilot.dispatch(db, delivery.id)

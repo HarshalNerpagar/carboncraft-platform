@@ -44,7 +44,7 @@ const adminNavItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/' },
   { icon: MessageSquare, label: 'Inbox', path: '/inbox' },
   { icon: ListFilter, label: 'Lead desk', path: '/lead-desk' },
-  { icon: Bot, label: 'Agent Pilot', path: '/agent-pilot' },
+  { icon: Bot, label: 'Sales & Support', path: '/agent-pilot' },
   { icon: Users, label: 'Customers', path: '/customers' },
   { icon: ShoppingBag, label: 'Orders', path: '/orders' },
   { icon: Truck, label: 'Logistics', path: '/logistics' },

@@ -1,6 +1,6 @@
-# Founder pilot Codex worker
+# CarbonCraft Codex workers
 
-This directory contains the isolated, single-concurrent Python standard-library worker for the founder-only WhatsApp pilot. It does not receive WhatsApp webhooks, decide recipient eligibility, send messages, create orders, charge money, or book couriers. The backend owns those decisions and must validate every returned proposal, including current ownership, conversation version, lease, recipient/channel allowlist, and simulated-action restrictions.
+This directory contains isolated Python standard-library workers for WhatsApp conversations and concept previews. Two chat threads can infer independently, with a separate single-flight image worker. They do not receive WhatsApp webhooks, decide recipient eligibility, send messages, create orders, charge money, or book couriers. The backend owns those decisions and must validate every returned proposal, including current ownership, conversation version, lease and recipient/channel binding.
 
 ## Runtime contract
 
@@ -11,7 +11,11 @@ All calls use `Authorization: Bearer <private token>` and JSON. The base URL mus
 3. `POST /internal/customer-pilot/jobs/{id}/complete` receives `{lease_token, proposal, model, latency_ms, metrics?}`. `proposal` must be a JSON object; backend schema/business validation remains mandatory.
 4. Model failure sends `POST /internal/customer-pilot/jobs/{id}/fail` with `{lease_token, error_code, metrics?}`. There is no automatic model retry or paid API fallback.
 
-A failed/ambiguous completion HTTP response is **not** followed by a fail callback or second inference. Backend lease recovery and outbound-message reconciliation must handle this state without duplicate sending. Polling repeats every three seconds with one job at a time. Claim responses must explicitly contain `job`; a malformed response is an error rather than silent idleness.
+A failed/ambiguous completion HTTP response is **not** followed by a fail callback or second inference. Backend lease recovery and outbound-message reconciliation must handle this state without duplicate sending. Each of the two chat threads polls every three seconds and owns one job at a time. Claim responses must explicitly contain `job`; a malformed response is an error rather than silent idleness.
+
+`runtime_health.py` reads the official App Server `account/rateLimits/read` endpoint at startup and every five minutes, without inference. Only plan category and usage-window percentages/durations/reset times are retained. A private mode-0600, file-locked `subscription-health.json` shares the circuit state across chat and image workers. An exhausted reported window pauses new claims until a fresh quota read confirms capacity; a usage/authentication error starts a five-minute cooldown, using a later known exhausted-window reset when available. Bridge errors pause claims for 30 seconds. Claimed work is never automatically replayed. The worker leaves remaining work queued for the backend to route. Production quota exhaustion can return eligible conversations to the existing WhatsApp flow; authentication failures require staff. There is no paid inference fallback. At most the already-running two chat jobs and one image job can finish after a circuit trip.
+
+Every 30 seconds the chat monitor posts `/internal/customer-pilot/runtime-health` with `state` (`ready`, `usage_limit`, `authentication`, `bridge_unavailable`), nullable epoch `cooldown_until`, and optional `quota` containing `plan_type`, `primary` and `secondary`. Windows contain only `used_percent`, `window_minutes`, `resets_at`. The backend timestamps this heartbeat for staff visibility. Unavailable introspection does not fabricate a remaining-token allowance; previously known cooldowns still apply.
 
 ## Configuration
 
@@ -36,7 +40,7 @@ Prompt input goes through stdin. Raw Codex stdout and stderr are captured in pri
 Deployment is a separate operation from adding these files. The included unit expects:
 
 - A dedicated unprivileged `carboncraft-pilot` user/group and private `/var/lib/carboncraft-pilot` home.
-- Root-owned worker installed at `/usr/local/lib/carboncraft-pilot/worker.py` and a working executable at `/usr/local/bin/carboncraft-codex`. Do not point the executable into `/root`, which the service cannot access. If the CLI is a launcher, its dependencies must also be readable outside `/root`.
+- Root-owned `worker.py` and `runtime_health.py` installed at `/usr/local/lib/carboncraft-pilot/`, and a working executable at `/usr/local/bin/carboncraft-codex`. Do not point the executable into `/root`, which the service cannot access. If the CLI is a launcher, its dependencies must also be readable outside `/root`.
 - User-owned mode-0600 `/var/lib/carboncraft-pilot/bridge-token` and `.codex/auth.json`, with `.codex` mode 0700.
 - A reachable loopback backend implementing the contract. The bearer token must match the backend secret.
 

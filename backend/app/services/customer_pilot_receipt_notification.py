@@ -1,4 +1,4 @@
-"""Deterministic payment acknowledgement through the founder pilot's scoped outbox.
+"""Deterministic payment acknowledgement through the agent's scoped outbox.
 
 Called only AFTER receipt accounting commits. The run's source is the actual
 outbound payment-link message, not a fabricated customer inbound; this preserves
@@ -62,8 +62,20 @@ async def notify_verified_payment(db, payment_id):
         return
     await pilot.cancel_pending(db, session, 'verified_payment_received')
     body = f"✅ *Payment received: {_inr(int(payment.amount * 100))}*"
-    body += ('\n\nPlease send your name and delivery address, including city, state and PIN code.'
-             if not order.shipping_address else '\n\nThank you. We have your delivery details.')
+    if binding.get('receipt_probe'):
+        body = ('✅ *₹1 test payment received and verified*\n\nThe payment confirmation is working.'
+                + '\nYour card orders and existing advance are unchanged. This test does not start production.')
+    elif binding.get('production_order'):
+        from app.services.customer_pilot_payments import details_link
+        body += f"\nOrder: *{order.order_number}*"
+        body += ('\n\nPlease add your engraving details and delivery address here:\n' + details_link(order)
+                 if not order.card_details_submitted_at else '\n\nThank you. We have your order details.')
+        if order.balance_due > 0:
+            timing = 'on delivery' if metadata.get('quote', {}).get('spec', {}).get('payment_plan') == 'cod' else 'once your card is ready, before dispatch'
+            body += f"\n\nRemaining {_inr(int(order.balance_due * 100))} {timing}."
+    else:
+        body += ('\n\nPlease send your name and delivery address, including city, state and PIN code.'
+                 if not order.shipping_address else '\n\nThank you. We have your delivery details.')
     run = Run(id=uuid4(), session_id=session.id, message_id=source.id, revision=session.revision,
         status='sending', leased_until=pilot.now() + timedelta(seconds=180),
         proposal={'reply': body, 'rendered_reply': body, 'request_human': False,

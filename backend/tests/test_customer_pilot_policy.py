@@ -25,7 +25,7 @@ def spec(**changes):
 def proposal(**changes):
     values = dict(reply="Haan, aapka design dekh kar sahi option bata sakte hain.",
                   memory_summary="Customer prefers Roman-script Hinglish.", quote=None,
-                  design_ids=[], design_request=None, resource_ids=[], button_ids=[], tasks=[], request_human=False, payment_offer=False, shipping_address=None)
+                  design_ids=[], design_request=None, lead=None, resource_ids=[], button_ids=[], tasks=[], request_human=False, payment_offer=False, shipping_address=None)
     return policy.PilotProposal(**(values | changes))
 
 

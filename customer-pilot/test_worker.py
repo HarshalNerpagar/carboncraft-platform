@@ -166,6 +166,26 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(worker.process_one(self.config, bridge))
             infer.assert_not_called()
 
+    def test_parallel_inference_keeps_conversation_outputs_isolated(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        barrier, workspaces = threading.Barrier(2), []
+        def launch(command, **kwargs):
+            workspaces.append(kwargs["cwd"])
+            result = Path(command[command.index("--output-last-message") + 1])
+            process = Mock(returncode=0, pid=12345)
+            def communicate(input, timeout):
+                barrier.wait(timeout=3)
+                result.write_text(json.dumps({"reply": input.decode()}))
+            process.communicate.side_effect = communicate
+            return process
+        jobs = [dict(self.job, prompt="customer-one"), dict(self.job, prompt="customer-two")]
+        with patch.object(worker.subprocess, "Popen", side_effect=launch), ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(lambda job: worker.infer(self.config, job)[0]["reply"], jobs))
+        self.assertEqual(replies, ["customer-one", "customer-two"])
+        self.assertEqual(len(set(workspaces)), 2)
+        self.assertEqual(list(self.config.work_dir.iterdir()), [])
+
     def test_malformed_claim_fails_closed(self):
         bridge = Mock()
         bridge.post.return_value = {}

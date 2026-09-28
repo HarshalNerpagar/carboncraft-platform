@@ -17,6 +17,7 @@ class PilotSession(Base):
     owner: Mapped[str] = mapped_column(String(16), default="pilot")
     revision: Mapped[int] = mapped_column(Integer, default=0)
     summary: Mapped[str] = mapped_column(Text, default="")
+    lead: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -78,4 +79,16 @@ class PilotDesignJob(Base):
     filename: Mapped[str | None] = mapped_column(String(100), nullable=True)
     error: Mapped[str | None] = mapped_column(String(80), nullable=True)
     delivery_run_id: Mapped[UUID | None] = mapped_column(ForeignKey("customer_pilot_runs.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PilotFollowup(Base):
+    __tablename__ = "customer_pilot_followups"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(ForeignKey("customer_pilot_sessions.id"), index=True)
+    source_run_id: Mapped[UUID] = mapped_column(ForeignKey("customer_pilot_runs.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(24), default="scheduled", index=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    delivered_run_id: Mapped[UUID | None] = mapped_column(ForeignKey("customer_pilot_runs.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

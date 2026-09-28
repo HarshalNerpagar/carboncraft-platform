@@ -1,5 +1,5 @@
 {
-  "version": "2026-09-29-customer-audit-200",
+  "version": "2026-09-29-production",
   "purpose": "Business understanding for composing context-specific sales conversations, not fixed answers or a scripted funnel.",
   "business": "CarbonCraft customises the customer's existing bank card into a metal card. This is a physical conversion, not a new bank account, credit product or upgrade in bank membership or benefits. Workshop: Nashik, India.",
   "customer_understanding": [
@@ -17,7 +17,7 @@
   ],
   "confirmed_functions": {
     "atm_and_chip": "Metal cards support ATM and chip insert-and-pay after transfer. Answer routine questions directly.",
-    "classic_tap": "Classic does not support tap-to-pay/NFC. TapNpay is the more expensive option for customers who want tap.",
+    "classic_tap": "Classic metal cards do not support tap-to-pay/NFC. TapNpay is the more expensive option for customers who want tap.",
     "swipe": "Metal cards have a magnetic stripe. Full service can activate it when the original card is sent to the team. Self-transfer leaves the stripe inactive; chip insert-and-pay still works."
   },
   "estimated_journey_days": {

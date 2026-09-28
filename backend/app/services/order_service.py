@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -48,6 +48,10 @@ class OrderService:
         """
         now = datetime.utcnow()
         prefix = f"{brand_prefix}-{now.strftime('%y%m')}-"
+        # All creation paths share this transaction lock, including concurrent
+        # storefront and conversational checkout. Keep it until INSERT commits.
+        await self.db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                              {"key": "order-number:" + prefix})
 
         # Get the maximum order number for this month prefix
         # Extract the numeric part and find max

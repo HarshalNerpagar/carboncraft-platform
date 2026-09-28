@@ -137,6 +137,19 @@ class DesignRequest(_StrictModel):
         return value
 
 
+class LeadAssessment(_StrictModel):
+    heat: Literal["hot", "warm", "cold", "unknown"]
+    intent: Literal["buying", "browsing", "support", "not_interested", "other"]
+    goal: str = Field(max_length=200)
+    reason: str = Field(max_length=400)
+    next_action: str = Field(max_length=240)
+
+    @field_validator("goal", "reason", "next_action")
+    @classmethod
+    def safe_text(cls, value):
+        return _validate_no_secrets(value)
+
+
 class PilotProposal(_StrictModel):
     """Only proposals: no executable tools or free-form actions are accepted."""
 
@@ -145,6 +158,7 @@ class PilotProposal(_StrictModel):
     quote: QuoteSpec | None
     design_ids: list[str] = Field(max_length=3)
     design_request: DesignRequest | None
+    lead: LeadAssessment | None
     resource_ids: list[Literal["order_guide", "self_transfer"]] = Field(max_length=2)
     button_ids: list[Literal["pricing", "designs", "services", "order_guide", "self_transfer", "human", "advance", "cod"]] = Field(max_length=3)
     tasks: list[TaskProposal] = Field(max_length=3)
@@ -250,6 +264,9 @@ def render_reply(reply: str, quote: QuoteBreakdown | None) -> str:
     quote-specific slot always requires a validated QuoteSpec; no model arithmetic.
     """
     validate_reply_text(reply)
+    # Founder copy requirements apply even if the model reuses old wording.
+    reply = reply.replace("—", ". ")
+    reply = re.sub(r"\bClassic\b(?!\s+metal\s+card)", "Classic metal card", reply, flags=re.I)
     values = dict(LINK_SLOTS)
     for key, tier, service, custom in (
         ("classic_self", "classic", "self", False), ("classic_full", "classic", "full", False),

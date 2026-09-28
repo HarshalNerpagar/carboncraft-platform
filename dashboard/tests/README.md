@@ -54,3 +54,13 @@ native Chromium clipboard-image paste, local preview, cancellation, captions,
 failed-send retry, duplicate-send protection, plain text paste, validation, and
 object-URL cleanup. All customer-facing requests are intercepted; nothing is sent
 to WhatsApp. The app uses the user's paste event, not background clipboard reads.
+
+## Sales & Support agent desk
+
+Run `node tests/agent-desk.mjs`. This serves the dashboard locally and supplies
+synthetic authenticated API data; all external requests and WebSockets are
+blocked. Checks cover desktop/mobile rendering, hosted-payment readiness,
+attention filtering, order deep links, lead reviews, task resolution, follow-up
+cancellation, ownership controls, audit details, search, and disabled controls
+when refreshed data is unavailable. Screenshots stay in the private pilot output
+directory. No actual messages, orders, payment requests, or customer data are used.

@@ -82,3 +82,9 @@ Founder confirmed blank cards are imported from **China** and engraved by Carbon
 - Damaged chip: cooperate with replacement issuance through the customer's bank; they can send the newly issued card for transfer. No blanket bank-fee reimbursement, free redo or compensation amount was authorized. Priority courier is founder-reported, not an arrival guarantee.
 - AmEx-style range has the dedicated owned site https://metalexpress.in. Suggest it and reviewed direct sample photos; do not imply a new bank account, membership or privileges. Do not invent a cross-brand order or apply unverified MetalExpress guarantees.
 - Founder explicitly requested a categorized reusable image library drawn from human-shared sample messages. Review each selected photo; exclude customer banking/identity data, payment QR codes and receipts.
+
+## Production direction, 29 September 2026
+
+Use “metal card” by default and “Classic metal card” for comparisons; no bare “Classic” or em dashes in customer copy. Payment explanations must state the advance and balance timing, with the actual COD surcharge when offering COD. Normal metal-card advance remains ₹1,000; TapNpay ₹2,000; optional pickup ₹400 separate. After verified advance, use the secure engraving/address form instead of collecting those details through the model. Routine reassurance mentions no PIN or OTP; omit CVV from that reassurance while retaining sensitive-data redaction and secure handling.
+
+The founder authorized wider production and automatic fallback to the existing WhatsApp flow on exhausted subscription allowance. Confirmed account tier: Pro 20×. Preserve human ownership, existing commercial state and opt-out. A separate ₹1 receipt test on the founder's existing test number was explicitly authorized; it is not a card purchase or partial payment on the older advance. See PRODUCTION-ROLLOUT-2026-09-29.md.

@@ -2,7 +2,7 @@
 import hashlib
 import hmac
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -69,6 +69,80 @@ async def complete(job_id: UUID, body: Completion, db=Depends(worker_db)):
 @router.post("/jobs/{job_id}/fail")
 async def fail(job_id: UUID, body: Failure, db=Depends(worker_db)):
     return await pilot.fail_run(db, job_id, body.lease_token, body.error_code, safe_metrics(body.metrics))
+
+
+class QuotaWindow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    used_percent: float = Field(ge=0, le=100)
+    window_minutes: int = Field(ge=1, le=1000000)
+    resets_at: int = Field(ge=0)
+
+
+class Quota(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_type: str = Field(default="unknown", max_length=32, pattern=r"^[a-z0-9_-]+$")
+    primary: QuotaWindow | None = None
+    secondary: QuotaWindow | None = None
+
+
+class RuntimeHealth(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: Literal["ready", "usage_limit", "authentication", "bridge_unavailable"]
+    cooldown_until: int | None = Field(default=None, ge=0)
+    quota: Quota | None = None
+
+
+@router.post("/runtime-health")
+async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
+    from sqlalchemy import select
+    from app.models import SystemSettings
+    from app.models.customer_pilot import PilotSession as Session, PilotRun as Run, PilotTask as Task
+    from uuid import uuid4
+    settings = await db.scalar(select(SystemSettings).where(SystemSettings.id == 1).with_for_update())
+    cfg = dict(settings.customer_pilot or {})
+    health = body.model_dump(exclude_none=True)
+    health["updated_at"] = pilot.now().isoformat()
+    if not body.quota and (cfg.get("runtime_health") or {}).get("quota"):
+        health["quota"] = cfg["runtime_health"]["quota"]
+    cfg["runtime_health"] = health
+    settings.customer_pilot = cfg
+    await db.commit()
+    from app.services.customer_pilot_fallback import quota_fallback, activate
+    if quota_fallback(cfg):
+        # Switch only AI-owned sales conversations. The helper preserves staff,
+        # commercial state and uncertain sends and replays a genuine unanswered
+        # inbound at most once through the old flow's durable deduplication.
+        ids = (await db.scalars(select(Session.id).where(Session.owner == "pilot",
+            Session.status == "active").order_by(Session.updated_at).limit(500))).all()
+        legacy_ids = []
+        for sid in ids:
+            await db.commit()
+            conv, session = await pilot.lock_session(db, sid)
+            if session.owner != "pilot" or session.status != "active":
+                continue
+            legacy_id = await activate(db, cfg, conv, session)
+            if legacy_id:
+                legacy_ids.append(legacy_id)
+        await db.commit()
+        from app.services.qualification_live import enqueue_session
+        for legacy_id in legacy_ids:
+            await enqueue_session(legacy_id)
+    elif pilot.runtime_blocked(cfg):
+        # Account limits are operational failures, not a reason to silently leave
+        # queued customer messages unanswered. Retire queued work into staff tasks.
+        rows = (await db.execute(select(Run.session_id, Run.id).where(Run.status == "queued").limit(100))).all()
+        for sid, rid in rows:
+            await db.commit()
+            conv, session = await pilot.lock_session(db, sid)
+            run = await db.get(Run, rid, populate_existing=True)
+            if run.status != "queued" or not await pilot.scoped(db, cfg, conv):
+                continue
+            await pilot.cancel_pending(db, session, "runtime_unavailable")
+            session.status, session.owner, conv.needs_attention = "paused", "human", True
+            db.add(Task(id=uuid4(), session_id=sid, run_id=rid, kind="other", status="open",
+                title="Customer needs a staff reply", summary="Assistant capacity/authentication is unavailable. Please answer the queued customer message."))
+        await db.commit()
+    return {"status": "recorded"}
 
 
 class DesignCompletion(BaseModel):

@@ -30,7 +30,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason="Req
 
 def proposal(**changes):
     return dict(reply="Haan, aapke liye options dekhte hain.", memory_summary="Prefers Hinglish.",
-                quote=None, design_ids=[], design_request=None, resource_ids=[], button_ids=[], tasks=[], request_human=False, payment_offer=False, shipping_address=None) | changes
+                quote=None, design_ids=[], design_request=None, lead=None, resource_ids=[], button_ids=[], tasks=[], request_human=False, payment_offer=False, shipping_address=None) | changes
 
 
 @pytest_asyncio.fixture
@@ -279,7 +279,7 @@ async def test_untrusted_proposals_only_produce_a_fixed_failure_notice(pilot, in
         tasks = list(await db.scalars(select(Task).where(Task.run_id == run.id)))
         assert len(tasks) == 1 and tasks[0].kind == "other"
     assert len(pilot.sent) == 1
-    assert pilot.sent[0]["text"]["body"] == "Sorry, my reply got stuck. Your question is saved for review—you don't need to repeat it."
+    assert pilot.sent[0]["text"]["body"] == "Sorry, my reply got stuck. Your question is saved for our team to review. You don't need to repeat it."
 
 
 async def test_human_takeover_invalidates_inflight_inference(pilot):

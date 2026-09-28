@@ -1,65 +1,62 @@
 import api from './api';
 
 export type PilotValue = string | number | boolean | null | PilotValue[] | { [key: string]: PilotValue };
-
+export interface PilotLead {
+  heat: 'hot' | 'warm' | 'cold' | 'unknown';
+  intent: 'buying' | 'browsing' | 'support' | 'not_interested' | 'other';
+  goal?: string;
+  reason: string;
+  next_action?: string;
+  source: string;
+  updated_at?: string;
+}
+export interface PilotFollowup { id: string; status: string; due_at: string; reason: string; }
+export interface PilotOrder {
+  id: string; order_number: string; status: string; payment_status: string;
+  amount_inr: string; advance_paid_inr: string; balance_paid_inr: string;
+  payment_verified: boolean; details_received: boolean; address_received: boolean; needs_review: boolean;
+}
+export interface PilotDesign { id: string; status: string; brief: string; finish_id: string; error: string | null; created_at: string; }
 export interface PilotSession {
-  id: string;
-  conversation_id: string;
-  status: string;
-  owner: string;
-  updated_at: string;
-  summary: string | null;
-  last_error: string | null;
-  last_inbound_at: string | null;
-  last_reply_at: string | null;
+  id: string; conversation_id: string; status: string; owner: string; updated_at: string;
+  summary: string | null; last_error: string | null; last_inbound_at: string | null; last_reply_at: string | null;
+  customer_name: string; phone_masked: string; needs_attention: boolean; open_task_count: number;
+  lead: PilotLead | null; last_action: { status: string; reply: string | null; created_at: string } | null;
+  design_jobs: PilotDesign[]; orders: PilotOrder[]; followups?: PilotFollowup[];
 }
-
 export interface PilotTask {
-  id: string;
-  session_id: string;
-  kind: string;
-  title: string;
-  summary: string;
-  status: string;
-  created_at: string;
-  resolution_note?: string | null;
+  id: string; session_id: string; kind: string; title: string; summary: string; status: string;
+  created_at: string; resolution_note?: string | null;
 }
-
 export interface PilotRun {
-  id: string;
-  session_id: string;
-  status: string;
-  created_at: string;
-  reply: string | null;
-  quote: PilotValue;
-  metrics?: PilotValue;
-  designs: PilotValue;
-  tasks: PilotValue;
-  error: string | null;
-  latency_ms: number | null;
+  id: string; session_id: string; status: string; created_at: string; reply: string | null;
+  quote: PilotValue; metrics?: PilotValue; designs: PilotValue; tasks: PilotValue; error: string | null; latency_ms: number | null;
 }
-
+export interface QuotaWindow { used_percent: number; window_minutes: number; resets_at: number; }
 export interface AgentPilotOverview {
-  enabled: boolean;
-  configured: boolean;
-  recipient_masked: string | null;
-  model: string | null;
-  mode: 'simulation';
-  real_payments: boolean;
-  native_payment_ready: boolean;
-  sessions: PilotSession[];
-  tasks: PilotTask[];
-  recent_runs: PilotRun[];
+  enabled: boolean; configured: boolean; recipient_masked: string | null; model: string | null;
+  mode: 'production' | 'founder_pilot' | 'simulation'; real_payments: boolean; native_payment_ready: boolean;
+  payment_mechanism: string; payment_ready: boolean;
+  sessions: PilotSession[]; tasks: PilotTask[]; recent_runs: PilotRun[];
+  total_sessions: number; offset: number; limit: number;
+  subscription_tier?: string | null;
+  usage_today: { runs: number; measured_runs: number; input_tokens: number; cached_input_tokens: number; output_tokens: number;
+    failed_runs: number; average_latency_ms: number | null; since: string; sample_capped: boolean; };
+  runtime_health?: { state: string; cooldown_until?: number | null; updated_at?: string;
+    quota?: { plan_type?: string; primary?: QuotaWindow; secondary?: QuotaWindow; }; } | null;
 }
-
-export async function getAgentPilot(signal?: AbortSignal): Promise<AgentPilotOverview> {
-  return (await api.get('/customer-pilot', { signal })).data;
+export async function getAgentPilot(signal?: AbortSignal, offset = 0): Promise<AgentPilotOverview> {
+  return (await api.get('/customer-pilot', { signal, params: { offset, limit: 100 } })).data;
 }
-
 export async function controlPilotSession(id: string, action: 'pause' | 'resume'): Promise<void> {
   await api.post(`/customer-pilot/sessions/${encodeURIComponent(id)}/control`, { action });
 }
-
 export async function resolvePilotTask(id: string, note: string): Promise<void> {
   await api.post(`/customer-pilot/tasks/${encodeURIComponent(id)}/resolve`, { note });
+}
+export async function reviewPilotLead(id: string, review: Pick<PilotLead, 'heat' | 'intent' | 'reason'>): Promise<void> {
+  await api.post(`/customer-pilot/sessions/${encodeURIComponent(id)}/lead`, review);
+}
+export async function cancelPilotFollowup(id: string): Promise<void> {
+  await api.post(`/customer-pilot/followups/${encodeURIComponent(id)}/cancel`);
 }

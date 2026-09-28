@@ -1,0 +1,125 @@
+/** Agent desk browser acceptance: synthetic data, no external requests or messages. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { mkdir } from 'node:fs/promises';
+import { chromium } from 'playwright';
+const root = fileURLToPath(new URL('../', import.meta.url));
+const base = 'http://127.0.0.1:5194';
+const output = '/opt/carboncraft/output/customer-support-pilot/agent-desk-2026-09-29';
+await mkdir(output, { recursive: true, mode: 0o700 });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '5194', '--strictPort'], { cwd: root, env: { ...process.env, VITE_API_URL: `${base}/api/v1/admin` }, stdio: 'ignore' });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let browser;
+const now = new Date().toISOString();
+const task = { id: 'task-one', session_id: 'session-two', kind: 'order_ready', title: 'Paid order ready for review', summary: 'Advance verified. Review the approved design before engraving.', status: 'open', created_at: now, resolution_note: null };
+function makeSession(id, name, changes = {}) {
+  return { id: `session-${id}`, conversation_id: `conversation-${id}`, status: 'active', owner: 'pilot', updated_at: now,
+    summary: 'Customer wants a black and gold metal card with their initials. Prefers self-transfer and asked how to confirm the order.', last_error: null,
+    last_inbound_at: now, last_reply_at: now, customer_name: name, phone_masked: '•••• 0000', needs_attention: false, open_task_count: 0,
+    lead: { heat: 'hot', intent: 'buying', goal: 'Black and gold metal card with initials', reason: 'Chose a finish and asked for the advance payment link.', next_action: 'Confirm the ₹1,000 advance, then collect delivery and card details.', source: 'model_assessment', updated_at: now },
+    last_action: { status: 'sent', reply: 'You can confirm your order with ₹1,000 advance. The balance is due when your card is ready.', created_at: now },
+    design_jobs: [{ id: 'design-one', status: 'sent', brief: 'A clean gold monogram on a black metal card.', finish_id: 'black_brass', created_at: now, error: null }],
+    orders: [], followups: [{ id: 'followup-one', due_at: now, status: 'scheduled', reason: 'Offer help with the selected design if the customer has questions.' }], ...changes };
+}
+const first = makeSession('one', 'Aarav · test customer');
+const second = makeSession('two', 'Meera · test customer', { needs_attention: true, open_task_count: 1, owner: 'human', status: 'paused', lead: { heat: 'warm', intent: 'support', goal: 'Confirm delivery details for a paid order', reason: 'Advance verified. Asked for help with the details form.', next_action: 'Check submitted details and confirm the next production step.', source: 'staff_review', updated_at: now }, followups: [], orders: [{ id: 'order-two', order_number: 'CC-TEST-1024', status: 'confirmed', payment_status: 'advance_paid', amount_inr: '3499', advance_paid_inr: '1000', balance_paid_inr: '0', payment_verified: true, address_received: true, details_received: false, needs_review: true }] });
+const third = makeSession('three', 'Rohan · test customer', { lead: { heat: 'cold', intent: 'browsing', goal: 'Explore metal card designs', reason: 'Browsing examples with no stated buying timeline.', next_action: 'Wait for the customer to choose a design.', source: 'model_assessment', updated_at: now }, design_jobs: [], followups: [] });
+const data = { enabled: true, configured: true, recipient_masked: '•••• 0000', model: 'gpt-6-astra', subscription_tier: 'pro_20x', mode: 'production', real_payments: true, native_payment_ready: true, payment_ready: true, payment_mechanism: 'hosted_link', sessions: [first, second, third], tasks: [task], recent_runs: [{ id: 'run-one', session_id: first.id, status: 'sent', created_at: now, reply: first.last_action.reply, quote: { currency: 'INR', total_paise: 299900, pay_now_paise: 100000 }, metrics: { input_tokens: 14868, output_tokens: 229 }, designs: [], tasks: [], error: null, latency_ms: 8800 }], total_sessions: 3, offset: 0, limit: 100,
+  usage_today: { runs: 42, measured_runs: 40, input_tokens: 594720, cached_input_tokens: 438272, output_tokens: 9160, failed_runs: 1, average_latency_ms: 8800, since: now, sample_capped: false },
+  runtime_health: { state: 'ready', updated_at: now, quota: { primary: { used_percent: 24, window_minutes: 300, resets_at: Math.floor(Date.now()/1000) + 7200 }, secondary: { used_percent: 18, window_minutes: 10080, resets_at: Math.floor(Date.now()/1000) + 86400 } } } };
+try {
+  for (let i = 0; i < 160; i++) { try { if ((await fetch(base)).ok) break; } catch {} await wait(100); }
+  browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  const page = await browser.newPage({ viewport: { width: 1512, height: 1100 } });
+  const errors = [], posts = [];
+  let fail = false;
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.routeWebSocket(/.*/, () => {});
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) return route.abort();
+    if (!url.pathname.includes('/api/')) return route.continue();
+    const path = url.pathname.split('/admin').pop();
+    const method = route.request().method();
+    let body = {};
+    let status = 200;
+    if (path === '/auth/refresh') body = { agent: { id: 'test-admin', name: 'Test admin', role: 'admin', is_active: true } };
+    else if (path === '/brands') body = { brands: [{ id: 'brand-test', slug: 'carboncraft', name: 'CarbonCraft', color: '#333' }] };
+    else if (path === '/auth/agents') body = { agents: [] };
+    else if (path === '/customer-pilot' && method === 'GET') { body = data; if (fail) status = 503; }
+    else if (path.startsWith('/customer-pilot/') && method === 'POST') {
+      const payload = route.request().postDataJSON();
+      posts.push({ path, payload });
+      if (path.endsWith('/control')) { first.owner = payload.action === 'pause' ? 'human' : 'pilot'; first.status = payload.action === 'pause' ? 'paused' : 'active'; }
+      if (path.endsWith('/lead')) first.lead = { ...first.lead, ...payload, source: 'staff_review' };
+      if (path.endsWith('/resolve')) { task.status = 'resolved'; task.resolution_note = payload.note; second.open_task_count = 0; }
+      if (path.endsWith('/cancel')) first.followups[0].status = 'cancelled';
+    }
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto(`${base}/agent-pilot`);
+  await page.getByRole('heading', { name: 'Sales & Support', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Aarav · test customer' }).waitFor();
+  assert.equal(await page.getByText('Payment setup incomplete').count(), 0);
+  assert.equal(await page.getByText('Real payments · payment links ready').count(), 1);
+  await page.screenshot({ path: `${output}/desktop-overview.png`, fullPage: true });
+  await page.getByRole('button', { name: /^Needs attention/ }).click();
+  await page.getByRole('heading', { name: 'Meera · test customer' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'CC-TEST-1024' }).getAttribute('href'), '/orders?order=order-two');
+  await page.screenshot({ path: `${output}/desktop-paid-review.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Staff tasks (1)' }).click();
+  await page.getByText('Record staff outcome', { exact: true }).click();
+  await page.getByLabel('Outcome for Paid order ready for review').fill('Reviewed the submitted details. Ready for design approval.');
+  await page.getByRole('button', { name: 'Mark resolved' }).click();
+  await page.getByText('Outcome: Reviewed the submitted details. Ready for design approval.').waitFor();
+  await page.getByRole('button', { name: /^Conversations/ }).click();
+  await page.getByRole('button', { name: /Aarav · test customer/ }).click();
+  await page.getByText('Review lead assessment', { exact: true }).click();
+  await page.getByLabel('Lead heat', { exact: true }).selectOption('warm');
+  await page.getByLabel('Reason for your review').fill('Customer said they will decide next week.');
+  await page.getByRole('button', { name: 'Save review' }).click();
+  await page.getByText('Staff review saved.').waitFor();
+  await page.getByRole('button', { name: 'Cancel follow-up' }).click();
+  await page.getByText('cancelled', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Take over', exact: true }).click();
+  await page.getByRole('button', { name: 'Resume Mira' }).waitFor();
+  assert.equal(posts.length, 4);
+  assert.deepEqual(posts[1].payload, { heat: 'warm', intent: 'buying', reason: 'Customer said they will decide next week.' });
+  await page.getByRole('button', { name: 'Reply history' }).click();
+  await page.getByText('Quote, actions and recorded usage').click();
+  await page.getByText('₹2,999', { exact: true }).waitFor();
+  await page.getByLabel('Search conversations').fill('unmatched');
+  await page.getByText('No matching conversations').waitFor();
+  await page.getByLabel('Search conversations').fill('');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: /Aarav · test customer/ }).click();
+  await page.screenshot({ path: `${output}/mobile-overview.png`, fullPage: true });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'mobile horizontal overflow');
+  await page.setViewportSize({ width: 1512, height: 1100 });
+  const fallback = makeSession('fallback', 'Existing flow · test customer', { owner: 'legacy', status: 'fallback', last_error: 'subscription_usage_fallback', followups: [], design_jobs: [] });
+  data.sessions.push(fallback);
+  data.total_sessions = 4;
+  data.runtime_health.state = 'usage_limit';
+  data.runtime_health.cooldown_until = Math.floor(Date.now() / 1000) + 1800;
+  data.runtime_health.quota.primary.used_percent = 100;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByRole('button', { name: /Existing flow · test customer/ }).click();
+  await page.getByText('Existing flow active', { exact: true }).waitFor();
+  await page.getByText('Pro · 20× confirmed', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('alert').count(), 0, 'normal quota fallback is informational, not a scary error');
+  assert.equal(await page.getByRole('button', { name: 'Resume Mira' }).count(), 0, 'legacy ownership must not permit a manual AI resume');
+  assert(await page.getByRole('button', { name: 'Take over', exact: true }).isEnabled(), 'staff can take over fallback chat');
+  await page.screenshot({ path: `${output}/desktop-quota-fallback.png`, fullPage: true });
+  await page.getByRole('button', { name: /^Needs attention/ }).click();
+  assert.equal(await page.getByRole('button', { name: /Existing flow · test customer/ }).count(), 0, 'normal fallback does not count as staff attention');
+  await page.getByRole('button', { name: /^Conversations/ }).click();
+  await page.getByRole('button', { name: /Aarav · test customer/ }).click();
+  assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'quota-blocked human chat cannot resume AI');
+  fail = true;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByText('Updates are unavailable.', { exact: false }).waitFor({ timeout: 15000 });
+  assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'stale state must disable ownership action');
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ passed: ['desktop and mobile layout', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up cancellation', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
+} finally { await browser?.close(); server.kill('SIGTERM'); }

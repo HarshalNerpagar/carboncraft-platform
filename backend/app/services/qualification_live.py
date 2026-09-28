@@ -37,6 +37,23 @@ async def live_config(db):
     return value if isinstance(value, dict) else {}
 
 
+async def pilot_routing_allowed(db, conversation):
+    """None outside the cutover channel; otherwise exactly one declared owner.
+
+    Historical test-number exclusions do not override an explicitly scoped
+    quota fallback. Genuine staff ownership and opt-out remain separate guards.
+    """
+    from app.services import customer_pilot as pilot
+    from app.models.customer_pilot import PilotSession
+    cfg = await pilot.config(db)
+    if not (cfg.get('mode') == 'production' and cfg.get('production_enabled') is True
+            and cfg.get('channel_id') == str(conversation.channel_id)):
+        return None
+    session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == conversation.id))
+    return bool(session and session.owner == 'legacy' and session.status == 'fallback'
+        and await pilot.scoped(db, cfg, conversation))
+
+
 def eligible(config, conversation, channel, brand, customer, now):
     """New cohort admission only. Existing sessions do not re-enroll."""
     try:
@@ -393,14 +410,15 @@ async def _send_one(session_id, outbox_id):
             window = min(window, genuine) if window else genuine
         if (not row or row.status != 'attempting'):
             return False
-        if (config.get('enabled') is not True or session.status in {'error','resolved','paused'} or session.state.get('_agent_takeover') is True or
+        pilot_allowed = await pilot_routing_allowed(db, conv)
+        if (pilot_allowed is False or config.get('enabled') is not True or session.status in {'error','resolved','paused'} or session.state.get('_agent_takeover') is True or
             conv.last_agent_reply_at is not None or conv.assigned_to_id is not None or conv.status == ConversationStatus.CLOSED or
             not window or not 0 <= (now-window).total_seconds() < 23*3600 or
             not channel or not channel.is_active or channel.channel_type != ConversationChannel.WHATSAPP or
             not brand or brand.slug != 'carboncraft' or channel.brand_id != session.brand_id or
             conv.channel_id != session.channel_id or conv.brand_id != session.brand_id or
             str(channel.id) != config.get('channel_id') or not customer or
-            to_wa_send_number(customer.phone or '') in {to_wa_send_number(p) for p in config.get('excluded_phones', [])}):
+            (pilot_allowed is not True and to_wa_send_number(customer.phone or '') in {to_wa_send_number(p) for p in config.get('excluded_phones', [])})):
             row.status = 'cancelled'
             await cancel_pending(db, session)
             if conv.last_agent_reply_at is not None or conv.assigned_to_id is not None:
@@ -437,9 +455,11 @@ async def _send_one(session_id, outbox_id):
                 elif payload['type'] == 'text':
                     payload['text']['body'] = payload['text']['body'].replace(FAQ_URL, faq)
             client = whatsapp_client_for(channel)
+            messages_base = (client.base_url.replace('https://graph.facebook.com/v18.0/',
+                'https://graph.facebook.com/v21.0/') if pilot_allowed is True else client.base_url)
             async with pooled_client(timeout=20.0) as http:
                 request_started = True
-                response = await http.post(f'{client.base_url}/messages', headers=client._get_headers(), json=payload)
+                response = await http.post(f'{messages_base}/messages', headers=client._get_headers(), json=payload)
             if response.status_code >= 400:
                 provider_error['http_status'] = response.status_code
                 try:
@@ -534,6 +554,15 @@ async def process_qualification_session_task(ctx, session_id):
                         return
                     config = await live_config(db)
                     if config.get('enabled') is not True:
+                        return
+                    if await pilot_routing_allowed(db, conv) is False:
+                        await cancel_pending(db, session)
+                        pending = (await db.scalars(select(QualificationEvent).where(
+                            QualificationEvent.session_id == session_id,
+                            QualificationEvent.kind == 'inbound', QualificationEvent.details['processed'].as_boolean() == False))).all()
+                        for event in pending:
+                            event.details = {**event.details, 'processed': True, 'suppressed': 'pilot_owns_channel'}
+                        await db.commit()
                         return
                     await _reduce_pending(db, conv, session)
                     row = (await db.execute(select(QualificationOutbox).where(

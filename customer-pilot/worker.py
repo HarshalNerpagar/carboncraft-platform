@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-flight, subscription-only bridge worker. Never log customer/model data."""
+"""Bounded subscription-only bridge workers. Never log customer/model data."""
 
 import argparse
 import json
@@ -10,10 +10,14 @@ import stat
 import subprocess
 import tempfile
 import time
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+
+from runtime_health import Circuit, read_quota
 
 
 MAX_INPUT_BYTES = 1_000_000
@@ -279,7 +283,7 @@ def infer(config, job):
         return proposal, latency
 
 
-def process_one(config, bridge):
+def process_one(config, bridge, circuit=None):
     response = bridge.post("/claim", {})
     if "job" not in response:
         raise WorkerError("claim_response_invalid")
@@ -291,6 +295,8 @@ def process_one(config, bridge):
         proposal, latency = infer(config, job)
     except WorkerError as error:
         code = str(error)
+        if circuit:
+            circuit.update(error=code)
         log("inference_failed", job_id=identifier, model=job["model"], error_code=code, **job.get("_metrics", {}))
         # One inference attempt only. Backend decides whether a later, explicitly
         # requested retry is appropriate. No automatic inference fallback.
@@ -298,6 +304,10 @@ def process_one(config, bridge):
         if job.get("_metrics"):
             body["metrics"] = job["_metrics"]
         bridge.post("/jobs/" + identifier + "/fail", body)
+        if circuit and code == "model_usage_limit":
+            # Publish the account transition immediately, not at the next poll.
+            # The failed run's fallback callback owns its metrics and first replay.
+            circuit.report(bridge)
         raise
     # A transport error here has ambiguous delivery. Do not retry inference or
     # mark failure: backend lease/outbox recovery owns this reconciliation.
@@ -309,6 +319,39 @@ def process_one(config, bridge):
     result = bridge.post("/jobs/" + identifier + "/complete", completion, timeout=180)
     log("job_completed", job_id=identifier, model=job["model"], status=result.get("status"), latency_ms=latency, **job.get("_metrics", {}))
     return True
+
+
+def worker_loop(config, circuit, stop):
+    # Each thread owns its HTTP opener and ephemeral model directory.
+    bridge = Bridge(config)
+    while not stop.is_set():
+        try:
+            if circuit.ready():
+                process_one(config, bridge, circuit)
+        except WorkerError as error:
+            circuit.update(error=str(error))
+            log(str(error))
+        except Exception:
+            log("worker_unexpected_error")
+            circuit.update(error="bridge_unavailable")
+        stop.wait(config.poll_seconds)
+
+
+def monitor_loop(config, circuit, stop):
+    bridge = Bridge(config)
+    next_read = 0
+    while not stop.is_set():
+        if time.monotonic() >= next_read:
+            try:
+                circuit.update(quota=read_quota(config))
+            except Exception:
+                log("quota_read_unavailable")
+            next_read = time.monotonic() + 300
+        try:
+            circuit.report(bridge)
+        except WorkerError:
+            log("runtime_health_report_unavailable")
+        stop.wait(30)
 
 
 def main():
@@ -326,16 +369,30 @@ def main():
         if args.check:
             log("configuration_valid")
             return 0
-        while True:
+        circuit = Circuit(config.home)
+        if args.once:
             try:
-                process_one(config, bridge)
+                if circuit.ready():
+                    process_one(config, bridge, circuit)
             except WorkerError as error:
                 log(str(error))
-                if args.once:
-                    return 1
-            if args.once:
-                return 0
-            time.sleep(config.poll_seconds)
+                return 1
+            return 0
+        # Check before claiming work so an exhausted account stays queued on restart.
+        try:
+            circuit.update(quota=read_quota(config))
+        except Exception:
+            log("quota_read_unavailable")
+        stop = threading.Event()
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="carboncraft") as executor:
+            futures = [executor.submit(worker_loop, config, circuit, stop) for _ in range(2)]
+            futures.append(executor.submit(monitor_loop, config, circuit, stop))
+            try:
+                while not stop.wait(1):
+                    if any(f.done() for f in futures):
+                        raise WorkerError("worker_loop_stopped")
+            finally:
+                stop.set()
     except WorkerError as error:
         log(str(error))
         return 1

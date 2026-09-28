@@ -1,4 +1,4 @@
-"""Founder-only hosted advance links, delivered exclusively by the pilot outbox.
+"""Scoped hosted advance links, delivered exclusively by the agent outbox.
 
 The outbox persists `attempting` before calling materialize. Unknown creates are
 never retried. Signed receipts are reconciled independently from delivery and
@@ -32,7 +32,8 @@ async def provider(method, path, data=None):
 def link_request(payment, order):
     return {'amount': int(payment.amount * 100), 'currency': payment.currency,
         'accept_partial': False, 'reference_id': payment.bank_reference,
-        'description': 'CarbonCraft ' + ('payment' if payment.payment_type == PaymentType.FULL else 'advance') + ' · ' + order.order_number,
+        'description': ('CarbonCraft ₹1 payment test' if payment.gateway_response.get('pilot', {}).get('receipt_probe') else
+            'CarbonCraft ' + ('payment' if payment.payment_type == PaymentType.FULL else 'advance') + ' · ' + order.order_number),
         'notify': {'sms': False, 'email': False}, 'reminder_enable': False,
         'expire_by': payment.gateway_response['hosted']['expires_at'],
         'notes': {'kind': 'carboncraft_pilot', 'pilot_payment_id': str(payment.id),
@@ -74,13 +75,19 @@ async def materialize_hosted_payload(db, payload):
         metadata['hosted'] = {**metadata['hosted'], 'creation_state': 'created', 'provider_link_id': link['id']}
         payment.gateway_response = metadata
         await db.flush()
+    if metadata.get('pilot', {}).get('receipt_probe'):
+        body = ('🧪 *₹1 payment test*\n\nPlease pay ₹1 using this link:\n' + payment.payment_link
+                + '\n\nThis only tests payment confirmation. It does not book a card or change your existing advance.')
+        return {**payload, 'text': {'body': body, 'preview_url': False}}
     balance = int((order.amount - payment.amount) * 100)
     label = 'Payment' if payment.payment_type == PaymentType.FULL else 'Advance'
     body = f"💳 *{label}: {_inr(int(payment.amount * 100))}*\n\n{payment.payment_link}"
     if balance:
-        timing = 'on delivery' if metadata['quote']['spec']['payment_plan'] == 'cod' else 'before dispatch'
+        timing = 'on delivery' if metadata['quote']['spec']['payment_plan'] == 'cod' else 'once your card is ready, before dispatch'
         body += f"\n\nRemaining {_inr(balance)} {timing}."
-    body += '\nWe’ll take your delivery address after payment.'
+        if metadata['quote']['spec']['payment_plan'] == 'cod':
+            body += f" This includes {_inr(metadata['quote']['cod_surcharge_paise'])} COD charge."
+    body += '\nAfter payment, we’ll send a link for your engraving details and delivery address.'
     return {**payload, 'text': {'body': body, 'preview_url': False}}
 
 
@@ -102,7 +109,7 @@ async def reconcile_hosted_receipt(db, payment_id, link_id=None, reference=None,
             predicates.append(Payment.id == UUID(hint))
         except (ValueError, TypeError):
             return True  # Malformed pilot event cannot reach legacy accounting.
-    pilot_hint = notes.get('kind') == 'carboncraft_pilot' or bool(hint) or str(reference or '').startswith('CCP')
+    pilot_hint = notes.get('kind') == 'carboncraft_pilot' or bool(hint) or str(reference or '').startswith(('CCP', 'CCA'))
     if not predicates:
         return pilot_hint
     matches = (await db.execute(select(Payment.id, Payment.order_id).where(or_(*predicates),
@@ -120,7 +127,7 @@ async def reconcile_hosted_receipt(db, payment_id, link_id=None, reference=None,
 
     async def review(reason):
         order.flagged_for_review = True
-        order.flag_reason = ('Founder pilot payment review: ' + reason)[:500]
+        order.flag_reason = ('WhatsApp payment review: ' + reason)[:500]
         payment.error_code, payment.error_description = 'receipt_reconciliation', reason
         payment.gateway_response = {**metadata, 'reconciliation': {'reason': reason, 'payment_id': payment_id}}
         await db.commit()
@@ -177,7 +184,20 @@ async def reconcile_hosted_receipt(db, payment_id, link_id=None, reference=None,
         'amount_paise': expected, 'currency': payment.currency}, 'address_collection': 'pending'}
     order.advance_paid = (order.advance_paid or Decimal(0)) + payment.amount
     order.payment_status = PaymentStatus.FULLY_PAID if total_before + payment.amount == order.amount else PaymentStatus.ADVANCE_PAID
-    order.flagged_for_review = True  # Payment never releases founder fulfilment hold.
+    if binding.get('fulfilment_hold', True):
+        order.flagged_for_review = True  # Historical founder request stays held.
+    elif metadata.get('quote', {}).get('spec', {}).get('payment_plan') == 'cod' and total_before + payment.amount < order.amount:
+        order.payment_status = PaymentStatus.COD
+    if binding.get('production_order'):
+        from app.models.customer_pilot import PilotTask
+        # This branch runs once under the payment lock. A replay never creates
+        # another operations task and never moves the physical workflow forward.
+        pickup = metadata.get('quote', {}).get('pickup_fee_paise', 0)
+        db.add(PilotTask(session_id=UUID(binding['session_id']), run_id=UUID(binding['quote_run_id']),
+            kind='order_ready', title='Paid order: ' + order.order_number,
+            summary='Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
+                + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''), status='open'))
+        conversation.needs_attention = True
     await db.commit()
     from app.services.customer_pilot_receipt_notification import notify_verified_payment
     await notify_verified_payment(db, payment.id)
