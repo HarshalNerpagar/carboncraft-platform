@@ -43,3 +43,9 @@ Private backups and model/browser evidence are under the ignored `output/custome
 ## Native live test update
 
 The corrected native ₹1 request was sent and read on the authorized founder number. Meta accepted the physical-goods test without a beneficiary address; no hosted link was created. The payment is still pending at this snapshot. Production admission and deferred-address production capability remain OFF until receipt validation and the supported production contract are resolved. Technical acceptance of this test does not establish a Meta policy exception. Native correction: 178 affected backend checks plus one focused sanitized-error check passed. The deployed live desk passed desktop/mobile verification.
+
+## Final production activation
+
+The founder paid the native ₹1 request. The signed receipt verified exactly ₹1, credited the held probe once, and delivered/read its acknowledgement. The original ₹1,000 request is unchanged. Following the standing production authorization, fresh CarbonCraft WhatsApp admission was enabled at **2026-09-28T23:46:52.117319Z / 29 September 05:16:52 IST** using implementation commit `5b30392`. Native advance-first details deferral, production orders, bounded follow-ups and quota fallback are enabled. Earlier pending-test notes above are historical. Meta acceptance is technical evidence; the documented shipped-goods beneficiary requirement and absence of an explicit deposit exception remain recorded, with actual fulfilment blocked until details are supplied.
+
+Post-cutover live browser verification passed: production/native-ready/20× indicators present, desktop/mobile screenshots captured, zero page errors, zero failed desk API requests and no mobile overflow.
