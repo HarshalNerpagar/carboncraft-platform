@@ -242,6 +242,9 @@ async def test_production_receipt_creates_operational_order_and_secure_details_o
     from app.models import Brand
     from app.models.customer_pilot import PilotTask
     from app.models.order import OrderStatus, PaymentStatus
+    from app.services import customer_pilot_receipt_notification as notification
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(notification, 'claim_details_template', AsyncMock(return_value=True))
     pilot.cfg['production_orders'] = True
     ids, transaction, receipt, link = await receipt_fixture(pilot, monkeypatch,
         spec={**_PAYMENT_SPEC, 'payment_plan': plan})
@@ -253,16 +256,17 @@ async def test_production_receipt_creates_operational_order_and_secure_details_o
         assert order.advance_paid == 1400 and order.status == OrderStatus.PENDING
         assert order.payment_status == (PaymentStatus.COD if plan == 'cod' else PaymentStatus.ADVANCE_PAID)
         assert not payment.gateway_response['pilot']['fulfilment_hold']
-        body = pilot.sent[-1]['text']['body']
-        url = next(line for line in body.splitlines() if line.startswith('https://carboncraft.in/card-details/'))
-        token = url.rsplit('/', 1)[-1]
+        template = pilot.sent[-1]['template']
+        assert template['name'] == 'card_details_request_v3' and template['language']['code'] == 'en'
+        assert template['components'][0]['parameters'][1]['text'] == order.order_number
+        token = template['components'][1]['parameters'][0]['text']
         assert _resolve_card_link_token(token) == str(order.id)
         brand = await db.get(Brand, order.brand_id)
         info = await card_link_info(token, db, brand)
         assert info['order_number'] == order.order_number and info['advance_paid'] == 1400
         assert not any(key in info for key in ('cvv', 'card_number', 'card_number_enc'))
         await hosted.reconcile_hosted_receipt(db, transaction, ids.link, ids.reference, link['notes'])
-        assert len(pilot.sent) == before + 1
+        assert len(pilot.sent) == before + 2
         tasks = list(await db.scalars(select(PilotTask).where(PilotTask.kind == 'order_ready',
             PilotTask.session_id == UUID(payment.gateway_response['pilot']['session_id']))))
         assert len(tasks) == 1 and '₹400 pickup' in tasks[0].summary
@@ -272,6 +276,34 @@ async def test_production_receipt_creates_operational_order_and_secure_details_o
         await db.refresh(order)
         assert order.status == OrderStatus.CONFIRMED and order.card_details_submitted_at
         assert order.payment_status == (PaymentStatus.COD if plan == 'cod' else PaymentStatus.ADVANCE_PAID)
+
+
+async def test_native_production_receipt_uses_scoped_template_and_preserves_cod(pilot, monkeypatch):
+    from app.models import Channel
+    from app.models.order import PaymentStatus, OrderStatus
+    from app.services import customer_pilot_receipt_notification as notification
+    from app.services.whatsapp_payment_service import WhatsAppPaymentService
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(notification, 'claim_details_template', AsyncMock(return_value=True))
+    pilot.cfg['production_orders'] = True
+    ids, _, _, _ = await receipt_fixture(pilot, monkeypatch, spec={**_PAYMENT_SPEC, 'payment_plan': 'cod'})
+    async with async_session_maker() as db:
+        payment = await db.get(Payment, ids.payment)
+        payment.gateway_response = {**payment.gateway_response, 'mechanism': 'native'}
+        await db.commit()
+        channel = await db.get(Channel, pilot.channel_id)
+        before = len(pilot.sent)
+        args = dict(reference_id=payment.bank_reference, transaction_id='native_test_' + str(payment.id),
+            status='success', amount_paise=140000, currency='INR', phone_number_id=channel.phone_number_id)
+        service = WhatsAppPaymentService(db)
+        assert (await service.process_payment_webhook(**args))['success']
+        order = await db.get(Order, ids.order, populate_existing=True)
+        assert order.advance_paid == 1400 and order.payment_status == PaymentStatus.COD
+        assert order.status == OrderStatus.PENDING
+        assert len(pilot.sent) == before + 2 and pilot.sent[-1]['type'] == 'template'
+        assert pilot.sent[-1]['template']['name'] == 'card_details_request_v3'
+        assert (await service.process_payment_webhook(**args))['duplicate']
+        assert len(pilot.sent) == before + 2
 
 
 async def test_production_existing_legacy_order_blocks_new_deposit(pilot, monkeypatch):
@@ -376,3 +408,60 @@ async def test_receipt_probe_rejects_non_founder_recipient(pilot, monkeypatch):
         sid = await db.scalar(select(PilotSession.id).where(PilotSession.conversation_id == cid))
         with pytest.raises(ValueError, match='scope is unavailable'):
             await prepare_founder_receipt_probe(db, sid)
+
+
+async def test_cancelled_hosted_probe_replaced_by_native_then_receipt_once(pilot, monkeypatch):
+    from app.models import Channel, Conversation
+    from app.models.customer_pilot import PilotSession
+    from app.services.customer_pilot_payments import prepare_founder_receipt_probe, prepare_founder_native_probe, prior_payment
+    from app.services.whatsapp_payment_service import WhatsAppPaymentService
+    cid, _, _ = await start(pilot, monkeypatch)
+    async with async_session_maker() as db:
+        sid = await db.scalar(select(PilotSession.id).where(PilotSession.conversation_id == cid))
+        rid, old_id = await prepare_founder_receipt_probe(db, sid)
+        await db.commit()
+    async def provider(method, path, data=None):
+        if method == 'POST':
+            return dict(data, id='plink_replace_' + str(old_id), short_url='https://rzp.io/i/replace')
+        async with async_session_maker() as check:
+            old = await check.get(Payment, old_id)
+            return {'id': old.payment_link_id, 'reference_id': old.bank_reference,
+                'status': 'cancelled', 'amount_paid': 0, 'payments': [], 'amount': 100, 'currency': 'INR'}
+    monkeypatch.setattr(hosted, 'provider', provider)
+    async with async_session_maker() as db:
+        await live.dispatch(db, rid)
+        old = await db.get(Payment, old_id, populate_existing=True)
+        old.status = TransactionStatus.FAILED
+        old.gateway_response = {**old.gateway_response, 'hosted': {**old.gateway_response['hosted'], 'cancel_state': 'cancelled'}}
+        channel = await db.get(Channel, pilot.channel_id)
+        pilot.cfg['native_payment'] = {'ready': True, 'phone_number_id': channel.phone_number_id,
+            'configuration_name': 'synthetic', 'product': {'catalog_id': '123456', 'retailer_id': 'synthetic'}}
+        await db.commit()
+    # Preserve a genuine non-payment message as the new operator action anchor.
+    await pilot.incoming(cid, 'Please continue with the native test')
+    await pilot.complete(await pilot.claim())
+    async with async_session_maker() as db:
+        rid, pid = await prepare_founder_native_probe(db, sid)
+        await db.commit()
+        await live.dispatch(db, rid)
+        message = pilot.sent[-1]
+        assert message['type'] == 'interactive' and message['interactive']['type'] == 'order_details'
+        params = message['interactive']['action']['parameters']
+        assert params['type'] == 'physical-goods' and 'beneficiaries' not in params
+        assert params['total_amount']['value'] == 100
+        assert '₹1 WhatsApp payment test' in message['interactive']['body']['text']
+        payment = await db.get(Payment, pid, populate_existing=True)
+        original = await prior_payment(db, await db.get(Conversation, cid))
+        assert original.status == TransactionStatus.PENDING and original.amount == 1400
+        assert payment.order_id == (await db.get(Payment, old_id)).order_id
+        assert (await db.get(Payment, old_id)).status == TransactionStatus.FAILED
+        before = len(pilot.sent)
+        args = dict(reference_id=payment.bank_reference, transaction_id='native_probe_' + str(pid),
+            status='success', amount_paise=100, currency='INR', phone_number_id=channel.phone_number_id)
+        service = WhatsAppPaymentService(db)
+        assert (await service.process_payment_webhook(**args))['success']
+        assert '₹1 test payment received and verified' in pilot.sent[-1]['text']['body']
+        assert len(pilot.sent) == before + 1
+        assert (await service.process_payment_webhook(**args))['duplicate']
+        assert len(pilot.sent) == before + 1
+        assert (await db.get(Order, payment.order_id, populate_existing=True)).advance_paid == 1

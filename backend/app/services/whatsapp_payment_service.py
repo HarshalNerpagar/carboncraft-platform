@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 import structlog
-from sqlalchemy import select, text
+from sqlalchemy import select, text, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
@@ -902,6 +902,9 @@ If you have any questions, please contact us. We're here to help!"""
                         or amount_offset != 100 or (currency is not None and str(currency).upper() != payment.currency)):
                     return await reconciliation("Conflicting receipt for settled reference")
             await self.db.commit()
+            if payment.status == TransactionStatus.SUCCESS and (binding.get('production_order') or binding.get('receipt_probe')):
+                from app.services.customer_pilot_receipt_notification import notify_verified_payment
+                await notify_verified_payment(self.db, payment.id)
             return result(duplicate=True, ignored=True)
         if status not in ("success", "failed"):
             await self.db.commit()
@@ -935,7 +938,7 @@ If you have any questions, please contact us. We're here to help!"""
             return await reconciliation("Receipt received for cancelled or refunded order")
 
         other_receipt = await self.db.scalar(select(Payment.id).where(
-            Payment.id != payment.id, Payment.upi_id == transaction_id,
+            Payment.id != payment.id, or_(Payment.upi_id == transaction_id, Payment.razorpay_payment_id == transaction_id),
             Payment.status.in_([TransactionStatus.SUCCESS, TransactionStatus.REFUNDED]),
         ).limit(1))
         if other_receipt:
@@ -955,11 +958,23 @@ If you have any questions, please contact us. We're here to help!"""
         else:
             order.advance_paid = (order.advance_paid or Decimal(0)) + amount
             # Payment never establishes artwork approval, QA or dispatch.
-            if order.status == OrderStatus.PENDING and not binding.get("fulfilment_hold"):
+            if order.status == OrderStatus.PENDING and not binding.get("fulfilment_hold") and not binding.get('production_order'):
                 order.status = OrderStatus.CONFIRMED
                 order.confirmed_at = datetime.utcnow()
         total_paid = order.advance_paid + order.balance_paid
         order.payment_status = PaymentStatus.FULLY_PAID if total_paid == order.amount else PaymentStatus.ADVANCE_PAID
+
+        if binding.get('production_order') or binding.get('receipt_probe'):
+            # New scoped native orders share the durable acknowledgement and
+            # secure-details workflow. Keep historical native orders unchanged.
+            payment.gateway_response = {**metadata, 'receipt': event, 'address_collection': 'pending'}
+            from app.services.customer_pilot_payments import apply_verified_order_workflow
+            await apply_verified_order_workflow(self.db, payment, order, conversation)
+            response = result()
+            await self.db.commit()
+            from app.services.customer_pilot_receipt_notification import notify_verified_payment
+            await notify_verified_payment(self.db, payment.id)
+            return response
 
         customer = await self.db.get(Customer, order.customer_id)
         if channel is None:

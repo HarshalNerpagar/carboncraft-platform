@@ -70,8 +70,8 @@ class NativePaymentPayloadTests(unittest.TestCase):
         self.assertEqual(p["order"]["subtotal"]["value"], 100000)
         self.assertEqual(p["order"]["shipping"]["value"], 40000)
         body = result["interactive"]["body"]["text"]
-        for expected in ["₹4,899", "Pay now: *₹1,400*", "Remaining before dispatch: ₹3,499",
-                         "real payment", "Fulfilment is held for human review", "return shipping: free"]:
+        for expected in ["₹4,899", "Advance to confirm your order: ₹1,400", "Remaining ₹3,499 once your card is ready, before dispatch",
+                         "Founder test", "Fulfilment is on hold"]:
             self.assertIn(expected, body)
         self.assertNotIn("confirmed", body)
 
@@ -98,8 +98,26 @@ class NativePaymentPayloadTests(unittest.TestCase):
         p = result["interactive"]["action"]["parameters"]
         self.assertEqual(p["total_amount"]["value"], 140000)
         body = result["interactive"]["body"]["text"]
-        self.assertIn("Remaining on delivery (COD fee included): ₹4,199", body)
+        self.assertIn("Remaining ₹4,199 on delivery", body)
         self.assertIn("COD surcharge in remaining balance: ₹700", body)
+
+    def test_production_request_is_concise_without_pilot_or_em_dash(self):
+        result = request(fulfilment_hold=False)
+        self.assertEqual(result['interactive']['footer']['text'], 'CarbonCraft')
+        body = result['interactive']['body']['text']
+        self.assertNotIn('Founder', body)
+        self.assertNotIn('—', str(result))
+        self.assertIn('Metal card: advance', str(result))
+
+    def test_deferred_physical_advance_is_explicit_and_never_digital_or_fake_address(self):
+        with self.assertRaises(ValueError):
+            request(address=None)
+        result = request(address=None, allow_deferred_address=True)
+        parameters = result['interactive']['action']['parameters']
+        self.assertEqual(parameters['type'], 'physical-goods')
+        self.assertNotIn('beneficiaries', parameters)
+        with self.assertRaises(ValueError):
+            request(address=None, allow_deferred_address=True, quote=quote(payment_plan='full'))
 
     def test_tampered_quote_and_mutated_address_rejected(self):
         with self.assertRaises(ValueError):

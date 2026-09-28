@@ -73,7 +73,6 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
         self.client = SimpleNamespace(send_template_message=AsyncMock(return_value={"messages": [{"id": "wamid.test"}]}))
         self.log = AsyncMock()
         self.patches = [
-            patch.dict(api.CARD_DETAILS_TEMPLATES, {"carboncraft": "card_details_request_v3"}),
             patch("app.services.order_confirmation_delivery.register_card_details_message", new_callable=AsyncMock),
             patch.object(api, "get_brand_whatsapp_channel", AsyncMock(return_value=object())),
             patch.object(api, "whatsapp_client_for", return_value=self.client),

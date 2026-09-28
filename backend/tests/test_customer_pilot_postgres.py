@@ -45,7 +45,7 @@ async def pilot(monkeypatch):
     http_pool = importlib.import_module("app.integrations.http_pool")
     clients = importlib.import_module("app.integrations.whatsapp_client")
     qualification = importlib.import_module("app.services.qualification_live")
-    state = NS(sent=[], uploads=[], fail=False, cfg={})
+    state = NS(sent=[], uploads=[], fail=False, rejection=None, cfg={})
 
     class HTTP:
         async def post(self, url, *, headers, json=None, data=None, files=None):
@@ -56,6 +56,8 @@ async def pilot(monkeypatch):
             state.sent.append(json)
             if state.fail:
                 raise TimeoutError("Synthetic ambiguous provider result")
+            if state.rejection:
+                return NS(status_code=400, json=lambda: state.rejection)
             return NS(status_code=200, json=lambda: {"messages": [{"id": "wamid.synthetic." + uuid4().hex}]})
 
     @asynccontextmanager
@@ -649,9 +651,32 @@ async def test_payment_disabled_or_incomplete_never_creates_commercial_objects(p
     enable_test_payments(pilot)
     await pilot.incoming(cid,'Pay')
     await pilot.complete(await pilot.claim(),proposal(payment_offer=True,quote=_PAYMENT_SPEC))
-    assert 'delivery address' in pilot.sent[-1]['text']['body']
+    assert 'payment setup is being checked' in pilot.sent[-1]['text']['body']
     async with async_session_maker() as db:
         assert not list(await db.scalars(select(Order).where(Order.conversation_id==cid)))
+
+
+async def test_meta_rejection_retains_safe_fields_without_echoed_secrets_or_retry(pilot):
+    cid = await pilot.conversation()
+    await pilot.incoming(cid)
+    job = await pilot.claim()
+    pilot.rejection = {'error': {'code': 100, 'error_subcode': 2494018, 'type': 'OAuthException',
+        'message': 'beneficiaries is required. Customer Example Name +919876543210 test@example.invalid',
+        'error_data': {'details': 'Invalid parameters access_token=EAAsyntheticPrivateToken https://private.invalid/secret cvv=123'},
+        'fbtrace_id': 'private-trace-value'}}
+    assert (await pilot.complete(job))['status'] == 'unknown'
+    count = len(pilot.sent)
+    async with async_session_maker() as db:
+        run = await db.get(Run, UUID(job['id']))
+        diagnostic = run.proposal['_provider_error']
+        assert diagnostic == {'http_status': 400, 'code': 100, 'error_subcode': 2494018,
+            'type': 'OAuthException', 'fields': ['beneficiaries', 'parameters'], 'reason': 'required_field_missing'}
+        out = await db.scalar(select(Outbound).where(Outbound.run_id == run.id))
+        assert out.payload['_provider_error'] == diagnostic and out.status == 'unknown'
+        session = await db.get(Session, run.session_id)
+        assert session.owner == 'human' and session.status == 'paused'
+        await live.dispatch(db, run.id)
+    assert len(pilot.sent) == count
 
 
 async def test_native_payment_uncertain_send_is_durable_and_cannot_retry(pilot):

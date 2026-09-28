@@ -374,7 +374,7 @@ async def _order_from_card_token(db: AsyncSession, token: Optional[str], brand: 
 DEFAULT_CARD_DETAILS_TEMPLATE = "card_details_request"
 CARD_DETAILS_TEMPLATES = {
     "metalexpress": "card_details_request",
-    "carboncraft": "card_details_request_v2",
+    "carboncraft": CARD_DETAILS_TEMPLATE_NAME,
 }
 
 

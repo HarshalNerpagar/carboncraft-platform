@@ -107,6 +107,25 @@ async def record_verified_address(db, conv, address):
     return True
 
 
+async def apply_verified_order_workflow(db, payment, order, conversation):
+    """Called once under the receipt's Order -> Payment lock, before commit."""
+    from app.models.order import PaymentStatus
+    from app.models.customer_pilot import PilotTask
+    metadata = payment.gateway_response or {}
+    binding = metadata.get('pilot') or {}
+    if binding.get('fulfilment_hold', True):
+        order.flagged_for_review = True
+    elif metadata.get('quote', {}).get('spec', {}).get('payment_plan') == 'cod' and order.total_paid < order.amount:
+        order.payment_status = PaymentStatus.COD
+    if binding.get('production_order'):
+        pickup = metadata.get('quote', {}).get('pickup_fee_paise', 0)
+        db.add(PilotTask(session_id=UUID(binding['session_id']), run_id=UUID(binding['quote_run_id']),
+            kind='order_ready', title='Paid order: ' + order.order_number,
+            summary='Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
+                + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''), status='open'))
+        conversation.needs_attention = True
+
+
 def existing_request_notice(payment):
     expiry = (payment.gateway_response or {}).get('hosted', {}).get('expires_at')
     if expiry and expiry <= datetime.now(timezone.utc).timestamp():
@@ -123,15 +142,11 @@ def hosted_enabled(cfg):
 
 
 def payment_dispatch_enabled(cfg, payload):
-    if cfg.get('production_orders') and not payload.get('_hosted_payment'):
-        # Existing founder-native receipts still reconcile, but new production
-        # requests use the fully scoped hosted receipt and details workflow.
-        return False
     setup = 'hosted_payment' if payload.get('_hosted_payment') else 'native_payment'
     return bool(cfg.get('real_payments') and cfg.get(setup, {}).get('ready'))
 
 
-def review_payload(run, quote, address):
+def review_payload(run, quote, address, *, native=False):
     spec = quote.spec
     service = 'Self-transfer' if spec.service == 'self' else 'Full service'
     design = 'Your customised design' if spec.custom else 'Our design with your details'
@@ -144,7 +159,7 @@ def review_payload(run, quote, address):
         body += (f"\n\nDeliver to: {address.name}, {address.address_line1}, "
                  + (f"{address.address_line2}, " if address.address_line2 else "")
                  + f"{address.city}, {address.state} {address.postal_code}.")
-    body += "\n\nShall I send the payment link?" if not address else "\n\nReply *Confirm payment* to receive a real payment request."
+    body += ("\n\nShall I send the WhatsApp payment request?" if native else "\n\nShall I send the payment link?") if not address else "\n\nReply *Confirm payment* to receive a real payment request."
     return {'type': 'text', '_payment_offer': str(run.id), 'text': {'body': body, 'preview_url': False}}
 
 
@@ -165,10 +180,19 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote):
         return None, 'The payment request is not available yet; our team needs to complete its setup.'
     if not quote:
         return None, 'Please confirm the card and service you would like so I can show the correct advance.'
-    if not hosted_enabled(cfg) and not proposal.shipping_address:
-        return None, 'To prepare the WhatsApp payment request, please share the recipient name and delivery address, including city, state and PIN code.'
+    if not hosted_enabled(cfg) and not proposal.shipping_address and quote.spec.payment_plan == 'full':
+        from app.models.customer_pilot import PilotTask
+        if not await db.scalar(select(PilotTask.id).where(PilotTask.session_id == run.session_id,
+            PilotTask.kind == 'payment_review', PilotTask.status == 'open').limit(1)):
+            db.add(PilotTask(session_id=run.session_id, run_id=run.id, kind='payment_review', status='open',
+                title='Customer requested full payment', summary='Native advance-first checkout supports the deposit. Help the customer with their full-payment request without collecting banking details in chat.'))
+            conv.needs_attention = True
+        return None, (f"We can confirm your order with {_inr(quote.deposit_paise + quote.pickup_fee_paise)} advance first,"
+            " with the remaining amount once your card is ready. Our team can help if you prefer full payment.")
+    if not hosted_enabled(cfg) and not proposal.shipping_address and not cfg.get('native_payment', {}).get('deferred_address_ready'):
+        return None, 'The WhatsApp payment setup is being checked. No payment request has been sent.'
     address = None if hosted_enabled(cfg) else proposal.shipping_address
-    payload = review_payload(run, quote, address)
+    payload = review_payload(run, quote, address, native=not hosted_enabled(cfg))
     run.proposal = {**run.proposal, '_payment_offer': {'address': address.model_dump() if address else None, 'quote': quote.spec.model_dump(), 'mechanism': 'hosted_link' if hosted_enabled(cfg) else 'native'}}
     return payload, None
 
@@ -198,7 +222,8 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id):
     hosted = prepared.get('mechanism') == 'hosted_link'
     if not payment_dispatch_enabled(cfg, {'_hosted_payment': hosted}):
         return None, 'The payment connection needs a setup check.'
-    address = None if hosted else ShippingAddress.model_validate(prepared['address'])
+    deferred_native = not hosted and prepared.get('address') is None and cfg.get('native_payment', {}).get('deferred_address_ready') is True
+    address = None if hosted or deferred_native else ShippingAddress.model_validate(prepared['address'])
     channel = await db.get(Channel, conv.channel_id)
     native = cfg.get('native_payment', {})
     if not hosted and native.get('phone_number_id') != channel.phone_number_id:
@@ -220,7 +245,8 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id):
     else:
         payload = build_payment_payload(quote=quote, customer_phone=to_wa_send_number(customer.phone), address=address,
             payment_configuration=native['configuration_name'], reference_id=reference, order_number=order_number,
-            expires_at=current + timedelta(hours=24), now=current, **native.get('product', {}))
+            expires_at=current + timedelta(hours=24), now=current, fulfilment_hold=not production,
+            allow_deferred_address=deferred_native, **native.get('product', {}))
     # Payload is ready and validated before writing commercial records. No shared
     # create_order hooks, SMS, reminders, production or courier calls run here.
     money = lambda p: Decimal(p) / 100
@@ -350,3 +376,82 @@ async def prepare_founder_receipt_probe(db, session_id):
             '_hosted_payment': True, '_payment_id': str(payment.id)}))
     await db.flush()
     return run.id, payment.id
+
+
+async def prepare_founder_native_probe(db, session_id):
+    """Replace only a provider-verified cancelled, unpaid hosted ₹1 test.
+
+    Reuses the held test order and creates a new ledger/reference. Explicitly
+    tests a physical-goods advance with deferred address, no invented beneficiary.
+    API acceptance alone does not establish a broader Meta policy interpretation.
+    """
+    from app.models import Message, SenderType
+    from app.models.customer_pilot import PilotDesignJob
+    from app.services import customer_pilot as pilot
+    from app.services.customer_pilot_hosted_payment import provider
+    from app.services.customer_pilot_payment_payload import build_receipt_probe_payload
+    conv, session = await pilot.lock_session(db, session_id)
+    cfg = await pilot.config(db)
+    customer = await db.get(Customer, conv.customer_id)
+    channel = await db.get(Channel, conv.channel_id)
+    native = cfg.get('native_payment', {})
+    if (to_wa_send_number(customer.phone or '') != cfg.get('recipient')
+        or not await pilot.scoped(db, cfg, conv) or not payment_dispatch_enabled(cfg, {})
+        or native.get('phone_number_id') != channel.phone_number_id
+        or session.owner != 'pilot' or session.status != 'active'
+        or not session.last_inbound_at or session.last_inbound_at < pilot.now()-timedelta(hours=23)):
+        raise ValueError('Founder native probe scope is unavailable')
+    if await db.scalar(select(PilotDesignJob.id).where(PilotDesignJob.session_id == session.id,
+        PilotDesignJob.status.in_(['queued','running','ready','sending'])).limit(1)) or await db.scalar(
+        select(Run.id).where(Run.session_id == session.id, Run.status.in_(['queued','running','sending','unknown'])).limit(1)):
+        raise ValueError('Founder work must be idle')
+    probes = list(await db.scalars(select(Payment).join(Order).where(Order.customer_id == conv.customer_id,
+        Order.brand_id == conv.brand_id, Payment.gateway_response['pilot']['receipt_probe'].astext == 'true')))
+    if len(probes) != 1:
+        raise ValueError('A native probe already exists or hosted replacement is ambiguous')
+    old = probes[0]
+    order = await db.scalar(select(Order).where(Order.id == old.order_id).with_for_update().execution_options(populate_existing=True))
+    old = await db.scalar(select(Payment).where(Payment.id == old.id).with_for_update().execution_options(populate_existing=True))
+    oldmeta = old.gateway_response or {}
+    if (old.amount != Decimal('1') or old.verified_at or old.status != TransactionStatus.FAILED
+        or oldmeta.get('mechanism') != 'hosted_link' or oldmeta.get('hosted', {}).get('cancel_state') != 'cancelled'
+        or oldmeta.get('replaced_by_native_payment_id') or order.advance_paid or order.balance_paid
+        or order.amount != Decimal('1') or not order.flagged_for_review):
+        raise ValueError('Hosted test must be cancelled and unpaid before native replacement')
+    link = await provider('GET', 'payment_links/' + old.payment_link_id)
+    if (link.get('id') != old.payment_link_id or link.get('reference_id') != old.bank_reference
+        or link.get('status') != 'cancelled' or link.get('amount_paid') != 0 or link.get('payments')
+        or link.get('amount') != 100 or link.get('currency') != 'INR'):
+        raise ValueError('Provider has not confirmed cancellation without payment')
+    source = await db.scalar(select(Message).where(Message.conversation_id == conv.id,
+        Message.sender_type != SenderType.CUSTOMER, Message.whatsapp_message_id.is_not(None),
+        Message.whatsapp_message_id.not_in(select(Outbound.provider_id).where(Outbound.payload['_payment_id'].astext.is_not(None), Outbound.provider_id.is_not(None))),
+        Message.id.not_in(select(Run.message_id))).order_by(Message.created_at.desc()).limit(1))
+    if not source:
+        raise ValueError('Native probe source message unavailable')
+    pid, rid = uuid4(), uuid4()
+    reference = 'CCP' + pid.hex
+    payload = build_receipt_probe_payload(customer_phone=to_wa_send_number(customer.phone), address=None, allow_deferred_address=True,
+        payment_configuration=native['configuration_name'], reference_id=reference, order_number=order.order_number,
+        expires_at=pilot.now()+timedelta(hours=24), now=pilot.now(), **native.get('product', {}))
+    await pilot.cancel_pending(db, session, 'founder_native_receipt_probe')
+    payment = Payment(id=pid, order_id=order.id, brand_id=conv.brand_id, amount=Decimal('1'), currency='INR',
+        payment_type=PaymentType.ADVANCE, status=TransactionStatus.PENDING, bank_reference=reference,
+        notes='Founder-authorized ₹1 native test replacing the verified cancelled hosted test.',
+        gateway_response={'pilot': {**oldmeta['pilot'], 'quote_run_id': str(rid)}, 'mechanism': 'native',
+            'dispatch_state': 'prepared', 'quote': oldmeta.get('quote', {}),
+            'probe_baseline': oldmeta.get('probe_baseline', {}), 'replaces_hosted_payment_id': str(old.id),
+            'native_deferred_address_probe': True})
+    old.gateway_response = {**oldmeta, 'replaced_by_native_payment_id': str(pid)}
+    db.add(payment)
+    run = Run(id=rid, session_id=session.id, message_id=source.id, revision=session.revision,
+        status='sending', leased_until=pilot.now()+timedelta(seconds=180),
+        proposal={'reply': 'Founder-authorized ₹1 native WhatsApp test.', 'request_human': False, '_source': 'founder_receipt_probe'})
+    db.add(run)
+    await db.flush()
+    for key in ['to','messaging_product','recipient_type']:
+        payload.pop(key, None)
+    payload['_payment_id'] = str(pid)
+    db.add(Outbound(id=uuid4(), run_id=rid, ordinal=0, status='pending', payload=payload))
+    await db.flush()
+    return rid, pid

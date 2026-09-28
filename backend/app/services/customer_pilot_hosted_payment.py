@@ -184,20 +184,8 @@ async def reconcile_hosted_receipt(db, payment_id, link_id=None, reference=None,
         'amount_paise': expected, 'currency': payment.currency}, 'address_collection': 'pending'}
     order.advance_paid = (order.advance_paid or Decimal(0)) + payment.amount
     order.payment_status = PaymentStatus.FULLY_PAID if total_before + payment.amount == order.amount else PaymentStatus.ADVANCE_PAID
-    if binding.get('fulfilment_hold', True):
-        order.flagged_for_review = True  # Historical founder request stays held.
-    elif metadata.get('quote', {}).get('spec', {}).get('payment_plan') == 'cod' and total_before + payment.amount < order.amount:
-        order.payment_status = PaymentStatus.COD
-    if binding.get('production_order'):
-        from app.models.customer_pilot import PilotTask
-        # This branch runs once under the payment lock. A replay never creates
-        # another operations task and never moves the physical workflow forward.
-        pickup = metadata.get('quote', {}).get('pickup_fee_paise', 0)
-        db.add(PilotTask(session_id=UUID(binding['session_id']), run_id=UUID(binding['quote_run_id']),
-            kind='order_ready', title='Paid order: ' + order.order_number,
-            summary='Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
-                + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''), status='open'))
-        conversation.needs_attention = True
+    from app.services.customer_pilot_payments import apply_verified_order_workflow
+    await apply_verified_order_workflow(db, payment, order, conversation)
     await db.commit()
     from app.services.customer_pilot_receipt_notification import notify_verified_payment
     await notify_verified_payment(db, payment.id)

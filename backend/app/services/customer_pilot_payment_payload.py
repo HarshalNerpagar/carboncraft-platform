@@ -75,11 +75,13 @@ def _inr(paise: int) -> str:
 
 
 def build_payment_payload(
-    *, quote: "QuoteBreakdown", customer_phone: str, address: ShippingAddress,
+    *, quote: "QuoteBreakdown", customer_phone: str, address: ShippingAddress | None,
     payment_configuration: str, reference_id: str, order_number: str,
     expires_at: datetime, now: datetime,
     product_compliance: ProductCompliance | dict | None = None,
     catalog_id: str | None = None, retailer_id: str | None = None,
+    fulfilment_hold: bool = True,
+    allow_deferred_address: bool = False,
 ) -> dict:
     """Build one real native payment request for the accepted single-card quote.
 
@@ -95,7 +97,11 @@ def build_payment_payload(
 
     if quote != compute_quote(quote.spec):
         raise ValueError("Quote does not match the pricing policy")
-    address = ShippingAddress.model_validate(address.model_dump())
+    if address is None:
+        if not allow_deferred_address or quote.spec.payment_plan not in {'advance', 'cod'}:
+            raise ValueError('Confirmed beneficiary required unless explicitly testing or enabling advance-only deferred details')
+    else:
+        address = ShippingAddress.model_validate(address.model_dump())
     if not isinstance(customer_phone, str) or not re.fullmatch(r"91[6-9][0-9]{9}", customer_phone):
         raise ValueError("A normalized India WhatsApp mobile recipient is required")
     if not isinstance(reference_id, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,35}", reference_id):
@@ -128,29 +134,23 @@ def build_payment_payload(
         item_metadata = ProductCompliance.model_validate(raw).model_dump(exclude_none=True)
 
     full = quote.spec.payment_plan == "full"
-    product = "TapNpay" if quote.spec.tier == "tapnpay" else "Classic"
-    service = "self-transfer" if quote.spec.service == "self" else "full service"
+    product = "TapNpay metal card" if quote.spec.tier == "tapnpay" else "Metal card"
     # Pickup is collected once as the shipping component. The discounted card
     # contribution is the only item; a deposit is explicitly named as an advance.
     card_now = quote.pay_now_paise - quote.pickup_fee_paise
-    item_name = f"{product} metal card — {'full payment' if full else 'advance'}"
-    lines = ["*CarbonCraft payment request*", f"Pay now: *{_inr(quote.pay_now_paise)}*"]
+    item_name = f"{product}: {'full payment' if full else 'advance'}"
+    lines = [f"*{'Full payment' if full else 'Advance to confirm your order'}: {_inr(quote.pay_now_paise)}*"]
     if quote.pickup_fee_paise:
         lines.append(f"Includes {_inr(quote.pickup_fee_paise)} doorstep pickup.")
     if quote.balance_paise:
-        when = "on delivery (COD fee included)" if quote.spec.payment_plan == "cod" else "before dispatch"
-        lines.append(f"Remaining {when}: {_inr(quote.balance_paise)}")
-    else:
-        lines.append("Remaining balance: ₹0")
+        when = "on delivery" if quote.spec.payment_plan == "cod" else "once your card is ready, before dispatch"
+        lines.append(f"Remaining {_inr(quote.balance_paise)} {when}.")
     if quote.cod_surcharge_paise:
         lines.append(f"COD surcharge in remaining balance: {_inr(quote.cod_surcharge_paise)}")
-    lines += [f"Order total: {_inr(quote.total_paise)}", f"Order: {order_number}",
-              "Finished-card return shipping: free", "",
-              "This is a real payment. Fulfilment is held for human review.",
-              "Request expires in 24 hours."]
+    lines += [f"Total: {_inr(quote.total_paise)}", f"Order: {order_number}"]
+    if fulfilment_hold:
+        lines.append("Founder test. Fulfilment is on hold.")
     # The expiry need not still have a complete 24 hours at a later outbox send.
-    if remaining < 86400:
-        lines[-1] = "Please use Review and Pay below. Check the expiry shown in the payment details."
     body = "\n".join(lines)
     if len(body) > 1024:
         raise ValueError("Payment body exceeds WhatsApp limit")
@@ -168,10 +168,10 @@ def build_payment_payload(
         "to": customer_phone, "type": "interactive",
         "interactive": {
             "type": "order_details", "body": {"text": body},
-            "footer": {"text": "Real founder-pilot payment · Fulfilment on hold"},
+            "footer": {"text": "Founder test · Fulfilment on hold" if fulfilment_hold else "CarbonCraft"},
             "action": {"name": "review_and_pay", "parameters": {
                 "reference_id": reference_id, "type": "physical-goods",
-                "beneficiaries": [address.model_dump(exclude_none=True)],
+                **({"beneficiaries": [address.model_dump(exclude_none=True)]} if address is not None else {}),
                 "payment_settings": [{"type": "payment_gateway", "payment_gateway": {
                     "type": "razorpay", "configuration_name": payment_configuration,
                     "razorpay": {"receipt": reference_id},
@@ -180,3 +180,22 @@ def build_payment_payload(
             }},
         },
     }
+
+
+def build_receipt_probe_payload(**trusted_fields) -> dict:
+    """Operator-only, fixed ₹1 native test. Cannot override commercial pricing."""
+    from .customer_pilot_policy import QuoteSpec, compute_quote
+    quote = compute_quote(QuoteSpec(tier='classic', service='self', custom=False,
+        pickup=False, discount=0, payment_plan='advance'))
+    payload = build_payment_payload(quote=quote, fulfilment_hold=True, **trusted_fields)
+    interactive = payload['interactive']
+    interactive['body']['text'] = ('🧪 *₹1 WhatsApp payment test*\n\nPay ₹1 using Review and Pay below.'
+        '\nThis only tests payment confirmation. Your card orders and existing advance are unchanged.')
+    interactive['footer']['text'] = 'Test payment only · No card fulfilment'
+    parameters = interactive['action']['parameters']
+    parameters['total_amount'] = _money(100)
+    parameters['order']['subtotal'] = _money(100)
+    parameters['order']['shipping'] = {**_money(0), 'description': 'No shipment for this payment test'}
+    parameters['order']['items'][0]['name'] = '₹1 payment verification test'
+    parameters['order']['items'][0]['amount'] = _money(100)
+    return payload

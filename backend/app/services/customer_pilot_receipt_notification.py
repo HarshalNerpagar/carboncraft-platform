@@ -9,12 +9,38 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
-from app.models import Message
+from app.models import Customer, Message
 from app.models.conversation import ConversationStatus
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
 from app.models.order import Order
 from app.models.payment import Payment, TransactionStatus
 from app.services.customer_pilot_policy import _inr
+
+
+async def claim_details_template(order_id):
+    """Share the existing website reminder's once-per-order send guard."""
+    import redis.asyncio as aioredis
+    from app.core.config import settings
+    redis = aioredis.from_url(settings.redis_url)
+    try:
+        return bool(await redis.set(f'cc:cardreq:sent:{order_id}', str(uuid4()), nx=True, ex=86400))
+    finally:
+        await redis.aclose()
+
+
+def details_template(order, customer):
+    from app.api.website.orders import _make_card_link_token
+    from app.services.order_message_templates import CARD_DETAILS_TEMPLATE_NAME, CARD_DETAILS_TEMPLATE_LANGUAGE
+    name = (customer.name or '').strip() if customer else ''
+    if not name or name.lower() == 'customer':
+        name = 'there'
+    return {'type': 'template', 'template': {'name': CARD_DETAILS_TEMPLATE_NAME,
+        'language': {'code': CARD_DETAILS_TEMPLATE_LANGUAGE}, 'components': [
+            {'type': 'body', 'parameters': [{'type': 'text', 'text': name}, {'type': 'text', 'text': order.order_number}]},
+            {'type': 'button', 'sub_type': 'url', 'index': '0',
+             'parameters': [{'type': 'text', 'text': _make_card_link_token(order.id)}]}]},
+        '_template_summary': f'Card engraving and delivery details form sent for order {order.order_number}.',
+        '_card_details_order_id': str(order.id)}
 
 
 async def notify_verified_payment(db, payment_id):
@@ -41,7 +67,7 @@ async def notify_verified_payment(db, payment_id):
     order = await db.get(Order, payment.order_id)
     cfg = await pilot.config(db)
     reason = None
-    if (metadata.get('mechanism') != 'hosted_link' or not cfg.get('real_payments')
+    if (metadata.get('mechanism') not in {'hosted_link', 'native'} or not cfg.get('real_payments')
         or not await pilot.scoped(db, cfg, conv)
         or str(conv.id) != binding.get('conversation_id') or order.conversation_id != conv.id
         or order.brand_id != conv.brand_id or order.customer_id != conv.customer_id):
@@ -66,10 +92,9 @@ async def notify_verified_payment(db, payment_id):
         body = ('✅ *₹1 test payment received and verified*\n\nThe payment confirmation is working.'
                 + '\nYour card orders and existing advance are unchanged. This test does not start production.')
     elif binding.get('production_order'):
-        from app.services.customer_pilot_payments import details_link
         body += f"\nOrder: *{order.order_number}*"
-        body += ('\n\nPlease add your engraving details and delivery address here:\n' + details_link(order)
-                 if not order.card_details_submitted_at else '\n\nThank you. We have your order details.')
+        if order.card_details_submitted_at:
+            body += '\n\nThank you. We have your order details.'
         if order.balance_due > 0:
             timing = 'on delivery' if metadata.get('quote', {}).get('spec', {}).get('payment_plan') == 'cod' else 'once your card is ready, before dispatch'
             body += f"\n\nRemaining {_inr(int(order.balance_due * 100))} {timing}."
@@ -84,6 +109,20 @@ async def notify_verified_payment(db, payment_id):
     await db.flush()
     db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=0, status='pending',
         payload={'type': 'text', 'text': {'body': body, 'preview_url': False}}))
+    if binding.get('production_order') and not order.card_details_submitted_at:
+        try:
+            claimed = await claim_details_template(order.id)
+        except Exception:
+            claimed = False
+        if claimed:
+            customer = await db.get(Customer, order.customer_id)
+            db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=1, status='pending', payload=details_template(order, customer)))
+        else:
+            from app.models.customer_pilot import PilotTask
+            conv.needs_attention = True
+            db.add(PilotTask(session_id=session.id, run_id=run.id, kind='payment_review',
+                title='Check order-details form delivery', status='open',
+                summary='Advance verified. Secure form send guard was already claimed or unavailable. Check delivery before resending the existing form.'))
     payment.gateway_response = {**metadata, 'receipt_notification': {'status': 'queued', 'run_id': str(run.id)}}
     await db.commit()  # Durable trigger/outbox before any provider operation.
     await pilot.dispatch(db, run.id)
