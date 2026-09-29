@@ -451,6 +451,7 @@ class Order(Base):
     )
 
     # Internal Notes
+    pickup_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     acquisition: Mapped[Optional[dict]] = mapped_column(
         JSONB, nullable=True,
         comment="First website acquisition labels; browser-reported provenance, no customer data",

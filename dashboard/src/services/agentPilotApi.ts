@@ -73,3 +73,14 @@ export async function reviewPilotLead(id: string, review: Pick<PilotLead, 'heat'
 export async function cancelPilotFollowup(id: string): Promise<void> {
   await api.post(`/customer-pilot/followups/${encodeURIComponent(id)}/cancel`);
 }
+
+export interface PickupTask {
+  id: string; order_id: string; order_number: string; customer_name: string | null;
+  phone: string | null; status: string; notice_state: string | null; created_at: string; note: string | null;
+}
+export async function getPickupTasks(): Promise<PickupTask[]> {
+  return (await api.get('/customer-pilot/pickups')).data;
+}
+export async function updatePickupTask(id: string, action: 'verify_address' | 'complete' | 'cancel', note: string) {
+  return (await api.post(`/customer-pilot/pickups/${id}`, { action, note })).data;
+}

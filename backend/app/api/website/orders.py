@@ -811,6 +811,7 @@ def _build_website_order_create(
         razorpay_payment_id=data.razorpayPaymentId,
         razorpay_order_id=data.razorpayOrderId,
         source="website",
+        pickup_requested=data.needsPickup,
         brand_id=brand.id,
         website_advance_amount=website_advance,
         website_payment_unverified=brand.slug == "carboncraft",
@@ -1244,6 +1245,8 @@ async def complete_order_details(
         order.customer.email = data.email
 
     order.updated_at = datetime.utcnow()
+    from app.services.order_pickup_workflow import sync_order
+    await sync_order(db, order)
     await db.commit()
 
     logger.info(
@@ -1403,6 +1406,8 @@ async def submit_card_details(
         if not order.confirmed_at:
             order.confirmed_at = datetime.utcnow()
     order.updated_at = datetime.utcnow()
+    from app.services.order_pickup_workflow import sync_order
+    await sync_order(db, order)
     await db.commit()
 
     logger.info(

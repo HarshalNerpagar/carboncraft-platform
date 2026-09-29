@@ -234,6 +234,7 @@ class OrderService:
             razorpay_payment_id=data.razorpay_payment_id,
             estimated_delivery=None if data.market == "AE" else estimated_delivery,
             source=source,
+            pickup_requested=data.pickup_requested,
             acquisition=data.acquisition.attribution_dict() if data.acquisition else None,
             confirmed_at=datetime.utcnow() if paid_on_create else None,
         )
@@ -297,6 +298,9 @@ class OrderService:
                 await self.db.commit()
 
         await self.db.refresh(order)
+        from app.services.order_pickup_workflow import sync_order
+        await sync_order(self.db, order)
+        await self.db.commit()
         # Transient (non-persisted) marker so callers can tell an INSERT from a
         # converge-onto-existing — the webhook uses it to avoid re-flagging /
         # re-notifying an order the website path already created.
@@ -346,6 +350,9 @@ class OrderService:
             OrderStatus.ADVANCE_RECEIVED,
         }
         for key, value in field_values.items():
+            if key == "pickup_requested":
+                order.pickup_requested = bool(order.pickup_requested or value)
+                continue
             if key == "status":
                 if order.status in rewindable and value is not None and not (
                     value == OrderStatus.PENDING and order.status != OrderStatus.PENDING

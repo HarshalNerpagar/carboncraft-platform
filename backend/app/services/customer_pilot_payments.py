@@ -118,6 +118,8 @@ async def apply_verified_order_workflow(db, payment, order, conversation):
     elif metadata.get('quote', {}).get('spec', {}).get('payment_plan') == 'cod' and order.total_paid < order.amount:
         order.payment_status = PaymentStatus.COD
     if binding.get('production_order'):
+        from app.services.order_pickup_workflow import sync_order
+        await sync_order(db, order)
         pickup = metadata.get('quote', {}).get('pickup_fee_paise', 0)
         db.add(PilotTask(session_id=UUID(binding['session_id']), run_id=UUID(binding['quote_run_id']),
             kind='order_ready', title='Paid order: ' + order.order_number,
@@ -253,6 +255,7 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id):
     order = Order(id=order_id, order_number=order_number, customer_id=conv.customer_id,
         brand_id=conv.brand_id, conversation_id=conv.id, source=OrderSource.WHATSAPP,
         created_by_type=OrderCreatedByType.SYSTEM,
+        pickup_requested=bool(quote.pickup_fee_paise),
         card_type=CardType.NFC if quote.spec.tier == 'tapnpay' else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN,
         service_type=ServiceType.DIY if quote.spec.service == 'self' else ServiceType.FULL_SERVICE,
         card_design=('Your customised metal card' if quote.spec.custom else 'Metal card') if production else 'Founder pilot - design requires review',

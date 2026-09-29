@@ -1,3 +1,11 @@
+# Latest deployment: website order support and paid pickup intake
+
+Read [ORDER-SUPPORT-AND-PICKUP-2026-09-29.md](ORDER-SUPPORT-AND-PICKUP-2026-09-29.md). Dedicated scoped order context now handles website/older orders and exact references; support enquiries and existing buyers bypass sales onboarding. Different checkout/WhatsApp identities get an explicit ownership-verification task, not another customer's private details or an automatic identity merge.
+
+Pickup purchase is now persisted for website and native orders. Verified payment/address callbacks plus a minute reconciliation create one pickup task. Saved address means call to verify; missing address uses the order-bound secure details form. Agent desk pickup queue records verification and manual booking. Actual courier creation/scheduling remains a staff action after verification. Pickup notices respect service-window/staff ownership; no blind retry after ambiguous sends. Incident order backfilled only from its saved checkout proof; address reused, alternate-number chat kept human-owned. Migration `order_pickup_001`; production/model/native payment/quota fallback unchanged. See release document for validation, live observations and rollback limits.
+
+---
+
 # Latest deployment: first optimisation release and guide-first introduction
 
 Read [OPTIMISATION-RELEASE-2026-09-29.md](OPTIMISATION-RELEASE-2026-09-29.md). Deployed 29 September around 13:04 IST: Astra low retained, separate approved developer policy/compact customer context, relevance-based catalogue/images, no-inference payment confirmation, cancellation of obsolete chat inference, independent attempt accounting with private retry receipts, quota snapshot history and dashboard workload breakdown. Additive migration `customer_pilot_usage_001`; updated backend/queue/scheduler/dashboard and both subscription workers are healthy. Worker source checksums match installed files. New accounting captured a real completed customer reply after restart; no active run remained at final check.

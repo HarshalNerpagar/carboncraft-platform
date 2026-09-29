@@ -626,6 +626,8 @@ class PaymentService:
                 order.payment_status = PaymentStatus.FULLY_PAID
             order.balance_paid += verified_amount
 
+        from app.services.order_pickup_workflow import sync_order
+        await sync_order(self.db, order)
         await self.db.commit()
         await self.db.refresh(payment)
 

@@ -251,6 +251,11 @@ def start_scheduler():
         max_instances=1,
     )
 
+    from app.services.order_pickup_workflow import reconcile as reconcile_pickups
+    scheduler.add_job(reconcile_pickups, 'interval', seconds=60,
+        id='order_pickup_intake', name='Paid pickup address verification',
+        replace_existing=True, max_instances=1)
+
     scheduler.start()
 
     jobs_info = [

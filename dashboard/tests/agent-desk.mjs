@@ -12,6 +12,7 @@ const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let browser;
 const now = new Date().toISOString();
+const pickups = [{ id: 'pickup-one', order_id: 'order-pickup', order_number: 'CC-TEST-PICKUP', customer_name: 'Synthetic pickup customer', phone: '+919000000001', status: 'verify_address', notice_state: null, created_at: now, note: null }];
 const task = { id: 'task-one', session_id: 'session-two', kind: 'order_ready', title: 'Paid order ready for review', summary: 'Advance verified. Review the approved design before engraving.', status: 'open', created_at: now, resolution_note: null };
 function makeSession(id, name, changes = {}) {
   return { id: `session-${id}`, conversation_id: `conversation-${id}`, status: 'active', owner: 'pilot', updated_at: now,
@@ -56,10 +57,12 @@ try {
     if (path === '/auth/refresh') body = { agent: { id: 'test-admin', name: 'Test admin', role: 'admin', is_active: true } };
     else if (path === '/brands') body = { brands: [{ id: 'brand-test', slug: 'carboncraft', name: 'CarbonCraft', color: '#333' }] };
     else if (path === '/auth/agents') body = { agents: [] };
+    else if (path === '/customer-pilot/pickups' && method === 'GET') body = pickups;
     else if (path === '/customer-pilot' && method === 'GET') { body = data; if (fail) status = 503; }
     else if (path.startsWith('/customer-pilot/') && method === 'POST') {
       const payload = route.request().postDataJSON();
       posts.push({ path, payload });
+      if (path === '/customer-pilot/pickups/pickup-one') { pickups[0].status = payload.action === 'verify_address' ? 'ready_for_booking' : 'completed'; pickups[0].note = payload.note; if (payload.action === 'complete') pickups.length = 0; }
       if (path.endsWith('/control')) { first.owner = payload.action === 'pause' ? 'human' : 'pilot'; first.status = payload.action === 'pause' ? 'paused' : 'active'; }
       if (path.endsWith('/lead')) first.lead = { ...first.lead, ...payload, source: 'staff_review' };
       if (path.endsWith('/resolve')) { task.status = 'resolved'; task.resolution_note = payload.note; second.open_task_count = 0; }
@@ -110,6 +113,16 @@ try {
   await page.getByRole('button', { name: 'Resume Mira' }).waitFor();
   assert.equal(posts.length, 4);
   assert.deepEqual(posts[1].payload, { heat: 'warm', intent: 'buying', reason: 'Customer said they will decide next week.' });
+  const pickupPanel = page.getByRole('region', { name: 'Pickup requests' });
+  await pickupPanel.getByText('Call to verify address', { exact: true }).waitFor();
+  assert.equal(await pickupPanel.getByRole('link', { name: 'CC-TEST-PICKUP' }).getAttribute('href'), '/orders?order=order-pickup');
+  await pickupPanel.getByLabel('Pickup update for CC-TEST-PICKUP').fill('Called and verified the saved pickup address.');
+  await pickupPanel.getByRole('button', { name: 'Address verified', exact: true }).click();
+  await pickupPanel.getByText('Ready for pickup booking', { exact: true }).waitFor();
+  await pickupPanel.screenshot({ path: `${output}/pickup-queue.png` });
+  await pickupPanel.getByLabel('Pickup update for CC-TEST-PICKUP').fill('Booked with synthetic courier reference TEST-123.');
+  await pickupPanel.getByRole('button', { name: 'Record booking', exact: true }).click();
+  await pickupPanel.getByText('No pickup requests need action.').waitFor();
   await page.getByRole('button', { name: 'Reply history' }).click();
   await page.getByText('Quote, actions and recorded usage').click();
   await page.getByText('₹2,999', { exact: true }).waitFor();
@@ -147,5 +160,5 @@ try {
   await page.getByText('Updates are unavailable.', { exact: false }).waitFor({ timeout: 15000 });
   assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'stale state must disable ownership action');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up cancellation', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
+  console.log(JSON.stringify({ passed: ['pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up cancellation', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
 } finally { await browser?.close(); server.kill('SIGTERM'); }

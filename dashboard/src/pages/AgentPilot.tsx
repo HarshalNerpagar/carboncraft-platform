@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, AlertCircle, ArrowDownLeft, ArrowUpRight, Bot, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock3, CreditCard, Flame, Image, ListChecks, Loader2, MessageSquare, Pause, Play, RefreshCw, Search, ShieldCheck, Sparkles, Users, X } from 'lucide-react';
 import clsx from 'clsx';
+import PickupQueue from '../components/PickupQueue';
 import { cancelPilotFollowup, controlPilotSession, getAgentPilot, resolvePilotTask, reviewPilotLead } from '../services/agentPilotApi';
 import type { AgentPilotOverview, PilotLead, PilotRun, PilotSession, PilotTask, PilotValue, QuotaWindow } from '../services/agentPilotApi';
 
@@ -194,6 +195,7 @@ export default function AgentPilot() {
           </div>
         </> : <div className="flex h-full min-h-[300px] flex-col items-center justify-center p-8 text-center"><Bot className="h-10 w-10 text-gray-200" /><h2 className="mt-4 font-semibold text-gray-600">Your conversation workspace</h2><p className="mt-2 max-w-xs text-sm text-gray-400">Select a conversation to review intent, payment, previews and the next action.</p></div>}</div>
       </section>
+      <PickupQueue />
       <Usage data={data} />
       <p className="text-center text-[11px] text-gray-400">Times in IST · Updates every 15 seconds · Last fetched {when(new Date(query.dataUpdatedAt).toISOString())} · Queue counts cover the current page</p>
     </>}

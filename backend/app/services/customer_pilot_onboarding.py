@@ -24,8 +24,11 @@ async def state(db, cfg, session):
         Outbound.payload['_resource'].astext == 'order_guide',
         Message.conversation_id == session.conversation_id).order_by(Message.created_at).limit(1))
     delay = cfg.get('welcome_delay_seconds', 0)
-    enabled = cfg.get('welcome_video', True) and type(delay) is int and 0 < delay <= 600
+    from app.services.customer_pilot_orders import bypass_welcome
+    support = await bypass_welcome(db, session, cfg)
+    enabled = not support and cfg.get('welcome_video', True) and type(delay) is int and 0 < delay <= 600
     return {'enabled': bool(enabled), 'first_reply': not bool(conversational),
+        'support': support,
         'pending_intro': bool(guide and not conversational),
         'guide_sent_at': guide.created_at if guide else None,
         'due_at': guide.created_at + timedelta(seconds=delay) if guide and enabled else None,

@@ -142,6 +142,7 @@ class OrderCreate(BaseModel):
 
     # Source
     source: str = Field(default="dashboard")
+    pickup_requested: bool = False
     acquisition: Optional[WebsiteAcquisition] = None
 
     # Special instructions (from dashboard)

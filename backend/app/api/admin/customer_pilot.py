@@ -20,6 +20,58 @@ from app.services import customer_pilot as pilot
 router = APIRouter(prefix="/customer-pilot", tags=["Sales and support desk"], dependencies=[Depends(require_admin)])
 
 
+@router.get('/pickups')
+async def pickups(db=Depends(get_db)):
+    from app.models.order_pickup import OrderPickupTask
+    cfg = await pilot.config(db)
+    rows = (await db.execute(select(OrderPickupTask, Order, Customer)
+        .join(Order, Order.id == OrderPickupTask.order_id).join(Customer, Customer.id == Order.customer_id)
+        .where(Order.brand_id == cfg.get('brand_id'), OrderPickupTask.status.notin_(['completed', 'cancelled']))
+        .order_by(OrderPickupTask.created_at).limit(100))).all()
+    return [{'id': t.id, 'order_id': o.id, 'order_number': o.order_number,
+        'customer_name': c.name, 'phone': c.phone, 'status': t.status,
+        'notice_state': t.notice_state, 'created_at': t.created_at,
+        'note': t.resolution_note} for t, o, c in rows]
+
+
+class PickupAction(BaseModel):
+    action: Literal['verify_address', 'complete', 'cancel']
+    note: str = Field(min_length=5, max_length=1200)
+
+
+@router.post('/pickups/{task_id}')
+async def pickup_action(task_id: UUID, body: PickupAction, db=Depends(get_db)):
+    from app.models.order_pickup import OrderPickupTask
+    from app.services.order_pickup_workflow import sync_order, address_digest, eligible
+    cfg = await pilot.config(db)
+    if len(body.note.strip()) < 5:
+        raise HTTPException(422, 'Record the call outcome or courier reference')
+    row = await db.scalar(select(OrderPickupTask).where(OrderPickupTask.id == task_id))
+    if not row:
+        raise HTTPException(404, 'Pickup request not found')
+    order = await db.scalar(select(Order).where(Order.id == row.order_id,
+        Order.brand_id == cfg.get('brand_id')).with_for_update())
+    if not order:
+        raise HTTPException(404, 'Pickup request not found')
+    original_digest = row.address_digest
+    task = await sync_order(db, order)
+    if body.action != 'cancel' and (not eligible(order) or not address_digest(order)):
+        raise HTTPException(409, 'Verified payment and a complete saved address are required')
+    if body.action == 'verify_address':
+        if task.status != 'verify_address' or original_digest != address_digest(order):
+            raise HTTPException(409, 'Address changed or request is no longer awaiting verification. Refresh and review.')
+        task.status = 'ready_for_booking'
+    elif body.action == 'complete':
+        if task.status != 'ready_for_booking':
+            raise HTTPException(409, 'Verify the pickup address first')
+        task.status = 'completed'
+    else:
+        task.status = 'cancelled'
+    task.resolution_note = pilot.redact_sensitive_text(body.note.strip())
+    await db.commit()
+    return {'status': task.status}
+
+
 def safe_text(value):
     return pilot.redact_sensitive_text(str(value)) if value else None
 

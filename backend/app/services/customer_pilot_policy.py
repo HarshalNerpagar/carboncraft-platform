@@ -38,6 +38,7 @@ PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_
     "quote_balance", "quote_discount", "quote_cod_fee"})
 LINK_SLOTS = {"order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
               "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
+DYNAMIC_LINK_SLOTS = frozenset({'order_details'})
 
 
 def redact_sensitive_text(text: str) -> str:
@@ -70,7 +71,7 @@ def validate_reply_text(text: str) -> str:
     if _MONEY.search(text):
         raise ValueError("Money amounts must come from the calculated quote")
     slots = _SLOT.findall(text)
-    if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS for slot in slots):
+    if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS and slot not in DYNAMIC_LINK_SLOTS for slot in slots):
         raise ValueError("Unknown trusted reply value")
     remaining = _SLOT.sub("", text)
     if "{{" in remaining or "}}" in remaining:
@@ -258,7 +259,7 @@ def _inr(paise: int) -> str:
     return f"₹{rupees:,}" + (f".{remainder:02d}" if remainder else "")
 
 
-def render_reply(reply: str, quote: QuoteBreakdown | None) -> str:
+def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url: str | None = None) -> str:
     """Resolve approved prices/links inline, without requiring checkout choices.
 
     Static values come from the same calculator as checkout-style quotes. A
@@ -269,6 +270,8 @@ def render_reply(reply: str, quote: QuoteBreakdown | None) -> str:
     reply = reply.replace("—", ". ")
     reply = re.sub(r"\bClassic\b(?!\s+metal\s+card)", "Classic metal card", reply, flags=re.I)
     values = dict(LINK_SLOTS)
+    if order_details_url:
+        values['order_details'] = order_details_url
     for key, tier, service, custom in (
         ("classic_self", "classic", "self", False), ("classic_full", "classic", "full", False),
         ("custom_self", "classic", "self", True), ("custom_full", "classic", "full", True),
