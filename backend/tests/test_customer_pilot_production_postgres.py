@@ -71,7 +71,7 @@ async def test_followup_runs_once_and_is_not_new_inbound(pilot,monkeypatch):
     async with async_session_maker() as db:
         await followups.enqueue_due(db,pilot.cfg)
     job=await pilot.claim();assert job
-    assert '"is_followup": true' in job['prompt']
+    assert '"is_followup":true' in job['prompt']
     await pilot.complete(job,proposal(reply='Would you like help choosing the black finish?',lead=LEAD))
     async with async_session_maker() as db:
         await followups.enqueue_due(db,pilot.cfg)

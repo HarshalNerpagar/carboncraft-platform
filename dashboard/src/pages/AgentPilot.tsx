@@ -85,6 +85,40 @@ function Quota({ label, window }: { label: string; window: QuotaWindow }) {
   const used = Math.max(0, Math.min(100, window.used_percent));
   return <div><div className="mb-1 flex justify-between text-xs"><span className="text-gray-500">{label} · {window.window_minutes >= 1440 ? `${Math.round(window.window_minutes / 1440)} days` : `${Math.round(window.window_minutes / 60)} hours`}</span><span className="font-medium text-gray-700">{used.toFixed(0)}% used</span></div><div role="progressbar" aria-label={`${label} usage`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="h-1.5 overflow-hidden rounded-full bg-gray-100"><div className={clsx('h-full rounded-full', used >= 85 ? 'bg-amber-500' : 'bg-primary-500')} style={{ width: `${used}%` }} /></div><p className="mt-1 text-[11px] text-gray-400">Resets {when(new Date(window.resets_at * 1000).toISOString())}</p></div>;
 }
+function AttemptUsage({ data }: { data: AgentPilotOverview }) {
+  const usage = data.attempt_usage_today;
+  if (!usage) return null;
+  const unknown = Math.max(0, usage.attempts - usage.measured_attempts);
+  return <section className="mt-5 border-t border-gray-100 pt-4" aria-labelledby="attempt-usage-heading">
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div><h3 id="attempt-usage-heading" className="text-sm font-semibold text-gray-900">Where service usage goes</h3>
+        <p className="mt-1 text-xs text-gray-500">New attempt tracking · today · includes attempts cancelled before delivery</p></div>
+      <p className="text-xs text-gray-600">{number(usage.measured_attempts)} measured of {number(usage.attempts)} attempts</p>
+    </div>
+    {usage.attempts === 0 ? <p className="mt-3 rounded-lg bg-gray-50 p-3 text-sm text-gray-600">Tracking is ready. New model attempts will appear here; earlier replies remain in the totals above.</p> : <>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{([
+        ['chat', 'Customer chats'], ['founder', 'Founder tests'], ['followup', 'Follow-ups'], ['design', 'Design generation'],
+      ] as const).map(([key, label]) => {
+        const group = usage.by_workload[key];
+        const attempts = group?.attempts ?? 0;
+        const measured = group?.measured_attempts ?? 0;
+        return <article key={key} className="min-w-0 rounded-xl border border-gray-100 bg-gray-50/60 p-3">
+          <h4 className="text-xs font-semibold text-gray-700">{label}</h4>
+          <p className="mt-1 text-[11px] text-gray-500">{number(attempts)} attempts · {number(measured)} measured</p>
+          <dl className="mt-3 space-y-1 text-xs">
+            <div className="flex justify-between gap-2"><dt className="text-gray-500">Input tokens</dt><dd className="font-medium tabular-nums text-gray-800">{measured ? number(group?.input_tokens ?? 0) : 'Not measured'}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-gray-500">Cached input</dt><dd className="tabular-nums text-gray-600">{measured ? number(group?.cached_input_tokens ?? 0) : 'Not measured'}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-gray-500">Output tokens</dt><dd className="font-medium tabular-nums text-gray-800">{measured ? number(group?.output_tokens ?? 0) : 'Not measured'}</dd></div>
+          </dl>
+          {attempts > measured && <p className="mt-3 text-[11px] text-amber-800">{number(attempts - measured)} without a token reading</p>}
+        </article>;
+      })}</div>
+      <p className="mt-3 text-xs text-gray-600">{unknown ? `${number(unknown)} attempts have unknown token usage, including ${number(usage.unreported_attempts)} awaiting a report. Unknown does not mean zero.` : 'All recorded attempts have a token reading.'}</p>
+    </>}
+    <p className="mt-3 text-[11px] leading-relaxed text-gray-500">These figures overlap the totals above; do not add them together. Cached input is included in input tokens. Image-generation usage and other Codex work are not fully represented here. This breakdown does not assign the account’s weekly allowance to individual tasks.{usage.sample_capped ? ' Only the latest 10,000 attempts today are shown.' : ''}</p>
+  </section>;
+}
+
 function Usage({ data }: { data: AgentPilotOverview }) {
   const usage = data.usage_today;
   const health = data.runtime_health;
@@ -95,6 +129,7 @@ function Usage({ data }: { data: AgentPilotOverview }) {
       <div className="space-y-3">{health?.quota?.primary ? <Quota label="Primary allowance" window={health.quota.primary} /> : <><p className="text-xs text-gray-500">Subscription allowance</p><p className="mt-1 text-sm text-gray-600">No current quota reading</p></>}{health?.quota?.secondary && <Quota label="Secondary allowance" window={health.quota.secondary} />}</div>
       <div><p className="mb-2 text-xs text-gray-500">Worker status</p><Status value={stale ? 'unknown' : health?.state || 'unknown'} />{health?.state === 'usage_limit' && <p className="mt-2 text-xs leading-relaxed text-gray-600">The existing flow covers eligible chats. Payment and sensitive cases stay with staff.</p>}<p className="mt-2 text-xs text-gray-400">{stale ? 'Health reading missing or older than 15 minutes.' : `Checked ${when(health?.updated_at)}`}</p>{health?.cooldown_until && <p className="mt-1 text-xs text-amber-700">Retry after {when(new Date(health.cooldown_until * 1000).toISOString())}</p>}</div></div>
     <p className="mt-4 border-t border-gray-100 pt-3 text-[11px] leading-relaxed text-gray-500">Recorded text usage is not a remaining subscription balance. Image generation uses the same subscription but is not included in these token totals. {usage.sample_capped ? 'Usage is limited to the latest 10,000 runs today.' : 'Allowance readings are shown only when reported by Codex.'}</p>
+    <AttemptUsage data={data} />
   </section>;
 }
 

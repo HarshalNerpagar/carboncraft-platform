@@ -1,0 +1,42 @@
+"""Offline context and schema contracts; no model calls."""
+import json
+from app.services.customer_pilot import context_catalogue, SYSTEM_PROMPT, business_memory
+from app.services.customer_pilot_prompt import inference_payload, compact_schema, CONTEXT_MARKER
+from app.services.customer_pilot_policy import PilotProposal
+
+
+def test_our_guide_and_old_design_reply_do_not_trigger_catalogue():
+    turns = [{'speaker':'customer','text':'show black designs'},
+        {'speaker':'ai','text':'Here are the designs','image_label':'image_1'},
+        {'speaker':'customer','text':'How do I pay the advance?'}]
+    assert context_catalogue(turns) == []
+
+
+def test_image_quote_and_customer_burst_keep_catalogue():
+    for turns in ([{'speaker':'customer','text':'This one','reply_to':{'text':'','image_label':'image_1'}}],
+        [{'speaker':'customer','text':'','image_label':'image_1'}, {'speaker':'customer','text':'price?'}],
+        [{'speaker':'customer','text':'show me samples'}]):
+        assert context_catalogue(turns)
+
+
+def test_static_policy_does_not_contain_customer_data():
+    policies=[]
+    for text in ('CUSTOMER_ALPHA_PRIVATE', 'CUSTOMER_BETA_PRIVATE'):
+        original=SYSTEM_PROMPT+'\n'+CONTEXT_MARKER+json.dumps({'business_memory':business_memory(),'conversation':[{'text':text}]})
+        job=inference_payload(original, [], PilotProposal.model_json_schema(), 'gpt-6-astra')
+        assert text not in job['developer_instructions']
+        assert text in job['prompt']
+        assert 'business_memory' not in job['prompt']
+        policies.append(job['developer_instructions'])
+    assert policies[0] == policies[1]
+
+
+def test_schema_compaction_preserves_property_named_title_and_constraints():
+    raw=PilotProposal.model_json_schema()
+    new=compact_schema(raw)
+    assert 'title' in new['$defs']['TaskProposal']['properties']
+    assert new['required']==raw['required']
+    assert new['properties']['reply']['maxLength']==raw['properties']['reply']['maxLength']
+    assert new['additionalProperties'] is False
+    assert len(json.dumps(new)) < len(json.dumps(raw))
+    assert 'title' in raw  # No mutation of Pydantic's authoritative schema.

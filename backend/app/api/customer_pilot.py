@@ -56,7 +56,8 @@ def safe_metrics(value):
 
 @router.post("/claim")
 async def claim(db=Depends(worker_db)):
-    return {"job": await pilot.claim(db)}
+    from app.services.customer_pilot_usage import issue_attempt
+    return {"job": await issue_attempt(db, await pilot.claim(db))}
 
 
 @router.post("/jobs/{job_id}/complete")
@@ -106,6 +107,9 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
         health["quota"] = cfg["runtime_health"]["quota"]
     cfg["runtime_health"] = health
     settings.customer_pilot = cfg
+    if body.quota:
+        from app.services.customer_pilot_usage import record_quota
+        await record_quota(db, body.quota.model_dump(exclude_none=True))
     await db.commit()
     from app.services.customer_pilot_fallback import quota_fallback, activate
     if quota_fallback(cfg):
@@ -154,7 +158,8 @@ class DesignCompletion(BaseModel):
 @router.post("/designs/claim")
 async def claim_design(db=Depends(worker_db)):
     from app.services import customer_pilot_designs as designs
-    return {"job": await designs.claim(db)}
+    from app.services.customer_pilot_usage import issue_attempt
+    return {"job": await issue_attempt(db, await designs.claim(db), kind="design")}
 
 
 @router.post("/designs/{job_id}/complete")
@@ -167,3 +172,29 @@ async def complete_design(job_id: UUID, body: DesignCompletion, db=Depends(worke
 async def fail_design(job_id: UUID, body: Failure, db=Depends(worker_db)):
     from app.services import customer_pilot_designs as designs
     return await designs.fail(db, job_id, body.lease_token, body.error_code)
+
+
+class AttemptIdentity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt_token: str = Field(min_length=64, max_length=64)
+
+
+@router.post("/attempts/{attempt_id}/status")
+async def attempt_status(attempt_id: UUID, body: AttemptIdentity, db=Depends(worker_db)):
+    from app.services.customer_pilot_usage import attempt_active
+    return await attempt_active(db, attempt_id, body.attempt_token)
+
+
+class AttemptUsage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt_token: str = Field(min_length=64, max_length=64)
+    outcome: Literal["completed", "failed"]
+    metrics: dict = Field(default_factory=dict)
+
+
+@router.post("/attempts/{attempt_id}/usage")
+async def record_usage(attempt_id: UUID, body: AttemptUsage, db=Depends(worker_db)):
+    from app.services.customer_pilot_usage import record_attempt
+    if len(json.dumps(body.metrics)) > 8000:
+        raise HTTPException(413, "Metrics too large")
+    return await record_attempt(db, attempt_id, body.attempt_token, body.outcome, body.metrics)

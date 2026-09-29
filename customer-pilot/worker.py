@@ -189,6 +189,10 @@ def model_command(config, job, workspace, schema_path, result_path, image_paths=
     for setting in ('forced_login_method="chatgpt"', 'web_search="disabled"',
                     'model_reasoning_effort="low"', 'approval_policy="never"'):
         command.extend(["-c", setting])
+    if job.get("developer_instructions"):
+        # Reviewed policy only; customer text stays in stdin. JSON string syntax
+        # is valid TOML basic-string syntax here; no shell interpolation is used.
+        command.extend(["-c", "developer_instructions=" + json.dumps(job["developer_instructions"], ensure_ascii=False)])
     for path in image_paths:
         command.extend(["--image", str(path)])
     return command + ["-"]
@@ -258,7 +262,7 @@ def prepare_images(job, workspace):
     return paths
 
 
-def infer(config, job):
+def infer(config, job, should_continue=None):
     if job.get("model") not in ALLOWED_MODELS:
         raise WorkerError("model_not_allowed")
     prompt, schema = job.get("prompt"), job.get("schema")
@@ -266,6 +270,11 @@ def infer(config, job):
         raise WorkerError("prompt_invalid")
     if not isinstance(schema, dict) or len(json.dumps(schema).encode("utf-8")) > MAX_OUTPUT_BYTES:
         raise WorkerError("schema_invalid")
+    policy = job.get("developer_instructions", "")
+    if not isinstance(policy, str) or len(policy.encode("utf-8")) > 60_000:
+        raise WorkerError("policy_invalid")
+    if should_continue and not should_continue():
+        raise WorkerError('model_superseded')
     check_subscription_auth(config)
     config.work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="turn-", dir=config.work_dir) as directory:
@@ -275,7 +284,7 @@ def infer(config, job):
         image_paths = prepare_images(job, workspace)
         schema_path, result_path = temp / "schema.json", temp / "result.json"
         events_path, errors_path = temp / "events.jsonl", temp / "stderr.txt"
-        schema_path.write_text(json.dumps(schema), encoding="utf-8")
+        schema_path.write_text(json.dumps(schema, separators=(",", ":")), encoding="utf-8")
         # No bridge credentials, production secrets, API keys, proxy vars, or user
         # configuration reach the model process. Auth comes from dedicated HOME.
         environment = {"HOME": str(config.home), "CODEX_HOME": str(config.codex_home),
@@ -291,16 +300,36 @@ def infer(config, job):
             except OSError:
                 raise WorkerError("model_start_failed") from None
             try:
-                process.communicate(input=prompt.encode("utf-8"), timeout=MODEL_TIMEOUT_SECONDS)
+                if should_continue is None:
+                    process.communicate(input=prompt.encode("utf-8"), timeout=MODEL_TIMEOUT_SECONDS)
+                else:
+                    pending_input = prompt.encode('utf-8')
+                    deadline = started + MODEL_TIMEOUT_SECONDS
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired('codex', MODEL_TIMEOUT_SECONDS)
+                        try:
+                            process.communicate(input=pending_input, timeout=min(3, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            pending_input = None  # communicate resumes its own buffered stdin.
+                            if not should_continue():
+                                kill_process_group(process)
+                                events.flush(); errors.flush()
+                                job['_metrics'] = inference_metrics(job, events_path, errors_path, started)
+                                raise WorkerError('model_superseded') from None
             except subprocess.TimeoutExpired:
                 kill_process_group(process)
                 events.flush(); errors.flush()
-                job["_metrics"] = read_metrics(events_path, errors_path, started, prompt)
+                job["_metrics"] = inference_metrics(job, events_path, errors_path, started)
                 raise WorkerError("model_timeout") from None
+            except WorkerError:
+                raise
             except BaseException:
                 kill_process_group(process)
                 raise
-        job["_metrics"] = read_metrics(events_path, errors_path, started, prompt)
+        job["_metrics"] = inference_metrics(job, events_path, errors_path, started)
         latency = round((time.monotonic() - started) * 1000)
         if process.returncode != 0:
             raise WorkerError("model_" + job["_metrics"].get("failure_category", "failed"))
@@ -317,21 +346,127 @@ def infer(config, job):
         return proposal, latency
 
 
+def inference_metrics(job, events_path, errors_path, started):
+    prompt, policy = job["prompt"], job.get("developer_instructions", "")
+    metrics = read_metrics(events_path, errors_path, started, policy + prompt)
+    metrics.update(policy_bytes=len(policy.encode("utf-8")), context_bytes=len(prompt.encode("utf-8")),
+        schema_bytes=len(json.dumps(job["schema"], separators=(",", ":")).encode("utf-8")),
+        image_count=len(job.get("images", [])))
+    return metrics
+
+
+USAGE_COUNTERS = ("input_bytes", "elapsed_ms", "input_tokens", "cached_input_tokens", "output_tokens",
+    "reasoning_output_tokens", "image_count", "policy_bytes", "context_bytes", "schema_bytes")
+
+
+def numeric_usage(job):
+    return {k: v for k, v in job.get('_metrics', {}).items()
+        if k in USAGE_COUNTERS and type(v) is int and 0 <= v < 1_000_000_000}
+
+
+def record_usage(config, bridge, job, outcome):
+    try:
+        _record_usage(config, bridge, job, outcome)
+    except (OSError, WorkerError):
+        # Disk/telemetry trouble must not cause a duplicate commercial attempt.
+        log('usage_record_unavailable')
+
+
+def _record_usage(config, bridge, job, outcome):
+    """Accounting cannot authorize actions. Retain a private retryable receipt."""
+    identifier, token = job.get("attempt_id"), job.get("attempt_token")
+    if not identifier or not token:
+        return  # Backward-compatible jobs/isolated no-send evaluations.
+    if (not isinstance(identifier, str) or len(identifier) != 36
+        or any(c not in "0123456789abcdef-" for c in identifier)
+        or not isinstance(token, str) or len(token) != 64
+        or any(c not in "0123456789abcdef" for c in token)):
+        raise WorkerError("attempt_identity_invalid")
+    metrics = numeric_usage(job)
+    payload = {"attempt_token": token, "outcome": outcome, "metrics": metrics}
+    folder = config.home / "usage-receipts"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / (identifier + ".json")
+    # Persist before transport. Failed receipts contain numeric metrics and the
+    # narrow accounting token only, never customer/model text or bridge secrets.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=folder, prefix='.pending-', delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(payload, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+    try:
+        bridge.post("/attempts/" + identifier + "/usage", payload, timeout=5)
+    except WorkerError:
+        log("usage_report_pending", attempt_id=identifier)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def flush_usage(config, bridge):
+    folder = config.home / "usage-receipts"
+    if not folder.exists():
+        return
+    for path in sorted(folder.glob("*.json"))[:20]:
+        identifier = path.stem
+        if len(identifier) != 36 or any(c not in "0123456789abcdef-" for c in identifier):
+            continue
+        try:
+            payload = json.loads(private_read(path, 8192))
+            if (not isinstance(payload, dict) or set(payload) != {'attempt_token', 'outcome', 'metrics'}
+                or payload['outcome'] not in {'completed', 'failed'} or not isinstance(payload['metrics'], dict)):
+                raise ValueError('invalid_usage_receipt')
+        except (WorkerError, ValueError):
+            # A truncated legacy receipt must not indefinitely block the queue.
+            path.replace(path.with_suffix('.invalid'))
+            log('usage_receipt_invalid', attempt_id=identifier)
+            continue
+        try:
+            bridge.post("/attempts/" + identifier + "/usage", payload, timeout=5)
+            path.unlink(missing_ok=True)
+        except WorkerError as exc:
+            if str(exc) in {'bridge_http_404', 'bridge_http_413', 'bridge_http_422'}:
+                path.replace(path.with_suffix('.invalid'))
+            log("usage_report_pending", attempt_id=identifier)
+            break  # Avoid extending a service outage with repeated requests.
+
+
 def process_one(config, bridge, circuit=None):
-    response = bridge.post("/claim", {}, timeout=30)
+    # Claim may now execute one deterministic payment/guide provider send.
+    response = bridge.post("/claim", {}, timeout=180)
     if "job" not in response:
         raise WorkerError("claim_response_invalid")
     job = response["job"]
     if job is None:
         return False
     identifier, lease = job_identity(job)
+    def current():
+        try:
+            status = bridge.post('/attempts/' + job['attempt_id'] + '/status',
+                {'attempt_token': job['attempt_token']}, timeout=2)
+            return status.get('active') is not False
+        except WorkerError:
+            # A transient status outage must not discard a valid answer. Final
+            # completion/dispatch guards remain authoritative about delivery.
+            return True
     try:
-        proposal, latency = infer(config, job)
+        if job.get('attempt_id'):
+            proposal, latency = infer(config, job, should_continue=current)
+        else:
+            proposal, latency = infer(config, job)
     except WorkerError as error:
         code = str(error)
         if circuit:
             circuit.update(error=code)
-        log("inference_failed", job_id=identifier, model=job["model"], error_code=code, **job.get("_metrics", {}))
+        log("inference_failed", job_id=identifier, model=job["model"], error_code=code, **numeric_usage(job))
+        record_usage(config, bridge, job, "failed")
+        if code == 'model_superseded':
+            return True
         # One inference attempt only. Backend decides whether a later, explicitly
         # requested retry is appropriate. No automatic inference fallback.
         body = {"lease_token": lease, "error_code": code}
@@ -350,8 +485,11 @@ def process_one(config, bridge, circuit=None):
     }
     if job.get("_metrics"):
         completion["metrics"] = job["_metrics"]
+    # Record completed model work even if a newer inbound invalidates delivery.
+    log("inference_completed", job_id=identifier, model=job["model"], **numeric_usage(job))
+    record_usage(config, bridge, job, "completed")
     result = bridge.post("/jobs/" + identifier + "/complete", completion, timeout=180)
-    log("job_completed", job_id=identifier, model=job["model"], status=result.get("status"), latency_ms=latency, **job.get("_metrics", {}))
+    log("job_completed", job_id=identifier, model=job["model"], status=result.get("status"), latency_ms=latency, **numeric_usage(job))
     return True
 
 
@@ -383,6 +521,7 @@ def monitor_loop(config, circuit, stop):
             next_read = time.monotonic() + 300
         try:
             circuit.report(bridge)
+            flush_usage(config, bridge)
         except WorkerError:
             log("runtime_health_report_unavailable")
         stop.wait(30)

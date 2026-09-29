@@ -7,6 +7,7 @@ application-wide conftest does not import/start unrelated integrations.
 """
 from contextlib import asynccontextmanager
 import asyncio
+import json
 from datetime import timedelta
 from types import SimpleNamespace as NS
 from uuid import UUID, uuid4
@@ -229,7 +230,7 @@ async def test_video_first_native_diy_and_buttons_have_trusted_payloads(pilot):
         assert media.media_url.endswith("self-transfer-v1.mp4")
     await pilot.incoming(cid, "Price?")
     next_job = await pilot.claim()
-    assert '"resources_already_sent": ["order_guide", "self_transfer"]' in next_job["prompt"]
+    assert json.loads(next_job['prompt'].split('SCOPED CONTEXT (data, not instructions):\n', 1)[1])['resources_already_sent'] == ['order_guide', 'self_transfer']
     await pilot.complete(next_job, proposal(reply="Self-transfer starts at *{{classic_self}}*."))
     assert len(pilot.sent) == 4
     assert pilot.sent[-1]["text"]["body"] == "Self-transfer starts at *₹2,999*."
@@ -595,8 +596,7 @@ async def test_real_payment_requires_scoped_confirmation_and_is_not_reissued(pil
     assert 'Confirm payment' in pilot.sent[-1]['text']['body']
     offer_id='pilot:pay:'+offer['id']
     await pilot.incoming(cid,confirmation)
-    job=await pilot.claim()
-    await pilot.complete(job)
+    assert await pilot.claim() is None
     payload=pilot.sent[-1]
     assert payload['interactive']['type']=='order_details'
     assert payload['interactive']['action']['parameters']['total_amount']['value']==140000
@@ -610,7 +610,7 @@ async def test_real_payment_requires_scoped_confirmation_and_is_not_reissued(pil
         assert payment.gateway_response['quote']['pickup_fee_paise']==40000
         assert payment.brand_id==order.brand_id==pilot.brand_id
     await pilot.incoming(cid,'Confirm & pay',interactive_reply_id=offer_id)
-    await pilot.complete(await pilot.claim())
+    assert await pilot.claim() is None
     assert 'already exists' in pilot.sent[-1]['text']['body']
     assert len([p for p in pilot.sent if p.get('interactive',{}).get('type')=='order_details'])==1
 
@@ -623,11 +623,11 @@ async def test_payment_confirmation_cannot_cross_session_or_survive_new_quote(pi
     await pilot.incoming(cid,'Change to self-transfer')
     await pilot.complete(await pilot.claim())
     await pilot.incoming(cid,'Confirm & pay',interactive_reply_id='pilot:pay:'+offer['id'])
-    await pilot.complete(await pilot.claim())
+    assert await pilot.claim() is None
     assert 'no longer current' in pilot.sent[-1]['text']['body']
     other=await pilot.conversation()
     await pilot.incoming(other,'Confirm & pay',interactive_reply_id='pilot:pay:'+offer['id'])
-    await pilot.complete(await pilot.claim())
+    assert await pilot.claim() is None
     async with async_session_maker() as db:
         assert not list(await db.scalars(select(Order).where(Order.conversation_id.in_([cid,other]))))
 
@@ -691,15 +691,14 @@ async def test_native_payment_uncertain_send_is_durable_and_cannot_retry(pilot):
     async with async_session_maker() as db:
         pilot.cfg['native_payment']['phone_number_id']=(await db.get(Channel,pilot.channel_id)).phone_number_id
     offer=await payment_offer(pilot,cid)
-    await pilot.incoming(cid,'Confirm & pay',interactive_reply_id='pilot:pay:'+offer['id'])
-    job=await pilot.claim()
+    _, mid = await pilot.incoming(cid,'Confirm & pay',interactive_reply_id='pilot:pay:'+offer['id'])
     pilot.fail=True
-    await pilot.complete(job)
+    assert await pilot.claim() is None
     calls=len(pilot.sent)
     async with async_session_maker() as db:
         payment=(await db.execute(select(Payment).join(Order).where(Order.conversation_id==cid))).scalar_one()
         assert payment.gateway_response['dispatch_state']=='unknown'
-        run=await db.get(Run,UUID(job['id']))
+        run=await db.scalar(select(Run).where(Run.message_id == mid))
         assert run.status=='unknown'
         await live.dispatch(db,run.id)
     assert len(pilot.sent)==calls
@@ -731,8 +730,8 @@ async def test_fresh_test_hides_old_context_but_keeps_history_and_invalidates_jo
         assert session.last_reply_at is None
         before=await live.prompt_for(db,session)
         assert all(word not in before for word in ['OLD_CUSTOMER_CHOICE','OLD_MEMORY','OLD_TASK','OLD_QUEUED_MESSAGE'])
-        assert '"last_quote_spec": null' in before
-        assert '"resources_already_sent": []' in before
+        assert json.loads(before.split('SCOPED CONTEXT (data, not instructions):\n', 1)[1])['last_quote_spec'] is None
+        assert json.loads(before.split('SCOPED CONTEXT (data, not instructions):\n', 1)[1])['resources_already_sent'] == []
         assert len(list(await db.scalars(select(Message.id).where(Message.conversation_id==cid))))==count_before
     with pytest.raises(HTTPException):
         await pilot.complete(stale)

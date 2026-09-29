@@ -117,7 +117,7 @@ async def read_message_image(message):
     return content
 
 
-async def conversation_context(db, session, cutoff, cfg):
+async def conversation_context(db, session, cutoff, cfg, *, preserve_unanswered=False):
     from app.services.customer_pilot import clean_context_text
     rows = list(await db.scalars(select(Message).where(Message.conversation_id == session.conversation_id,
         Message.created_at >= cutoff).order_by(func.coalesce(Message.provider_sent_at, Message.created_at).desc(),
@@ -172,14 +172,15 @@ async def conversation_context(db, session, cutoff, cfg):
             turn['reply_to'] = {'status': 'unavailable', 'text': 'Quoted message unavailable; do not guess its content.'}
         descriptors.setdefault(m.id, []).append(turn)
         turns.append(turn)
-    # Most recent explicit quote and image take priority, then nearby context.
-    candidates = []
-    for m in reversed(rows):
-        if quoted[m.id]:
-            candidates.append(quoted[m.id])
-            if quoted.get(quoted[m.id].id):
-                candidates.append(quoted[quoted[m.id].id])
-        candidates.append(m)
+    from app.services.customer_pilot_image_selection import select_image_candidates
+    # An automatic guide does not answer the customer's earlier photo/question.
+    # Preserve the entire unanswered burst until Mira's delayed introduction.
+    last_answer = None if preserve_unanswered else session.last_reply_at
+    candidates, omitted = select_image_candidates(
+        rows, quoted, last_answer, current.message_id if current else None)
+    for mid in omitted:
+        for d in descriptors.get(mid, []):
+            d['media_status'] = 'not_attached_not_needed_this_turn'
     images, seen = [], set()
     for m in candidates:
         if m.id in seen or m.message_type not in {MessageType.IMAGE, MessageType.STICKER, MessageType.DOCUMENT}:

@@ -139,6 +139,41 @@ async def test_images_sent_as_documents_and_limits(pilot,tmp_path,monkeypatch):
     assert len(job['images'])==4
     assert sum(t.get('media_status')=='not_attached_this_turn_limit' for t in data(job)['conversation'])==2
 
+
+async def test_payment_continuation_omits_old_image_and_guide_but_quote_restores_image(pilot,tmp_path,monkeypatch):
+    monkeypatch.setattr(context,'UPLOADS',tmp_path)
+    Image.new('RGB',(100,100),'blue').save(tmp_path/'old.jpg')
+    cid=await pilot.conversation();await pilot.incoming(cid)
+    old=await add(cid,content='Blue option',message_type=MessageType.IMAGE,media_url='local:old.jpg')
+    await pilot.incoming(cid,message_id=old)
+    first=await pilot.claim();await pilot.complete(first)
+    guide=await add(cid,sender_type=SenderType.AI,content='Order guide',message_type=MessageType.IMAGE,
+        media_url='https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg')
+    await pilot.incoming(cid,'How much advance?')
+    job=await pilot.claim()
+    assert job['images']==[]
+    omitted={t['message_id'] for t in data(job)['conversation']
+             if t.get('media_status')=='not_attached_not_needed_this_turn'}
+    assert {str(old),str(guide)}<=omitted
+    await pilot.complete(job)
+    mid=await add(cid,content='Send payment link',reply_to_message_id=old)
+    await pilot.incoming(cid,message_id=mid)
+    job=await pilot.claim()
+    assert [x['message_id'] for x in job['images']]==[str(old)]
+    assert data(job)['conversation'][-1]['reply_to']['image_label']=='image_1'
+
+
+async def test_new_unanswered_image_survives_nonvisual_burst(pilot,tmp_path,monkeypatch):
+    monkeypatch.setattr(context,'UPLOADS',tmp_path)
+    Image.new('RGB',(100,100),'white').save(tmp_path/'new.jpg')
+    cid=await pilot.conversation();await pilot.incoming(cid)
+    first=await pilot.claim();await pilot.complete(first)
+    mid=await add(cid,content='',message_type=MessageType.IMAGE,media_url='local:new.jpg')
+    await pilot.incoming(cid,message_id=mid)
+    await pilot.incoming(cid,'Send payment link')
+    job=await pilot.claim()
+    assert [x['message_id'] for x in job['images']]==[str(mid)]
+
 async def test_ingress_preserves_provider_time_and_unresolved_reply(pilot):
     from app.services.whatsapp_service import WhatsAppService
     from app.models import Channel

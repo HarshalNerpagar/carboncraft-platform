@@ -38,9 +38,11 @@ async def start(pilot, monkeypatch, *, fail=False, spec=None):
     offer = await pilot.claim()
     await pilot.complete(offer, proposal(payment_offer=True, quote=spec or _PAYMENT_SPEC))
     assert 'delivery address' not in pilot.sent[-1]['text']['body']
-    await pilot.incoming(cid, 'Confirm payment')
-    job = await pilot.claim()
-    await pilot.complete(job)
+    _, mid = await pilot.incoming(cid, 'Confirm payment')
+    assert await pilot.claim() is None
+    async with async_session_maker() as db:
+        run = await db.scalar(select(Run).where(Run.message_id == mid))
+        job = {'id': str(run.id)}
     return cid, calls, job
 
 

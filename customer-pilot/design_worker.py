@@ -85,13 +85,17 @@ def generate(config, job):
                 process.communicate(prompt.encode(), timeout=TIMEOUT)
             except subprocess.TimeoutExpired:
                 worker.kill_process_group(process)
+                out.flush(); err.flush()
+                job['_metrics'] = worker.read_metrics(temp / 'events', temp / 'errors', monotonic_started, prompt)
+                job['_metrics']['image_count'] = 1
                 raise worker.WorkerError("design_timeout") from None
             except BaseException:
                 worker.kill_process_group(process)
                 raise
+        job['_metrics'] = worker.read_metrics(temp / 'events', temp / 'errors', monotonic_started, prompt)
+        job['_metrics']['image_count'] = 1
         if process.returncode != 0:
-            metrics = worker.read_metrics(temp / "events", temp / "errors", monotonic_started, prompt)
-            raise worker.WorkerError("design_" + metrics.get("failure_category", "generation_failed"))
+            raise worker.WorkerError("design_" + job['_metrics'].get("failure_category", "generation_failed"))
         try:
             value = json.loads(result.read_bytes()[:worker.MAX_OUTPUT_BYTES])
             path, raw = generated_file(config, value.get("image_path"), started)
@@ -119,9 +123,12 @@ def process_one(config, bridge, circuit=None):
         code = str(exc) if isinstance(exc, worker.WorkerError) else "design_worker_failed"
         if circuit:
             circuit.update(error=code)
+        worker.record_usage(config, bridge, job, 'failed')
         bridge.post("/designs/" + identifier + "/fail", {"lease_token": lease, "error_code": code})
         worker.log(code, job_id=identifier)
         return True
+    worker.log('design_inference_completed', job_id=identifier, **job.get('_metrics', {}))
+    worker.record_usage(config, bridge, job, 'completed')
     result = bridge.post("/designs/" + identifier + "/complete", {"lease_token": lease, "image_base64": encoded}, timeout=30)
     worker.log("design_completed", job_id=identifier, status=result.get("status"))
     return True

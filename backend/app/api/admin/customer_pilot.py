@@ -82,6 +82,15 @@ async def overview(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, l
     assets = {item["id"]: item for item in pilot.catalogue()}
     today = datetime.now(ZoneInfo("Asia/Kolkata")).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
     usage_rows = (await db.execute(select(Run.proposal["_runtime"], Run.latency_ms, Run.status).join(Session, Session.id == Run.session_id).join(Conversation, Conversation.id == Session.conversation_id).where(*filters, Run.created_at >= today).order_by(Run.created_at.desc()).limit(10000))).all()
+    from app.models.customer_pilot_usage import PilotInferenceAttempt as Attempt, PilotQuotaSnapshot as QuotaSnapshot
+    from app.services.customer_pilot_usage import summarize as summarize_attempts
+    attempts = (await db.scalars(select(Attempt).join(Session, Session.id == Attempt.session_id)
+        .join(Conversation, Conversation.id == Session.conversation_id)
+        .where(*filters, Attempt.created_at >= today).order_by(Attempt.created_at.desc()).limit(10000))).all()
+    snapshots = (await db.scalars(select(QuotaSnapshot).order_by(QuotaSnapshot.created_at.desc()).limit(100))).all()
+    attempt_usage = {**summarize_attempts(attempts), "since": today, "sample_capped": len(attempts) == 10000,
+        "scope": "service_attempts_only", "legacy_usage_overlaps": True,
+        "subscription_billing_conversion_known": False}
     sessions = []
     for s, conv, customer in rows:
         last = latest_by_session.get(s.id)
@@ -107,6 +116,8 @@ async def overview(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, l
         "payment_mechanism": mechanism, "payment_ready": bool(cfg.get("hosted_payment" if mechanism == "hosted_link" else "native_payment", {}).get("ready")),
         "sessions": sessions, "total_sessions": total, "offset": offset, "limit": limit,
         "usage_today": {**usage_summary(usage_rows), "since": today, "sample_capped": len(usage_rows) == 10000},
+        "attempt_usage_today": attempt_usage,
+        "quota_history": [{"at": q.created_at, "quota": q.quota} for q in snapshots],
         "runtime_health": cfg.get("runtime_health"),
         "subscription_tier": cfg.get("subscription_tier"),
         "tasks": [{key: safe_text(getattr(t, key)) if key in {"title", "summary", "resolution_note"} else getattr(t, key) for key in ("id", "session_id", "kind", "title", "summary", "status", "created_at", "resolution_note")} for t in tasks],

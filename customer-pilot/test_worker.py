@@ -166,6 +166,74 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(worker.process_one(self.config, bridge))
             infer.assert_not_called()
 
+    def test_policy_is_separate_from_private_customer_stdin(self):
+        job = dict(self.job, developer_instructions='Approved policy only')
+        with patch.object(worker.subprocess, 'Popen', side_effect=self.fake_process()) as popen:
+            worker.infer(self.config, job)
+        command = popen.call_args.args[0]
+        self.assertIn('developer_instructions="Approved policy only"', command)
+        self.assertNotIn(job['prompt'], ' '.join(command))
+        self.assertEqual(job['_metrics']['policy_bytes'], len('Approved policy only'))
+
+    def test_usage_persisted_before_superseded_completion_without_rerun(self):
+        job = dict(self.job, attempt_id='12345678-1234-1234-1234-123456789abc', attempt_token='a'*64,
+            _metrics={'input_tokens':123, 'output_tokens':12, 'private_text':'do not retain'})
+        bridge=Mock()
+        bridge.post.side_effect=[{'job':job}, {'recorded':True}, worker.WorkerError('job_superseded')]
+        with patch.object(worker, 'infer', return_value=({'reply':'Hi'},1)) as infer:
+            with self.assertRaisesRegex(worker.WorkerError, 'job_superseded'):
+                worker.process_one(self.config, bridge)
+        infer.assert_called_once()
+        usage=bridge.post.call_args_list[1].args
+        self.assertTrue(usage[0].endswith('/usage'))
+        self.assertEqual(usage[1]['metrics'], {'input_tokens':123,'output_tokens':12})
+        self.assertEqual(list((self.home/'usage-receipts').glob('*.json')), [])
+
+    def test_failed_usage_transport_is_spooled_and_retried_without_model(self):
+        job=dict(self.job, attempt_id='12345678-1234-1234-1234-123456789abc', attempt_token='b'*64,
+            _metrics={'input_tokens':123})
+        bridge=Mock()
+        bridge.post.side_effect=worker.WorkerError('bridge_request_failed')
+        worker.record_usage(self.config, bridge, job, 'completed')
+        paths=list((self.home/'usage-receipts').glob('*.json'))
+        self.assertEqual(len(paths),1)
+        self.assertEqual(paths[0].stat().st_mode & 0o777,0o600)
+        self.assertNotIn('Customer',paths[0].read_text())
+        bridge.post.side_effect=None
+        worker.flush_usage(self.config, bridge)
+        self.assertFalse(paths[0].exists())
+
+    def test_superseded_before_launch_does_not_start_model(self):
+        with patch.object(worker.subprocess, 'Popen') as popen:
+            with self.assertRaisesRegex(worker.WorkerError,'model_superseded'):
+                worker.infer(self.config,self.job,should_continue=lambda:False)
+        popen.assert_not_called()
+
+    def test_corrupt_usage_receipts_do_not_starve_later_reports(self):
+        folder=self.home/'usage-receipts';folder.mkdir(mode=0o700)
+        for n in range(6):
+            path=folder/(f'00000000-0000-0000-0000-{n:012d}.json')
+            path.write_text('{broken');path.chmod(0o600)
+        good=folder/'ffffffff-ffff-ffff-ffff-ffffffffffff.json'
+        good.write_text(json.dumps({'attempt_token':'f'*64,'outcome':'completed','metrics':{'input_tokens':8}}))
+        good.chmod(0o600)
+        bridge=Mock()
+        worker.flush_usage(self.config,bridge)
+        bridge.post.assert_called_once()
+        self.assertFalse(good.exists())
+        self.assertEqual(len(list(folder.glob('*.invalid'))),6)
+
+    def test_superseded_running_model_is_killed_with_metrics(self):
+        process=Mock(returncode=None,pid=12345)
+        process.communicate.side_effect=subprocess.TimeoutExpired('codex',3)
+        checks=iter([True,False])
+        with patch.object(worker.subprocess,'Popen',return_value=process), patch.object(worker.os,'killpg') as kill:
+            with self.assertRaisesRegex(worker.WorkerError,'model_superseded'):
+                worker.infer(self.config,self.job,should_continue=lambda:next(checks))
+        kill.assert_called_once()
+        self.assertIn('elapsed_ms', self.job['_metrics'])
+        self.assertEqual(list(self.config.work_dir.iterdir()),[])
+
     def test_parallel_inference_keeps_conversation_outputs_isolated(self):
         from concurrent.futures import ThreadPoolExecutor
         import threading

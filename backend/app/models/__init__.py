@@ -129,3 +129,5 @@ from app.models.upi_request import UpiProfile, UpiRequest
 
 from app.models.dtdc import DtdcAwb, DtdcIntent
 from app.models.customer_pilot import PilotSession, PilotRun, PilotTask, PilotOutbound, PilotDesignJob, PilotFollowup
+
+from app.models.customer_pilot_usage import PilotInferenceAttempt, PilotQuotaSnapshot

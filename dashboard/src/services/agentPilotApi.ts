@@ -33,6 +33,17 @@ export interface PilotRun {
   quote: PilotValue; metrics?: PilotValue; designs: PilotValue; tasks: PilotValue; error: string | null; latency_ms: number | null;
 }
 export interface QuotaWindow { used_percent: number; window_minutes: number; resets_at: number; }
+export interface PilotAttemptGroup {
+  attempts: number; measured_attempts: number;
+  input_tokens: number; cached_input_tokens: number; output_tokens: number;
+}
+export interface PilotAttemptUsage extends PilotAttemptGroup {
+  reported_attempts: number; unreported_attempts: number; reasoning_output_tokens: number;
+  image_attachments: number; since: string; sample_capped: boolean;
+  scope: string; legacy_usage_overlaps: boolean; subscription_billing_conversion_known: boolean;
+  by_workload: Partial<Record<'chat' | 'founder' | 'followup' | 'design', PilotAttemptGroup>>;
+  by_model: Record<string, PilotAttemptGroup>;
+}
 export interface AgentPilotOverview {
   enabled: boolean; configured: boolean; recipient_masked: string | null; model: string | null;
   mode: 'production' | 'founder_pilot' | 'simulation'; real_payments: boolean; native_payment_ready: boolean;
@@ -42,6 +53,8 @@ export interface AgentPilotOverview {
   subscription_tier?: string | null;
   usage_today: { runs: number; measured_runs: number; input_tokens: number; cached_input_tokens: number; output_tokens: number;
     failed_runs: number; average_latency_ms: number | null; since: string; sample_capped: boolean; };
+  attempt_usage_today?: PilotAttemptUsage;
+  quota_history?: { at: string; quota: { plan_type?: string; primary?: QuotaWindow; secondary?: QuotaWindow; }; }[];
   runtime_health?: { state: string; cooldown_until?: number | null; updated_at?: string;
     quota?: { plan_type?: string; primary?: QuotaWindow; secondary?: QuotaWindow; }; } | null;
 }

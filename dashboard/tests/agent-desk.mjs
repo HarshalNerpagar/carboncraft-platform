@@ -27,7 +27,16 @@ const second = makeSession('two', 'Meera · test customer', { needs_attention: t
 const third = makeSession('three', 'Rohan · test customer', { lead: { heat: 'cold', intent: 'browsing', goal: 'Explore metal card designs', reason: 'Browsing examples with no stated buying timeline.', next_action: 'Wait for the customer to choose a design.', source: 'model_assessment', updated_at: now }, design_jobs: [], followups: [] });
 const data = { enabled: true, configured: true, recipient_masked: '•••• 0000', model: 'gpt-6-astra', subscription_tier: 'pro_20x', mode: 'production', real_payments: true, native_payment_ready: true, payment_ready: true, payment_mechanism: 'hosted_link', sessions: [first, second, third], tasks: [task], recent_runs: [{ id: 'run-one', session_id: first.id, status: 'sent', created_at: now, reply: first.last_action.reply, quote: { currency: 'INR', total_paise: 299900, pay_now_paise: 100000 }, metrics: { input_tokens: 14868, output_tokens: 229 }, designs: [], tasks: [], error: null, latency_ms: 8800 }], total_sessions: 3, offset: 0, limit: 100,
   usage_today: { runs: 42, measured_runs: 40, input_tokens: 594720, cached_input_tokens: 438272, output_tokens: 9160, failed_runs: 1, average_latency_ms: 8800, since: now, sample_capped: false },
-  runtime_health: { state: 'ready', updated_at: now, quota: { primary: { used_percent: 24, window_minutes: 300, resets_at: Math.floor(Date.now()/1000) + 7200 }, secondary: { used_percent: 18, window_minutes: 10080, resets_at: Math.floor(Date.now()/1000) + 86400 } } } };
+  attempt_usage_today: { attempts: 7, measured_attempts: 5, reported_attempts: 6, unreported_attempts: 1,
+    input_tokens: 60000, cached_input_tokens: 35000, output_tokens: 1400, reasoning_output_tokens: 0,
+    image_attachments: 2, since: now, sample_capped: false, scope: 'service_attempts_only',
+    legacy_usage_overlaps: true, subscription_billing_conversion_known: false,
+    by_workload: {
+      chat: { attempts: 4, measured_attempts: 4, input_tokens: 40000, cached_input_tokens: 30000, output_tokens: 1000 },
+      founder: { attempts: 1, measured_attempts: 1, input_tokens: 20000, cached_input_tokens: 5000, output_tokens: 400 },
+      design: { attempts: 2, measured_attempts: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 },
+    }, by_model: { 'gpt-6-astra': { attempts: 7, measured_attempts: 5, input_tokens: 60000, cached_input_tokens: 35000, output_tokens: 1400 } } },
+  runtime_health: { state: 'ready' , updated_at: now, quota: { primary: { used_percent: 24, window_minutes: 300, resets_at: Math.floor(Date.now()/1000) + 7200 }, secondary: { used_percent: 18, window_minutes: 10080, resets_at: Math.floor(Date.now()/1000) + 86400 } } } };
 try {
   for (let i = 0; i < 160; i++) { try { if ((await fetch(base)).ok) break; } catch {} await wait(100); }
   browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
@@ -63,6 +72,21 @@ try {
   await page.getByRole('heading', { name: 'Aarav · test customer' }).waitFor();
   assert.equal(await page.getByText('Payment setup incomplete').count(), 0);
   assert.equal(await page.getByText('Real payments · payment links ready').count(), 1);
+  const attemptUsage = page.getByRole('region', { name: 'Where service usage goes' });
+  await attemptUsage.getByText('5 measured of 7 attempts', { exact: true }).waitFor();
+  const customerUsage = attemptUsage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Customer chats', exact: true }) });
+  assert.equal(await customerUsage.getByText('40,000', { exact: true }).count(), 1);
+  assert.equal(await customerUsage.getByText('30,000', { exact: true }).count(), 1);
+  assert.equal(await customerUsage.getByText('1,000', { exact: true }).count(), 1);
+  const founderUsage = attemptUsage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Founder tests', exact: true }) });
+  assert.equal(await founderUsage.getByText('20,000', { exact: true }).count(), 1);
+  const designUsage = attemptUsage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Design generation', exact: true }) });
+  assert.equal(await designUsage.getByText('Not measured', { exact: true }).count(), 3, 'unknown design usage must not appear as zero');
+  assert.equal(await designUsage.getByText('2 without a token reading', { exact: true }).count(), 1);
+  assert.equal(await attemptUsage.getByText('2 attempts have unknown token usage, including 1 awaiting a report. Unknown does not mean zero.', { exact: true }).count(), 1);
+  assert.equal(await attemptUsage.getByText('These figures overlap the totals above; do not add them together.', { exact: false }).count(), 1);
+  assert.equal(await attemptUsage.getByText('Cached input is included in input tokens.', { exact: false }).count(), 1);
+  await attemptUsage.screenshot({ path: `${output}/desktop-attempt-usage.png` });
   await page.screenshot({ path: `${output}/desktop-overview.png`, fullPage: true });
   await page.getByRole('button', { name: /^Needs attention/ }).click();
   await page.getByRole('heading', { name: 'Meera · test customer' }).waitFor();
@@ -96,6 +120,8 @@ try {
   await page.getByRole('button', { name: /Aarav · test customer/ }).click();
   await page.screenshot({ path: `${output}/mobile-overview.png`, fullPage: true });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'mobile horizontal overflow');
+  await attemptUsage.screenshot({ path: `${output}/mobile-attempt-usage.png` });
+  assert(await attemptUsage.evaluate((element) => element.scrollWidth <= element.clientWidth), 'attempt accounting mobile overflow');
   await page.setViewportSize({ width: 1512, height: 1100 });
   const fallback = makeSession('fallback', 'Existing flow · test customer', { owner: 'legacy', status: 'fallback', last_error: 'subscription_usage_fallback', followups: [], design_jobs: [] });
   data.sessions.push(fallback);
@@ -121,5 +147,5 @@ try {
   await page.getByText('Updates are unavailable.', { exact: false }).waitFor({ timeout: 15000 });
   assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'stale state must disable ownership action');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['desktop and mobile layout', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up cancellation', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
+  console.log(JSON.stringify({ passed: ['desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up cancellation', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
 } finally { await browser?.close(); server.kill('SIGTERM'); }
