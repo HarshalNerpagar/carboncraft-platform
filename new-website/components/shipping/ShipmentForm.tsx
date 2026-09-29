@@ -308,7 +308,8 @@ export function ShipmentForm({ mode }: { mode: ShipmentMode }) {
           </div>
           <Input
             label="Address"
-            placeholder="House / flat, street, area"
+            placeholder="House / shop / flat number, street, area"
+            hint={mode === "pickup" ? "Include your actual house, shop, flat or road number. If your address has no number, contact us on WhatsApp for help arranging pickup." : undefined}
             value={address}
             error={errors.address}
             autoComplete="address-line1"

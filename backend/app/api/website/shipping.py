@@ -43,8 +43,11 @@ async def create_shipment(
             details=e.details,
         )
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Shipping service error: {e.message}",
+            # Address rejection is correctable input, not an upstream outage.
+            # A 502 may be replaced by a proxy's HTML error page, hiding detail.
+            status_code=(status.HTTP_422_UNPROCESSABLE_ENTITY
+                         if e.error_code == 422 else status.HTTP_502_BAD_GATEWAY),
+            detail=e.message if e.error_code == 422 else f"Shipping service error: {e.message}",
         )
 
     return ShippingFormResponse(
