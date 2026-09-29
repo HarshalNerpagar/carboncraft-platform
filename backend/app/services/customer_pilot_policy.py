@@ -43,7 +43,8 @@ LINK_SLOTS = {"order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "tra
 def redact_sensitive_text(text: str) -> str:
     """Best-effort text minimization; not a complete personal-data classifier.
 
-    The caller must still exclude secure engraving fields and raw card media.
+    The caller must still exclude secure engraving fields. Image inputs require
+    a conversation-scoped media boundary; this function only minimizes text.
     This intentionally errs toward removing labelled credential-like strings.
     """
     text = _ZERO_WIDTH.sub("", text)

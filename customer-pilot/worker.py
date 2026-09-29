@@ -2,6 +2,9 @@
 """Bounded subscription-only bridge workers. Never log customer/model data."""
 
 import argparse
+import base64
+import binascii
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +24,9 @@ from runtime_health import Circuit, read_quota
 
 
 MAX_INPUT_BYTES = 1_000_000
+MAX_BRIDGE_BYTES = 3_500_000
+MAX_IMAGE_BYTES = 400_000
+MAX_IMAGES = 4
 MAX_OUTPUT_BYTES = 64_000
 MODEL_TIMEOUT_SECONDS = 45
 DISABLED_FEATURES = (
@@ -141,8 +147,8 @@ class Bridge:
         )
         try:
             with self.opener.open(request, timeout=timeout) as response:
-                raw = response.read(MAX_INPUT_BYTES + 1)
-            if len(raw) > MAX_INPUT_BYTES:
+                raw = response.read(MAX_BRIDGE_BYTES + 1)
+            if len(raw) > MAX_BRIDGE_BYTES:
                 raise WorkerError("bridge_response_too_large")
             result = json.loads(raw) if raw else {}
             if not isinstance(result, dict):
@@ -173,7 +179,7 @@ def job_identity(job):
     return identifier, lease
 
 
-def model_command(config, job, workspace, schema_path, result_path):
+def model_command(config, job, workspace, schema_path, result_path, image_paths=()):
     command = [str(config.codex_bin), "exec", "--ignore-user-config", "--ignore-rules",
                "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
                "--output-schema", str(schema_path), "--output-last-message", str(result_path),
@@ -183,6 +189,8 @@ def model_command(config, job, workspace, schema_path, result_path):
     for setting in ('forced_login_method="chatgpt"', 'web_search="disabled"',
                     'model_reasoning_effort="low"', 'approval_policy="never"'):
         command.extend(["-c", setting])
+    for path in image_paths:
+        command.extend(["--image", str(path)])
     return command + ["-"]
 
 
@@ -225,6 +233,31 @@ def read_metrics(events_path, errors_path, started, prompt):
     return metrics
 
 
+def prepare_images(job, workspace):
+    """Accept bounded gateway bytes, never a model/customer-supplied path or URL."""
+    images = job.get('images', [])
+    if not isinstance(images, list) or len(images) > MAX_IMAGES:
+        raise WorkerError('images_invalid')
+    paths = []
+    for index, item in enumerate(images, 1):
+        if (not isinstance(item, dict) or item.get('label') != f'image_{index}'
+            or item.get('mime_type') != 'image/jpeg' or not isinstance(item.get('base64'), str)
+            or len(item['base64']) > ((MAX_IMAGE_BYTES + 2) // 3) * 4):
+            raise WorkerError('image_invalid')
+        try:
+            raw = base64.b64decode(item['base64'], validate=True)
+        except (ValueError, binascii.Error):
+            raise WorkerError('image_invalid') from None
+        if (not 0 < len(raw) <= MAX_IMAGE_BYTES or not raw.startswith(b'\xff\xd8\xff')
+            or not raw.endswith(b'\xff\xd9') or hashlib.sha256(raw).hexdigest() != item.get('sha256')):
+            raise WorkerError('image_invalid')
+        path = workspace / f'image_{index}.jpg'
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        paths.append(path)
+    return paths
+
+
 def infer(config, job):
     if job.get("model") not in ALLOWED_MODELS:
         raise WorkerError("model_not_allowed")
@@ -239,6 +272,7 @@ def infer(config, job):
         temp = Path(directory)
         workspace = temp / "workspace"
         workspace.mkdir(mode=0o700)
+        image_paths = prepare_images(job, workspace)
         schema_path, result_path = temp / "schema.json", temp / "result.json"
         events_path, errors_path = temp / "events.jsonl", temp / "stderr.txt"
         schema_path.write_text(json.dumps(schema), encoding="utf-8")
@@ -250,7 +284,7 @@ def infer(config, job):
         with events_path.open("wb") as events, errors_path.open("wb") as errors:
             try:
                 process = subprocess.Popen(
-                    model_command(config, job, workspace, schema_path, result_path),
+                    model_command(config, job, workspace, schema_path, result_path, image_paths),
                     stdin=subprocess.PIPE, stdout=events, stderr=errors,
                     cwd=workspace, env=environment, start_new_session=True,
                 )
@@ -284,7 +318,7 @@ def infer(config, job):
 
 
 def process_one(config, bridge, circuit=None):
-    response = bridge.post("/claim", {})
+    response = bridge.post("/claim", {}, timeout=30)
     if "job" not in response:
         raise WorkerError("claim_response_invalid")
     job = response["job"]

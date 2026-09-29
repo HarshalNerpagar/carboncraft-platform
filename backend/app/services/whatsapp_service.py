@@ -5,6 +5,7 @@ Service layer for WhatsApp message processing and customer management.
 """
 
 import hashlib
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
@@ -379,6 +380,8 @@ class WhatsAppService:
         reply_to_message_id: Optional[UUID] = None,
         agent_id: Optional[UUID] = None,
         commit: bool = True,
+        reply_to_whatsapp_id: Optional[str] = None,
+        provider_timestamp: Optional[str] = None,
     ) -> Message:
         """
         Save a message to the database.
@@ -399,6 +402,14 @@ class WhatsAppService:
         Returns:
             Message model instance
         """
+        provider_sent_at = None
+        if provider_timestamp:
+            try:
+                candidate = datetime.fromtimestamp(int(provider_timestamp), timezone.utc)
+                if 2000 <= candidate.year <= datetime.now(timezone.utc).year + 1:
+                    provider_sent_at = candidate
+            except (ValueError, TypeError, OverflowError, OSError):
+                pass
         message = Message(
             conversation_id=conversation_id,
             content=content,
@@ -408,6 +419,8 @@ class WhatsAppService:
             instagram_message_id=instagram_message_id,
             media_url=media_url,
             reply_to_message_id=reply_to_message_id,
+            reply_to_whatsapp_id=reply_to_whatsapp_id,
+            provider_sent_at=provider_sent_at,
             agent_id=agent_id,
         )
         db.add(message)

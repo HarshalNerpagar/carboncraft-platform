@@ -48,6 +48,11 @@ async def pilot(monkeypatch):
     state = NS(sent=[], uploads=[], fail=False, rejection=None, cfg={})
 
     class HTTP:
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
+            # No remote assets are downloaded in lifecycle tests.
+            yield NS(status_code=404)
+
         async def post(self, url, *, headers, json=None, data=None, files=None):
             if url == "https://invalid.test/media":
                 state.uploads.append(files)

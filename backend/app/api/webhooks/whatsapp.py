@@ -471,6 +471,8 @@ async def process_incoming_messages(
                     whatsapp_message_id=message.id,
                     media_url=media_url,
                     reply_to_message_id=reply_to_message_id,
+                    reply_to_whatsapp_id=message.context.id if message.context else None,
+                    provider_timestamp=message.timestamp,
                     commit=False,
                 )
                 from app.services.customer_pilot import record_inbound as pilot_record_inbound

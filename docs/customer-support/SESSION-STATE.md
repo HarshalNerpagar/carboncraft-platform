@@ -1,3 +1,15 @@
+# Latest capability correction: images and quoted replies
+
+Read [CAPABILITY-AUDIT-2026-09-29.md](CAPABILITY-AUDIT-2026-09-29.md). Deployed on 29 September after founder reported that Mira could not inspect images or identify WhatsApp reply targets. Worker now receives up to four bounded, normalized, conversation-scoped image attachments through Codex `--image`; no new API billing or unrestricted tools. Context includes captions, stable message IDs, provider timestamps and two quote levels, including older same-chat targets. Retains unresolved original WhatsApp reply IDs for later resolution. Incoming images sent as documents are decoded when raster; malformed/unsupported media is explicitly unavailable. Approved outgoing remote samples may be cached; customer URLs are never fetched. Attached image text cannot authorize payments or override pricing.
+
+Catalogue expanded from 27 mockups to all 310 storefront designs plus the 14 reviewed sample photos. Compact name index and relevant shortlist support screenshot identification and exact links. Founder screenshot now correctly identifies The Arrival / cc-n385, replacing the incorrect AmEx silver assumption. Quoted yes binds only to the exact current payment-offer message; delayed yes cannot authorize a later offer. Out-of-order events do not regress the customer service-window timestamp.
+
+**Validation: 194 backend tests, 31 offline worker checks, eight live subscription no-send replays passed.** Replays covered actual founder screenshot, quoted older image, quoted outbound image, quote-bound yes, message burst, unavailable voice, fake receipt image and visual prompt injection. Strict production proposal schema and calculated-price rendering passed for all eight. No replay sent a WhatsApp message or created/changed an order/payment. Read-only deployed real-chat reconstruction yielded 24 turns, four image attachments and three quoted targets. Migration head `message_context_001`; backend/queue/scheduler healthy and both workers active. Installed worker checksum matches source. Production/native payment/follow-up/quota-fallback configuration preserved. No context reset.
+
+Remaining explicit gaps: voice transcription, video analysis, PDF content extraction and exact photo-preserving editing. Text-described concepts and designer review continue. Historical messages without provider timestamps retain arrival order. Image input is limited to four relevant attachments; not an unlimited visual history. Private evidence is ignored under `output/customer-support-pilot/context-fix/`; no private media or customer exports belong in Git.
+
+---
+
 # Current deployment: production enabled 29 September 2026
 
 Baseline pilot is committed as `8d78c1a`; production desk, orders, follow-ups and quota fallback as `2e44f2b`; native payment correction as `5b30392`. Backend, queue worker, scheduler and dashboard are deployed; database migration `customer_pilot_production_001` applied. Both chat and separate design workers are active.

@@ -216,3 +216,35 @@ class WorkerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ImageInputTests(unittest.TestCase):
+    setUp = WorkerTests.setUp
+    fake_process = WorkerTests.fake_process
+    def attachment(self):
+        import base64, hashlib
+        raw=b'\xff\xd8\xffsynthetic-jpeg-for-boundary-test\xff\xd9'
+        return {'label':'image_1','mime_type':'image/jpeg','base64':base64.b64encode(raw).decode(),
+            'sha256':hashlib.sha256(raw).hexdigest(),'message_id':'test-message'}
+
+    def test_image_is_attached_to_cli_and_removed_after_inference(self):
+        self.job['images']=[self.attachment()]
+        launch=self.fake_process()
+        def inspect(command,**kwargs):
+            path=Path(command[command.index('--image')+1])
+            self.assertTrue(path.is_file())
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+            self.assertEqual(path.name,'image_1.jpg')
+            return launch(command,**kwargs)
+        with patch.object(worker.subprocess,'Popen',side_effect=inspect):
+            worker.infer(self.config,self.job)
+        self.assertEqual(list(self.config.work_dir.iterdir()),[])
+
+    def test_untrusted_or_oversized_images_never_start_model(self):
+        for change in ({'sha256':'wrong'},{'base64':'not base64'},{'label':'../../secret'},
+                       {'mime_type':'image/svg+xml'},{'base64':'a'*600000}):
+            self.job['images']=[self.attachment()|change]
+            with patch.object(worker.subprocess,'Popen') as popen:
+                with self.assertRaises(worker.WorkerError): worker.infer(self.config,self.job)
+                popen.assert_not_called()
+        self.job['images']=[self.attachment()]*5
+        with self.assertRaises(worker.WorkerError): worker.infer(self.config,self.job)

@@ -118,6 +118,10 @@ class Message(Base):
         comment="Message ID this message is replying to (for threading)",
     )
 
+    # Provider ordering and unresolved replies survive delayed/out-of-order delivery.
+    provider_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reply_to_whatsapp_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
     # Media URL (for images, documents, etc.)
     media_url: Mapped[Optional[str]] = mapped_column(
         Text,
