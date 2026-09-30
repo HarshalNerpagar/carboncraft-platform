@@ -1,3 +1,17 @@
+# Latest deployment 1 October 2026 Mira inbox collaboration
+
+The founder requested a private per-chat workspace and chose **draft first, then send or continue**. Read [INBOX-COLLABORATION-2026-10-01.md](INBOX-COLLABORATION-2026-10-01.md) for architecture, controls, boundaries and rollback. Checkpoint before changes: `64b7ca5`, tag `mira-before-inbox-collaboration-20261001`. Unrelated worktree changes were excluded.
+
+Deployed: Inbox chat header **Mira** opens a private team drawer. It shows ownership, existing conversation memory, current scoped order facts, outstanding tasks, recent Mira activity and staff audit events. Staff can ask a private question/request an editable reply draft, save/revoke guidance for that chat, record task outcomes, take over, explicitly send a reviewed text reply, or continue Mira for future customer messages. Requests/guidance/task outcomes pause automated replies for review. Continuing releases human assignment; it never replays an old message or sends a draft. Private output cannot invoke order/payment/pickup/image tools. Existing autonomous capabilities retain their existing gateway.
+
+Separate durable staff entries and inference attempts; subscription worker unchanged in model/effort. Private inference appears as **Private staff requests** in usage. No inference on panel polling. Draft/send checks protect scope, staff role/assignment/locks, current customer/order/task/guidance context and messaging window; reviewed order amounts are inserted from current scoped records. Single-attempt sends preserve uncertain outcomes without retry. Guidance is not global business policy and cannot override verified ledger or commercial permissions.
+
+Validation: 19 new PostgreSQL lifecycle checks, 143 existing focused regressions, 38 offline worker checks, 15 synthetic browser checks, four no-send Astra private scenarios, TypeScript/Vite build and new-panel lint passed. Additive migration `pilot_collaboration_001` tested against a production-schema copy, then deployed. Authenticated live desktop/mobile read-only smoke passed without overflow, page errors or failed Mira requests. All three backend services, dashboard and both subscription workers healthy; source hashes verified. Zero live staff entries created during testing; no customer messages, orders or payment requests forced by verification.
+
+Private evidence, database backup, release contexts and rollback images are under ignored `output/customer-support-pilot/inbox-collaboration-2026-10-01/`. Uncertain sends require technical review; there is no automatic resend or one-click reversal of business effects. Global learning promotion, private media-action previews and staff-triggered commercial action execution remain future stages. These are not implemented merely by writing a private instruction.
+
+---
+
 # Latest knowledge revision, 1 October 2026
 
 Founder clarified product facts; see the 1 October sections of [COMMERCIAL-RULES.md](COMMERCIAL-RULES.md). Runtime memory now distinguishes everyday durability (0.8 mm, 28 g), permanent laser engraving, UV printing and scratch/peel behaviour, visiting/membership products, no licence/official-ID work, customer-paid international shipping and the confirmed customer-call number +91 8999010753. Answers must select only relevant facts.

@@ -1,0 +1,55 @@
+/** Private Mira browser checks: all API, WebSocket and provider traffic mocked. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { mkdir } from 'node:fs/promises';
+import { chromium } from 'playwright';
+const root=fileURLToPath(new URL('../',import.meta.url)), base='http://127.0.0.1:5197';
+const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5197','--strictPort'],{cwd:root,env:{...process.env,VITE_API_URL:base+'/api/v1/admin'},stdio:'ignore'});
+const delay=ms=>new Promise(r=>setTimeout(r,ms));let browser;
+try{
+ for(let i=0;i<100;i++){try{if((await fetch(base)).ok)break;}catch{}await delay(100);}
+ browser=await chromium.launch({headless:true,args:['--no-sandbox','--remote-debugging-port=9223']});
+ const page=await browser.newPage({viewport:{width:1512,height:982}}),errors=[],writes=[];
+ page.on('pageerror',e=>errors.push(e.message));await page.routeWebSocket(/.*/,()=>{});
+ const time=new Date().toISOString(), brand={id:'brand-test',slug:'carboncraft',name:'CarbonCraft'},actor={id:'actor-test',name:'Sayali',role:'admin',is_active:true};
+ const conv={id:'chat-test',customer:{id:'customer-test',name:'Demo customer',phone:'Synthetic customer',lead_status:'new_lead',lead_score:0},brand,channel:'whatsapp',status:'active',tags:[],created_at:time,last_customer_message_at:time,assigned_to_id:null};
+ const state={session_id:'session-test',owner:'pilot',status:'active',summary:'Customer has ordered a metal card and wants our team to handle the transfer. Their advance is verified. Pickup address still needs phone confirmation.',summary_at:time,last_inbound_at:time,can_edit:true,window_open:true,runtime_ready:true,last_error:null,guidance:[],tasks:[{id:'task-test',title:'Verify pickup address',summary:'Customer chose doorstep pickup. Call to verify the saved address before booking.',status:'open',outcome:''}],orders:[{order_number:'DEMO-001',status:'confirmed',paid_inr:'1400',balance_inr:'2499',payment_needs_review:false,pickup_status:'verify_address'}],entries:[],actions:[{id:'run-test',status:'sent',error:null,created_at:time,reply:'Your order is confirmed. Our team will call to verify your pickup address.'}]};
+ await page.route('**/*',async route=>{
+  const req=route.request(),u=new URL(req.url());
+  if(u.pathname.startsWith('/api/v1/admin/')){
+   const p=u.pathname.slice('/api/v1/admin'.length);let data={};
+   if(req.method()==='POST'&&!p.endsWith('/auth/refresh'))writes.push({path:p,body:req.postDataJSON()});
+   if(p==='/auth/refresh')data={agent:actor};else if(p==='/auth/agents')data={agents:[actor]};else if(p==='/brands')data={brands:[brand]};
+   else if(p==='/conversations/counts')data={all:1,unassigned:1,ad_slugs:[]};else if(p==='/conversations')data={items:[conv],total:1,page:1,total_pages:1};else if(p==='/conversations/chat-test')data=conv;
+   else if(p==='/conversations/chat-test/mira')data=state;
+   else if(p.endsWith('/mira/entries')){
+    const body=req.postDataJSON();state.owner='human';state.status='paused';
+    if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:time,result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
+    else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
+   }else if(p.endsWith('/send')){state.entries[0].status='sent';state.entries[0].result.approved_text=req.postDataJSON().text;data={status:'sent'};}
+   else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
+   else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
+   else if(p.endsWith('/messages'))data={items:[{id:'msg-test',conversation_id:conv.id,sender_type:'customer',message_type:'text',content:'I selected pickup. What happens next?',created_at:time}],total:1,page:1,total_pages:1};
+   else if(p.endsWith('/tags'))data={tags:[]};else if(p.includes('quick-replies'))data={categories:[],replies:[]};
+   return route.fulfill({json:data});
+  }
+  if(u.origin===base)return route.continue();return route.abort();
+ });
+ const button=name=>page.getByRole('button',{name,exact:true});
+ const open=async()=>{await button('Work with Mira').click();await page.getByRole('heading',{name:'Work with Mira',exact:true}).waitFor();};
+ await page.goto(base+'/inbox/carboncraft?conversation=chat-test');await open();assert.equal(writes.length,0);
+ await page.getByLabel('Private instruction to Mira').fill('Please explain the next step and draft a concise reply.');await button('Ask Mira').click();await button('Review & send').waitFor();assert.equal(writes.length,1);assert(writes[0].body.request_key);
+ await button('Review & send').click();assert.equal(writes.length,1);await button('Keep reviewing').click();
+ await page.getByRole('button',{name:'Context & tasks'}).click();await button('Record outcome').click();await page.getByLabel('Outcome for Verify pickup address').fill('Address confirmed by phone. Booking still pending.');await button('Save outcome').click();await page.getByText('No outstanding Mira tasks.',{exact:true}).waitFor();
+ await button('Add chat guidance').click();await page.getByLabel('Guidance for this chat').fill('The customer prefers concise Hindi updates.');await button('Save guidance').click();await page.getByText('Guidance saved for this chat. Mira is paused until you continue.',{exact:true}).waitFor();
+ await button('Ask / draft a reply').click();await button('Review & send').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,1);assert.equal(writes.filter(x=>x.path.endsWith('/messages')).length,0);
+ await button('Continue').click();assert.equal(state.owner,'human');await button('Continue with Mira').click();await page.getByText('Mira is handling this chat',{exact:true}).waitFor();
+ state.entries[0].status='stale';state.can_edit=false;await button('Close Mira panel').click();await open();await page.getByText('Context changed. Ask for a fresh draft.',{exact:true}).waitFor();assert(await button('Ask Mira').isDisabled());assert.equal(await button('Review & send').count(),0);
+ state.can_edit=true;state.entries[0].status='ready';state.owner='human';state.status='paused';state.tasks[0].status='open';await button('Close Mira panel').click();await open();await button('Review & send').waitFor();
+ const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
+ await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
+ await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
+ console.log(JSON.stringify({checks:15,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
+}finally{if(browser)await browser.close();server.kill();}

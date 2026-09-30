@@ -57,7 +57,25 @@ def safe_metrics(value):
 @router.post("/claim")
 async def claim(db=Depends(worker_db)):
     from app.services.customer_pilot_usage import issue_attempt
-    return {"job": await issue_attempt(db, await pilot.claim(db))}
+    from app.services import customer_pilot_collaboration as collaboration
+    job = await pilot.claim(db)
+    if job:
+        return {"job": await issue_attempt(db, job)}
+    return {"job": await issue_attempt(db, await collaboration.claim(db), kind='staff')}
+
+
+@router.post('/staff/{job_id}/complete')
+async def complete_staff(job_id: UUID, body: Completion, db=Depends(worker_db)):
+    from app.services import customer_pilot_collaboration as collaboration
+    if len(json.dumps(body.proposal)) > 12000:
+        raise HTTPException(413, 'Private reply too large')
+    return await collaboration.complete(db, job_id, body.lease_token, body.proposal)
+
+
+@router.post('/staff/{job_id}/fail')
+async def fail_staff(job_id: UUID, body: Failure, db=Depends(worker_db)):
+    from app.services import customer_pilot_collaboration as collaboration
+    return await collaboration.fail(db, job_id, body.lease_token, body.error_code)
 
 
 @router.post("/jobs/{job_id}/complete")

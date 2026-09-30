@@ -132,3 +132,4 @@ from app.models.customer_pilot import PilotSession, PilotRun, PilotTask, PilotOu
 
 from app.models.customer_pilot_usage import PilotInferenceAttempt, PilotQuotaSnapshot
 from app.models.order_pickup import OrderPickupTask
+from app.models.customer_pilot_collaboration import PilotStaffEntry

@@ -14,6 +14,7 @@ import {
   RotateCcw,
   ArrowLeft,
   ChevronRight,
+  Sparkles,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useIsMobile } from '../../../../hooks/useMediaQuery';
@@ -31,6 +32,7 @@ interface ChatHeaderProps {
   onTransfer: () => void;
   onShowCustomerPanel?: () => void;
   onBack?: () => void;
+  onShowMira?: () => void;
   isAssigning: boolean;
   isUnassigning: boolean;
   onMarkResolved?: () => void;
@@ -61,6 +63,7 @@ function ChatHeader({
   onTransfer,
   onShowCustomerPanel,
   onBack,
+  onShowMira,
   isAssigning,
   onMarkResolved,
   onReopen,
@@ -146,6 +149,7 @@ function ChatHeader({
 
       {/* Right cluster: assignment · resolve · menu */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
+        {onShowMira && <button onClick={onShowMira} aria-label="Work with Mira" title="Work with Mira privately" className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100"><Sparkles className="h-4 w-4" /><span className="hidden sm:inline">Mira</span></button>}
         {!conversation.assigned_to_id ? (
           <button
             onClick={onAssignToMe}

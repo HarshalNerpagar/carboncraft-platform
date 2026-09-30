@@ -445,6 +445,7 @@ def process_one(config, bridge, circuit=None):
     if job is None:
         return False
     identifier, lease = job_identity(job)
+    completion_path = '/staff/' if job.get('job_kind') == 'staff' else '/jobs/'
     def current():
         try:
             status = bridge.post('/attempts/' + job['attempt_id'] + '/status',
@@ -472,7 +473,7 @@ def process_one(config, bridge, circuit=None):
         body = {"lease_token": lease, "error_code": code}
         if job.get("_metrics"):
             body["metrics"] = job["_metrics"]
-        bridge.post("/jobs/" + identifier + "/fail", body)
+        bridge.post(completion_path + identifier + "/fail", body)
         if circuit and code == "model_usage_limit":
             # Publish the account transition immediately, not at the next poll.
             # The failed run's fallback callback owns its metrics and first replay.
@@ -488,7 +489,7 @@ def process_one(config, bridge, circuit=None):
     # Record completed model work even if a newer inbound invalidates delivery.
     log("inference_completed", job_id=identifier, model=job["model"], **numeric_usage(job))
     record_usage(config, bridge, job, "completed")
-    result = bridge.post("/jobs/" + identifier + "/complete", completion, timeout=180)
+    result = bridge.post(completion_path + identifier + "/complete", completion, timeout=180)
     log("job_completed", job_id=identifier, model=job["model"], status=result.get("status"), latency_ms=latency, **numeric_usage(job))
     return True
 

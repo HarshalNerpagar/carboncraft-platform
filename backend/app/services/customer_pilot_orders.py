@@ -67,7 +67,8 @@ async def context(db, conv, session, cutoff):
     query = owned_orders(conv)
     if refs:
         query = query.where(Order.order_number.in_(refs))
-    orders = list((await db.scalars(query.order_by(Order.created_at.desc()).limit(5))).all())
+    orders = list((await db.scalars(query.order_by(Order.created_at.desc()).limit(5)
+        .execution_options(populate_existing=True))).all())
     matched = {o.order_number for o in orders}
     from app.models.order_pickup import OrderPickupTask
     pickups = {p.order_id: p for p in (await db.scalars(select(OrderPickupTask).where(

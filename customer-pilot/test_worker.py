@@ -189,6 +189,14 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(usage[1]['metrics'], {'input_tokens':123,'output_tokens':12})
         self.assertEqual(list((self.home/'usage-receipts').glob('*.json')), [])
 
+    def test_private_staff_job_uses_separate_completion_route(self):
+        job = dict(self.job, job_kind='staff')
+        bridge = Mock()
+        bridge.post.side_effect = [{'job': job}, {'status': 'ready'}]
+        with patch.object(worker, 'infer', return_value=({'answer': 'Private', 'draft': '', 'next_actions': []}, 30)):
+            self.assertTrue(worker.process_one(self.config, bridge))
+        self.assertEqual(bridge.post.call_args_list[-1].args[0], '/staff/job-123/complete')
+
     def test_failed_usage_transport_is_spooled_and_retried_without_model(self):
         job=dict(self.job, attempt_id='12345678-1234-1234-1234-123456789abc', attempt_token='b'*64,
             _metrics={'input_tokens':123})

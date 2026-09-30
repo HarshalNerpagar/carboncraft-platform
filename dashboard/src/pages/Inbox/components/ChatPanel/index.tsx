@@ -27,6 +27,7 @@ import ChatHeader from './ChatHeader';
 import MessageList from './MessageList';
 import MessageInput from './MessageInput';
 import PasteImageDialog from './PasteImageDialog';
+import MiraPanel from './MiraPanel';
 import type { Message } from '../../types';
 
 // Lead desk drafts stay in memory only, never browser storage or analytics.
@@ -96,6 +97,7 @@ function ChatPanel({
 
   // Message input state
   const [messageInput, setMessageInput] = useState(() => draftKey ? leadDeskDrafts.get(draftKey) || '' : '');
+  const [miraConversationId, setMiraConversationId] = useState<string | null>(null);
   const [pastedImage, setPastedImage] = useState<{ file: File; conversationId: string; caption: string } | null>(null);
   const [pasteError, setPasteError] = useState<string | null>(null);
   const activeConversationRef = useRef(selectedConversationId);
@@ -348,6 +350,7 @@ function ChatPanel({
         onTransfer={onShowTransferModal}
         onShowCustomerPanel={onShowCustomerPanel}
         onBack={onBack}
+        onShowMira={selectedConversation.channel === 'whatsapp' && (isAdmin || agent?.role === 'agent') ? () => setMiraConversationId(selectedConversation.id) : undefined}
         isAssigning={assignMutation.isPending}
         isUnassigning={unassignMutation.isPending}
         onMarkResolved={handleMarkResolved}
@@ -394,6 +397,10 @@ function ChatPanel({
         isSendingCatalogue={sendCatalogueMutation.isPending}
       />
       </fieldset>
+      {miraConversationId === selectedConversationId && selectedConversationId && <MiraPanel
+        key={selectedConversationId} conversationId={selectedConversationId}
+        customerName={selectedConversation.customer?.name || selectedConversation.customer?.phone || 'Customer'}
+        onClose={() => setMiraConversationId(null)} />}
     </div>
   );
 }

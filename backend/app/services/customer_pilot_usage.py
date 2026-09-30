@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, delete
 from app.models.customer_pilot_usage import PilotInferenceAttempt as Attempt, PilotQuotaSnapshot as Snapshot
 from app.models.customer_pilot import PilotRun as Run, PilotDesignJob as Design, PilotSession as Session
+from app.models.customer_pilot_collaboration import PilotStaffEntry as StaffJob
 from app.models import Conversation, Customer
 from app.utils.phone import to_wa_send_number
 
@@ -29,7 +30,7 @@ async def issue_attempt(db, job, *, kind='chat'):
     """Called once by the claim route. A lost response records issued, not spent."""
     if job is None or job.get('attempt_id'):
         return job
-    row = await db.get(Design if kind == 'design' else Run, UUID(job['id']))
+    row = await db.get(StaffJob if kind == 'staff' else Design if kind == 'design' else Run, UUID(job['id']))
     if not row or row.status != 'running' or not row.lease_token or not hmac.compare_digest(row.lease_token, job['lease_token']):
         return None
     session = await db.get(Session, row.session_id)
@@ -37,11 +38,12 @@ async def issue_attempt(db, job, *, kind='chat'):
     customer = await db.get(Customer, conv.customer_id)
     from app.services import customer_pilot as pilot
     cfg = await pilot.config(db)
-    workload = 'design' if kind == 'design' else ('founder' if to_wa_send_number(customer.phone or '') == cfg.get('recipient') else ('followup' if (row.proposal or {}).get('_followup_id') else 'chat'))
+    workload = 'staff' if kind == 'staff' else 'design' if kind == 'design' else ('founder' if to_wa_send_number(customer.phone or '') == cfg.get('recipient') else ('followup' if (row.proposal or {}).get('_followup_id') else 'chat'))
     token = uuid4().hex + uuid4().hex
     attempt = Attempt(id=uuid4(), session_id=row.session_id,
-        run_id=row.run_id if kind == 'design' else row.id,
+        run_id=None if kind == 'staff' else row.run_id if kind == 'design' else row.id,
         design_job_id=row.id if kind == 'design' else None,
+        staff_job_id=row.id if kind == 'staff' else None,
         token_sha256=hashlib.sha256(token.encode()).hexdigest(), model=job['model'],
         workload=workload, outcome='issued')
     db.add(attempt)
@@ -70,6 +72,20 @@ async def attempt_active(db, identifier, token):
     attempt = await db.get(Attempt, identifier)
     if not attempt or not hmac.compare_digest(attempt.token_sha256, hashlib.sha256(token.encode()).hexdigest()):
         raise HTTPException(404, 'Inference attempt unavailable')
+    if attempt.staff_job_id:
+        from app.services import customer_pilot_collaboration as collaboration, customer_pilot as pilot
+        from app.models import Agent
+        entry = await db.get(StaffJob, attempt.staff_job_id)
+        session = await db.get(Session, attempt.session_id)
+        conv = await db.get(Conversation, session.conversation_id)
+        cfg = await pilot.config(db)
+        actor = await db.get(Agent, entry.actor_id) if entry else None
+        active = (attempt.outcome == 'issued' and entry and entry.status == 'running'
+            and entry.leased_until and entry.leased_until > pilot.now()
+            and actor and collaboration.can_edit(conv, actor)
+            and not pilot.runtime_blocked(cfg) and await pilot.scoped(db, cfg, conv)
+            and await collaboration.current(db, entry, conv, session, cfg))
+        return {'active': bool(active)}
     run = await db.get(Design if attempt.design_job_id else Run, attempt.design_job_id or attempt.run_id)
     session = await db.get(Session, attempt.session_id)
     from app.services import customer_pilot as pilot

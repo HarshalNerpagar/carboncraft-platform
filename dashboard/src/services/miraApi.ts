@@ -1,0 +1,30 @@
+import api from './api';
+
+export interface MiraEntry {
+  id: string; kind: string; content: string; status: string; author: string; created_at: string;
+  sent_message_id?: string | null;
+  result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string } | null;
+}
+export interface MiraOverview {
+  session_id: string; owner: string; status: string; summary: string; summary_at: string | null;
+  last_inbound_at: string | null; can_edit: boolean; window_open: boolean; runtime_ready: boolean; last_error: string | null;
+  guidance: { id: string; guidance: string; author_id: string; recorded_at: string }[];
+  tasks: { id: string; title: string; summary: string; status: string; outcome: string }[];
+  orders: { order_number: string; status: string; paid_inr: string; balance_inr: string; payment_needs_review: boolean; pickup_status: string | null }[];
+  entries: MiraEntry[];
+  actions: { id: string; status: string; error: string | null; created_at: string; reply: string }[];
+}
+const path = (id: string) => `/conversations/${id}/mira`;
+export const miraApi = {
+  overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id))).data,
+  create: async (id: string, kind: 'draft' | 'guidance', text: string, key: string) =>
+    (await api.post(`${path(id)}/entries`, { kind, text, request_key: key })).data,
+  control: async (id: string, action: 'pause' | 'continue', key: string) =>
+    (await api.post(`${path(id)}/control`, { action, request_key: key })).data,
+  revoke: async (id: string, entryId: string, key: string) =>
+    (await api.post(`${path(id)}/entries/${entryId}/revoke`, { request_key: key })).data,
+  resolve: async (id: string, taskId: string, text: string, key: string) =>
+    (await api.post(`${path(id)}/tasks/${taskId}/resolve`, { text, request_key: key })).data,
+  send: async (id: string, entryId: string, text: string): Promise<{ status: string }> =>
+    (await api.post(`${path(id)}/entries/${entryId}/send`, { text })).data,
+};

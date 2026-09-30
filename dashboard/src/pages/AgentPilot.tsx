@@ -97,8 +97,9 @@ function AttemptUsage({ data }: { data: AgentPilotOverview }) {
       <p className="text-xs text-gray-600">{number(usage.measured_attempts)} measured of {number(usage.attempts)} attempts</p>
     </div>
     {usage.attempts === 0 ? <p className="mt-3 rounded-lg bg-gray-50 p-3 text-sm text-gray-600">Tracking is ready. New model attempts will appear here; earlier replies remain in the totals above.</p> : <>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{([
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">{([
         ['chat', 'Customer chats'], ['founder', 'Founder tests'], ['followup', 'Follow-ups'], ['design', 'Design generation'],
+        ['staff', 'Private staff requests'],
       ] as const).map(([key, label]) => {
         const group = usage.by_workload[key];
         const attempts = group?.attempts ?? 0;

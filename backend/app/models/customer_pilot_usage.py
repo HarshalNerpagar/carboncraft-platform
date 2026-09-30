@@ -13,6 +13,7 @@ class PilotInferenceAttempt(Base):
     session_id: Mapped[UUID] = mapped_column(ForeignKey('customer_pilot_sessions.id'), index=True)
     run_id: Mapped[UUID | None] = mapped_column(ForeignKey('customer_pilot_runs.id'), nullable=True)
     design_job_id: Mapped[UUID | None] = mapped_column(ForeignKey('customer_pilot_design_jobs.id'), nullable=True)
+    staff_job_id: Mapped[UUID | None] = mapped_column(ForeignKey('customer_pilot_staff_entries.id'), nullable=True)
     token_sha256: Mapped[str] = mapped_column(String(64))
     model: Mapped[str] = mapped_column(String(80))
     workload: Mapped[str] = mapped_column(String(24))
