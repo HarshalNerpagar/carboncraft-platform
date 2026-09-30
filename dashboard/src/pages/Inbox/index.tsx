@@ -20,7 +20,7 @@
 
 import { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
-import { Loader2, PanelRightOpen } from 'lucide-react';
+import { Loader2, PanelRightOpen, PanelLeftOpen } from 'lucide-react';
 import { InboxProvider, useInbox, useBackDismiss } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
@@ -77,7 +77,14 @@ function InboxContent() {
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   // Desktop-only panel visibility (mobile uses sheets). Default: closed; open on demand.
   const [showCustomerPanel, setShowCustomerPanel] = useState(false);
-  const [showFilterSidebar, setShowFilterSidebar] = useState(true);
+  const [showFilterSidebar, setShowFilterSidebar] = useState(() => {
+    try { return localStorage.getItem('inbox-filters-collapsed') !== 'true'; }
+    catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('inbox-filters-collapsed', String(!showFilterSidebar)); }
+    catch { /* The toggle still works when browser storage is unavailable. */ }
+  }, [showFilterSidebar]);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [pendingQuickReply, setPendingQuickReply] = useState<string | null>(null);
 
@@ -278,9 +285,10 @@ function InboxContent() {
           {/* Filter Sidebar - Desktop */}
           {showFilterSidebar && (
             <Suspense fallback={<div className="w-56 border-r border-hairline bg-surface"><LoadingFallback /></div>}>
-              <FilterSidebar />
+              <FilterSidebar onCollapse={() => setShowFilterSidebar(false)} />
             </Suspense>
           )}
+          {!showFilterSidebar && <button onClick={() => setShowFilterSidebar(true)} aria-label="Expand inbox filters" title="Show inbox filters (Ctrl+B)" className="w-10 shrink-0 border-r border-hairline bg-surface flex items-start justify-center pt-4 text-ink-muted hover:text-ink hover:bg-surface-subtle"><PanelLeftOpen className="h-4 w-4" /></button>}
 
           {/* Conversation List - Desktop */}
           <Suspense fallback={<div className="w-80 border-r border-hairline bg-surface"><LoadingFallback /></div>}>

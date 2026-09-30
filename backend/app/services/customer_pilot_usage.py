@@ -30,7 +30,7 @@ async def issue_attempt(db, job, *, kind='chat'):
     """Called once by the claim route. A lost response records issued, not spent."""
     if job is None or job.get('attempt_id'):
         return job
-    row = await db.get(StaffJob if kind == 'staff' else Design if kind == 'design' else Run, UUID(job['id']))
+    row = await db.get(StaffJob if kind in {'staff', 'staff_design'} else Design if kind == 'design' else Run, UUID(job['id']))
     if not row or row.status != 'running' or not row.lease_token or not hmac.compare_digest(row.lease_token, job['lease_token']):
         return None
     session = await db.get(Session, row.session_id)
@@ -38,12 +38,12 @@ async def issue_attempt(db, job, *, kind='chat'):
     customer = await db.get(Customer, conv.customer_id)
     from app.services import customer_pilot as pilot
     cfg = await pilot.config(db)
-    workload = 'staff' if kind == 'staff' else 'design' if kind == 'design' else ('founder' if to_wa_send_number(customer.phone or '') == cfg.get('recipient') else ('followup' if (row.proposal or {}).get('_followup_id') else 'chat'))
+    workload = kind if kind in {'staff', 'staff_design'} else 'design' if kind == 'design' else ('founder' if to_wa_send_number(customer.phone or '') == cfg.get('recipient') else ('followup' if (row.proposal or {}).get('_followup_id') else 'chat'))
     token = uuid4().hex + uuid4().hex
     attempt = Attempt(id=uuid4(), session_id=row.session_id,
-        run_id=None if kind == 'staff' else row.run_id if kind == 'design' else row.id,
+        run_id=None if kind in {'staff', 'staff_design'} else row.run_id if kind == 'design' else row.id,
         design_job_id=row.id if kind == 'design' else None,
-        staff_job_id=row.id if kind == 'staff' else None,
+        staff_job_id=row.id if kind in {'staff', 'staff_design'} else None,
         token_sha256=hashlib.sha256(token.encode()).hexdigest(), model=job['model'],
         workload=workload, outcome='issued')
     db.add(attempt)
@@ -84,7 +84,7 @@ async def attempt_active(db, identifier, token):
             and entry.leased_until and entry.leased_until > pilot.now()
             and actor and collaboration.can_edit(conv, actor)
             and not pilot.runtime_blocked(cfg) and await pilot.scoped(db, cfg, conv)
-            and await collaboration.current(db, entry, conv, session, cfg))
+            and (entry.kind == 'design' or await collaboration.current(db, entry, conv, session, cfg)))
         return {'active': bool(active)}
     run = await db.get(Design if attempt.design_job_id else Run, attempt.design_job_id or attempt.run_id)
     session = await db.get(Session, attempt.session_id)

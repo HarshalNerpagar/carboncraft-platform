@@ -1,3 +1,13 @@
+# Latest deployment: private image previews and inbox layout
+
+1 October 2026 follow-up to the inbox collaboration release. Read the final section of [INBOX-COLLABORATION-2026-10-01.md](INBOX-COLLABORATION-2026-10-01.md). Staff can now ask Mira to generate a private card concept using the existing approved blanks and subscription image worker, review the image/caption, then explicitly send it. No order/design selection change and no automatic image delivery. Stale previews can be reviewed again without regenerating. Image attempts are attributed to `staff_design`.
+
+Desktop Mira is modeless (docked on wide screens); mobile remains a modal. The Inbox filter rail can be minimised/restored with a persisted browser preference. Corrected inconsistent message pagination, duplicate row handling and older-message scroll preservation. Build, database/worker/model and desktop/mobile browser checks recorded in the release document. One old catalogue-image database fixture failure was reproduced against the prior deployed image; it is not introduced here.
+
+Rollback baseline `94a14c3`, tag `mira-before-private-images-20261001`. No schema migration. Evidence and image-worker/service rollback files are ignored under `output/customer-support-pilot/private-images-2026-10-01/`. The founder's recovered Ghost Rider preview generated successfully and is visible privately in the live panel, still unsent. Live read-only desktop/mobile verification passed, including the affected eight-message chat. Do not send the preview automatically: the panel must retain its review/send step.
+
+---
+
 # Latest deployment 1 October 2026 Mira inbox collaboration
 
 The founder requested a private per-chat workspace and chose **draft first, then send or continue**. Read [INBOX-COLLABORATION-2026-10-01.md](INBOX-COLLABORATION-2026-10-01.md) for architecture, controls, boundaries and rollback. Checkpoint before changes: `64b7ca5`, tag `mira-before-inbox-collaboration-20261001`. Unrelated worktree changes were excluded.

@@ -100,6 +100,7 @@ function AttemptUsage({ data }: { data: AgentPilotOverview }) {
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">{([
         ['chat', 'Customer chats'], ['founder', 'Founder tests'], ['followup', 'Follow-ups'], ['design', 'Design generation'],
         ['staff', 'Private staff requests'],
+        ['staff_design', 'Private design previews'],
       ] as const).map(([key, label]) => {
         const group = usage.by_workload[key];
         const attempts = group?.attempts ?? 0;

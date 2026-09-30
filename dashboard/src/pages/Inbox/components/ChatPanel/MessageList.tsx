@@ -7,7 +7,6 @@
 
 import { memo, useRef, useEffect, useState, useMemo, Fragment } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useVirtualizer } from '@tanstack/react-virtual';
 import { Loader2, Reply } from 'lucide-react';
 import clsx from 'clsx';
 import type { Message } from '../../types';
@@ -28,9 +27,6 @@ interface MessageListProps {
   /** Mobile: true while the on-screen keyboard is open — keep the latest message in view. */
   keyboardVisible?: boolean;
 }
-
-// Base message height estimate
-const ESTIMATE_SIZE = 80;
 
 // --- Day separator helpers ---
 function sameDay(a?: string, b?: string): boolean {
@@ -58,6 +54,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const prevMessagesLengthRef = useRef(0);
   const prevScrollHeightRef = useRef(0);
+  const prevScrollTopRef = useRef(0);
   const isLoadingOlderRef = useRef(false);
   const queryClient = useQueryClient();
   const [history, setHistory] = useState<Message[] | null>(null);
@@ -110,15 +107,6 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
     }
   };
 
-  // Virtual list configuration
-  const virtualizer = useVirtualizer({
-    count: messages.length,
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => ESTIMATE_SIZE,
-    overscan: 10,
-  });
-  void virtualizer;
-
   // Smart scroll: preserve position when older messages are prepended,
   // scroll to bottom on initial load or new messages at the end
   useEffect(() => {
@@ -131,7 +119,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
     if (newLength > prevLength && isLoadingOlderRef.current) {
       // Older messages prepended — restore scroll position
       const newScrollHeight = container.scrollHeight;
-      container.scrollTop = newScrollHeight - prevScrollHeightRef.current;
+      container.scrollTop = prevScrollTopRef.current + newScrollHeight - prevScrollHeightRef.current;
       isLoadingOlderRef.current = false;
     } else if (prevLength === 0) {
       // Initial load — jump to bottom instantly (no animation)
@@ -158,7 +146,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
   }, [keyboardVisible]);
 
   return (
-    <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum p-4 space-y-3 relative">
+    <div ref={parentRef} data-testid="message-thread" className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-fix scroll-momentum p-4 space-y-3 relative">
       {imageId && <MessageImageViewer key={imageId} id={imageId} onClose={() => setImageId(null)} />}
       {history && <div className="sticky top-0 z-10 bg-surface border border-hairline rounded-lg p-2 text-sm">
         Viewing earlier messages. <button className="text-accent font-medium" onClick={() => {
@@ -202,6 +190,7 @@ function MessageList({ messages, isLoading, isUploadPending, onReplyToMessage, h
                 onClick={() => {
                   if (parentRef.current) {
                     prevScrollHeightRef.current = parentRef.current.scrollHeight;
+                    prevScrollTopRef.current = parentRef.current.scrollTop;
                     isLoadingOlderRef.current = true;
                   }
                   onLoadOlderMessages?.();

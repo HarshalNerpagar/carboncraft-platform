@@ -3,7 +3,8 @@ import api from './api';
 export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
-  result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string } | null;
+  result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string;
+    has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;
 }
 export interface MiraOverview {
   session_id: string; owner: string; status: string; summary: string; summary_at: string | null;
@@ -16,6 +17,8 @@ export interface MiraOverview {
 }
 const path = (id: string) => `/conversations/${id}/mira`;
 export const miraApi = {
+  previewUrl: (id: string, entryId: string) => api.getUri({ url: `${path(id)}/entries/${entryId}/preview` }),
+  review: async (id: string, entryId: string) => (await api.post(`${path(id)}/entries/${entryId}/review`)).data,
   overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id))).data,
   create: async (id: string, kind: 'draft' | 'guidance', text: string, key: string) =>
     (await api.post(`${path(id)}/entries`, { kind, text, request_key: key })).data,

@@ -252,7 +252,7 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
               (oldData: any) => {
                 if (!oldData?.pages?.length) return oldData;
                 const firstPage = oldData.pages[0];
-                const exists = firstPage.items?.some((m: any) => m.id === newMessage.id);
+                const exists = oldData.pages.some((page: any) => page.items?.some((m: any) => m.id === newMessage.id));
                 if (exists) return oldData;
                 return {
                   ...oldData,

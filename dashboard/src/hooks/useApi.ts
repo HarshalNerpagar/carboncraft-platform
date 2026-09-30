@@ -146,10 +146,9 @@ export function useInfiniteConversationMessages(conversationId: string) {
   return useInfiniteQuery({
     queryKey: ['conversation', conversationId, 'messages'],
     queryFn: async ({ pageParam = 1 }) => {
-      // First page: 200 messages for rich initial context
-      // Subsequent pages: 100 messages per "Load More" click
-      const pageSize = pageParam === 1 ? 200 : 100;
-      return api.getConversationMessages(conversationId, pageParam, pageSize, 'desc');
+      // Offset = (page - 1) * page_size. Changing page size after page 1
+      // repeats 100 messages and gives React duplicate message identities.
+      return api.getConversationMessages(conversationId, pageParam, 200, 'desc');
     },
     getNextPageParam: (lastPage: any) => {
       if (lastPage.page < lastPage.total_pages) {

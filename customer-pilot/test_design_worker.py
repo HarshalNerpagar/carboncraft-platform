@@ -10,6 +10,15 @@ import worker
 
 
 class DesignWorkerTests(unittest.TestCase):
+    def test_private_design_uses_private_completion_and_failure_routes(self):
+        from unittest.mock import Mock, patch
+        for error in (None, worker.WorkerError('design_timeout')):
+            bridge = Mock()
+            bridge.post.side_effect = [{'job': {'id': 'staff-image', 'lease_token': 'lease', 'job_kind': 'staff_design'}}, {'status': 'ready'}]
+            with patch.object(design, 'generate', return_value='encoded', side_effect=error):
+                self.assertTrue(design.process_one(None, bridge))
+            self.assertEqual(bridge.post.call_args.args[0], '/staff-designs/staff-image/' + ('fail' if error else 'complete'))
+
     def test_generated_image_must_be_recent_and_in_generated_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

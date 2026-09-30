@@ -2,6 +2,7 @@
 from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from app.api.deps import require_agent_or_admin
 from app.core.database import get_db
@@ -61,3 +62,17 @@ async def resolve(conversation_id: UUID, task_id: UUID, body: Outcome, db=Depend
 @router.post('/entries/{entry_id}/send')
 async def send(conversation_id: UUID, entry_id: UUID, body: Send, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
     return await collaboration.send(db, conversation_id, actor, entry_id, body.text)
+
+
+@router.get('/entries/{entry_id}/preview')
+async def preview(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services import customer_pilot_staff_designs as designs
+    _, _, _, row = await designs.scoped_entry(db, conversation_id, actor, entry_id)
+    return Response(designs.preview_bytes(row), media_type='image/png', headers={
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+@router.post('/entries/{entry_id}/review')
+async def review(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services import customer_pilot_staff_designs as designs
+    return await designs.review(db, conversation_id, actor, entry_id)

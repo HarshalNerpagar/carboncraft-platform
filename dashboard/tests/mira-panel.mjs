@@ -23,6 +23,8 @@ try{
    if(p==='/auth/refresh')data={agent:actor};else if(p==='/auth/agents')data={agents:[actor]};else if(p==='/brands')data={brands:[brand]};
    else if(p==='/conversations/counts')data={all:1,unassigned:1,ad_slugs:[]};else if(p==='/conversations')data={items:[conv],total:1,page:1,total_pages:1};else if(p==='/conversations/chat-test')data=conv;
    else if(p==='/conversations/chat-test/mira')data=state;
+   else if(p.endsWith('/preview'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
+   else if(p.endsWith('/review')){state.entries[0].status='ready';data={status:'ready'};}
    else if(p.endsWith('/mira/entries')){
     const body=req.postDataJSON();state.owner='human';state.status='paused';
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:time,result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
@@ -47,9 +49,20 @@ try{
  await button('Continue').click();assert.equal(state.owner,'human');await button('Continue with Mira').click();await page.getByText('Mira is handling this chat',{exact:true}).waitFor();
  state.entries[0].status='stale';state.can_edit=false;await button('Close Mira panel').click();await open();await page.getByText('Context changed. Ask for a fresh draft.',{exact:true}).waitFor();assert(await button('Ask Mira').isDisabled());assert.equal(await button('Review & send').count(),0);
  state.can_edit=true;state.entries[0].status='ready';state.owner='human';state.status='paused';state.tasks[0].status='open';await button('Close Mira panel').click();await open();await button('Review & send').waitFor();
+ // A private image remains a reviewable draft; refreshes and review do not send it.
+ state.entries.unshift({id:'image-test',kind:'design',content:'Create a Ghost Rider card concept.',status:'queued',author:actor.name,created_at:time,result:{answer:'Preparing a private concept.',draft:'',design_request:{brief:'Flaming skull with motorcycle and chain.',finish_id:'CC-BLANK-01'}}});
+ await button('Close Mira panel').click();await open();await page.getByText('Image queued',{exact:true}).waitFor();
+ state.entries[0].status='stale';state.entries[0].result.has_preview=true;state.entries[0].result.draft='Here is an optional customised design preview.';
+ await button('Close Mira panel').click();await open();await button('Keep preview for current chat').waitFor();
+ assert.equal(await button('Review & send image').count(),0);const sendsBefore=writes.filter(x=>x.path.endsWith('/send')).length;
+ await button('Keep preview for current chat').click();await button('Review & send image').waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
+ await button('Review & send image').click();await page.getByText('Send this image and caption to the customer? Your team stays in control.',{exact:true}).waitFor();
+ await button('Keep reviewing').click();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
+ await button('Review & send image').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore+1);
+ state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send image').waitFor();
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:15,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:22,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
 }finally{if(browser)await browser.close();server.kill();}

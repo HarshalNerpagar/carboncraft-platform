@@ -24,6 +24,7 @@ import {
   Clock,
   AlertTriangle,
   Megaphone,
+  PanelLeftClose,
 } from 'lucide-react';
 import clsx from 'clsx';
 import WhatsappIcon from '../../../../components/WhatsappIcon';
@@ -31,16 +32,17 @@ import BrandLogo from '../../../../components/BrandLogo';
 import { useInbox } from '../../contexts/InboxContext';
 import { useTagOptions, useBrands } from '../../../../hooks/useApi';
 import { formatAdSlug } from '../../types';
-import type { InboxFolder, QuickChip, SourceFilter } from '../../types';
+import type { InboxFolder, SourceFilter } from '../../types';
 
 interface FilterSidebarProps {
   /** Callback when a filter is selected (for closing bottom sheet on mobile) */
   onFilterSelect?: () => void;
   /** Hide the primary folders block (mobile sheet — folders live in the header). */
   hideFolders?: boolean;
+  onCollapse?: () => void;
 }
 
-function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarProps) {
+function FilterSidebar({ onFilterSelect, hideFolders = false, onCollapse }: FilterSidebarProps) {
   const {
     folder,
     activeChips,
@@ -91,23 +93,24 @@ function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarPro
   const { data: brandsData, isLoading: brandsLoading } = useBrands();
   const brandsList = brandsData?.brands ?? [];
 
+  const tags = tagsData?.tags;
   const tagsList = useMemo(() => {
-    if (!tagsData?.tags) return [];
-    return tagsData.tags.map((tag) => ({
+    if (!tags) return [];
+    return tags.map((tag) => ({
       id: tag.name,
       label: tag.label,
       emoji: tag.emoji || '',
     }));
-  }, [tagsData?.tags]);
+  }, [tags]);
 
   return (
     <div className={clsx(
       "bg-surface flex flex-col",
-      isMobile ? "w-full" : "w-56 border-r border-hairline"
+      isMobile ? "w-full" : "w-56 shrink-0 border-r border-hairline"
     )}>
       {/* Title (hidden on mobile — the bottom sheet has its own) */}
       {!isMobile && (
-        <div className="px-4 h-14 flex items-center border-b border-hairline">
+        <div className="px-4 h-14 shrink-0 flex items-center justify-between gap-2 border-b border-hairline">
           {lockedBrand ? (
             <h2 className="font-semibold text-ink flex items-center gap-2 truncate">
               <BrandLogo slug={lockedBrand.slug} name={lockedBrand.name} color={lockedBrand.color} className="w-5 h-5" />
@@ -116,6 +119,7 @@ function FilterSidebar({ onFilterSelect, hideFolders = false }: FilterSidebarPro
           ) : (
             <h2 className="font-semibold text-ink">Inbox</h2>
           )}
+          {onCollapse && <button onClick={onCollapse} aria-label="Minimise inbox filters" title="Minimise filters (Ctrl+B)" className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-surface-subtle hover:text-ink"><PanelLeftClose className="h-4 w-4" /></button>}
         </div>
       )}
 

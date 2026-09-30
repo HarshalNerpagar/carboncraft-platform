@@ -175,9 +175,24 @@ class DesignCompletion(BaseModel):
 
 @router.post("/designs/claim")
 async def claim_design(db=Depends(worker_db)):
-    from app.services import customer_pilot_designs as designs
+    from app.services import customer_pilot_designs as designs, customer_pilot_staff_designs as staff_designs
     from app.services.customer_pilot_usage import issue_attempt
-    return {"job": await issue_attempt(db, await designs.claim(db), kind="design")}
+    job = await designs.claim(db)
+    if job:
+        return {"job": await issue_attempt(db, job, kind="design")}
+    return {"job": await issue_attempt(db, await staff_designs.claim(db), kind="staff_design")}
+
+
+@router.post('/staff-designs/{job_id}/complete')
+async def complete_staff_design(job_id: UUID, body: DesignCompletion, db=Depends(worker_db)):
+    from app.services import customer_pilot_staff_designs as designs
+    return await designs.complete(db, job_id, body.lease_token, body.image_base64)
+
+
+@router.post('/staff-designs/{job_id}/fail')
+async def fail_staff_design(job_id: UUID, body: Failure, db=Depends(worker_db)):
+    from app.services import customer_pilot_staff_designs as designs
+    return await designs.fail(db, job_id, body.lease_token, body.error_code)
 
 
 @router.post("/designs/{job_id}/complete")

@@ -4,7 +4,7 @@ import { OrderContextBar } from '../../../../components/inbox/OrderContext';
  *
  * Main chat area component containing:
  * - Chat header with customer info and assignment controls
- * - Message list with virtualization
+ * - Chronological message list with older-page loading
  * - Message input with emoji picker and quick replies
  */
 
@@ -137,13 +137,15 @@ function ChatPanel({
   // Flatten pages into chronological order (oldest first for display)
   const messages = useMemo(() => {
     if (!messagesData?.pages) return [];
-    // Pages are in desc order (page 1 = newest, page 2 = older)
-    // Each page's items are also in desc order
-    // Reverse both to get chronological order for display
-    return messagesData.pages
-      .slice()
-      .reverse()
-      .flatMap((page: any) => [...(page.items || [])].reverse());
+    // A new message can shift offset boundaries while an older page loads.
+    // Keep one row per identity, preferring the fresher page's delivery state.
+    const unique = new Map<string, Message>();
+    for (const page of messagesData.pages) {
+      for (const message of page.items || []) {
+        if (!unique.has(message.id)) unique.set(message.id, message as Message);
+      }
+    }
+    return [...unique.values()].reverse();
   }, [messagesData]);
 
   // Mutations
@@ -332,6 +334,7 @@ function ChatPanel({
   }
 
   return (
+    <>
     <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-gray-50 overscroll-contain overflow-hidden">
       {chatError && (
         <div role="alert" className="px-4 py-2 text-sm text-status-urgent bg-status-urgent-tint">
@@ -397,11 +400,12 @@ function ChatPanel({
         isSendingCatalogue={sendCatalogueMutation.isPending}
       />
       </fieldset>
+    </div>
       {miraConversationId === selectedConversationId && selectedConversationId && <MiraPanel
         key={selectedConversationId} conversationId={selectedConversationId}
         customerName={selectedConversation.customer?.name || selectedConversation.customer?.phone || 'Customer'}
         onClose={() => setMiraConversationId(null)} />}
-    </div>
+    </>
   );
 }
 

@@ -117,6 +117,7 @@ def process_one(config, bridge, circuit=None):
     if not job:
         return False
     identifier, lease = worker.job_identity(job)
+    completion_path = '/staff-designs/' if job.get('job_kind') == 'staff_design' else '/designs/'
     try:
         encoded = generate(config, job)
     except Exception as exc:
@@ -124,12 +125,12 @@ def process_one(config, bridge, circuit=None):
         if circuit:
             circuit.update(error=code)
         worker.record_usage(config, bridge, job, 'failed')
-        bridge.post("/designs/" + identifier + "/fail", {"lease_token": lease, "error_code": code})
+        bridge.post(completion_path + identifier + "/fail", {"lease_token": lease, "error_code": code})
         worker.log(code, job_id=identifier)
         return True
     worker.log('design_inference_completed', job_id=identifier, **job.get('_metrics', {}))
     worker.record_usage(config, bridge, job, 'completed')
-    result = bridge.post("/designs/" + identifier + "/complete", {"lease_token": lease, "image_base64": encoded}, timeout=30)
+    result = bridge.post(completion_path + identifier + "/complete", {"lease_token": lease, "image_base64": encoded}, timeout=30)
     worker.log("design_completed", job_id=identifier, status=result.get("status"))
     return True
 
