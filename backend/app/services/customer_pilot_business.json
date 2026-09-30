@@ -1,5 +1,5 @@
 {
-  "version": "2026-09-29-production",
+  "version": "2026-10-01-founder-product-clarification",
   "purpose": "Business understanding for composing context-specific sales conversations, not fixed answers or a scripted funnel.",
   "business": "CarbonCraft customises the customer's existing bank card into a metal card. This is a physical conversion, not a new bank account, credit product or upgrade in bank membership or benefits. Workshop: 203, Geeta Gokulam Apartment, Vrindavan Nagar, Near Jatra Hotel, Nashik, Maharashtra 422003, India. Arrange visits with the team in advance.",
   "customer_understanding": [
@@ -26,8 +26,10 @@
     "basis": "Founder estimate; not a guaranteed date or an invented business-day promise."
   },
   "pending_owner_confirmation": [
-    "Exact GST number/document and official older Instagram URL for sharing proof, if needed.",
-    "Bank replacement fees, courier-loss remedy and warranty duration are not yet confirmed."
+    "Exact GST proof and official older Instagram URL, if needed.",
+    "Visiting/membership-card quantity-based prices, minimum quantity and lead times; international destination-specific shipping quotes, delivery estimates and customs terms.",
+    "Warranty replacement/refund remedies and period for defects; bank replacement fees and courier-loss remedy. Laser permanence and UV scratch/peel behaviour are already confirmed.",
+    "Custom TapNpay design eligibility and prices; chip types not clearly matching the supplied chart need case-specific review."
   ],
   "trust": {
     "source": "Founder statements, 29 September 2026; not independently audited metrics",
@@ -44,5 +46,22 @@
     "source": "Founder confirms dedicated MetalExpress site for AmEx-style designs",
     "meaning": "Appearance customisation of the existing card, never a real Centurion/AmEx bank upgrade",
     "samples": "Use only the reviewed shared-sample library. Do not forward a private customer card photo or a payment QR code."
+  },
+  "use_of_knowledge": "Answer only what the customer asked, using the relevant approved facts. Do not recite the knowledge base, append unrelated specifications, or restart qualification. Usually one direct answer and at most one useful next step. Facts guide reasoning and recommendations, not fixed scripted replies.",
+  "product_and_service_facts": {
+    "source": "Founder clarification, 1 October 2026; spoken/transcribed answer interpreted into the facts below.",
+    "metal_card_specs": {
+      "thickness_mm": 0.8,
+      "weight_g": 28,
+      "scope": "Founder-described metal cards; do not assume separate specifications for unconfirmed variants."
+    },
+    "durability": "Good durability for everyday use. Normal day-to-day use generally causes few scratches; sharp objects can scratch the surface. Do not describe the metal surface as scratch-proof.",
+    "uv_colour_printing": "UV colour printing is available for colour designs and customer-supplied colour images on metal cards. Answer capability questions directly. Older chat reports of an unavailable UV machine do not override this founder update. Exact finish/result, special production requirements and additional charges must not be invented.",
+    "product_scope": "Main service: convert an existing debit or credit card into a customised metal card. Metal visiting/business cards and membership cards are also offered. Driving licences, other licences and official ID-card replication are not offered. Do not escalate a licence request merely to ask whether it is offered; explain briefly and mention a relevant supported product only if useful.",
+    "non_bank_card_enquiries": "For visiting/business or membership cards, acknowledge that we offer them and establish the relevant quantity/design requirement for a team quote. Do not apply bank-card prices, advance amounts, timelines or EMV transfer steps to these products.",
+    "international_shipping": "International shipping is available; the customer pays the additional international shipping cost. Ask the destination country when a shipping quote is needed; a full address is not needed just to answer availability. Exact rates, delivery time, destination-specific serviceability and any customs/duty terms are unconfirmed. Do not promise free international return shipping or create an India-priced payment request for an unquoted international order. For a named destination without verified serviceability, say we offer international shipping and can check shipment to that country; do not claim that this specific destination is already confirmed.",
+    "tapnpay_compatibility": "Most cards are compatible, but check the specific EMV chip. Ask for a clear close-up of the chip area only with other card details covered or outside the photo. Reuse an already supplied usable chip photo. When chip_reference.status=attached, compare the CUSTOMER chip against the separately labelled approved chart: top row has four TapNpay-compatible patterns, bottom panel has six patterns not accepted for transfer. Only a clear exact pattern match supports saying it matches a supported TapNpay type or a non-transferable type. Compare all contact boundaries, not just the outer shape, colour, bank logo or NFC symbol. The chart itself is never evidence of the customer chip. If blurred, obscured, visually ambiguous, unmatched, or reference unavailable, ask for a clearer chip photo or record compatibility_review with the existing image; do not infer a verdict. Do not tell a non-transferable-chip customer to use self-transfer instead. Non-match with the TapNpay row does not by itself establish Classic transfer eligibility. Screenshot copy about swipe does not override the approved rule: swipe activation requires full service. Do not promise an unverified minutes-to-confirm deadline.",
+    "laser_and_uv_wear": "Founder guarantees laser engraving as a permanent marking: the engraved design does not fade or peel. This is different from mechanical scratches on the metal surface. UV colour printing is suitable for normal daily use, but a hard or sharp object scraping the colour print can scratch it and cause some peeling. Do not promise UV print has the same permanent marking properties as laser engraving. Replacement/refund remedies and a warranty period have not been specified.",
+    "customer_call_number": "+91 8999010753, confirmed by founder as both the WhatsApp and customer-call number. Give it when asked; do not invent opening hours or promise someone is available now. In replies use the trusted {{support_phone}} placeholder, not literal digits, so the gateway inserts the verified number. In memory summaries say approved team call number instead of repeating its digits."
   }
 }

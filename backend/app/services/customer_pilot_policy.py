@@ -38,6 +38,7 @@ PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_
     "quote_balance", "quote_discount", "quote_cod_fee"})
 LINK_SLOTS = {"order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
               "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
+CONTACT_SLOTS = {'support_phone': '+91 8999010753'}
 DYNAMIC_LINK_SLOTS = frozenset({'order_details'})
 
 
@@ -71,7 +72,7 @@ def validate_reply_text(text: str) -> str:
     if _MONEY.search(text):
         raise ValueError("Money amounts must come from the calculated quote")
     slots = _SLOT.findall(text)
-    if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS and slot not in DYNAMIC_LINK_SLOTS for slot in slots):
+    if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS and slot not in DYNAMIC_LINK_SLOTS and slot not in CONTACT_SLOTS for slot in slots):
         raise ValueError("Unknown trusted reply value")
     remaining = _SLOT.sub("", text)
     if "{{" in remaining or "}}" in remaining:
@@ -286,7 +287,7 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
     # Founder copy requirements apply even if the model reuses old wording.
     reply = reply.replace("—", ". ")
     reply = re.sub(r"\bClassic\b(?!\s+metal\s+card)", "Classic metal card", reply, flags=re.I)
-    values = dict(LINK_SLOTS)
+    values = {**LINK_SLOTS, **CONTACT_SLOTS}
     if order_details_url:
         values['order_details'] = order_details_url
     for key, tier, service, custom in (

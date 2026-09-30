@@ -26,7 +26,7 @@ The first release blocks inappropriate sales nudges; it does not implement autom
 
 ## Knowledge still needed
 
-Founder clarification requested: scratches/fading and finish care; current UV printing availability; driving-licence/ID and metal visiting-card policy; international shipping; TapNpay compatibility/custom-design rules; customer-call number. Confirm only settled facts and mark unresolved ones unknown. Shipping guarantees, compensation and repair fees cannot be inferred from optimistic historical staff messages.
+Updated 1 October: founder confirmed daily-use durability/specifications, UV availability, visiting/membership cards, no licensing/official-ID work, customer-paid international shipping and a chip-photo check for TapNpay. See COMMERCIAL-RULES. The founder then supplied the chip chart, laser/UV wear guidance and call number. Still needed: warranty remedies/period, custom TapNpay eligibility/pricing, and case-specific non-bank-card/shipping quotes. Confirm only settled facts and mark unresolved ones unknown. Shipping guarantees, compensation and repair fees cannot be inferred from optimistic historical staff messages.
 
 Existing website labels resolve the three MX preview names. Extra real front/back sample photos and other variants can be labelled later without blocking these previews. Founder business answers belong in COMMERCIAL-RULES and reviewed runtime memory, not an unreviewed transcript dump.
 

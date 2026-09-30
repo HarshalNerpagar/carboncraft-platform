@@ -1,10 +1,20 @@
+# Latest knowledge revision, 1 October 2026
+
+Founder clarified product facts; see the 1 October sections of [COMMERCIAL-RULES.md](COMMERCIAL-RULES.md). Runtime memory now distinguishes everyday durability (0.8 mm, 28 g), permanent laser engraving, UV printing and scratch/peel behaviour, visiting/membership products, no licence/official-ID work, customer-paid international shipping and the confirmed customer-call number +91 8999010753. Answers must select only relevant facts.
+
+Founder supplied the chip reference chart: four supported TapNpay patterns and six patterns not accepted for transfer. The runtime attaches the labelled chart only alongside customer images in a chip-related enquiry, within the existing four-image bound. Exact clear visual matches can inform the answer; unclear/unmatched chips require a clearer photo or review. Do not confuse a reference diagram with the actual customer's chip or treat a non-transferable chip as a self-transfer alternative. Full-service swipe rules remain authoritative over broader screenshot copy.
+
+Remaining unknowns: custom TapNpay eligibility/prices, explicit warranty remedies/period, non-bank-card quote/minimum/lead-time rules and destination-specific shipping terms. General availability no longer needs escalation. No refund/compensation promise, live website change or new fee was inferred. Deployed on 1 October around 02:09 IST. All three services are healthy, both subscription workers are active and release hashes match. 44 focused checks passed; nine no-send Astra scenarios passed schema/render validation and response review, including compatible/non-transferable diagrams. These are controlled reference tests, not a measured real-photo accuracy guarantee. The destination-specific shipping answer and trusted phone placeholder were corrected during replay. No customer message was sent by testing. Evidence and rollback image names are under ignored `output/customer-support-pilot/knowledge-2026-10-01/`.
+
+---
+
 # Latest deployment: audit-driven Mira improvements
 
 Read [IMPROVEMENTS-2026-09-30.md](IMPROVEMENTS-2026-09-30.md). Founder approved starting improvements after the read-only audit. Live: context-aware no-reply outcome, broader bound payment acceptance, outbound delivery state, staff-task/failed-delivery follow-up blocks, guarded pre-production self-transfer→full-service order change with immutable audit and staff notice, and exact MX Gold/Platinum Silver/Black Centurion previews with range-aware retrieval. Approved Nashik address added to runtime memory. No new business guarantees or model changes.
 
 The founder-identified service-switch order was corrected under founder authority: total ₹3,499, received ₹1,000, balance ₹2,499. Previous service-change task resolved; completed-change notice open for staff acknowledgement/intake. Human-owned paused chat preserved; no customer message forced. Service health and release checksums verified; five no-send model scenarios passed after fixing MX retrieval, and three native media uploads accepted. See release for regression coverage, limits and rollback.
 
-Next: task facts/outcomes and handover continuity, then broader guarded actions and media capabilities. Business questions are pending on finish wear, UV availability, ID/visiting cards, international shipping, TapNpay custom/compatibility policy and customer-call number. Do not infer answers from old staff messages. Ongoing review is planned, not an installed recurring automation. Private evidence under `output/customer-support-pilot/improvements-2026-09-30/`.
+Next: task facts/outcomes and handover continuity, then broader guarded actions and media capabilities. Those product questions were substantially answered in the 1 October revision above; only its explicitly listed gaps remain. Do not infer answers from old staff messages. Ongoing review is planned, not an installed recurring automation. Private evidence under `output/customer-support-pilot/improvements-2026-09-30/`.
 
 ---
 

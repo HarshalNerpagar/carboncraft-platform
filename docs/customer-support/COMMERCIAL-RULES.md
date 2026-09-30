@@ -95,3 +95,28 @@ The founder authorized wider production and automatic fallback to the existing W
 Founder authorises Mira to make explicit customer-requested order changes and inform the team of what changed. Each action needs a durable before/after record and staff visibility. The supplied self-transfer-to-full-service request is the concrete example. Current implementation starts with a verified, pre-production CarbonCraft India service upgrade using the existing ₹500 difference and preserving payments; broader edit commands remain future work. This does not authorise inventing customer consent, changing a different customer's order, silently changing discounts, marking unpaid money received, or granting new refund/compensation policies. Delivery/production-dependent changes must respect actual workflow state.
 
 Closing acknowledgements need no compulsory reply. Preserve actionable confirmations and quoted-message meaning. Gold MX, Silver MX and Black Centurion are separate variants; use labelled reviewed images, not one generic AMEX sample for all variants.
+
+
+## Product knowledge clarified by founder, 1 October 2026
+
+These facts were clarified directly by the founder in a spoken/transcribed message. They supersede conflicting historical staff replies; do not copy the transcript verbatim into customer answers.
+
+- Metal-card specifications: **0.8 mm thickness, 28 g weight**. Good durability for everyday use; ordinary use generally causes few scratches, while sharp objects can scratch the surface. This is not a scratch-proof claim. Laser/UV wear is clarified below; warranty remedies remain unspecified. Separate variant specifications were not provided.
+- **UV colour printing is available** for colour designs and customer-supplied colour images. Prior reports of an unavailable machine do not govern current answers. Exact colour-match guarantees, new surcharges and production promises were not supplied.
+- Main product: conversion of an existing debit/credit card into a customised metal card. **Metal visiting/business cards and membership cards are also offered. Driving licences, other licences and official ID-card replication are not offered.** Establish quantity/design for a non-bank-card quote; do not reuse bank-card pricing or transfer instructions.
+- **International shipping is available and the customer bears the additional international shipping cost.** Ask country for a quote, not a full address just to confirm availability. India free-return-shipping language must not become a free international shipping promise. Rates, destination-specific serviceability, times and customs terms still require actual confirmation.
+- **Most cards are compatible with TapNpay, subject to checking the EMV chip photo.** Request a clear close-up of the chip area only, with unrelated card details covered/out of frame. Reuse a supplied usable image. Use the founder-supplied chart described below for exact clear visual matches; unclear or unmatched photos need review. Keep the chat active for other known questions. Do not claim all cards qualify or send routine enquiries to the bank.
+- **Use facts selectively:** answer the actual question simply, usually with at most one useful next step. Do not dump specifications, prices, processes or every capability into an unrelated reply. Knowledge supports contextual reasoning rather than predetermined scripts.
+
+Remaining clarification: custom TapNpay design eligibility/pricing and explicit warranty remedies/period. The chip chart, laser/UV wear behaviour and call number were supplied in the follow-up below. Visiting/membership-card quotes and international shipment terms remain case-specific until approved rates/rules are available.
+
+
+### Follow-up clarifications on 1 October
+
+- Founder guarantees **laser engraving is a permanent marking and does not fade or peel**. Separate this from scratching the metal itself. UV colour printing is suitable for normal everyday use; scraping it with a hard/sharp object can scratch the print and cause some peeling. No warranty duration, replacement/refund procedure or manufacturing-defect remedy was specified. Do not invent those terms.
+- Customer-call number confirmed after correcting a missing digit in the transcript: **+91 8999010753**, the existing WhatsApp number. Availability/opening hours were not supplied.
+- Founder supplied the chip chart: **four TapNpay-compatible patterns in the top row; six non-transferable patterns in the bottom panel**. This supersedes the earlier statement that no visual rules were supplied. Mira receives this labelled chart when a chip-related enquiry includes customer images and an attachment slot is available. Only a clear exact match supports a visual compatibility answer. Ambiguous/unmatched/unclear chips need a clearer photo or team review. A non-transferable pattern is not a DIY alternative; a chip missing from the TapNpay row is not automatically approved for Classic. Preserve the full-service requirement for swipe, despite the screenshot's broader marketing copy. No unverified “confirm in minutes” promise.
+
+Only custom TapNpay eligibility/pricing remains unanswered from the compatibility question. Existing general review rules remain for unclear visual cases.
+
+Known India journey estimates are not international delivery estimates. Offering international shipping generally does not by itself confirm courier serviceability for every destination; obtain a country-specific quote/check when needed.
