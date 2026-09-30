@@ -152,10 +152,15 @@ class LeadAssessment(_StrictModel):
         return _validate_no_secrets(value)
 
 
+class OrderChange(_StrictModel):
+    order_number: str = Field(pattern=r"^CC-[0-9]{4}-[0-9]{4,8}$")
+    service: Literal["full_service"] = Field(json_schema_extra={"type": "string"})
+
+
 class PilotProposal(_StrictModel):
     """Only proposals: no executable tools or free-form actions are accepted."""
 
-    reply: str = Field(min_length=1, max_length=1600)
+    reply: str = Field(min_length=0, max_length=1600, description="Empty only for a closing acknowledgement needing no reply or action")
     memory_summary: str = Field(max_length=2400)
     quote: QuoteSpec | None
     design_ids: list[str] = Field(max_length=3)
@@ -167,6 +172,16 @@ class PilotProposal(_StrictModel):
     request_human: bool
     payment_offer: bool
     shipping_address: ShippingAddress | None
+    order_change: OrderChange | None = None
+
+    @classmethod
+    def model_json_schema(cls, **kwargs):
+        # Older in-flight workers may omit the new nullable action. New model
+        # schemas still require every key and forbid extra keys.
+        schema = super().model_json_schema(**kwargs)
+        schema['required'] = list(schema['properties'])
+        schema['properties']['order_change'].pop('default', None)
+        return schema
 
     @field_validator("shipping_address")
     @classmethod
@@ -180,8 +195,10 @@ class PilotProposal(_StrictModel):
     @field_validator("reply")
     @classmethod
     def safe_reply(cls, value: str) -> str:
+        if value == "":
+            return value
         if not value.strip():
-            raise ValueError("Reply cannot be blank")
+            raise ValueError("Reply cannot contain only whitespace")
         return validate_reply_text(value)
 
     @field_validator("memory_summary")

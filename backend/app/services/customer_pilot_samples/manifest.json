@@ -128,5 +128,38 @@
     "asset_kind": "sample_photo",
     "filename": "pilot-sample-5a94dbbb0d341fb63c101f73.jpg",
     "sha256": "5a94dbbb0d341fb63c101f73ca351f27919fb57f1ad851a16a351dc83cfc5463"
+  },
+  {
+    "id": "preview-mx-gold",
+    "name": "MX / AmEx-style Gold",
+    "category": "AmEx-style MX",
+    "finish": "Gold",
+    "asset_kind": "design_preview",
+    "filename": "pilot-sample-cb4d1877c540b4e4d37da775.jpg",
+    "sha256": "cb4d1877c540b4e4d37da775822b105d8bf899f4f04200d4fd4e5990af655b3b",
+    "website_url": "https://metalexpress.in",
+    "link_kind": "range"
+  },
+  {
+    "id": "preview-mx-platinum",
+    "name": "MX / AmEx-style Platinum Silver",
+    "category": "AmEx-style MX",
+    "finish": "Silver / Platinum",
+    "asset_kind": "design_preview",
+    "filename": "pilot-sample-6e666997b874014007e11457.jpg",
+    "sha256": "6e666997b874014007e1145715711a2285b572f78e361c24d1fa6cec76eee991",
+    "website_url": "https://metalexpress.in",
+    "link_kind": "range"
+  },
+  {
+    "id": "preview-mx-black",
+    "name": "MX / AmEx-style Black Centurion",
+    "category": "AmEx-style MX",
+    "finish": "Black / gold",
+    "asset_kind": "design_preview",
+    "filename": "pilot-sample-f1718f45030a9b453bb57277.jpg",
+    "sha256": "f1718f45030a9b453bb57277612f7a70ac6c1e7b4efad11609bc39eb5b28c170",
+    "website_url": "https://metalexpress.in",
+    "link_kind": "range"
   }
 ]

@@ -101,7 +101,7 @@ def design_payload(asset):
     if asset.get("website_url"):
         label = "Browse AmEx-style designs" if asset.get("link_kind") == "range" else "View design"
         caption += f'\n\n{label}: {asset["website_url"]}'
-    if asset.get("asset_kind") == "sample_photo":
+    if asset.get("filename") and asset.get("sha256"):
         return {"_sample_id": asset["id"], "type": "image", "image": {"caption": caption}}
     return {"type": "image", "image": {"link": asset["image_url"], "caption": caption}}
 

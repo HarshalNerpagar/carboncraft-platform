@@ -150,6 +150,8 @@ async def conversation_context(db, session, cutoff, cfg, *, preserve_unanswered=
     def describe(m):
         result = {'message_id': str(m.id), 'speaker': m.sender_type.value, 'type': m.message_type.value,
             'sent_at': event_time(m).isoformat(), 'text': clean_context_text(m.content or '')[:1200]}
+        if m.sender_type != SenderType.CUSTOMER:
+            result['delivery_status'] = ('read' if m.read_at else 'delivered' if m.delivered_at else 'failed' if m.failed_at else 'accepted_unconfirmed')
         if m.message_type != MessageType.TEXT:
             result['media_status'] = 'not_attached'
             if m.message_type in {MessageType.AUDIO, MessageType.VIDEO}:

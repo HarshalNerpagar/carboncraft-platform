@@ -1,3 +1,19 @@
+# Latest deployment: audit-driven Mira improvements
+
+Read [IMPROVEMENTS-2026-09-30.md](IMPROVEMENTS-2026-09-30.md). Founder approved starting improvements after the read-only audit. Live: context-aware no-reply outcome, broader bound payment acceptance, outbound delivery state, staff-task/failed-delivery follow-up blocks, guarded pre-production self-transfer→full-service order change with immutable audit and staff notice, and exact MX Gold/Platinum Silver/Black Centurion previews with range-aware retrieval. Approved Nashik address added to runtime memory. No new business guarantees or model changes.
+
+The founder-identified service-switch order was corrected under founder authority: total ₹3,499, received ₹1,000, balance ₹2,499. Previous service-change task resolved; completed-change notice open for staff acknowledgement/intake. Human-owned paused chat preserved; no customer message forced. Service health and release checksums verified; five no-send model scenarios passed after fixing MX retrieval, and three native media uploads accepted. See release for regression coverage, limits and rollback.
+
+Next: task facts/outcomes and handover continuity, then broader guarded actions and media capabilities. Business questions are pending on finish wear, UV availability, ID/visiting cards, international shipping, TapNpay custom/compatibility policy and customer-call number. Do not infer answers from old staff messages. Ongoing review is planned, not an installed recurring automation. Private evidence under `output/customer-support-pilot/improvements-2026-09-30/`.
+
+---
+
+# Latest audit for founder discussion
+
+Read [PERFORMANCE-REVIEW-2026-09-30.md](PERFORMANCE-REVIEW-2026-09-30.md). Read-only review of all 67 production Mira conversations through 30 September 19:18 IST, including later human handling. Main proposed priorities: natural payment confirmation, actionable task resolution, delivery-aware context/follow-ups, shared handover state and approved operational knowledge. No runtime change or new commercial rule is approved: founder requested discussion first. Private detailed report and all-case evidence remain under the documented ignored audit folder.
+
+---
+
 # Latest deployment: catalogue image delivery fix
 
 Read [MEDIA-DELIVERY-FIX-2026-09-30.md](MEDIA-DELIVERY-FIX-2026-09-30.md). All 23 recent image failures used remote WebP catalogue files. Approved catalogue pictures now become bounded RGB JPEGs, cached locally and uploaded to Meta before sending by media ID. Existing queued catalogue links are covered. Samples, generated previews, order-guide JPEG and videos retain their working paths. 54 tests passed; the three reported designs were accepted by Meta's live upload endpoint without sending customer messages. Backend, queue-worker and scheduler are deployed and healthy. Old failed messages have not been resent. No model, pricing or database change.

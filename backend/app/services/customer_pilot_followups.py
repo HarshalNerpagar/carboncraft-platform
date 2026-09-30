@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 
 from app.models import Message
 from app.models.conversation import ConversationStatus
-from app.models.customer_pilot import PilotFollowup as Followup, PilotRun as Run, PilotSession as Session, PilotDesignJob as Design, PilotOutbound as Outbound
+from app.models.customer_pilot import PilotFollowup as Followup, PilotRun as Run, PilotSession as Session, PilotDesignJob as Design, PilotOutbound as Outbound, PilotTask as Task
 from app.services import customer_pilot as pilot
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -64,6 +64,18 @@ async def qualifies(db, cfg, conv, session):
         or latest.get("intent") in {"not_interested", "support"} or latest.get("heat") == "cold"
         or not session.last_inbound_at or session.last_inbound_at < pilot.now()-timedelta(hours=23)
         or not await pilot.scoped(db, cfg, conv)):
+        return False
+    # When we owe an answer, follow up with staff rather than nudge the buyer.
+    if await db.scalar(select(Task.id).where(Task.session_id == session.id,
+        Task.status.in_(["open", "in_progress"])).limit(1)):
+        return False
+    # Do not ask customers to choose from material they never received. Limit
+    # this check to the last exchange so an old, corrected failure is not eternal.
+    latest_run = await db.scalar(select(Run.id).where(Run.session_id == session.id,
+        Run.status == "sent").order_by(Run.created_at.desc()).limit(1))
+    if latest_run and await db.scalar(select(Message.id).join(Outbound,
+        Message.whatsapp_message_id == Outbound.provider_id).where(Outbound.run_id == latest_run,
+        Message.failed_at.is_not(None), Message.delivered_at.is_(None), Message.read_at.is_(None)).limit(1)):
         return False
     payment = await payment_context(db, conv) or {}
     # Paid orders need operational updates, not sales-recovery prompts.

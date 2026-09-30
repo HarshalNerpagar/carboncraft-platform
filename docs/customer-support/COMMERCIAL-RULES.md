@@ -88,3 +88,10 @@ Founder confirmed blank cards are imported from **China** and engraved by Carbon
 Use “metal card” by default and “Classic metal card” for comparisons; no bare “Classic” or em dashes in customer copy. Payment explanations must state the advance and balance timing, with the actual COD surcharge when offering COD. Normal metal-card advance remains ₹1,000; TapNpay ₹2,000; optional pickup ₹400 separate. After verified advance, use the secure engraving/address form instead of collecting those details through the model. Routine reassurance mentions no PIN or OTP; omit CVV from that reassurance while retaining sensitive-data redaction and secure handling.
 
 The founder authorized wider production and automatic fallback to the existing WhatsApp flow on exhausted subscription allowance. Confirmed account tier: Pro 20×. Preserve human ownership, existing commercial state and opt-out. A separate ₹1 receipt test on the founder's existing test number was explicitly authorized; it is not a card purchase or partial payment on the older advance. See PRODUCTION-ROLLOUT-2026-09-29.md.
+
+
+## Founder authority for order changes, 30 September 2026
+
+Founder authorises Mira to make explicit customer-requested order changes and inform the team of what changed. Each action needs a durable before/after record and staff visibility. The supplied self-transfer-to-full-service request is the concrete example. Current implementation starts with a verified, pre-production CarbonCraft India service upgrade using the existing ₹500 difference and preserving payments; broader edit commands remain future work. This does not authorise inventing customer consent, changing a different customer's order, silently changing discounts, marking unpaid money received, or granting new refund/compensation policies. Delivery/production-dependent changes must respect actual workflow state.
+
+Closing acknowledgements need no compulsory reply. Preserve actionable confirmations and quoted-message meaning. Gold MX, Silver MX and Black Centurion are separate variants; use labelled reviewed images, not one generic AMEX sample for all variants.

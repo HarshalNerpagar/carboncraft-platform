@@ -82,6 +82,7 @@ async def context(db, conv, session, cutoff):
         'orders': [{'order_number': o.order_number, 'status': value(o.status),
             'service': value(o.service_type), 'source': value(o.source),
             'payment_status': value(o.payment_status),
+            'total_inr': str(o.amount), 'paid_inr': str(o.total_paid), 'balance_inr': str(o.balance_due),
             'payment_needs_review': bool(o.awaiting_payment_verification),
             'details_submitted': o.card_details_submitted_at is not None,
             'pickup_requested': o.pickup_requested,
