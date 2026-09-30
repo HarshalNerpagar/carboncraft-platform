@@ -1,3 +1,9 @@
+# Latest deployment: catalogue image delivery fix
+
+Read [MEDIA-DELIVERY-FIX-2026-09-30.md](MEDIA-DELIVERY-FIX-2026-09-30.md). All 23 recent image failures used remote WebP catalogue files. Approved catalogue pictures now become bounded RGB JPEGs, cached locally and uploaded to Meta before sending by media ID. Existing queued catalogue links are covered. Samples, generated previews, order-guide JPEG and videos retain their working paths. 54 tests passed; the three reported designs were accepted by Meta's live upload endpoint without sending customer messages. Backend, queue-worker and scheduler are deployed and healthy. Old failed messages have not been resent. No model, pricing or database change.
+
+---
+
 # Latest deployment: website order support and paid pickup intake
 
 Read [ORDER-SUPPORT-AND-PICKUP-2026-09-29.md](ORDER-SUPPORT-AND-PICKUP-2026-09-29.md). Dedicated scoped order context now handles website/older orders and exact references; support enquiries and existing buyers bypass sales onboarding. Different checkout/WhatsApp identities get an explicit ownership-verification task, not another customer's private details or an automatic identity merge.
