@@ -131,8 +131,8 @@
   },
   {
     "id": "preview-mx-gold",
-    "name": "MX / AmEx-style Gold",
-    "category": "AmEx-style MX",
+    "name": "AMEX-style Gold",
+    "category": "AMEX-style",
     "finish": "Gold",
     "asset_kind": "design_preview",
     "filename": "pilot-sample-cb4d1877c540b4e4d37da775.jpg",
@@ -142,8 +142,8 @@
   },
   {
     "id": "preview-mx-platinum",
-    "name": "MX / AmEx-style Platinum Silver",
-    "category": "AmEx-style MX",
+    "name": "AMEX-style Platinum Silver",
+    "category": "AMEX-style",
     "finish": "Silver / Platinum",
     "asset_kind": "design_preview",
     "filename": "pilot-sample-6e666997b874014007e11457.jpg",
@@ -153,8 +153,8 @@
   },
   {
     "id": "preview-mx-black",
-    "name": "MX / AmEx-style Black Centurion",
-    "category": "AmEx-style MX",
+    "name": "AMEX-style Black Centurion",
+    "category": "AMEX-style",
     "finish": "Black / gold",
     "asset_kind": "design_preview",
     "filename": "pilot-sample-f1718f45030a9b453bb57277.jpg",

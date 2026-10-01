@@ -120,7 +120,7 @@ class QuoteSpec(_StrictModel):
     @model_validator(mode="after")
     def supported_combination(self) -> "QuoteSpec":
         if self.mx_variant and (self.tier != 'classic' or self.custom):
-            raise ValueError('MX prices cover the selected ready-made non-NFC design only')
+            raise ValueError('AMEX prices cover the selected ready-made non-NFC design only')
         if self.tier == "tapnpay":
             if self.service != "full":
                 raise ValueError("TapNpay requires full service")
@@ -325,6 +325,7 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
     validate_reply_text(reply)
     # Founder copy requirements apply even if the model reuses old wording.
     reply = reply.replace("—", ". ")
+    reply = re.sub(r"\b(?:MX|AMEX)\b", "AMEX", reply, flags=re.I)
     reply = re.sub(r"\bClassic\b(?!\s+metal\s+card)", "Classic metal card", reply, flags=re.I)
     values = {**LINK_SLOTS, **CONTACT_SLOTS}
     if order_details_url:

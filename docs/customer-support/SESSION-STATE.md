@@ -1,4 +1,6 @@
-# Latest deployment: approved video drafts and exact MX prices
+# Latest deployment: approved video drafts and exact AMEX prices
+
+Founder naming correction: use **AMEX (American Express)**, never MX in customer or staff-facing prose. Runtime instructions, knowledge and reviewed sample captions updated; reply rendering also corrects legacy wording. Internal IDs/quote keys remain compatible. This is a terminology correction, with the verified prices retained.
 
 1 October 2026. See [RESOURCES-MX-2026-10-01.md](RESOURCES-MX-2026-10-01.md). Private staff requests can now attach the approved self-transfer MP4 or order-guide thumbnail/link, preview it, edit its caption and explicitly send the actual native media. Text drafts previously had no attachment path. The affected chat already received a manual video; do not resend it. Existing old text drafts are not silently converted to media.
 

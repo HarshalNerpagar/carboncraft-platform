@@ -60,14 +60,15 @@
       "optional_full_service_pickup": 400
     },
     "variants": {
-      "amex-gold": "MX/AMEX Gold",
-      "amex-platinum": "MX Silver / AMEX Platinum",
+      "amex-gold": "AMEX Gold",
+      "amex-platinum": "AMEX Platinum / Silver",
       "black-centurion": "Black Centurion",
       "black-centurion-forest": "Centurion Forest / AMEX Forest",
       "amex-satellite": "AMEX Satellite"
     },
-    "quote_rule": "Use the exact mx_variant in the deterministic quote, tier=classic and custom=false. Website prices are for these ready-made designs with customer details. Do not price Forest/Satellite/Centurion as the cheaper standard card or add the custom design surcharge. Full-service premium price is exactly 3,999, not rounded to 4,000. Use trusted MX price slots in customer replies.",
-    "scope": "These are appearance variants, not bank-issued benefits or an NFC promise. Custom MX artwork and TapNpay versions require a verified separate quote. Keep normal advance-first flow; the WhatsApp order retains its originating conversation brand and records the exact AMEX design."
+    "quote_rule": "Use the exact mx_variant in the deterministic quote, tier=classic and custom=false. Website prices are for these ready-made designs with customer details. Do not price Forest/Satellite/Centurion as the cheaper standard card or add the custom design surcharge. Full-service premium price is exactly 3,999, not rounded to 4,000. Use trusted AMEX price slots in customer replies.",
+    "scope": "These are appearance variants, not bank-issued benefits or an NFC promise. Custom AMEX artwork and TapNpay versions require a verified separate quote. Keep normal advance-first flow; the WhatsApp order retains its originating conversation brand and records the exact AMEX design.",
+    "terminology": "Founder correction, 1 October 2026: AMEX is short for American Express. Use AMEX or American Express in customer and staff-facing wording. MX is an obsolete transcription/label in historical context, not the product name. Internal legacy keys do not define customer wording."
   },
   "use_of_knowledge": "Answer only what the customer asked, using the relevant approved facts. Do not recite the knowledge base, append unrelated specifications, or restart qualification. Usually one direct answer and at most one useful next step. Facts guide reasoning and recommendations, not fixed scripted replies.",
   "product_and_service_facts": {
