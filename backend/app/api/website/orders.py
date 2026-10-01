@@ -139,6 +139,8 @@ class WebsiteOrderCreate(BaseModel):
     plan: Optional[str] = Field(None, max_length=20, description="'deposit' | 'cod' (display only)")
     campaign: Optional[str] = Field(None, max_length=64)
     acquisition: Optional[WebsiteAcquisition] = None
+    # Optional browser evidence, sanitized separately; never authorizes payment.
+    journey_context: Optional[dict] = None
     # OrderAttachment ids returned by /orders/custom-upload — linked to the order on create.
     customImageRefs: Optional[List[str]] = None
     # Catalog image of the selected design, injected SERVER-SIDE by the website proxy
@@ -983,6 +985,12 @@ async def create_website_order(
             "message": "A verified checkout payment is required to confirm this order.",
         })
 
+    from app.services import journey_checkout
+    intent = await journey_checkout.by_provider(db, data.razorpayOrderId, brand.id) if data.razorpayOrderId else None
+    if intent:
+        data = WebsiteOrderCreate.model_validate(
+            journey_checkout.restore_callback_cart(intent, data.model_dump(exclude_none=True)))
+
     logger.info(
         "Website order creation",
         customer_name=data.customerName,
@@ -1019,6 +1027,7 @@ async def create_website_order(
 
     try:
         order = await order_service.create_order(order_data)
+        await journey_checkout.link_order(db, intent, order)
 
         # Custom orders: attach the customer's pre-uploaded design files (best-effort).
         try:
@@ -1656,7 +1665,24 @@ async def create_razorpay_order_for_checkout(
         auth=(settings.razorpay_key_id, settings.razorpay_key_secret)
     )
 
-    amount_paise = int(amount * 100)
+    amount_paise = int(requested * 100)
+
+    # Persist transaction recovery before a provider order can exist. Redis is
+    # still populated for legacy readers, but is no longer the recovery authority.
+    from app.services import journey_checkout
+    intent = None
+    if brand.slug == "carboncraft":
+        if not isinstance(order, dict):
+            raise HTTPException(status_code=400, detail="Checkout details are required")
+        try:
+            durable_cart = WebsiteOrderCreate.model_validate(order).model_dump(mode="json", exclude_none=True)
+            intent, must_create = await journey_checkout.prepare(db, brand.id, durable_cart, amount_paise, currency)
+        except journey_checkout.IntentConflict as exc:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not must_create:
+            return RazorpayOrderResponse(success=True, razorpay_order_id=intent.provider_order_id,
+                razorpay_key_id=settings.razorpay_key_id, amount=intent.amount_minor, currency=intent.currency)
 
     try:
         razorpay_order = client.order.create(
@@ -1668,9 +1694,13 @@ async def create_razorpay_order_for_checkout(
                 # and (b) tell a website checkout apart from an agent razorpay.me
                 # link, and create the order server-side if the browser callback
                 # never fires (the UPI silent-leakage fix).
-                "notes": {"brand": brand.slug, "kind": "website_order", "market": market, "currency": currency},
+                "notes": {"brand": brand.slug, "kind": "website_order", "market": market, "currency": currency,
+                    **({"journey_intent_id": str(intent.id)} if intent else {})},
             }
         )
+
+        if intent:
+            await journey_checkout.bind_provider(db, intent.id, brand.id, razorpay_order)
 
         logger.info(
             "Razorpay order created (price-validated)",

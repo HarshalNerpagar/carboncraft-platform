@@ -54,10 +54,10 @@ async def _capture_website_order(
     the caller skips payment-link reconciliation. Returns False for non-website
     payments (agent razorpay.me links / legacy orders) — those are left untouched.
 
-    Idempotent: no-op if an order already exists for this razorpay_order_id
-    (the browser path may have created it), guarded by a Redis NX lock to serialize
-    against that path. The order is FLAGGED for review — product/full price are not
-    in the payment, so the team confirms them (Phase 2 fills these automatically).
+    Idempotent through existing unique source-order/payment IDs and locks.
+    New checkouts recover their frozen cart from the durable intent; only legacy
+    checkouts use the Redis stash/lock. Missing legacy carts become flagged
+    placeholders rather than fabricated commercial selections.
     """
     if not razorpay_order_id:
         return False
@@ -90,6 +90,9 @@ async def _capture_website_order(
         await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id).limit(1))
     ).scalars().first()
     if existing:
+        from app.services import journey_checkout
+        intent = await journey_checkout.by_provider(db, razorpay_order_id, existing.brand_id)
+        await journey_checkout.link_order(db, intent, existing)
         return await _reconcile_existing_website_order(
             db, existing, razorpay_payment_id, razorpay_order_id
         )
@@ -107,7 +110,9 @@ async def _capture_website_order(
         logger.warning(
             "Razorpay webhook: could not fetch order", razorpay_order_id=razorpay_order_id, error=str(e)
         )
-        return False
+        # An unavailable provider response cannot establish that this is a
+        # non-website payment. Return 503 through ingress so the signed event retries.
+        raise RuntimeError("Provider order lookup unavailable") from e
     notes = rzp_order.get("notes") or {}
     if notes.get("kind") != "website_order":
         return False  # agent link / non-website payment — not ours to auto-create
@@ -121,10 +126,14 @@ async def _capture_website_order(
         )
         return False
 
-    # 3. Serialize against the browser path with a short Redis lock.
+    from app.services import journey_checkout
+    intent = await journey_checkout.recover(db, brand.id, rzp_order)
+
+    # Durable intents use database order/payment uniqueness and row locks. Redis
+    # remains only a legacy fallback; its outage must not lose new paid checkouts.
     r = aioredis.from_url(settings.redis_url)
     try:
-        if not await r.set(f"cc:rzp:capture:{razorpay_order_id}", "1", nx=True, ex=120):
+        if intent is None and not await r.set(f"cc:rzp:capture:{razorpay_order_id}", "1", nx=True, ex=120):
             if brand.slug == "carboncraft":
                 raise ValueError("Website payment reconciliation is already in progress")
             return True  # another worker/path is creating it right now
@@ -133,6 +142,7 @@ async def _capture_website_order(
             await db.execute(select(Order).where(Order.razorpay_order_id == razorpay_order_id).limit(1))
         ).scalars().first()
         if existing:
+            await journey_checkout.link_order(db, intent, existing)
             return await _reconcile_existing_website_order(
                 db, existing, razorpay_payment_id, razorpay_order_id
             )
@@ -163,7 +173,7 @@ async def _capture_website_order(
         svc = OrderService(db)
         stash = None
         try:
-            raw = await r.get(f"cc:rzp:pending:{razorpay_order_id}")
+            raw = json.dumps({"brand": brand.slug, "order": intent.cart}) if intent else await r.get(f"cc:rzp:pending:{razorpay_order_id}")
             if raw:
                 stash = json.loads(raw)
         except Exception as e:
@@ -232,6 +242,7 @@ async def _capture_website_order(
                 )
                 await db.commit()
 
+        await journey_checkout.link_order(db, intent, order)
         if not getattr(order, "_was_created", True):
             # The website path already finalized this payment into a real order — it was
             # converged/enriched above; don't re-notify (it sends its own confirmation).

@@ -4,6 +4,7 @@
 // payloads before they reach the backend), tiny surface. If zod is later added to
 // package.json (see report "requests"), these can be swapped 1:1.
 import { normalizeAcquisition } from "../acquisition";
+import { normalizeJourneyContext } from "../journey";
 import { UAE_EMIRATES } from "../market";
 
 export type Ok<T> = { ok: true; data: T };
@@ -62,7 +63,7 @@ export function validateCreateRazorpayOrder(body: unknown): Result<CreateOrderPa
   if (!isNum(amount) || !Number.isSafeInteger(amount) || amount < 100) errors.push("amount must be a valid integer in minor currency units.");
   const inputOrder = asObj(b.order);
   errors.push(...validateMarket(inputOrder));
-  const order = { ...inputOrder, acquisition: normalizeAcquisition(inputOrder.acquisition) };
+  const order = { ...inputOrder, acquisition: normalizeAcquisition(inputOrder.acquisition), journey_context: normalizeJourneyContext(inputOrder.journey_context) };
   if (Object.keys(inputOrder).length === 0) errors.push("order context is required.");
   if (errors.length) return { ok: false, errors };
   return { ok: true, data: { amount, order } };
@@ -108,7 +109,7 @@ export function validateOrderCreate(body: unknown): Result<Record<string, unknow
   if (!isStr(b.razorpaySignature)) errors.push("razorpaySignature is required.");
 
   if (errors.length) return { ok: false, errors };
-  return { ok: true, data: { ...b, acquisition: normalizeAcquisition(b.acquisition) } };
+  return { ok: true, data: { ...b, acquisition: normalizeAcquisition(b.acquisition), journey_context: normalizeJourneyContext(b.journey_context) } };
 }
 
 /* ─────────────────────────  orders/complete-details  ──────────────────────── */

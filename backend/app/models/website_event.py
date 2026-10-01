@@ -1,16 +1,9 @@
-"""
-Website analytics event — first-party, privacy-clean.
+"""First-party website observations, separate from verified transaction records.
 
-One row per client beacon (page_view + funnel events) from the storefronts.
-Modeled on Plausible/Umami:
-  - visitor_id is a DAILY-ROTATING pseudonymous hash (sha256 of secret + IST date
-    + IP + UA, derived at ingest) — the raw IP/UA are NEVER stored, so no cookie
-    banner is needed and rows can't be joined back to a person across days.
-  - session_id is a client-minted UUID that rotates after 30 min of inactivity.
-  - Sessions/bounce/duration are derived at query time from event timestamps.
-
-Raw rows are small on purpose (see the 1.5GB watchdog_health_metrics cautionary
-tale); a retention job can prune raw events once older than the rollup horizon.
+The daily rotating visitor hash supports aggregate analytics only. Do not use
+IP/UA-derived hashes to merge purchase journeys or claim customer identity.
+Client event IDs deduplicate retries; occurred_at is browser-claimed time and
+created_at is server receipt time. Hashing does not settle consent/retention.
 """
 
 import enum
@@ -18,7 +11,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Numeric, String, func
+from sqlalchemy import DateTime, ForeignKey, Numeric, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -30,6 +23,10 @@ class WebsiteEvent(Base):
     """A single first-party analytics beacon from a brand storefront."""
 
     __tablename__ = "website_events"
+    __table_args__ = (UniqueConstraint("brand_id", "event_id", name="uq_website_event_producer"),)
+    # Nullable for legacy beacons. Received/server time stays created_at.
+    event_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    occurred_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
 

@@ -252,6 +252,10 @@ class PaymentServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ApiTruthTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # Legacy checkout has no additive durable intent; payment truth stays unchanged.
+        self.enterContext(patch("app.services.journey_checkout.by_provider", new=AsyncMock(return_value=None)))
+
     async def test_balance_returns_cash_without_first_paid_event(self):
         b = brand()
         o, db = order(b), AsyncMock()

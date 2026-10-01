@@ -4,7 +4,8 @@ import { sendGoogleEvent } from "./google-analytics";
  * P1 pages call track(); the GA4/Meta script wiring decides where events go.
  * Without analytics IDs configured this is a safe no-op (console.debug in dev).
  */
-import { analyticsSession, getAcquisition } from "./acquisition";
+import { browserAnalyticsSession, getAcquisition, newObservationId } from "./acquisition";
+import { getJourneyContext } from "./journey";
 import { pixelPageContext, sendMetaEvent } from "./meta-pixel";
 
 export type FunnelEvent = ({ currency?: "INR" | "AED"; market?: "IN" | "AE" } & (
@@ -43,27 +44,35 @@ type GtagWindow = Window & {
 /* ────────────── first-party beacon (admin Website Analytics) ──────────────
  * Every funnel event (plus page_view via PageViewTracker) is also beaconed to
  * our own backend through /api/track — powering the dashboard's admin-only
- * Website Analytics page. Privacy-clean: no cookies, no persistent visitor id
+ * Website Analytics page. No cookies or persistent visitor id
  * client-side (the backend derives a daily-rotating hash). A separate bounded
  * first-paid acquisition record preserves marketing provenance. Session id lives in
- * sessionStorage and rotates after 30 min of inactivity (Plausible model).
+ * sessionStorage and rotates after 30 min of inactivity. Observed tagged entries
+ * append within that session; they do not establish a person's identity.
  */
 
 const TRACK_URL = "/api/track";
 
 function beacon(name: string, params: Record<string, unknown>): void {
   try {
-    const session = analyticsSession(window.sessionStorage, window.location.search);
+    const session = browserAnalyticsSession();
+    if (!session) return;
+    const journey = getJourneyContext();
     // Legacy analytics value aggregates are INR-only; AED remains labelled in metadata.
     const value = typeof params.value === "number" && params.currency !== "AED" ? params.value : undefined;
     // The event store has campaign columns but no utm_content column. Keep the
     // bounded creative label in its supported metadata field for cell reporting.
-    const meta = { ...params, ...(session.utm.utm_content ? { utm_content: session.utm.utm_content } : {}) };
+    const latestTouch = journey?.touches.at(-1);
+    const meta = { ...params, ...(session.utm.utm_content ? { utm_content: session.utm.utm_content } : {}),
+      ...(latestTouch ? { journey_touch_id: latestTouch.event_id } : {}) };
     const payload = JSON.stringify({
       events: [
         {
           event: name,
+          event_id: name === "payment_success" && typeof params.eventId === "string" ? params.eventId.replace(/^cc-first-paid-/, "") : newObservationId(),
+          occurred_at: new Date().toISOString(),
           session_id: session.id,
+          journey_context: journey,
           path: window.location.pathname,
           referrer: document.referrer ? document.referrer.slice(0, 500) : undefined,
           ...session.utm,

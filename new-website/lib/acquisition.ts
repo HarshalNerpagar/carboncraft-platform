@@ -37,6 +37,22 @@ const D02_CREATIVES = new Set([
 const T01_CREATIVES = new Set(["ace", "trader", "crown", "cancer"]);
 const P03_CREATIVES = new Set(["ace-control", "trader-reference", "lucky-number"]);
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type AnalyticsSession = { id: string; utm: Record<string, string>; collection_mode: "session" | "memory" };
+const unavailableStorage: StorageLike = { getItem() { throw Error("unavailable"); }, setItem() { throw Error("unavailable"); }, removeItem() {} };
+const memorySessions = new WeakMap<StorageLike, { id: string; t: number; utm: Record<string, string> }>();
+let initializedBrowserWindow: Window | undefined;
+const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+export const newObservationId = (): string => {
+  try { if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID(); } catch { /* optional telemetry */ }
+  // Compatibility-only opaque observation ID, never an authorisation token.
+  const bytes = new Uint8Array(16);
+  let randomized = false;
+  try { if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") { crypto.getRandomValues(bytes); randomized = true; } } catch { /* optional telemetry */ }
+  if (!randomized) for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 const label = (v: unknown, max = 100): string | undefined =>
   typeof v === "string" && /^[A-Za-z0-9_. -]+$/.test(v) ? v.trim().slice(0, max) || undefined : undefined;
 const metaId = (v: unknown): string | undefined =>
@@ -110,7 +126,7 @@ export function getAcquisition(): Acquisition | undefined {
 }
 
 /** Session UTM rotation is independent from the seven-day acquisition record. */
-export function analyticsSession(storage: StorageLike, search: string, now = Date.now()): { id: string; utm: Record<string, string> } {
+export function analyticsSession(storage: StorageLike, search: string, now = Date.now()): AnalyticsSession {
   const q = new URLSearchParams(search);
   const incoming: Record<string, string> = {};
   for (const key of UTM_FIELDS) {
@@ -120,8 +136,8 @@ export function analyticsSession(storage: StorageLike, search: string, now = Dat
   try {
     let previous: { id?: string; t?: number } = {};
     try { previous = JSON.parse(storage.getItem("cc_s") ?? "{}") ?? {}; } catch { /* reset below */ }
-    const active = typeof previous.id === "string" && typeof previous.t === "number" && now >= previous.t && now - previous.t < SESSION_GAP_MS;
-    const id = active ? previous.id! : (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+    const active = typeof previous.id === "string" && UUID_RE.test(previous.id) && typeof previous.t === "number" && now >= previous.t && now - previous.t < SESSION_GAP_MS;
+    const id = active ? previous.id! : newObservationId();
     if (!active) storage.removeItem("cc_utm");
     let utm: Record<string, string> = {};
     try {
@@ -132,8 +148,35 @@ export function analyticsSession(storage: StorageLike, search: string, now = Dat
     if (!Object.keys(utm).length) utm = incoming;
     storage.setItem("cc_s", JSON.stringify({ id, t: now }));
     storage.setItem("cc_utm", JSON.stringify(utm));
-    return { id, utm };
-  } catch { return { id: "no-storage", utm: incoming }; }
+    return { id, utm, collection_mode: "session" };
+  } catch {
+    // A blocked browser gets a page-local session, never a shared identity.
+    const previous = memorySessions.get(storage);
+    const active = previous && now >= previous.t && now - previous.t < SESSION_GAP_MS;
+    const session = { id: active ? previous.id : newObservationId(), t: now,
+      utm: active && Object.keys(previous.utm).length ? previous.utm : incoming };
+    memorySessions.set(storage, session);
+    return { id: session.id, utm: session.utm, collection_mode: "memory" };
+  }
+}
+
+export function browserAnalyticsSession(now = Date.now()): AnalyticsSession | undefined {
+  if (typeof window === "undefined") return undefined;
+  let storage = unavailableStorage;
+  try { storage = window.sessionStorage; } catch { /* property access itself may fail */ }
+  if (initializedBrowserWindow !== window) {
+    initializedBrowserWindow = window;
+    try {
+      // Browsers can clone the opener's sessionStorage into a new tab. Isolate
+      // that document instead of silently joining two browsing timelines.
+      const navigation = window.performance?.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      if (window.opener && navigation?.type !== "reload") {
+        for (const key of ["cc_s", "cc_utm", "cc_journey_v1"]) storage.removeItem(key);
+        memorySessions.delete(storage);
+      }
+    } catch { /* blocked storage still falls back to page-local memory below */ }
+  }
+  return analyticsSession(storage, window.location.search, now);
 }
 
 export function attributedWhatsAppUrl(href: string, acquisition: Acquisition | undefined): string {

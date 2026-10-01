@@ -1,23 +1,21 @@
-"""
-CarbonCraft AI System - Website Analytics Ingest
+"""First-party website observation ingest.
 
-First-party analytics beacons from the brand storefronts (page_view + funnel
-events). The browser posts to the site's own /api/track route, which forwards
-here server-side with the brand X-API-Key plus the visitor's IP / User-Agent /
-CF-IPCountry headers. Privacy-clean by construction (Plausible model):
-
-  - visitor_id = sha256(secret : IST-date : ip : ua) — rotates at IST midnight,
-    raw IP/UA are hashed and DISCARDED, never stored.
-  - Known bots/link-preview fetchers are dropped before insert.
-  - The endpoint is deliberately forgiving: bad rows are skipped, and any
-    failure still returns 200 so analytics can never break the storefront.
+Browser observations are untrusted marketing evidence, not payment or identity
+proof. Existing daily rotating visitor hashes are retained for aggregate
+analytics only; the journey projector must not merge people through them.
+Consent and retention obligations are separate from whether identifiers are hashed.
+Analytics failures do not block checkout.
 """
 
 import hashlib
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
+from uuid import UUID, uuid4
+from urllib.parse import urlsplit
+from sqlalchemy.dialects.postgresql import insert
+from app.schemas.journey import clean_journey
 
 import structlog
 from fastapi import APIRouter, Depends
@@ -46,6 +44,7 @@ BOT_UA_RE = re.compile(
 
 ALLOWED_EVENTS = {
     "page_view",
+    "journey_touch",
     "view_lp",
     "view_design",
     "compat_check_opened",
@@ -79,6 +78,9 @@ MAX_META_KEYS = 12
 
 class BeaconEvent(BaseModel):
     event: str = Field(..., max_length=48)
+    event_id: Optional[UUID] = None
+    occurred_at: Optional[datetime] = None
+    journey_context: Optional[Dict[str, Any]] = None
     session_id: str = Field(..., min_length=8, max_length=64)
     path: str = Field(default="/", max_length=500)
     referrer: Optional[str] = Field(None, max_length=500)
@@ -103,6 +105,14 @@ def _visitor_hash(ip: str, ua: str) -> str:
     day = datetime.now(IST).strftime("%Y-%m-%d")
     raw = f"{settings.secret_key}:{day}:{ip}:{ua}"
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def _referrer_origin(value):
+    try:
+        parsed = urlsplit(value or "")
+        return f"{parsed.scheme}://{parsed.hostname}" if parsed.scheme in {"http", "https"} and parsed.hostname else None
+    except ValueError:
+        return None
 
 
 def _parse_device(ua: str) -> str:
@@ -183,29 +193,33 @@ async def ingest_events(
                     str(k)[:40]: (str(v)[:120] if not isinstance(v, (int, float, bool)) else v)
                     for k, v in list(ev.meta.items())[:MAX_META_KEYS]
                 }
-            db.add(
-                WebsiteEvent(
-                    brand_id=brand.id,
-                    event=ev.event,
-                    session_id=ev.session_id,
-                    visitor_id=visitor_id,
-                    path=(ev.path or "/")[:500],
-                    referrer=(ev.referrer or None),
-                    utm_source=ev.utm_source,
-                    utm_medium=ev.utm_medium,
-                    utm_campaign=ev.utm_campaign,
-                    country=country,
-                    device=device,
-                    browser=browser,
-                    value=ev.value,
-                    meta=meta,
-                )
-            )
+            context = clean_journey(ev.journey_context)
+            if context:
+                meta = {**(meta or {}), "journey_context": context, "journey_context_status": "valid"}
+            elif ev.journey_context is not None:
+                meta = {**(meta or {}), "journey_context_status": "invalid"}
+            occurred_at = ev.occurred_at
+            now = datetime.now(timezone.utc)
+            if occurred_at and (occurred_at.tzinfo is None or
+                    not now-timedelta(days=7) <= occurred_at <= now+timedelta(minutes=5)):
+                occurred_at = None  # invalid client clock stays unknown
+            statement = insert(WebsiteEvent).values(
+                id=uuid4(), brand_id=brand.id, event=ev.event,
+                event_id=ev.event_id, occurred_at=occurred_at,
+                session_id=ev.session_id, visitor_id=visitor_id,
+                path=(ev.path or "/").split("?", 1)[0].split("#", 1)[0][:500],
+                referrer=_referrer_origin(ev.referrer),  # origin only; no tokens or contact fields
+                utm_source=ev.utm_source, utm_medium=ev.utm_medium,
+                utm_campaign=ev.utm_campaign, country=country, device=device,
+                browser=browser, value=ev.value, meta=meta,
+            ).on_conflict_do_nothing(index_elements=["brand_id", "event_id"]).returning(WebsiteEvent.id)
+            inserted = (await db.execute(statement)).scalar_one_or_none()
             last_session = ev.session_id
-            stored += 1
+            stored += int(inserted is not None)
         if stored:
             await db.commit()
     except Exception as e:
+        await db.rollback()
         logger.warning("website_events ingest failed", brand=brand.slug, error=str(e))
         return {"success": True, "stored": 0}
 

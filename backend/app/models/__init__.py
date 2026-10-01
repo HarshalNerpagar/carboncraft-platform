@@ -4,6 +4,7 @@ CarbonCraft AI System - SQLAlchemy Models
 Export all models for easy importing throughout the application.
 """
 
+from app.models.journey_checkout import JourneyCheckoutIntent
 from app.models.ad_referral import AdReferral
 from app.models.agent import Agent, AgentRole
 from app.models.agent_performance import (

@@ -1,19 +1,20 @@
 "use client";
 // Fires a first-party page_view beacon on every App Router navigation, feeding
-// the dashboard's admin Website Analytics page. usePathname (not useSearchParams)
-// so the static prerender needs no Suspense boundary. Renders nothing.
+// the dashboard's admin Website Analytics page. Query-only ad entries also
+// capture a new observed touch; the boundary preserves static page rendering.
 
-import { useEffect } from "react";
-import { usePathname } from "next/navigation";
+import { Suspense, useEffect } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { track, trackPageView } from "@/lib/analytics";
 import { attributedWhatsAppUrl, getAcquisition } from "@/lib/acquisition";
 
-export function PageViewTracker() {
+function PageViewObserver() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   useEffect(() => {
     trackPageView();
-  }, [pathname]);
+  }, [pathname, searchParams]);
 
   useEffect(() => {
     // One capture handler covers server-rendered help links, header/footer and
@@ -40,4 +41,8 @@ export function PageViewTracker() {
   }, []);
 
   return null;
+}
+
+export function PageViewTracker() {
+  return <Suspense fallback={null}><PageViewObserver /></Suspense>;
 }

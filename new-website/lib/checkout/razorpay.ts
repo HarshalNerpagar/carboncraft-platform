@@ -1,5 +1,6 @@
 "use client";
-import { getAcquisition, normalizeAcquisition } from "../acquisition";
+import { getAcquisition, normalizeAcquisition, newObservationId } from "../acquisition";
+import { getJourneyContext } from "../journey";
 import { isVerifiedFirstPayment } from "../first-paid";
 // lib/checkout/razorpay.ts — the ported MetalExpress checkout flow (the owner's proven
 // money path), adapted to CarbonCraft's Next 16 / no-src layout and design tokens.
@@ -115,7 +116,10 @@ async function createServerOrder(amount: number, order: WebsiteOrderPayload) {
 export async function startCheckout(params: StartParams): Promise<CheckoutResult> {
   const persistPath = params.persistPath ?? "/api/orders/create";
   const acquisition = normalizeAcquisition(params.order.acquisition) ?? getAcquisition();
-  const cart = { ...params.order, acquisition };
+  // Freeze evidence before opening the gateway. The exact same key and snapshot
+  // travel through the durable pre-payment stash and the browser callback.
+  const journey_context = getJourneyContext(newObservationId());
+  const cart = { ...params.order, acquisition, journey_context };
 
   let order;
   try {
