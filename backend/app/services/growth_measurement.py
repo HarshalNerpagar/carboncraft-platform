@@ -68,7 +68,7 @@ FROM timed
 def booking_evidence_sql(start: datetime, until: datetime) -> str:
     """Return one earliest qualifying initial receipt per CarbonCraft order.
 
-    Captured gateway payments and supervisor-verified manual payments remain
+    Captured gateway, verified native WhatsApp, and supervisor-verified manual payments remain
     explicitly different evidence. Balances never become another booking. All
     earlier qualifying receipts are considered before applying the report start,
     so a later receipt cannot reacquire an already-paid order.
@@ -105,6 +105,34 @@ WITH scoped_orders AS (
    AND EXISTS(SELECT 1 FROM agents a WHERE a.id=o.verified_by_agent_id)
    AND o.awaiting_payment_verification=false
    AND o.advance_paid>=p.amount,false) AS staff_verified,
+  -- Scoped native orders are accepted only through the signed Meta ingress;
+  -- the admin/manual receipt route rejects payments carrying pilot metadata.
+  -- Recheck its persisted receipt and exact commercial/identity bindings here.
+  coalesce(p.gateway_response->>'mechanism'='native'
+   AND p.gateway_response->'pilot'->'production_order'='true'::jsonb
+   AND coalesce(p.gateway_response->'pilot'->'receipt_probe','false'::jsonb)='false'::jsonb
+   AND NOT(p.gateway_response ? 'reconciliation') AND p.error_code IS NULL
+   AND o.source::text='whatsapp' AND o.status::text NOT IN ('cancelled','refunded')
+   AND p.currency='INR' AND p.verified_amount=p.amount AND o.advance_paid>=p.amount
+   AND p.razorpay_payment_id IS NULL AND p.razorpay_order_id IS NULL
+   AND p.bank_reference='CCA'||replace(p.id::text,'-','')
+   AND p.gateway_response->'receipt'->>'status'='success'
+   AND p.gateway_response->'receipt'->>'currency'=p.currency
+   AND p.gateway_response->'receipt'->'offset'='100'::jsonb
+   AND p.gateway_response->'receipt'->>'transaction_id'=p.upi_id
+   AND length(trim(p.upi_id)) BETWEEN 1 AND 100
+   AND jsonb_typeof(p.gateway_response->'receipt'->'amount_paise')='number'
+   AND (CASE WHEN p.gateway_response->'receipt'->>'amount_paise' ~ '^[0-9]+$'
+        THEN (p.gateway_response->'receipt'->>'amount_paise')::numeric END)=p.amount*100
+   AND p.gateway_response->'pilot'->>'customer_id'=o.customer_id::text
+   AND p.gateway_response->'pilot'->>'conversation_id'=o.conversation_id::text
+   AND EXISTS(SELECT 1 FROM conversations c JOIN channels ch ON ch.id=c.channel_id
+     WHERE c.id=o.conversation_id AND c.customer_id=o.customer_id AND c.brand_id=o.brand_id
+      AND ch.brand_id=o.brand_id AND c.channel::text='whatsapp' AND ch.channel_type::text='whatsapp'
+      AND ch.id::text=p.gateway_response->'pilot'->>'channel_id')
+   AND NOT EXISTS(SELECT 1 FROM payments other WHERE other.id!=p.id
+     AND other.status::text IN ('success','refunded')
+     AND (other.upi_id=p.upi_id OR other.razorpay_payment_id=p.upi_id)),false) AS native_whatsapp_verified,
   coalesce(p.status::text='refunded' OR p.refunded_at IS NOT NULL
    OR p.payment_type::text='refund'
    OR (CASE WHEN p.gateway_response->>'amount_refunded' ~ '^[0-9]+([.][0-9]+)?$'
@@ -114,9 +142,10 @@ WITH scoped_orders AS (
 ), review_orders AS (
  SELECT DISTINCT order_id FROM payment_checks WHERE refunded
 ), qualified AS (
- SELECT p.*,CASE WHEN captured THEN 'provider_captured' ELSE 'staff_verified' END AS payment_evidence,
+ SELECT p.*,CASE WHEN captured THEN 'provider_captured' WHEN native_whatsapp_verified THEN 'native_whatsapp_verified'
+  ELSE 'staff_verified' END AS payment_evidence,
   row_number() OVER(PARTITION BY p.order_id ORDER BY p.verified_at,p.id) AS receipt_rank
- FROM payment_checks p WHERE valid_initial AND (captured OR staff_verified)
+ FROM payment_checks p WHERE valid_initial AND (captured OR native_whatsapp_verified OR staff_verified)
  AND NOT EXISTS(SELECT 1 FROM review_orders r WHERE r.order_id=p.order_id)
 ), first_receipts AS (
  SELECT * FROM qualified WHERE receipt_rank=1 AND verified_at >= '{since}'::timestamptz
@@ -155,6 +184,6 @@ SELECT json_build_object(
   'unverified_success',(SELECT count(DISTINCT order_id) FROM payment_checks
     WHERE status::text='success' AND payment_type::text IN ('advance','full')
     AND coalesce(verified_at,created_at)>='{since}'::timestamptz
-    AND NOT(valid_initial AND (captured OR staff_verified))))
+    AND NOT(valid_initial AND (captured OR native_whatsapp_verified OR staff_verified))))
 )
 """

@@ -3,6 +3,7 @@
 Set CARBONCRAFT_GROWTH_SQL_TESTS=1 on the VPS to execute fixture-only CTEs. No
 application startup, table creation, customer rows, credentials or writes.
 """
+import copy
 import importlib.util
 import json
 import os
@@ -21,7 +22,7 @@ END = datetime.fromisoformat("2026-09-15T00:00:00+00:00")
 
 
 def fixture_order(**changes):
-    o = dict(id="o1",brand_id="b1",customer_id="c1",order_number="TEST-1",
+    o = dict(id="o1",brand_id="b1",customer_id="c1",conversation_id="conv1",order_number="TEST-1",
              created_at="2026-09-14T01:00:00Z",source="website",amount=2999,currency="INR",market="IN",
              advance_amount=1000,advance_paid=1000,balance_paid=0,
              status="confirmed",payment_status="advance_paid",service_type="diy",
@@ -36,6 +37,7 @@ def fixture_order(**changes):
 
 def fixture_payment(**changes):
     p=dict(id="p1",order_id="o1",brand_id="b1",amount=1000,currency="INR",
+           upi_id=None,bank_reference=None,error_code=None,
            payment_type="advance",status="success",created_at="2026-09-14T02:00:00Z",
            verified_at="2026-09-14T02:00:00Z",verified_amount=1000,refunded_at=None,
            razorpay_payment_id="pay1",razorpay_order_id="rp1",
@@ -48,17 +50,20 @@ def fixture_payment(**changes):
 SCHEMAS={
  "brands":"id text, slug text",
  "agents":"id text",
- "orders":"id text,brand_id text,customer_id text,order_number text,created_at timestamptz,source text,amount numeric,currency text,market text,advance_amount numeric,advance_paid numeric,balance_paid numeric,status text,payment_status text,service_type text,card_type text,razorpay_order_id text,verified_by_agent_id text,awaiting_payment_verification boolean,acquisition jsonb",
- "payments":"id text,order_id text,brand_id text,amount numeric,currency text,payment_type text,status text,created_at timestamptz,verified_at timestamptz,verified_amount numeric,refunded_at timestamptz,razorpay_payment_id text,razorpay_order_id text,gateway_response jsonb",
+ "orders":"id text,brand_id text,customer_id text,conversation_id text,order_number text,created_at timestamptz,source text,amount numeric,currency text,market text,advance_amount numeric,advance_paid numeric,balance_paid numeric,status text,payment_status text,service_type text,card_type text,razorpay_order_id text,verified_by_agent_id text,awaiting_payment_verification boolean,acquisition jsonb",
+ "payments":"id text,order_id text,brand_id text,upi_id text,bank_reference text,error_code text,amount numeric,currency text,payment_type text,status text,created_at timestamptz,verified_at timestamptz,verified_amount numeric,refunded_at timestamptz,razorpay_payment_id text,razorpay_order_id text,gateway_response jsonb",
  "ad_referrals":"conversation_id text,customer_id text,brand_id text,received_at timestamptz,channel text,source_type text,source_id text,ad_slug text",
- "conversations":"id text,brand_id text,channel text,status text,last_customer_message_at timestamptz,last_agent_reply_at timestamptz",
+ "channels":"id text,brand_id text,channel_type text",
+ "conversations":"id text,brand_id text,customer_id text,channel_id text,channel text,status text,last_customer_message_at timestamptz,last_agent_reply_at timestamptz",
  "messages":"conversation_id text,sender_type text,agent_id text,created_at timestamptz",
 }
 
 
 def read_fixture(orders, payments, touches=(), start=START):
     values={"brands":[{"id":"b1","slug":"carboncraft"},{"id":"b2","slug":"other"}],
-            "agents":[{"id":"a1"}],"orders":orders,"payments":payments,"ad_referrals":list(touches)}
+            "agents":[{"id":"a1"}],"orders":orders,"payments":payments,"ad_referrals":list(touches),
+            "conversations":[{"id":"conv1","brand_id":"b1","customer_id":"c1","channel_id":"ch1","channel":"whatsapp"}],
+            "channels":[{"id":"ch1","brand_id":"b1","channel_type":"whatsapp"}]}
     return read_sql_fixture(MODULE.booking_evidence_sql(start, END),values)
 
 
@@ -128,6 +133,71 @@ class EvidenceSQLTests(unittest.TestCase):
                       ({"awaiting_payment_verification":True},{}),({}, {"verified_amount":None})]:
             with self.subTest(oc=oc,pc=pc):
                 self.assertEqual(read_fixture([{**o,**oc}],[{**p,**pc}])["orders"],[])
+
+    @staticmethod
+    def native_fixture():
+        o = fixture_order(source="whatsapp", razorpay_order_id=None, acquisition={})
+        p = fixture_payment(razorpay_payment_id=None, razorpay_order_id=None,
+            upi_id="txn-native", bank_reference="CCAp1", gateway_response={
+                "mechanism":"native", "pilot":{"production_order":True,
+                    "customer_id":"c1","conversation_id":"conv1","channel_id":"ch1"},
+                "receipt":{"status":"success","currency":"INR","amount_paise":100000,
+                    "offset":100,"transaction_id":"txn-native"}})
+        return o,p
+
+    def test_native_production_receipt_distinct_and_no_invented_attribution(self):
+        o,p = self.native_fixture()
+        r = read_fixture([o],[p])
+        self.assertEqual(len(r["orders"]),1)
+        self.assertEqual(r["orders"][0]["payment_evidence"],"native_whatsapp_verified")
+        self.assertEqual(r["orders"][0]["verified_upfront_inr"],1000)
+        self.assertEqual(r["orders"][0]["acquisition"],{})
+        self.assertEqual(r["orders"][0]["touches"],[])
+        self.assertEqual(r["diagnostics"]["unverified_success"],0)
+
+    def test_native_receipt_requires_exact_receipt_and_identity_bindings(self):
+        cases = [
+            ("receipt", "status", "pending"), ("receipt", "currency", "USD"),
+            ("receipt", "amount_paise", 100001), ("receipt", "amount_paise", "100000"),
+            ("receipt", "amount_paise", "bad"), ("receipt", "offset", 1),
+            ("receipt", "offset", "100"), ("receipt", "transaction_id", "another"),
+            ("pilot", "customer_id", "other"), ("pilot", "conversation_id", "other"),
+            ("pilot", "channel_id", "other"), ("pilot", "production_order", False),
+            ("pilot", "production_order", "true"), ("pilot", "receipt_probe", True),
+        ]
+        for group,key,value in cases:
+            with self.subTest(group=group,key=key,value=value):
+                o,p = self.native_fixture()
+                p["gateway_response"][group][key] = value
+                r = read_fixture([o],[p])
+                self.assertEqual(r["orders"],[])
+                self.assertEqual(r["diagnostics"]["unverified_success"],1)
+        for change in [{"verified_at":None},{"verified_amount":None},{"bank_reference":"other"},
+                       {"upi_id":""},{"error_code":"receipt_reconciliation"},{"brand_id":"b2"}]:
+            with self.subTest(change=change):
+                o,p = self.native_fixture()
+                self.assertEqual(read_fixture([o],[{**p,**change}])["orders"],[])
+        for key,value in [("source","website"),("customer_id","other"),("conversation_id","other"),
+                          ("brand_id","b2"),("status","cancelled"),("advance_paid",0)]:
+            o,p = self.native_fixture()
+            self.assertEqual(read_fixture([{**o,key:value}],[p])["orders"],[])
+        for key,value in [("mechanism","hosted_link"),("reconciliation",{"reason":"review"})]:
+            o,p = self.native_fixture()
+            p["gateway_response"][key] = value
+            self.assertEqual(read_fixture([o],[p])["orders"],[])
+
+    def test_native_refunds_tests_duplicate_transaction_and_balances_excluded(self):
+        o,p = self.native_fixture()
+        self.assertEqual(read_fixture([o],[{**p,"refunded_at":"2026-09-14T03:00:00Z"}])["orders"],[])
+        self.assertEqual(read_fixture([o],[{**p,"payment_type":"balance"}])["orders"],[])
+        other = copy.deepcopy(p)
+        other.update(id="p2",order_id="o2",bank_reference="CCAp2")
+        r=read_fixture([o,{**o,"id":"o2","order_number":"TEST-2"}],[p,other])
+        self.assertEqual(r["orders"],[])
+        self.assertEqual(r["diagnostics"]["unverified_success"],2)
+        # An earlier native receipt remains the first booking, not a later one.
+        earlier={**p,"created_at":"2026-09-13T02:00:00Z","verified_at":"2026-09-13T02:00:00Z"}
+        self.assertEqual(read_fixture([{**o,"created_at":"2026-09-13T00:00:00Z"}],[earlier])["orders"],[])
 
     def test_authorized_or_malformed_gateway_never_becomes_manual(self):
         for response in [{"status":"authorized"},{"status":"captured","amount":"not-money"}]:
