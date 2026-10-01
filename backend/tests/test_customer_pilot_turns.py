@@ -2,7 +2,7 @@ import pytest
 from app.services.customer_pilot_turns import payment_acceptance, closing_ack
 
 @pytest.mark.parametrize('text', ['Bhej dijiye main baad main karta huu', 'haan bhej dijiye',
-    'Yes please send the payment request', "Send it, I'll pay later", 'Link bhej do', 'yes', 'send link'])
+    'Yes please send the payment request', 'Ok send me the payment interface', 'Could you please send me the WhatsApp payment link?', "Send it, I'll pay later", 'Link bhej do', 'yes', 'send link'])
 def test_natural_request_accepts_current_offer(text):
     assert payment_acceptance(text)
 

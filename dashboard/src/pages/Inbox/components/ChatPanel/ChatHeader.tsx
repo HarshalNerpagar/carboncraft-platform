@@ -20,6 +20,7 @@ import clsx from 'clsx';
 import { useIsMobile } from '../../../../hooks/useMediaQuery';
 import Avatar from '../../../../components/Avatar';
 import ConversationMenu from './ConversationMenu';
+import HandlerStatus from './HandlerStatus';
 import type { Conversation, Agent } from '../../types';
 
 interface ChatHeaderProps {
@@ -88,7 +89,8 @@ function ChatHeader({
   const windowPill = getWindowPill(conversation);
 
   return (
-    <div className="px-2 sm:px-3 h-14 flex items-center gap-2 bg-surface border-b border-hairline">
+    <>
+    <div className="px-2 sm:px-3 h-14 shrink-0 flex items-center gap-2 bg-surface border-b border-hairline">
       {/* Back button — mobile only */}
       {isMobile && onBack && (
         <button
@@ -210,6 +212,8 @@ function ChatHeader({
         />
       </div>
     </div>
+    <HandlerStatus conversationId={conversation.id} />
+    </>
   );
 }
 

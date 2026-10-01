@@ -39,6 +39,12 @@ async def overview(conversation_id: UUID, db=Depends(get_db), actor=Depends(requ
     return await collaboration.overview(db, conversation_id, actor)
 
 
+@router.get('/handler')
+async def handler(conversation_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services.customer_pilot_handler import handler as current_handler
+    return await current_handler(db, conversation_id, actor)
+
+
 @router.post('/entries')
 async def create(conversation_id: UUID, body: Create, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
     return await collaboration.create(db, conversation_id, actor, body.kind, body.text, body.request_key)

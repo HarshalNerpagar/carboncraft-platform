@@ -1,3 +1,13 @@
+# Latest deployment: checkout consent and inbox ownership
+
+1 October 2026. See [CHECKOUT-OWNERSHIP-2026-10-01.md](CHECKOUT-OWNERSHIP-2026-10-01.md). The gateway now sends a native advance request when an explicit customer request matches the fresh sent price/advance explanation from Mira or an identified teammate. A yes to an explicit payment-send question is actionable. Broader natural confirmations retain the no-inference shortcut for bound offers. Changed/ambiguous terms keep review; duplicate orders/payments and uncertain delivery retain their guards. Existing customer payment requests are not replayed.
+
+Inbox now shows actual ownership beneath the toolbar, with Mira/human/paused/legacy-flow/unavailable distinctions, assigned teammate and team-attention state. Read-only polling costs no model tokens and does not load full private context. The extra catalogue message reported alongside checkout friction was human-authored, not Mira.
+
+Validation: 151 focused database/unit regressions, 18 payment/takeover checks, final 60 checkout/turn checks including production uncertain-send and teammate-yes cases; 25 panel and 13 long-thread browser checks; three final no-send Astra replays; production dashboard build and focused lint passed. Some checks overlap. Release artifacts, evidence and exact rollback images are under ignored `output/customer-support-pilot/payment-ownership-2026-10-01/`. No schema or model change. Deployment patches only five backend files and the dashboard on the current service images. Unrelated website/checkout-recovery/printer work is excluded. Live read-only desktop/mobile verification passed: reported customer chat shows Mira handling, founder chat shows Human handling, no page errors or failed Mira requests. Service source hashes match, backend/queue/scheduler/dashboard are healthy and both subscription workers are active.
+
+---
+
 # Latest deployment: private image previews and inbox layout
 
 1 October 2026 follow-up to the inbox collaboration release. Read the final section of [INBOX-COLLABORATION-2026-10-01.md](INBOX-COLLABORATION-2026-10-01.md). Staff can now ask Mira to generate a private card concept using the existing approved blanks and subscription image worker, review the image/caption, then explicitly send it. No order/design selection change and no automatic image delivery. Stale previews can be reviewed again without regenerating. Image attempts are attributed to `staff_design`.

@@ -15,8 +15,13 @@ export interface MiraOverview {
   entries: MiraEntry[];
   actions: { id: string; status: string; error: string | null; created_at: string; reply: string }[];
 }
+export interface MiraHandler {
+  state: 'mira' | 'human' | 'paused' | 'flow' | 'unavailable' | 'unassigned' | 'closed';
+  label: string; detail: string; assigned_to: string | null; needs_attention: boolean; checked_at: string;
+}
 const path = (id: string) => `/conversations/${id}/mira`;
 export const miraApi = {
+  handler: async (id: string): Promise<MiraHandler> => (await api.get(`${path(id)}/handler`)).data,
   previewUrl: (id: string, entryId: string) => api.getUri({ url: `${path(id)}/entries/${entryId}/preview` }),
   review: async (id: string, entryId: string) => (await api.post(`${path(id)}/entries/${entryId}/review`)).data,
   overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id))).data,

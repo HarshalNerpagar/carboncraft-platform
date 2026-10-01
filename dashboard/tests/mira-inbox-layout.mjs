@@ -23,6 +23,7 @@ try{
   if(p.endsWith('/auth/refresh'))data={agent:actor};else if(p==='/brands')data={brands:[brand]};else if(p==='/auth/agents')data={agents:[actor]};
   else if(p==='/conversations/counts')data={all:1,unassigned:1,ad_slugs:[]};else if(p==='/conversations')data={items:[conv],total:1,page:1,total_pages:1};else if(p==='/conversations/layout-chat')data=conv;
   else if(p.endsWith('/messages')){const n=Number(u.searchParams.get('page')),size=Number(u.searchParams.get('page_size'));requests.push({n,size});const items=messages.slice((n-1)*size,n*size);if(n===2)items.unshift(messages[199]);data={items,total:360,page:n,page_size:size,total_pages:Math.ceil(360/size)};}
+  else if(p.endsWith('/mira/handler'))data={state:'human',label:'Human handling',detail:'Reviewer is assigned. Mira is paused.',assigned_to:'Reviewer',needs_attention:true,checked_at:time};
   else if(p.endsWith('/mira'))data={session_id:'s',owner:'human',status:'paused',summary:'Synthetic long conversation.',can_edit:true,window_open:true,runtime_ready:true,guidance:[],tasks:[],orders:[],entries:[],actions:[]};
   else if(p.endsWith('/tags'))data={tags:[]};else if(p.includes('quick-replies'))data={categories:[],replies:[]};
   return route.fulfill({json:data});

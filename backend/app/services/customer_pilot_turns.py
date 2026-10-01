@@ -2,18 +2,20 @@
 import re
 
 
-def payment_acceptance(text):
+def payment_acceptance(text, *, explicit=False):
     """Only an affirmative/send request; the caller still binds the current offer.
 
     Conservative grammar rejects changed terms/negation/questions. This does not
     classify payment as received and does not itself authorize a new quote.
     """
     value = re.sub(r'[.!🙏👍]+$', '', text.strip().lower()).strip()
-    if value in {'confirm payment', 'confirm order', 'yes', 'yes please', 'haan', 'ha', 'han', 'send payment link', 'send link'}:
+    value = re.sub(r'\s+', ' ', value)
+    if not explicit and value in {'confirm payment', 'confirm order', 'yes', 'yes please', 'haan', 'ha', 'han'}:
         return True
     patterns = (
-        r'(?:yes[, ]+|haan[, ]+|ha[, ]+)?(?:please )?send (?:me )?(?:the )?(?:payment (?:link|request)|link|request|it)(?: please)?',
-        r'(?:haan[, ]+|ha[, ]+|ji[, ]+)?(?:(?:payment (?:link|request)|link|request) )?(?:bhej(?:o|iye)?|bhej (?:dijiye|dijiyega|do|dijiye ji))(?: please)?',
+        r'(?:(?:ok|okay|yes|haan|ha|ji)[, ]+)?(?:please )?send (?:me )?(?:the )?(?:(?:whatsapp )?payment (?:link|request|interface)|link|request|it)(?: please)?',
+        r'(?:can|could|would) you (?:please )?send (?:me )?(?:the )?(?:whatsapp )?payment (?:link|request|interface)(?: please)?\??',
+        r'(?:haan[, ]+|ha[, ]+|ji[, ]+)?(?:(?:payment (?:link|request|interface)|link|request) )?(?:bhej(?:o|iye)?|bhej (?:dijiye|dijiyega|do|dijiye ji))(?: please)?',
     )
     # A request can explicitly defer paying without deferring sending the request.
     value = re.sub(r'(?:[, ]+)(?:main|mai|mein) baad (?:main|mein|me) (?:karta|karunga|kar dunga)(?: (?:huu|hu|hoon))?$', '', value)

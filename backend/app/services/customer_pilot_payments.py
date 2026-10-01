@@ -1,12 +1,13 @@
 """Scoped conversational payment offers. Caller holds Conversation -> Session -> Run locks.
 
-Model output can prepare a review card; only the customer's confirmation of the bound offer
-can create a real payment. No provider call is made here: the existing durable
+Model output can prepare a review card; customer consent must bind to a sent quote
+or the current review offer before creating a payment. No provider call is made here: the existing durable
 pilot outbox owns the single send attempt.
 """
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import re
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -17,6 +18,72 @@ from app.models.payment import Payment, PaymentType, TransactionStatus
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
 from app.services.customer_pilot_policy import QuoteSpec, compute_quote, _inr
 from app.services.customer_pilot_payment_payload import ShippingAddress
+
+
+async def requested_quote_evidence(db, conv, run, quote):
+    """Bind a send request to the latest actually sent price explanation.
+
+    Supports a teammate's quote as well as Mira's. No model-declared consent,
+    customer-supplied price, failed message, changed terms or old quoted reply
+    can authorise this path. The native card still displays the payable terms.
+    """
+    from app.models import Message, MessageType, SenderType
+    from app.services.customer_pilot_turns import payment_acceptance
+    trigger = await db.get(Message, run.message_id)
+    if not trigger or trigger.conversation_id != conv.id or trigger.sender_type != SenderType.CUSTOMER:
+        return None
+    seller = await db.scalar(select(Message).where(Message.conversation_id == conv.id,
+        Message.sender_type != SenderType.CUSTOMER, Message.created_at < trigger.created_at)
+        .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+    if (not seller or not seller.whatsapp_message_id
+        or (seller.failed_at and not (seller.delivered_at or seller.read_at))
+        or seller.created_at < datetime.now(timezone.utc) - timedelta(hours=1)):
+        return None
+    burst = list(await db.scalars(select(Message).where(Message.conversation_id == conv.id,
+        Message.sender_type == SenderType.CUSTOMER, Message.created_at > seller.created_at,
+        Message.created_at <= trigger.created_at).order_by(Message.created_at).limit(11)))
+    offered_to_send = bool(re.search(
+        r'\b(?:shall|should|may|can) i send(?: you)? (?:the |a )?(?:whatsapp )?payment (?:request|link|interface)\b[^?]*\?',
+        seller.content.lower()))
+    if not burst or len(burst) > 10 or not (offered_to_send or any(payment_acceptance(m.content, explicit=True) for m in burst)):
+        return None
+    for m in burst:
+        if (m.message_type != MessageType.TEXT or not payment_acceptance(m.content)
+            or (m.provider_sent_at and m.provider_sent_at < seller.created_at)
+            or (m.reply_to_message_id and m.reply_to_message_id != seller.id)
+            or (m.reply_to_whatsapp_id and m.reply_to_whatsapp_id != seller.whatsapp_message_id)):
+            return None
+    # A model price proposal must equal the last structured quote, when present.
+    previous = await db.scalar(select(Run).join(Outbound, Outbound.run_id == Run.id).where(
+        Outbound.provider_id == seller.whatsapp_message_id, Outbound.status == 'sent',
+        Run.session_id == run.session_id).limit(1))
+    if seller.sender_type == SenderType.AI and not previous:
+        return None
+    if not previous and not seller.agent_id:
+        return None
+    if previous and previous.quote and previous.quote.get('spec') != quote.spec.model_dump():
+        return None
+    text = seller.content.lower().replace('*', '')
+    amounts = {int(Decimal(v.replace(',', '')) * 100) for v in re.findall(
+        r'(?:₹|\binr|\brs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d|\.\d)', text)}
+    if not {quote.total_paise, quote.pay_now_paise} <= amounts or not amounts <= {
+        quote.total_paise, quote.pay_now_paise, quote.balance_paise, quote.pickup_fee_paise}:
+        return None
+    plain = text.replace(',', '')
+    def price(paise):
+        return r'(?:₹|\binr|\brs\.?)\s*' + str(paise // 100) + r'(?:\.00)?(?!\d|\.\d)'
+    if not re.search(r'(?:costs?|total|price)(?:\s+is|\s+of)?[\s:]*' + price(quote.total_paise), plain):
+        return None
+    if not (re.search(price(quote.pay_now_paise) + r'\s+(?:advance|deposit)', plain)
+        or re.search(r'(?:advance|deposit|pay now)(?:\s+to confirm your order)?[\s:]*' + price(quote.pay_now_paise), plain)):
+        return None
+    if not re.search(r'full[ -]service' if quote.spec.service == 'full' else r'self[ -]transfer', text):
+        return None
+    if quote.spec.payment_plan != 'advance' or not re.search(r'\badvance|\bdeposit', text):
+        return None  # Other plans keep their explicit review card.
+    if quote.pickup_fee_paise and not re.search(r'\bpickup\b', text):
+        return None
+    return {'customer_message_id': str(trigger.id), 'quote_message_id': str(seller.id)}
 
 
 def button_id(raw):
@@ -199,7 +266,7 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote):
     return payload, None
 
 
-async def confirm_payment(db, cfg, conv, session, run, offer_id):
+async def confirm_payment(db, cfg, conv, session, run, offer_id, *, direct_request=False):
     """Returns a bound native/hosted outbox payload or explanation; never sends itself."""
     if not cfg.get('real_payments'):
         return None, 'The WhatsApp payment connection needs a setup check. No payable request was created.'
@@ -213,12 +280,21 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id):
     if cfg.get('production_orders') and await active_existing_order(db, conv):
         return None, 'You already have an order with us. Our team will check it before creating another payment request.'
     offer = await db.get(Run, UUID(offer_id))
-    if not offer or offer.session_id != session.id or offer.status != 'sent' or offer.revision != run.revision - 1:
+    if direct_request:
+        prepared = (run.proposal or {}).get('_payment_offer')
+        if offer is not run or run.status != 'running' or not prepared:
+            return None, None
+        quote = compute_quote(QuoteSpec.model_validate(prepared['quote']))
+        evidence = await requested_quote_evidence(db, conv, run, quote)
+        if not evidence:
+            return None, None
+        run.proposal = {**run.proposal, '_payment_consent': evidence}
+    elif not offer or offer.session_id != session.id or offer.status != 'sent' or offer.revision != run.revision - 1:
         return None, 'That payment confirmation is no longer current. Please ask for an updated payment summary.'
     prepared = (offer.proposal or {}).get('_payment_offer')
     sent = (await db.execute(select(Outbound.id).where(Outbound.run_id == offer.id,
         Outbound.status == 'sent', Outbound.payload['_payment_offer'].astext == str(offer.id)))).scalar_one_or_none()
-    if not prepared or not sent or offer.created_at < datetime.now(timezone.utc) - timedelta(hours=1):
+    if not prepared or (not sent and not direct_request) or offer.created_at < datetime.now(timezone.utc) - timedelta(hours=1):
         return None, 'Please request a fresh payment summary before proceeding.'
     quote = compute_quote(QuoteSpec.model_validate(prepared['quote']))
     hosted = prepared.get('mechanism') == 'hosted_link'
