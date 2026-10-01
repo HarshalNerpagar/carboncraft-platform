@@ -21,7 +21,8 @@ async def checkout_chat(pilot, *, human=True, quote=QUOTE):
     cid = await pilot.conversation()
     await pilot.incoming(cid, 'How much for my custom design with full service?')
     job = await pilot.claim()
-    await pilot.complete(job, proposal(reply='Full service. {{quote}}', quote=SPEC))
+    result = await pilot.complete(job, proposal(reply='Full service. {{quote_total}}', quote=SPEC))
+    assert result['status'] == 'sent'
     async with async_session_maker() as db:
         pilot.cfg['native_payment']['phone_number_id'] = (await db.get(Channel, pilot.channel_id)).phone_number_id
         actor = Agent(id=uuid4(),email=uuid4().hex+'@invalid.test',password_hash='unused',name='Test teammate',role=AgentRole.ADMIN,is_active=True)

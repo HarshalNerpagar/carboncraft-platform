@@ -195,10 +195,18 @@ class OrderChange(_StrictModel):
     service: Literal["full_service"] = Field(json_schema_extra={"type": "string"})
 
 
+class TurnCompletion(_StrictModel):
+    """A semantic decision covering the entire unhandled customer burst."""
+
+    reason: Literal['acknowledgement', 'customer_will_return', 'declined']
+    message_ids: list[str] = Field(min_length=1, max_length=30,
+        description='Every message ID from turn_completion_context.messages, without omissions')
+
+
 class PilotProposal(_StrictModel):
     """Only proposals: no executable tools or free-form actions are accepted."""
 
-    reply: str = Field(min_length=0, max_length=1600, description="Empty only for a closing acknowledgement needing no reply or action")
+    reply: str = Field(min_length=0, max_length=1600, description="Empty only with turn_completion when the whole customer burst needs no reply or action")
     memory_summary: str = Field(max_length=2400)
     quote: QuoteSpec | None
     design_ids: list[str] = Field(max_length=3)
@@ -211,6 +219,7 @@ class PilotProposal(_StrictModel):
     payment_offer: bool
     shipping_address: ShippingAddress | None
     order_change: OrderChange | None = None
+    turn_completion: TurnCompletion | None = None
 
     @classmethod
     def model_json_schema(cls, **kwargs):
@@ -219,6 +228,7 @@ class PilotProposal(_StrictModel):
         schema = super().model_json_schema(**kwargs)
         schema['required'] = list(schema['properties'])
         schema['properties']['order_change'].pop('default', None)
+        schema['properties']['turn_completion'].pop('default', None)
         return schema
 
     @field_validator("shipping_address")

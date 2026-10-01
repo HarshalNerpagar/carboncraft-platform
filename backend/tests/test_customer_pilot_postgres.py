@@ -184,7 +184,12 @@ async def test_duplicate_inbound_and_new_message_coalesce_stale_lease(pilot):
     assert pilot.sent == []
 
 
-async def test_success_persists_quote_tasks_and_exact_catalogue_assets(pilot):
+async def test_success_persists_quote_tasks_and_exact_catalogue_assets(pilot, monkeypatch):
+    # Catalogue pictures now upload by media ID. Stub the remote bytes at the
+    # media boundary, while still exercising upload, dispatch and audit state.
+    from app.services import customer_pilot_media
+    monkeypatch.setattr(customer_pilot_media, 'catalogue_image',
+        AsyncMock(return_value=('synthetic-catalogue.jpg', b'synthetic-image-bytes')))
     cid = await pilot.conversation()
     await pilot.incoming(cid, "Full service, pickup, and a discount please")
     job = await pilot.claim()
@@ -195,7 +200,8 @@ async def test_success_persists_quote_tasks_and_exact_catalogue_assets(pilot):
     assert all(message["to"] == pilot.cfg["recipient"] for message in pilot.sent)
     assert "Total: ₹3,399" in pilot.sent[0]["text"]["body"]
     assert "Private pilot" in pilot.sent[0]["text"]["body"]
-    assert pilot.sent[1]["image"]["link"] == "https://invalid.test/mockup.jpg"
+    assert pilot.sent[1]["image"]["id"] == "synthetic-media-id"
+    customer_pilot_media.catalogue_image.assert_awaited_once_with('https://invalid.test/mockup.jpg')
     assert "design preview" in pilot.sent[1]["image"]["caption"]
     assert "https://carboncraft.in/design/approved-one" in pilot.sent[1]["image"]["caption"]
     async with async_session_maker() as db:
@@ -251,20 +257,19 @@ async def test_message_burst_waits_then_uses_latest_revision(pilot):
     assert job and "Custom card" in job["prompt"] and "Price?" in job["prompt"]
 
 
-async def test_timeout_notice_and_review_task_are_sent_once_without_model_retry(pilot):
+async def test_timeout_queues_one_internal_recovery_without_customer_notice(pilot):
     cid = await pilot.conversation()
     await pilot.incoming(cid, "Advance details please")
     job = await pilot.claim()
     async with async_session_maker() as db:
         result = await live.fail_run(db, UUID(job["id"]), job["lease_token"], "model_timeout", {"elapsed_ms":45000})
-        assert result["status"] == "sent"
+        assert result["status"] == "retry_queued"
         run = await db.get(Run, UUID(job["id"]))
         assert run.error == "model_timeout" and run.latency_ms == 45000
-        assert len(list(await db.scalars(select(Task).where(Task.run_id == run.id)))) == 1
+        assert len(list(await db.scalars(select(Task).where(Task.run_id == run.id)))) == 0
         with pytest.raises(HTTPException):
             await live.fail_run(db, run.id, job["lease_token"], "model_timeout")
-    assert len(pilot.sent) == 1
-    assert "don't need to repeat" in pilot.sent[0]["text"]["body"]
+    assert pilot.sent == []
 
 
 @pytest.mark.parametrize("invalid", [
@@ -273,11 +278,11 @@ async def test_timeout_notice_and_review_task_are_sent_once_without_model_retry(
     {"quote": {"tier": "classic", "service": "self", "custom": False,
                "pickup": False, "discount": 501, "payment_plan": "advance"}},
 ])
-async def test_untrusted_proposals_only_produce_a_fixed_failure_notice(pilot, invalid):
+async def test_untrusted_proposals_recover_privately_without_any_effect(pilot, invalid):
     cid = await pilot.conversation()
     await pilot.incoming(cid)
     job = await pilot.claim()
-    assert (await pilot.complete(job, proposal(**invalid)))["status"] == "sent"
+    assert (await pilot.complete(job, proposal(**invalid)))["status"] == "retry_queued"
     async with async_session_maker() as db:
         run = await db.get(Run, UUID(job["id"]))
         assert run.error == "invalid_proposal" and run.quote is None
@@ -285,9 +290,8 @@ async def test_untrusted_proposals_only_produce_a_fixed_failure_notice(pilot, in
             diagnostics = run.proposal["_runtime"]["validation_errors"]
             assert diagnostics and all(set(item) == {"field", "type"} for item in diagnostics)
         tasks = list(await db.scalars(select(Task).where(Task.run_id == run.id)))
-        assert len(tasks) == 1 and tasks[0].kind == "other"
-    assert len(pilot.sent) == 1
-    assert pilot.sent[0]["text"]["body"] == "Sorry, my reply got stuck. Your question is saved for our team to review. You don't need to repeat it."
+        assert tasks == []
+    assert pilot.sent == []
 
 
 async def test_human_takeover_invalidates_inflight_inference(pilot):
