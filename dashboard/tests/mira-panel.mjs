@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 const root=fileURLToPath(new URL('../',import.meta.url)), base='http://127.0.0.1:5197';
 const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5197','--strictPort'],{cwd:root,env:{...process.env,VITE_API_URL:base+'/api/v1/admin'},stdio:'ignore'});
@@ -12,11 +12,13 @@ try{
  browser=await chromium.launch({headless:true,args:['--no-sandbox','--remote-debugging-port=9223']});
  const page=await browser.newPage({viewport:{width:1512,height:982}}),errors=[],writes=[];
  page.on('pageerror',e=>errors.push(e.message));await page.routeWebSocket(/.*/,()=>{});
+ let failVideo=false;
  const time=new Date().toISOString(), brand={id:'brand-test',slug:'carboncraft',name:'CarbonCraft'},actor={id:'actor-test',name:'Sayali',role:'admin',is_active:true};
  const conv={id:'chat-test',customer:{id:'customer-test',name:'Demo customer',phone:'Synthetic customer',lead_status:'new_lead',lead_score:0},brand,channel:'whatsapp',status:'active',tags:[],created_at:time,last_customer_message_at:time,assigned_to_id:null};
  const state={session_id:'session-test',owner:'pilot',status:'active',summary:'Customer has ordered a metal card and wants our team to handle the transfer. Their advance is verified. Pickup address still needs phone confirmation.',summary_at:time,last_inbound_at:time,can_edit:true,window_open:true,runtime_ready:true,last_error:null,guidance:[],tasks:[{id:'task-test',title:'Verify pickup address',summary:'Customer chose doorstep pickup. Call to verify the saved address before booking.',status:'open',outcome:''}],orders:[{order_number:'DEMO-001',status:'confirmed',paid_inr:'1400',balance_inr:'2499',payment_needs_review:false,pickup_status:'verify_address'}],entries:[],actions:[{id:'run-test',status:'sent',error:null,created_at:time,reply:'Your order is confirmed. Our team will call to verify your pickup address.'}]};
  await page.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url());
+  if(u.hostname==='media.invalid.test'){if(failVideo)return route.fulfill({status:404});return route.fulfill({contentType:'video/mp4',body:await readFile(fileURLToPath(new URL('../../new-website/public/videos/self-transfer-v1.mp4',import.meta.url)))});}
   if(u.pathname.startsWith('/api/v1/admin/')){
    const p=u.pathname.slice('/api/v1/admin'.length);let data={};
    if(req.method()==='POST'&&!p.endsWith('/auth/refresh'))writes.push({path:p,body:req.postDataJSON()});
@@ -61,9 +63,18 @@ try{
  await button('Keep reviewing').click();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
  await button('Review & send image').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore+1);
  state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send image').waitFor();
+ // Approved resources use real video elements and never a text-only send affordance.
+ state.entries.unshift({id:'video-test',kind:'draft',content:'Send the self-transfer video to the customer.',status:'ready',author:actor.name,created_at:time,result:{answer:'The approved video is ready for review. Nothing has been sent.',draft:'Here is the step-by-step self-transfer guide.',resource:{id:'self_transfer',type:'video',url:'https://media.invalid.test/approved-video.mp4',title:'DIY chip-transfer video'}}});
+ failVideo=true;await button('Close Mira panel').click();await open();await page.getByText('Guide preview could not load. Refresh the panel before sending.',{exact:true}).waitFor();assert(await button('Review & send video').isDisabled());
+ failVideo=false;await button('Close Mira panel').click();await open();await page.getByLabel('DIY chip-transfer video',{exact:true}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('video')?.readyState>=1);assert.equal(await button('Review & send video').isDisabled(),false);
+ const videoSends=writes.filter(x=>x.path.endsWith('/send')).length;
+ await button('Review & send video').click();await page.getByText('Send this video and caption to the customer? Your team stays in control.',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends);
+ await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends+1);assert.equal(writes.at(-1).path,'/conversations/chat-test/mira/entries/video-test/send');
+ state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send video').waitFor();
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:25,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:32,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
 }finally{if(browser)await browser.close();server.kill();}

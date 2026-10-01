@@ -1,3 +1,13 @@
+# Latest deployment: approved video drafts and exact MX prices
+
+1 October 2026. See [RESOURCES-MX-2026-10-01.md](RESOURCES-MX-2026-10-01.md). Private staff requests can now attach the approved self-transfer MP4 or order-guide thumbnail/link, preview it, edit its caption and explicitly send the actual native media. Text drafts previously had no attachment path. The affected chat already received a manual video; do not resend it. Existing old text drafts are not silently converted to media.
+
+Live MetalExpress verification: Gold/Platinum-Silver ₹2,999 self / ₹3,499 full; Black Centurion, Forest and Satellite ₹3,499 self / ₹3,999 full. QuoteSpec now carries nullable mx_variant; legacy quotes without that key remain supported. Exact SKU prices, ₹1,000 advance and optional ₹400 pickup are calculated by the gateway. The chosen MX design reaches the payment item, quote ledger and american_express order, preserving its conversation brand. Runtime memory and trusted price/link placeholders updated. No NFC/custom MX price inferred and no website changes.
+
+Validation: 108 backend checks, 32 mocked desktop/mobile browser assertions, five no-send Astra replays, production dashboard build and focused lint passed. Deployment overlays six backend files and the dashboard on each running service image. All four containers are healthy, both subscription workers active, and deployed hashes verified. Live read-only desktop/mobile verification passed against the deployed panel and actual video, using a browser-only resource entry; no production entry or message created. No migration or model change. Rollback checkpoint 4af8c91, tag codex/before-mira-resources-mx-20261001; private evidence and exact rollback images under ignored output/customer-support-pilot/resources-mx-2026-10-01/.
+
+---
+
 # Latest deployment: checkout consent and inbox ownership
 
 1 October 2026. See [CHECKOUT-OWNERSHIP-2026-10-01.md](CHECKOUT-OWNERSHIP-2026-10-01.md). The gateway now sends a native advance request when an explicit customer request matches the fresh sent price/advance explanation from Mira or an identified teammate. A yes to an explicit payment-send question is actionable. Broader natural confirmations retain the no-inference shortcut for bound offers. Changed/ambiguous terms keep review; duplicate orders/payments and uncertain delivery retain their guards. Existing customer payment requests are not replayed.

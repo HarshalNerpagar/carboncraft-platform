@@ -4,6 +4,7 @@ export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
   result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string;
+    resource?: { id: 'self_transfer' | 'order_guide'; type: 'video' | 'image'; url: string; title: string };
     has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;
 }
 export interface MiraOverview {

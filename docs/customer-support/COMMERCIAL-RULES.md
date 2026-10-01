@@ -120,3 +120,9 @@ Remaining clarification: custom TapNpay design eligibility/pricing and explicit 
 Only custom TapNpay eligibility/pricing remains unanswered from the compatibility question. Existing general review rules remain for unclear visual cases.
 
 Known India journey estimates are not international delivery estimates. Offering international shipping generally does not by itself confirm courier serviceability for every destination; obtain a country-specific quote/check when needed.
+
+## Exact MX / AmEx-style prices, 1 October 2026
+
+Founder clarified Gold/Silver versus Centurion/Forest/Satellite pricing and directed verification against [MetalExpress](https://metalexpress.in/). Both service selectors for all five live products were checked. Gold and Platinum (MX Silver) are ₹2,999 self-transfer / ₹3,499 full service. Black Centurion, Black Centurion Forest and AMEX Satellite are ₹3,499 self-transfer / ₹3,999 full service. The spoken “4,000” is interpreted as the verified ₹3,999 website amount. These are ready-made design prices, without an extra custom-design surcharge. Standard advance is ₹1,000; optional pickup remains ₹400 separately.
+
+Mira must retain the exact selected variant in quotes, payment items and orders; generic CarbonCraft pricing must not override it. Use relevant trusted price/link placeholders, not model arithmetic or a full unrequested price table. Custom MX artwork/NFC combinations need a verified separate quote. Existing founder discount authority and narrower per-chat instructions remain applicable; this clarification creates no new bulk or automatic discount rule. Details and validation: [RESOURCES-MX-2026-10-01.md](RESOURCES-MX-2026-10-01.md).

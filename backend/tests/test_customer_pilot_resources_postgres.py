@@ -1,0 +1,97 @@
+"""Private resources and MX checkout with synthetic WhatsApp, no real sends."""
+from uuid import UUID, uuid4
+import pytest
+from sqlalchemy import select
+from fastapi import HTTPException
+from app.core.database import async_session_maker
+from app.models import Channel, Message, MessageType, Order, Payment
+from app.models.order import CardType
+from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
+from app.services import customer_pilot_collaboration as staff
+from test_customer_pilot_postgres import pilot, proposal, _ISOLATED, enable_test_payments
+from test_customer_pilot_collaboration_postgres import prepare_chat
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason='Disposable PostgreSQL required')]
+
+async def resource_draft(pilot, resource='self_transfer', **overrides):
+    cid, actor = await prepare_chat(pilot)
+    async with async_session_maker() as db:
+        created = await staff.create(db, cid, actor, 'draft', 'Send the self-transfer video to the customer.', uuid4().hex)
+        job = await staff.claim(db)
+        assert 'APPROVED VIDEO/GUIDE CAPABILITY' in job['developer_instructions']
+        await staff.complete(db, UUID(job['id']), job['lease_token'], {
+            'answer':'The guide is attached for your review. Nothing has been sent.',
+            'draft':'Here is the step-by-step guide.', 'next_actions':[],
+            'design_request':None, 'resource_id':resource, **overrides})
+        return cid, actor, UUID(created['id'])
+
+@pytest.mark.parametrize('resource,kind', [('self_transfer','video'), ('order_guide','image')])
+async def test_resource_previews_privately_then_sends_actual_media_once(pilot, resource, kind):
+    cid, actor, identifier = await resource_draft(pilot, resource)
+    assert pilot.sent == []
+    async with async_session_maker() as db:
+        state = await staff.overview(db, cid, actor)
+        result = state['entries'][0]['result']
+        assert result['resource']['type'] == kind and result['resource']['url'].startswith('https://')
+        if resource == 'order_guide': assert 'youtube.com/watch' in result['draft']
+        assert state['owner'] == 'human'
+        assert (await staff.send(db, cid, actor, identifier, result['draft']))['status'] == 'sent'
+        assert (await staff.send(db, cid, actor, identifier, 'Duplicate attempt'))['status'] == 'sent'
+        row = await db.get(Entry, identifier)
+        message = await db.get(Message, row.sent_message_id)
+        assert message.message_type == MessageType(kind)
+        assert message.media_url == result['resource']['url'] and message.agent_id == actor.id
+    assert len(pilot.sent) == 1
+    assert pilot.sent[0]['type'] == kind
+    assert pilot.sent[0][kind] == {'link':result['resource']['url'], 'caption':result['draft']}
+    assert '_resource' not in pilot.sent[0] and 'text' not in pilot.sent[0]
+
+async def test_resource_staleness_cannot_send_old_caption(pilot):
+    cid, actor, identifier = await resource_draft(pilot)
+    await pilot.incoming(cid, 'Actually please do not send a video')
+    async with async_session_maker() as db:
+        with pytest.raises(HTTPException): await staff.send(db, cid, actor, identifier, 'Here is the video')
+    assert not pilot.sent
+
+async def test_unknown_video_send_does_not_retry_as_text(pilot):
+    cid, actor, identifier = await resource_draft(pilot)
+    pilot.fail = True
+    async with async_session_maker() as db:
+        assert (await staff.send(db,cid,actor,identifier,'Here is the video'))['status'] == 'unknown'
+        assert (await staff.send(db,cid,actor,identifier,'Retry'))['status'] == 'unknown'
+    assert len(pilot.sent) == 1 and pilot.sent[0]['type'] == 'video'
+
+@pytest.mark.parametrize('resource,overrides', [('https://evil.invalid/video.mp4',{}), ('self_transfer', {'design_request':{'brief':'A new motorcycle card design','finish_id':'CC-BLANK-01'}}), ('self_transfer', {'draft':'a'*1025})])
+async def test_arbitrary_or_conflicting_media_is_rejected(pilot, resource, overrides):
+    cid,actor,identifier = await resource_draft(pilot,resource,**overrides)
+    async with async_session_maker() as db:
+        assert (await db.get(Entry,identifier)).status == 'failed'
+    assert not pilot.sent
+
+@pytest.mark.parametrize('variant,service,total,name', [
+    ('amex-gold','self',2999,'AMEX Gold'),
+    ('black-centurion-forest','self',3499,'Black Centurion Forest'),
+    ('amex-satellite','full',3999,'AMEX Satellite')])
+async def test_mx_native_request_and_order_preserve_price_and_variant(pilot,variant,service,total,name):
+    enable_test_payments(pilot)
+    pilot.cfg.update(production_orders=True)
+    pilot.cfg['native_payment']['deferred_address_ready'] = True
+    cid = await pilot.conversation()
+    async with async_session_maker() as db:
+        pilot.cfg['native_payment']['phone_number_id'] = (await db.get(Channel,pilot.channel_id)).phone_number_id
+    spec = dict(tier='classic',service=service,custom=False,pickup=False,discount=0,payment_plan='advance',mx_variant=variant)
+    await pilot.incoming(cid, 'I want this design, send the payment request')
+    await pilot.complete(await pilot.claim(), proposal(reply='Please review your advance.',quote=spec,payment_offer=True))
+    assert name in pilot.sent[-1]['text']['body']
+    await pilot.incoming(cid,'Yes')
+    assert await pilot.claim() is None
+    request = pilot.sent[-1]['interactive']['action']['parameters']
+    assert request['total_amount']['value'] == 100000
+    assert name in request['order']['items'][0]['name']
+    async with async_session_maker() as db:
+        order = await db.scalar(select(Order).where(Order.conversation_id==cid))
+        assert order.card_type == CardType.AMERICAN_EXPRESS and order.card_design == name
+        assert int(order.amount)==total and int(order.advance_paid)==0
+        payment=await db.scalar(select(Payment).where(Payment.order_id==order.id))
+        assert payment.gateway_response['quote']['spec']['mx_variant']==variant
+        assert payment.gateway_response['quote']['balance_paise']==(total-1000)*100

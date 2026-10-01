@@ -23,7 +23,10 @@ function Draft({ entry, conversationId, disabled, onSend, onReview }: { entry: M
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const isDesign = entry.kind === 'design';
-  const cannotSend = disabled || !text.trim() || (isDesign && !imageLoaded);
+  const resource = entry.result?.resource;
+  const hasMedia = isDesign || !!resource;
+  const mediaLabel = resource?.type === 'video' ? 'video' : 'image';
+  const cannotSend = disabled || !text.trim() || (hasMedia && !imageLoaded);
   const ready = entry.status === 'ready';
   const labels: Record<string, string> = { queued: 'Waiting for Mira', running: 'Mira is preparing a reply', ready: 'Ready for review', stale: 'Context changed. Ask for a fresh draft.', sent: 'Sent by your team', sending: 'Send in progress. Do not resend.', unknown: 'Delivery uncertain. Check the customer chat before taking another action.', failed: 'Mira could not finish. You can ask again.' };
   if (isDesign) Object.assign(labels, { queued: 'Image queued', running: 'Creating your private preview', stale: 'Review this preview against the latest chat.' });
@@ -43,12 +46,20 @@ function Draft({ entry, conversationId, disabled, onSend, onReview }: { entry: M
       {entry.status === 'stale' && <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><p>The chat or order changed, or the review period expired. Check the latest conversation. You can keep this image without generating it again.</p><button disabled={disabled || !imageLoaded} onClick={() => onReview(entry.id)} className={`${smallButton} mt-2`}>Keep preview for current chat</button></div>}
       {entry.result.error === 'media_upload_failed' && <p role="alert" className="text-xs text-amber-900">Image upload failed before a message was sent. You can review and try sending again.</p>}
     </div>}
+    {resource && <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <p className="text-xs font-semibold text-slate-800">{resource.title}</p>
+      {resource.type === 'video'
+        ? <video controls preload="metadata" playsInline aria-label={resource.title} src={resource.url} onLoadedMetadata={() => { setImageLoaded(true); setImageFailed(false); }} onError={() => { setImageLoaded(false); setImageFailed(true); }} className="max-h-[300px] w-full rounded-lg bg-slate-900" />
+        : <img src={resource.url} alt={resource.title} onLoad={() => { setImageLoaded(true); setImageFailed(false); }} onError={() => { setImageLoaded(false); setImageFailed(true); }} className="max-h-[300px] w-full rounded-lg object-contain" />}
+      <p className="text-xs text-slate-500">{resource.type === 'video' ? 'The actual video and caption will be sent together.' : 'The thumbnail and guide link will be sent together.'}</p>
+      {imageFailed && <p role="alert" className="text-xs text-red-700">Guide preview could not load. Refresh the panel before sending.</p>}
+    </div>}
     {!!entry.result?.draft && <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
       <label htmlFor={`draft-${entry.id}`} className="mb-2 block text-[11px] font-semibold uppercase tracking-wide text-indigo-700">Customer reply · review before sending</label>
-      <textarea id={`draft-${entry.id}`} rows={isDesign ? 3 : 5} maxLength={isDesign ? 1024 : 1600} value={entry.status === 'sent' ? entry.result.approved_text || text : text} readOnly={!ready} onChange={e => { setText(e.target.value); setConfirm(false); }} className="w-full resize-y rounded-lg border border-indigo-100 bg-white p-3 text-sm leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+      <textarea id={`draft-${entry.id}`} rows={hasMedia ? 3 : 5} maxLength={hasMedia ? 1024 : 1600} value={entry.status === 'sent' ? entry.result.approved_text || text : text} readOnly={!ready} onChange={e => { setText(e.target.value); setConfirm(false); }} className="w-full resize-y rounded-lg border border-indigo-100 bg-white p-3 text-sm leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
       {ready && <div className="mt-2">
-        {confirm ? <div className="space-y-2"><p className="text-xs text-slate-600">{isDesign ? 'Send this image and caption to the customer?' : 'Send this exact text to the customer?'} Your team stays in control.</p><div className="flex gap-2"><button disabled={cannotSend} onClick={() => onSend(entry.id, text)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-40">Confirm send</button><button disabled={disabled} onClick={() => setConfirm(false)} className={smallButton}>Keep reviewing</button></div></div>
-          : <button disabled={cannotSend} onClick={() => setConfirm(true)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{isDesign ? 'Review & send image' : 'Review & send'}</button>}
+        {confirm ? <div className="space-y-2"><p className="text-xs text-slate-600">{hasMedia ? `Send this ${mediaLabel} and caption to the customer?` : 'Send this exact text to the customer?'} Your team stays in control.</p><div className="flex gap-2"><button disabled={cannotSend} onClick={() => onSend(entry.id, text)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-40">Confirm send</button><button disabled={disabled} onClick={() => setConfirm(false)} className={smallButton}>Keep reviewing</button></div></div>
+          : <button disabled={cannotSend} onClick={() => setConfirm(true)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{hasMedia ? `Review & send ${mediaLabel}` : 'Review & send'}</button>}
       </div>}
     </div>}
   </article>;

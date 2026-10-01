@@ -43,9 +43,31 @@
   },
   "amex_style": {
     "catalogue": "https://metalexpress.in",
-    "source": "Founder confirms dedicated MetalExpress site for AmEx-style designs",
+    "source": "Founder clarification and all five live metalexpress.in variants/service selectors verified 1 October 2026.",
     "meaning": "Appearance customisation of the existing card, never a real Centurion/AmEx bank upgrade",
-    "samples": "Use only the reviewed shared-sample library. Do not forward a private customer card photo or a payment QR code."
+    "samples": "Use only the reviewed shared-sample library. Do not forward a private customer card photo or a payment QR code.",
+    "pricing": {
+      "currency": "INR",
+      "gold_and_platinum_silver": {
+        "self_transfer": 2999,
+        "full_service": 3499
+      },
+      "black_centurion_forest_satellite": {
+        "self_transfer": 3499,
+        "full_service": 3999
+      },
+      "advance": 1000,
+      "optional_full_service_pickup": 400
+    },
+    "variants": {
+      "amex-gold": "MX/AMEX Gold",
+      "amex-platinum": "MX Silver / AMEX Platinum",
+      "black-centurion": "Black Centurion",
+      "black-centurion-forest": "Centurion Forest / AMEX Forest",
+      "amex-satellite": "AMEX Satellite"
+    },
+    "quote_rule": "Use the exact mx_variant in the deterministic quote, tier=classic and custom=false. Website prices are for these ready-made designs with customer details. Do not price Forest/Satellite/Centurion as the cheaper standard card or add the custom design surcharge. Full-service premium price is exactly 3,999, not rounded to 4,000. Use trusted MX price slots in customer replies.",
+    "scope": "These are appearance variants, not bank-issued benefits or an NFC promise. Custom MX artwork and TapNpay versions require a verified separate quote. Keep normal advance-first flow; the WhatsApp order retains its originating conversation brand and records the exact AMEX design."
   },
   "use_of_knowledge": "Answer only what the customer asked, using the relevant approved facts. Do not recite the knowledge base, append unrelated specifications, or restart qualification. Usually one direct answer and at most one useful next step. Facts guide reasoning and recommendations, not fixed scripted replies.",
   "product_and_service_facts": {

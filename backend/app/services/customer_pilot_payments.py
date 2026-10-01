@@ -16,7 +16,7 @@ from app.utils.phone import to_wa_send_number
 from app.models.order import Order, OrderStatus, CardType, ServiceType, OrderSource, OrderCreatedByType
 from app.models.payment import Payment, PaymentType, TransactionStatus
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
-from app.services.customer_pilot_policy import QuoteSpec, compute_quote, _inr
+from app.services.customer_pilot_policy import QuoteSpec, compute_quote, _inr, same_quote_spec, product_name
 from app.services.customer_pilot_payment_payload import ShippingAddress
 
 
@@ -61,7 +61,7 @@ async def requested_quote_evidence(db, conv, run, quote):
         return None
     if not previous and not seller.agent_id:
         return None
-    if previous and previous.quote and previous.quote.get('spec') != quote.spec.model_dump():
+    if previous and previous.quote and not same_quote_spec(previous.quote.get('spec'), quote.spec):
         return None
     text = seller.content.lower().replace('*', '')
     amounts = {int(Decimal(v.replace(',', '')) * 100) for v in re.findall(
@@ -218,7 +218,7 @@ def payment_dispatch_enabled(cfg, payload):
 def review_payload(run, quote, address, *, native=False):
     spec = quote.spec
     service = 'Self-transfer' if spec.service == 'self' else 'Full service'
-    design = 'Your customised design' if spec.custom else 'Our design with your details'
+    design = product_name(spec) if spec.mx_variant else 'Your customised design' if spec.custom else 'Our design with your details'
     body = (f"*{'Pay in full' if spec.payment_plan == 'full' else 'Advance to confirm your order'}: {_inr(quote.pay_now_paise)}*"
             + (f" (includes {_inr(quote.pickup_fee_paise)} pickup)" if quote.pickup_fee_paise else "")
             + f"\nBalance: *{_inr(quote.balance_paise)}*"
@@ -240,7 +240,7 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote):
         if previous.status == TransactionStatus.SUCCESS and previous.verified_at:
             return None, verified_payment_notice(previous, await db.get(Order, previous.order_id))
         prior_spec = (previous.gateway_response or {}).get('quote', {}).get('spec')
-        if quote and prior_spec and quote.spec.model_dump() != prior_spec:
+        if quote and prior_spec and not same_quote_spec(prior_spec, quote.spec):
             return None, 'There is an earlier payment request for different order details. Our team will check it before changing the amount.'
         return None, existing_request_notice(previous)
     if cfg.get('production_orders') and await active_existing_order(db, conv):
@@ -332,9 +332,9 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id, *, direct_reque
         brand_id=conv.brand_id, conversation_id=conv.id, source=OrderSource.WHATSAPP,
         created_by_type=OrderCreatedByType.SYSTEM,
         pickup_requested=bool(quote.pickup_fee_paise),
-        card_type=CardType.NFC if quote.spec.tier == 'tapnpay' else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN,
+        card_type=CardType.AMERICAN_EXPRESS if quote.spec.mx_variant else CardType.NFC if quote.spec.tier == 'tapnpay' else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN,
         service_type=ServiceType.DIY if quote.spec.service == 'self' else ServiceType.FULL_SERVICE,
-        card_design=('Your customised metal card' if quote.spec.custom else 'Metal card') if production else 'Founder pilot - design requires review',
+        card_design=(product_name(quote.spec) if quote.spec.mx_variant else 'Your customised metal card' if quote.spec.custom else 'Metal card') if production else 'Founder pilot - design requires review',
         customization_notes=session.summary if production else None,
         amount=money(quote.total_paise), subtotal=money(quote.total_paise+quote.discount_paise),
         discount=money(quote.discount_paise), advance_amount=money(quote.pay_now_paise),

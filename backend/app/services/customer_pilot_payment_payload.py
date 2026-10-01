@@ -134,7 +134,8 @@ def build_payment_payload(
         item_metadata = ProductCompliance.model_validate(raw).model_dump(exclude_none=True)
 
     full = quote.spec.payment_plan == "full"
-    product = "TapNpay metal card" if quote.spec.tier == "tapnpay" else "Metal card"
+    from app.services.customer_pilot_policy import product_name
+    product = product_name(quote.spec)
     # Pickup is collected once as the shipping component. The discounted card
     # contribution is the only item; a deposit is explicitly named as an advance.
     card_now = quote.pay_now_paise - quote.pickup_fee_paise

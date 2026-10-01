@@ -14,7 +14,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.services.customer_pilot_payment_payload import ShippingAddress
 
 
-POLICY_VERSION = "founder-pilot-IN-2026-09-29-v1"
+POLICY_VERSION = "founder-IN-2026-10-01-mx-v2"
+
+# Live MetalExpress storefront and products.ts verified 1 October 2026.
+MXVariant = Literal['amex-platinum', 'amex-gold', 'black-centurion', 'amex-satellite', 'black-centurion-forest']
+MX_PRODUCTS = {
+    'amex-platinum': ('AMEX Platinum (Silver)', 299900),
+    'amex-gold': ('AMEX Gold', 299900),
+    'black-centurion': ('Black Centurion', 349900),
+    'amex-satellite': ('AMEX Satellite', 349900),
+    'black-centurion-forest': ('Black Centurion Forest', 349900),
+}
 
 # Conservative: redact any card-sized digit sequence, even if it fails Luhn.
 # Zero-width separators and Unicode digits must not evade this check.
@@ -35,9 +45,13 @@ _MONEY = re.compile(
 _SLOT = re.compile(r"\{\{([a-z_]+)\}\}")
 PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay",
     "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
-    "quote_balance", "quote_discount", "quote_cod_fee"})
+    "quote_balance", "quote_discount", "quote_cod_fee", "mx_standard_self", "mx_standard_full",
+    "mx_premium_self", "mx_premium_full"})
 LINK_SLOTS = {"order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
               "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
+LINK_SLOTS.update({key + '_link': 'https://metalexpress.in/?design=' + variant for key, variant in (
+    ('mx_gold', 'amex-gold'), ('mx_silver', 'amex-platinum'), ('mx_centurion', 'black-centurion'),
+    ('mx_satellite', 'amex-satellite'), ('mx_forest', 'black-centurion-forest'))})
 CONTACT_SLOTS = {'support_phone': '+91 8999010753'}
 DYNAMIC_LINK_SLOTS = frozenset({'order_details'})
 
@@ -93,9 +107,20 @@ class QuoteSpec(_StrictModel):
     pickup: bool
     discount: int = Field(ge=0, le=500, description="Card-only concession in whole INR")
     payment_plan: Literal["advance", "cod", "full"]
+    # Historical quotes omit this key. New model schemas always require it.
+    mx_variant: MXVariant | None = None
+
+    @staticmethod
+    def _schema(schema):
+        schema['required'] = list(schema['properties'])
+        schema['properties']['mx_variant'].pop('default', None)
+
+    model_config = ConfigDict(json_schema_extra=_schema)
 
     @model_validator(mode="after")
     def supported_combination(self) -> "QuoteSpec":
+        if self.mx_variant and (self.tier != 'classic' or self.custom):
+            raise ValueError('MX prices cover the selected ready-made non-NFC design only')
         if self.tier == "tapnpay":
             if self.service != "full":
                 raise ValueError("TapNpay requires full service")
@@ -106,6 +131,18 @@ class QuoteSpec(_StrictModel):
         if self.pickup and self.service != "full":
             raise ValueError("Original-card pickup requires full service")
         return self
+
+
+def same_quote_spec(raw, spec):
+    """Compare persisted quotes across schema additions without changing terms."""
+    try:
+        return QuoteSpec.model_validate(raw) == spec
+    except ValueError:
+        return False
+
+
+def product_name(spec):
+    return MX_PRODUCTS[spec.mx_variant][0] if spec.mx_variant else ('TapNpay metal card' if spec.tier == 'tapnpay' else 'Metal card')
 
 
 TaskKind = Literal[
@@ -245,6 +282,8 @@ def compute_quote(spec: QuoteSpec) -> QuoteBreakdown:
     # Revalidate: callers may have mutated a model or used model_construct().
     spec = QuoteSpec.model_validate(spec.model_dump())
     base = 699900 if spec.tier == "tapnpay" else (299900 if spec.service == "self" else 349900)
+    if spec.mx_variant:
+        base = MX_PRODUCTS[spec.mx_variant][1] + (50000 if spec.service == 'full' else 0)
     custom = 100000 if spec.custom else 0
     discount = spec.discount * 100
     card = base + custom - discount
@@ -303,6 +342,11 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
             values["tapnpay_deposit"] = _inr(q.deposit_paise)
     pickup = compute_quote(QuoteSpec(tier="classic", service="full", custom=False, pickup=True, discount=0, payment_plan="advance"))
     values["pickup_fee"] = _inr(pickup.pickup_fee_paise)
+    for group, variant in (('standard', 'amex-gold'), ('premium', 'black-centurion')):
+        for service in ('self', 'full'):
+            mx = compute_quote(QuoteSpec(tier='classic', service=service, custom=False, pickup=False,
+                discount=0, payment_plan='advance', mx_variant=variant))
+            values[f'mx_{group}_{service}'] = _inr(mx.card_total_paise)
     if quote:
         if quote != compute_quote(quote.spec):
             raise ValueError("Invalid quote breakdown")
@@ -330,7 +374,7 @@ def format_quote(quote: QuoteBreakdown) -> str:
     if quote != compute_quote(quote.spec):
         raise ValueError("Quote breakdown does not match its validated specification")
     spec = quote.spec
-    product = "TapNpay" if spec.tier == "tapnpay" else "Classic"
+    product = MX_PRODUCTS[spec.mx_variant][0] if spec.mx_variant else ('TapNpay' if spec.tier == 'tapnpay' else 'Classic')
     service = "self-transfer" if spec.service == "self" else "full service"
     lines = [f"TEST QUOTE · 1 {product} card · {service}"]
     lines.append(f"Card: {_inr(quote.base_price_paise)}")
