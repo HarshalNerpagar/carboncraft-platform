@@ -56,3 +56,7 @@ The production release must apply the additive migration before enabling new eve
 ## Explicit limits
 
 This change is not a durable raw webhook inbox, universal provider reconciliation worker or cross-device/customer identity system. Old nonwebsite/balance webhook paths still have historical error-acknowledgement behavior; those are not silently claimed repaired here. Legacy carts already lost from Redis cannot be recreated. Uncertain provider creation without any receipt can require a provider reconciliation review. The independent technical incident mechanism must report such failures without stopping advertisements. Persistent browser identity, signed WhatsApp bridges and outbound Meta feedback remain separately documented work. No unseen impression sequence or causal share is inferred from the ledger.
+
+## Root production release, 1 October 16:05 IST
+
+Migration journey_checkout_001 applied; eight reviewed backend files deployed and backend restarted healthy. Website image ff1252adda4b20ea29e1d0c03b12bd3c228d2e347fe1186ddd70cf1a37fdf9a0 switched independently and healthy. Public browser homepage/catalogue/product/synthetic checkout checks passed with writes intercepted; no live payment created. Root release and evidence are in `/opt/carboncraft-ads/docs/architecture/JOURNEY_IMPLEMENTATION_2026-10-01.md`. New natural checkout/payment remains the outcome checkpoint. Additive schema retained for rollback; no destructive production rollback.
