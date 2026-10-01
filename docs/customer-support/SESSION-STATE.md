@@ -1,3 +1,9 @@
+# Latest deployment: reviewed pickup add-on
+
+1 October 2026. Read [PICKUP-STAFF-ACTION-2026-10-01.md](PICKUP-STAFF-ACTION-2026-10-01.md). Private tasks now support adding the fixed ₹400 pickup fee to the remaining balance, preserving receipts and reusing the saved address for verification. Explicit review remains required. The failed founder request hit the 45-second timeout; private review now allows 90 seconds within the 150-second lease. The live correction completed and notification was accepted. Panel UI/UX redesign follows as separate work.
+
+---
+
 # Latest deployment: reviewed private order tasks
 
 1 October 2026. See [STAFF-ACTIONS-2026-10-01.md](STAFF-ACTIONS-2026-10-01.md). Work with Mira can now prepare an exact backend task for review: record a founder/admin-confirmed first QR advance, confirm the existing order, send confirmation and the approved details template; or send the details template for an already verified order. **Assign a task** is available in the composer and Context & tasks. Admin receipt attestation and bank reference precede payment execution. The action and each notification outcome are recorded separately; human control is retained. This is a bounded command gateway, not unrestricted database access. Older notes below saying all private order actions are unsupported are superseded for these two commands.

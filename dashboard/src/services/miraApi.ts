@@ -4,8 +4,8 @@ export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
   result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string;
-    action_preview?: { kind: 'record_qr_advance' | 'send_order_details'; order_number: string; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean };
-    ledger_saved?: boolean; executed_at?: string;
+    action_preview?: { kind: 'record_qr_advance' | 'send_order_details' | 'add_pickup'; order_number: string; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean; pickup_fee_inr?: string; total_before_inr?: string; total_after_inr?: string; pickup_address_available?: boolean };
+    ledger_saved?: boolean; pickup_saved?: boolean; executed_at?: string;
     notifications?: { kind: string; status: string; message_id?: string }[];
     resource?: { id: 'self_transfer' | 'order_guide'; type: 'video' | 'image'; url: string; title: string };
     has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;

@@ -29,6 +29,7 @@ MAX_IMAGE_BYTES = 400_000
 MAX_IMAGES = 4
 MAX_OUTPUT_BYTES = 64_000
 MODEL_TIMEOUT_SECONDS = 45
+STAFF_TIMEOUT_SECONDS = 90  # Private review remains within the 150-second backend lease.
 DISABLED_FEATURES = (
     "shell_tool", "unified_exec", "apps", "plugins", "multi_agent",
     "computer_use", "browser_use", "image_generation", "view_image", "hooks",
@@ -263,6 +264,7 @@ def prepare_images(job, workspace):
 
 
 def infer(config, job, should_continue=None):
+    timeout = STAFF_TIMEOUT_SECONDS if job.get("job_kind") == "staff" else MODEL_TIMEOUT_SECONDS
     if job.get("model") not in ALLOWED_MODELS:
         raise WorkerError("model_not_allowed")
     prompt, schema = job.get("prompt"), job.get("schema")
@@ -301,14 +303,14 @@ def infer(config, job, should_continue=None):
                 raise WorkerError("model_start_failed") from None
             try:
                 if should_continue is None:
-                    process.communicate(input=prompt.encode("utf-8"), timeout=MODEL_TIMEOUT_SECONDS)
+                    process.communicate(input=prompt.encode("utf-8"), timeout=timeout)
                 else:
                     pending_input = prompt.encode('utf-8')
-                    deadline = started + MODEL_TIMEOUT_SECONDS
+                    deadline = started + timeout
                     while True:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
-                            raise subprocess.TimeoutExpired('codex', MODEL_TIMEOUT_SECONDS)
+                            raise subprocess.TimeoutExpired('codex', timeout)
                         try:
                             process.communicate(input=pending_input, timeout=min(3, remaining))
                             break

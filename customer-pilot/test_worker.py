@@ -119,6 +119,15 @@ class WorkerTests(unittest.TestCase):
             process.wait.assert_called_once()
         self.assertEqual(list(self.config.work_dir.iterdir()), [])
 
+    def test_private_tasks_have_bounded_longer_timeout(self):
+        for kind, expected in [('staff', 90), ('reply', 45)]:
+            process = Mock(returncode=None, pid=12345)
+            process.communicate.side_effect = subprocess.TimeoutExpired('codex', expected)
+            with patch.object(worker.subprocess, 'Popen', return_value=process), patch.object(worker.os, 'killpg'):
+                with self.assertRaisesRegex(worker.WorkerError, 'model_timeout'):
+                    worker.infer(self.config, dict(self.job, job_kind=kind))
+            self.assertEqual(process.communicate.call_args.kwargs['timeout'], expected)
+
     def test_bad_and_large_results_rejected(self):
         for result, code in (("[]", "model_output_invalid"), ("not json", "model_output_invalid"),
                              ("x" * (worker.MAX_OUTPUT_BYTES + 1), "model_output_too_large")):

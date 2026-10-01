@@ -18,7 +18,7 @@ from sqlalchemy import select, text
 from app.models import AgentRole, Channel, Customer, Message, MessageType, SenderType
 from app.models.conversation import ConversationStatus
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
-from app.models.order import Order, OrderStatus, PaymentStatus
+from app.models.order import Order, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
 from app.models.order_audit_log import OrderAuditAction
 from app.services import customer_pilot as pilot
@@ -26,7 +26,7 @@ from app.services import customer_pilot as pilot
 
 class StaffAction(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    kind: Literal['record_qr_advance', 'send_order_details']
+    kind: Literal['record_qr_advance', 'send_order_details', 'add_pickup']
     order_number: str = Field(min_length=4, max_length=50)
     amount_paise: int | None = Field(ge=1, le=10000000)
 
@@ -44,7 +44,11 @@ async def order_for(db, conv, number, *, lock=False):
 
 async def snapshot(db, order):
     payments = (await db.scalars(select(Payment).where(Payment.order_id == order.id).order_by(Payment.id))).all()
-    value = {'order_id': str(order.id), 'status': order.status.value, 'amount': str(order.amount),
+    from app.services.order_pickup_workflow import address_digest
+    value = {'pickup': order.pickup_requested, 'address': address_digest(order),
+        'service': order.service_type.value, 'country': order.shipping_country,
+        'subtotal': str(order.subtotal), 'discount': str(order.discount),
+        'tracking': order.tracking_number, 'shipped': str(order.shipped_at), 'order_id': str(order.id), 'status': order.status.value, 'amount': str(order.amount),
         'advance_paid': str(order.advance_paid), 'balance_paid': str(order.balance_paid),
         'payment_status': order.payment_status.value, 'review': order.awaiting_payment_verification,
         'flagged': order.flagged_for_review, 'details': str(order.card_details_submitted_at),
@@ -60,6 +64,8 @@ async def preview(db, conv, action):
     if order.currency != 'INR' or order.market != 'IN' or order.flagged_for_review:
         raise HTTPException(409, 'Review this order in the orders page before assigning this task.')
     amount = None
+    pickup = action.kind == 'add_pickup'
+    extra = {}
     if action.kind == 'record_qr_advance':
         # First advance only. Never overwrite a paid amount or reinterpret an
         # existing successful gateway transaction as a new manual receipt.
@@ -72,6 +78,35 @@ async def preview(db, conv, action):
         amount = Decimal(action.amount_paise) / 100
         if amount > order.amount:
             raise HTTPException(409, 'The receipt exceeds the order total.')
+    elif pickup:
+        from app.models import Brand
+        from app.models.order_item import OrderItem
+        from app.models.order_pickup import OrderPickupTask
+        from app.services.customer_pilot_orders import details_allowed
+        from app.services.order_pickup_workflow import address_digest
+        if action.amount_paise not in {None, 40000}:
+            raise HTTPException(409, 'The pickup fee is ₹400. Review the requested amount.')
+        if order.pickup_requested or await db.scalar(select(OrderPickupTask.id).where(OrderPickupTask.order_id == order.id)):
+            raise HTTPException(409, 'Pickup is already recorded for this order. No additional fee was added.')
+        if (order.service_type != ServiceType.FULL_SERVICE or order.shipping_country != 'IN'
+                or order.tracking_number or order.shipped_at
+                or await db.scalar(select(Brand.slug).where(Brand.id == order.brand_id)) != 'carboncraft'):
+            raise HTTPException(409, 'Pickup can only be added to a domestic CarbonCraft full-service order before shipping.')
+        if not details_allowed(order) or paid < (order.advance_amount or 0) or paid > order.amount:
+            raise HTTPException(409, 'Verify the required advance before adding pickup.')
+        if order.amount != order.subtotal - order.discount:
+            raise HTTPException(409, 'Review this order’s price breakdown before adding pickup.')
+        items = list(await db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)))
+        if items and (sum(i.total for i in items) != order.amount
+                or sum(i.unit_price * i.quantity for i in items) != order.subtotal):
+            raise HTTPException(409, 'Review the order items before adding pickup.')
+        payments = list(await db.scalars(select(Payment).where(Payment.order_id == order.id)))
+        if any(p.status == TransactionStatus.REFUNDED or (p.status == TransactionStatus.PENDING
+                and not (p.gateway_response or {}).get('manual_receipt_recorded')) for p in payments):
+            raise HTTPException(409, 'Reconcile the outstanding payment request before changing the balance.')
+        extra = {'pickup_fee_inr': '400.00', 'total_before_inr': str(order.amount),
+            'total_after_inr': str(order.amount + Decimal('400')),
+            'pickup_address_available': bool(address_digest(order))}
     else:
         from app.services.customer_pilot_orders import details_allowed
         if action.amount_paise is not None or not details_allowed(order):
@@ -80,9 +115,9 @@ async def preview(db, conv, action):
             raise HTTPException(409, 'The customer has already submitted their details.')
     return {'kind': action.kind, 'order_number': order.order_number, 'order_id': str(order.id),
         'amount_inr': str(amount) if amount is not None else None, 'paid_before_inr': str(paid),
-        'paid_after_inr': str(paid + (amount or 0)), 'balance_after_inr': str(order.amount-paid-(amount or 0)),
+        'paid_after_inr': str(paid + (amount or 0)), 'balance_after_inr': str(order.amount-paid-(amount or 0)+(Decimal('400') if pickup else 0)),
         'status_before': order.status.value, 'status_after': 'confirmed' if amount else order.status.value,
-        'method': 'UPI via QR' if amount else None, 'send_details': not bool(order.card_details_submitted_at),
+        'method': 'UPI via QR' if amount else None, 'send_details': not pickup and not bool(order.card_details_submitted_at), **extra,
         'snapshot': await snapshot(db, order)}
 
 
@@ -146,11 +181,35 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
             await order_audit_service.log_status_change(db, order.id, actor.id, old_status, 'confirmed')
         from app.services.order_pickup_workflow import sync_order
         await sync_order(db, order)
+    if action.kind == 'add_pickup':
+        from app.models.order_item import OrderItem
+        from app.services.order_audit_service import order_audit_service
+        from app.services.order_pickup_workflow import sync_order
+        old = {'pickup_requested': False, 'total': str(order.amount), 'balance': str(order.balance_due)}
+        items = list(await db.scalars(select(OrderItem).where(OrderItem.order_id == order.id).with_for_update()))
+        order.pickup_requested = True
+        order.subtotal += Decimal('400')
+        order.amount += Decimal('400')
+        if order.payment_status == PaymentStatus.FULLY_PAID:
+            order.payment_status = PaymentStatus.ADVANCE_PAID
+        if items:
+            db.add(OrderItem(order_id=order.id, product_name='Doorstep pickup', product_sku='CC-PICKUP',
+                quantity=1, unit_price=Decimal('400'), discount=Decimal('0'), total=Decimal('400')))
+        task = await sync_order(db, order)
+        if not task or task.status not in {'verify_address', 'awaiting_address'}:
+            raise HTTPException(409, 'Pickup intake needs review. No change was saved.')
+        await order_audit_service.log_action(db, order.id, OrderAuditAction.DETAILS_UPDATED, actor.id,
+            'Mira: approved ₹400 pickup add-on charged to remaining balance; existing receipts preserved.',
+            old, {'pickup_requested': True, 'total': str(order.amount), 'balance': str(order.balance_due),
+                'entry_id': str(row.id), 'pickup_task_id': str(task.id), 'pickup_status': task.status})
+        conv.needs_attention = True
     await staff.pause(db, conv, session, actor)
     steps = (['confirmation'] if action.kind == 'record_qr_advance' else []) + (['details'] if fresh['send_details'] else [])
+    if action.kind == 'add_pickup':
+        steps = ['pickup']
     row.status = 'executing'
     row.result = {**row.result, 'executed_by': str(actor.id), 'executed_at': pilot.now().isoformat(),
-        'ledger_saved': action.kind == 'record_qr_advance',
+        'ledger_saved': action.kind == 'record_qr_advance', 'pickup_saved': action.kind == 'add_pickup',
         'notifications': [{'kind': kind, 'status': 'pending'} for kind in steps]}
     row.leased_until = pilot.now() + timedelta(seconds=120)
     await db.commit()  # Atomic money + audit + durable action, before notifications.
@@ -198,7 +257,25 @@ async def notify(db, cid, actor, identifier):
             row.result = {**row.result, 'notifications': steps}
             await db.commit()
             continue
-        if step['kind'] == 'confirmation':
+        pickup_task = None
+        if step['kind'] == 'pickup':
+            from app.models.order_pickup import OrderPickupTask
+            from app.services.order_pickup_workflow import eligible, address_digest
+            from app.services.customer_pilot_payments import details_link
+            pickup_task = await db.scalar(select(OrderPickupTask).where(OrderPickupTask.order_id == order.id).with_for_update())
+            if not eligible(order) or not pickup_task or pickup_task.notice_state or pickup_task.status not in {'awaiting_address', 'verify_address'}:
+                step['status'] = 'blocked'
+                row.result = {**row.result, 'notifications': steps}
+                await db.commit()
+                continue
+            content = (f'📦 Doorstep pickup has been added to order *{order.order_number}*.\n\n'
+                f'The ₹400 pickup fee is included in your remaining balance of *₹{order.balance_due:,.0f}*, payable once your card is ready.\n\n'
+                + ('We have your address. Our team will call you to verify it before arranging collection.' if address_digest(order)
+                   else 'Please add your pickup address through your secure order form:\n' + details_link(order)
+                   + '\n\nOur team will call you to verify it before arranging collection.'))
+            payload = {'type': 'text', 'text': {'body': content, 'preview_url': False}}
+            pickup_task.notice_state = 'unknown'
+        elif step['kind'] == 'confirmation':
             received = Decimal(row.result['action_preview']['amount_inr'])
             balance = order.amount - (order.advance_paid or 0) - (order.balance_paid or 0)
             def inr(value):
@@ -247,6 +324,10 @@ async def notify(db, cid, actor, identifier):
             except Exception:
                 step['status'] = 'unknown'
         row.result = {**row.result, 'notifications': steps}
+        if pickup_task:
+            pickup_task.notice_state = step['status']
+            if step['status'] == 'sent':
+                pickup_task.notice_provider_id = provider_id
         await db.commit()
         if isinstance(details_claim, str):
             try:
