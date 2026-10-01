@@ -30,9 +30,9 @@ try{
    else if(p.endsWith('/review')){state.entries[0].status='ready';data={status:'ready'};}
    else if(p.endsWith('/mira/entries')){
     const body=req.postDataJSON();state.owner='human';state.status='paused';
-    if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:time,result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
+    if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
     else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
-   }else if(p.endsWith('/execute')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.ledger_saved=true;entry.result.executed_at=time;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];data={status:'completed'};}else if(p.endsWith('/send')){state.entries[0].status='sent';state.entries[0].result.approved_text=req.postDataJSON().text;data={status:'sent'};}
+   }else if(p.endsWith('/execute')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.ledger_saved=true;entry.result.executed_at=time;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
    else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
    else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
    else if(p.endsWith('/messages'))data={items:[{id:'msg-test',conversation_id:conv.id,sender_type:'customer',message_type:'text',content:'I selected pickup. What happens next?',created_at:time}],total:1,page:1,total_pages:1};
@@ -48,7 +48,7 @@ try{
  await button('Review & send').click();assert.equal(writes.length,1);await button('Keep reviewing').click();
  await page.getByRole('button',{name:'Context & tasks'}).click();await button('Record outcome').click();await page.getByLabel('Outcome for Verify pickup address').fill('Address confirmed by phone. Booking still pending.');await button('Save outcome').click();await page.getByText('No outstanding Mira tasks.',{exact:true}).waitFor();
  await button('Add chat guidance').click();await page.getByLabel('Guidance for this chat').fill('The customer prefers concise Hindi updates.');await button('Save guidance').click();await page.getByText('Guidance saved for this chat. Mira is paused until you continue.',{exact:true}).waitFor();
- await button('Ask / draft a reply').click();await button('Review & send').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,1);assert.equal(writes.filter(x=>x.path.endsWith('/messages')).length,0);
+ await page.getByLabel('Mira request type').selectOption('draft');await button('Review & send').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,1);assert.equal(writes.filter(x=>x.path.endsWith('/messages')).length,0);
  await button('Continue').click();assert.equal(state.owner,'human');await button('Continue with Mira').click();await page.getByText('Mira is handling this chat',{exact:true}).waitFor();await page.getByTestId('conversation-handler').getByText('Mira handling',{exact:true}).waitFor();
  state.entries[0].status='stale';state.can_edit=false;await button('Close Mira panel').click();await open();await page.getByText('Context changed. Ask for a fresh draft.',{exact:true}).waitFor();assert(await button('Ask Mira').isDisabled());assert.equal(await button('Review & send').count(),0);
  state.can_edit=true;state.entries[0].status='ready';state.owner='human';state.status='paused';state.tasks[0].status='open';await button('Close Mira panel').click();await open();await button('Review & send').waitFor();
@@ -61,7 +61,7 @@ try{
  await button('Keep preview for current chat').click();await button('Review & send image').waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
  await button('Review & send image').click();await page.getByText('Send this image and caption to the customer? Your team stays in control.',{exact:true}).waitFor();
  await button('Keep reviewing').click();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
- await button('Review & send image').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore+1);
+ await button('Review & send image').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore+1);
  state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send image').waitFor();
  // Approved resources use real video elements and never a text-only send affordance.
  state.entries.unshift({id:'video-test',kind:'draft',content:'Send the self-transfer video to the customer.',status:'ready',author:actor.name,created_at:time,result:{answer:'The approved video is ready for review. Nothing has been sent.',draft:'Here is the step-by-step self-transfer guide.',resource:{id:'self_transfer',type:'video',url:'https://media.invalid.test/approved-video.mp4',title:'DIY chip-transfer video'}}});
@@ -70,7 +70,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('video')?.readyState>=1);assert.equal(await button('Review & send video').isDisabled(),false);
  const videoSends=writes.filter(x=>x.path.endsWith('/send')).length;
  await button('Review & send video').click();await page.getByText('Send this video and caption to the customer? Your team stays in control.',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends);
- await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends+1);assert.equal(writes.at(-1).path,'/conversations/chat-test/mira/entries/video-test/send');
+ await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends+1);assert.equal(writes.at(-1).path,'/conversations/chat-test/mira/entries/video-test/send');
  state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send video').waitFor();
  // Backend task is distinct from a text draft; it needs explicit receipt approval.
  state.entries.unshift({id:'task-action-test',kind:'draft',content:'I received ₹1,000 via QR. Confirm order DEMO-001 and send the details form.',status:'ready',author:actor.name,created_at:time,result:{answer:'Task prepared for review.',draft:'',action_preview:{kind:'record_qr_advance',order_number:'DEMO-001',amount_inr:'1000',paid_before_inr:'0',paid_after_inr:'1000',balance_after_inr:'3499',status_before:'pending',status_after:'confirmed',method:'UPI via QR',send_details:true}}});
@@ -84,10 +84,58 @@ try{
  state.entries[0].status='ready';delete state.entries[0].result.ledger_saved;delete state.entries[0].result.notifications;state.can_verify_payment=false;
  await button('Close Mira panel').click();await open();await page.getByText('An admin must review and confirm this payment.',{exact:true}).waitFor();assert(await button('Confirm payment & send details').isDisabled());
  state.can_verify_payment=true;await button('Close Mira panel').click();await open();
- await page.getByRole('button',{name:'Context & tasks'}).click();await button('Assign a task to Mira').click();await page.getByLabel('Task instruction to Mira').waitFor();await button('Ask / draft a reply').click();
+ await page.getByRole('button',{name:'Context & tasks'}).click();await button('Assign a task to Mira').click();await page.getByLabel('Task instruction to Mira').waitFor();await page.getByLabel('Mira request type').selectOption('draft');
+
+ // Chronology, completed receipts, sticky scroll and stable edit state.
+ const clock=Date.now();
+ state.entries=Array.from({length:18},(_,i)=>({id:'history-'+i,kind:'draft',content:`Past request ${i+1}: please help with this order.`,status:'sent',author:actor.name,created_at:new Date(clock-(20-i)*60000).toISOString(),result:{answer:'The team reviewed this reply.',draft:'Historical draft',approved_text:`Completed reply ${i+1}. Your order details were received.`}})).reverse();
+ state.entries.unshift({id:'live-review',kind:'draft',content:'Please prepare the next step for the customer.',status:'ready',author:actor.name,created_at:new Date(clock-1000).toISOString(),result:{answer:'The pickup address needs verification.',draft:'We have your address. Our team will call to verify it before arranging collection.'}});
+ state.entries.unshift({id:'awaiting-result',kind:'draft',content:'Summarise the next action internally.',status:'running',author:actor.name,created_at:new Date(clock).toISOString(),result:null});
+ await button('Close Mira panel').click();await open();
+ await page.locator('[data-mira-entry="awaiting-result"]').waitFor();
+ const timeline=page.getByTestId('mira-timeline');
+ const bottom=()=>timeline.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
+ await page.waitForFunction(()=>{const e=document.querySelector('[data-testid="mira-timeline"]');return e&&e.scrollHeight-e.clientHeight-e.scrollTop<3;});
+ assert.equal(await timeline.locator('[data-mira-entry]').first().getAttribute('data-mira-entry'),'history-0');
+ assert.equal(await timeline.locator('[data-mira-entry]').last().getAttribute('data-mira-entry'),'awaiting-result');
+ assert.equal(await page.locator('[data-mira-entry="history-0"] textarea').count(),0);
+ const editor=page.locator('#draft-live-review');await editor.fill('Edited by the team: we will verify your address.');
+ const readTop=120;await timeline.evaluate((el,top)=>{el.scrollTop=top;},readTop);await button('Latest messages').waitFor();
+ state.entries[0].status='ready';state.entries[0].result={answer:'Please verify the saved address by phone. The courier has not been booked.',draft:''};
+ await button('New updates · Latest').waitFor();assert(Math.abs(await timeline.evaluate(el=>el.scrollTop)-readTop)<3);
+ assert.equal(await editor.inputValue(),'Edited by the team: we will verify your address.');
+ await button('New updates · Latest').click();assert((await bottom())<3);
+ // Appending while reading does not steal position, even when the API returns newest first.
+ state.entries.unshift({id:'poll-append',kind:'draft',content:'Another private request.',status:'running',author:actor.name,created_at:new Date(clock+1).toISOString(),result:null});
+ await timeline.evaluate(el=>{el.scrollTop=120;});await button('Latest messages').waitFor();
+ await page.locator('[data-mira-entry="poll-append"]').waitFor({state:'attached',timeout:20000});
+ await button('New updates · Latest').waitFor();assert(Math.abs(await timeline.evaluate(el=>el.scrollTop)-120)<3);
+ await button('New updates · Latest').click();assert((await bottom())<3);
+ // Keyboard submission uses the private composer, and follows the new request.
+ const previousRequests=writes.filter(w=>w.path.endsWith('/mira/entries')).length;
+ await page.getByLabel('Private instruction to Mira').fill('Please draft a short pickup update.');
+ await page.getByLabel('Private instruction to Mira').press('Control+Enter');
+ await page.getByRole('status').filter({hasText:'Private request saved.'}).waitFor();
+ assert.equal(writes.filter(w=>w.path.endsWith('/mira/entries')).length,previousRequests+1);
+ assert.equal(await page.getByLabel('Private instruction to Mira').inputValue(),'');
+ await button('Dismiss update').click();
+ // A completed receipt expands into static output, with no obsolete review textarea.
+ const receipt=page.locator('[data-mira-entry="history-17"]');await receipt.getByRole('button',{name:'Sent by your team'}).click();
+ await receipt.getByText('Message sent to customer',{exact:true}).waitFor();assert.equal(await receipt.locator('textarea').count(),0);
+ await receipt.getByRole('button',{name:'Sent by your team'}).click();
+ // Model timeouts say what happened instead of hiding behind an unexplained failure.
+ state.entries.unshift({id:'timeout-test',kind:'draft',content:'An internal test that timed out.',status:'failed',author:actor.name,created_at:new Date(clock+2).toISOString(),result:{error:'model_timeout'}});
+ await page.locator('[data-mira-entry="timeout-test"]').waitFor({state:'attached'});
+ await page.getByText('Preparation timed out. No action was executed.',{exact:true}).waitFor();
+ // A pickup task presents the fixed fee and real saved-address behavior.
+ state.entries.unshift({id:'pickup-review-test',kind:'draft',content:'Add doorstep pickup to the order and notify the customer.',status:'ready',author:actor.name,created_at:new Date(clock+3).toISOString(),result:{answer:'Review this change before executing.',draft:'',action_preview:{kind:'add_pickup',order_number:'DEMO-001',amount_inr:null,paid_before_inr:'1000',paid_after_inr:'1000',balance_after_inr:'3899',status_before:'confirmed',status_after:'confirmed',method:null,send_details:false,pickup_fee_inr:'400',total_before_inr:'4499',total_after_inr:'4899',pickup_address_available:true}}});
+ await button('Add ₹400 pickup & notify customer').waitFor();
+ assert.equal(await button('Add ₹400 pickup & notify customer').isDisabled(),false);
+ assert.equal(await page.getByLabel('Bank transaction reference / UTR').count(),0);
+ if(await button('New updates · Latest').count())await button('New updates · Latest').click();
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:43,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:63,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
 }finally{if(browser)await browser.close();server.kill();}

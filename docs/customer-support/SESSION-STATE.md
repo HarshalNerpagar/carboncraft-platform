@@ -1,6 +1,14 @@
+# Latest deployment: chronological Mira workspace
+
+1 October 2026. Read [MIRA-PANEL-REDESIGN-2026-10-01.md](MIRA-PANEL-REDESIGN-2026-10-01.md). Private requests now run oldest-to-newest, with the latest at the bottom. Stable entry identity preserves edited drafts/media while polling. Completed work collapses into expandable receipts; active review remains visible. The compact composer supports Ctrl/Cmd+Enter, a clear request-type selector and reuse of failed/stale instructions without execution. Scroll follows new work only near the bottom and preserves reading position with a Latest control. Existing action approval/ownership semantics are unchanged.
+
+63 browser checks plus lint/build and authenticated read-only desktop/mobile verification passed. UI-only deployment on top of the pickup fix. Source rollback `283ec4d`, tag `codex/before-mira-panel-redesign-20261001`; exact image/evidence under ignored `output/customer-support-pilot/pickup-panel-2026-10-01/`.
+
+---
+
 # Latest deployment: reviewed pickup add-on
 
-1 October 2026. Read [PICKUP-STAFF-ACTION-2026-10-01.md](PICKUP-STAFF-ACTION-2026-10-01.md). Private tasks now support adding the fixed ₹400 pickup fee to the remaining balance, preserving receipts and reusing the saved address for verification. Explicit review remains required. The failed founder request hit the 45-second timeout; private review now allows 90 seconds within the 150-second lease. The live correction completed and notification was accepted. Panel UI/UX redesign follows as separate work.
+1 October 2026. Read [PICKUP-STAFF-ACTION-2026-10-01.md](PICKUP-STAFF-ACTION-2026-10-01.md). Private tasks now support adding the fixed ₹400 pickup fee to the remaining balance, preserving receipts and reusing the saved address for verification. Explicit review remains required. The failed founder request hit the 45-second timeout; private review now allows 90 seconds within the 150-second lease. The live correction completed and notification was accepted. The live pickup notification was delivered and read. The subsequent panel redesign is deployed; see the section above.
 
 ---
 
