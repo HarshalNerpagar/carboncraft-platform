@@ -34,6 +34,12 @@ class Send(BaseModel):
     text: str = Field(min_length=1, max_length=1600)
 
 
+class Execute(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    receipt_confirmed: bool = False
+    reference: str | None = Field(default=None, max_length=64)
+
+
 @router.get('')
 async def overview(conversation_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
     return await collaboration.overview(db, conversation_id, actor)
@@ -76,6 +82,13 @@ async def preview(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), act
     _, _, _, row = await designs.scoped_entry(db, conversation_id, actor, entry_id)
     return Response(designs.preview_bytes(row), media_type='image/png', headers={
         'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+@router.post('/entries/{entry_id}/execute')
+async def execute(conversation_id: UUID, entry_id: UUID, body: Execute, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services.customer_pilot_staff_actions import execute as execute_action
+    return await execute_action(db, conversation_id, actor, entry_id,
+        receipt_confirmed=body.receipt_confirmed, reference=body.reference)
 
 
 @router.post('/entries/{entry_id}/review')

@@ -1,0 +1,39 @@
+import { useState } from 'react';
+import type { MiraEntry } from '../../../../services/miraApi';
+
+const money = (value: string) => Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const labels: Record<string, string> = { pending: 'Not attempted', sending: 'Attempt in progress; check before resending', sent: 'Sent', unknown: 'Delivery uncertain; check the chat', rejected: 'Provider rejected the message', blocked: 'Needs team review', already_requested: 'Form already requested; check delivery in the chat', already_completed: 'Details already submitted' };
+
+export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onExecute }: {
+  entry: MiraEntry; disabled: boolean; canVerifyPayment: boolean;
+  onExecute: (id: string, confirmed: boolean, reference: string) => Promise<void>;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  const [reference, setReference] = useState('');
+  const action = entry.result?.action_preview;
+  if (!action) return null;
+  const payment = action.kind === 'record_qr_advance';
+  const ready = entry.status === 'ready';
+  const eligible = !disabled && (!payment || (canVerifyPayment && confirmed && /^[a-zA-Z0-9-]{6,64}$/.test(reference.trim())));
+  return <section aria-label={`Task review for ${action.order_number}`} className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3">
+    <h3 className="text-sm font-semibold text-indigo-900">{payment ? 'Record QR advance & confirm order' : 'Send card-details form'}</h3>
+    <p className="text-sm font-medium text-slate-800">{action.order_number}</p>
+    <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
+      {payment && <><dt className="text-slate-500">Payment received</dt><dd className="text-right font-semibold text-slate-800">{money(action.amount_inr!)} · UPI QR</dd>
+        <dt className="text-slate-500">Recorded paid amount</dt><dd className="text-right text-slate-800">{money(action.paid_before_inr)} → {money(action.paid_after_inr)}</dd>
+        <dt className="text-slate-500">Status</dt><dd className="text-right text-slate-800">{action.status_before.replaceAll('_', ' ')} → {action.status_after.replaceAll('_', ' ')}</dd></>}
+      <dt className="text-slate-500">Remaining balance</dt><dd className="text-right font-semibold text-slate-800">{money(action.balance_after_inr)}</dd>
+    </dl>
+    <p className="text-xs leading-relaxed text-slate-600">{payment ? 'Sends a payment and order confirmation.' : ''} {action.send_details ? 'Sends the approved card and delivery details form if it has not already been requested.' : 'The customer has already submitted their details.'}</p>
+    {entry.result?.ledger_saved && <p className="rounded-lg bg-emerald-50 p-2 text-xs font-medium text-emerald-800">Payment recorded and order confirmed · {entry.result.executed_at && new Date(entry.result.executed_at).toLocaleString('en-IN')}</p>}
+    {entry.result?.notifications?.map(item => <p key={item.kind} className="text-xs text-slate-600">{item.kind === 'details' ? 'Details form' : 'Confirmation'}: {labels[item.status] || item.status}</p>)}
+    {ready && <>
+      {payment && (canVerifyPayment ? <>
+        <label className="block text-xs font-medium text-slate-700">Bank transaction reference / UTR<input aria-label="Bank transaction reference / UTR" value={reference} maxLength={64} onChange={event => setReference(event.target.value)} className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white p-2 text-sm" /></label>
+        <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-700"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} className="mt-0.5" />I have checked that this payment was received.</label>
+      </> : <p className="text-xs text-amber-800">An admin must review and confirm this payment.</p>)}
+      <button disabled={!eligible} onClick={() => onExecute(entry.id, confirmed, reference.trim())} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{payment ? 'Confirm payment & send details' : 'Send details form'}</button>
+      <p className="text-[11px] text-slate-500">Records the action in the order audit. Your team stays in control.</p>
+    </>}
+  </section>;
+}

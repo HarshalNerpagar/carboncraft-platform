@@ -17,13 +17,27 @@ from app.models.payment import Payment, TransactionStatus
 from app.services.customer_pilot_policy import _inr
 
 
-async def claim_details_template(order_id):
+async def claim_details_template(order_id, *, return_token=False):
     """Share the existing website reminder's once-per-order send guard."""
     import redis.asyncio as aioredis
     from app.core.config import settings
     redis = aioredis.from_url(settings.redis_url)
     try:
-        return bool(await redis.set(f'cc:cardreq:sent:{order_id}', str(uuid4()), nx=True, ex=86400))
+        token = str(uuid4())
+        fresh = bool(await redis.set(f'cc:cardreq:sent:{order_id}', token, nx=True, ex=86400))
+        return token if fresh and return_token else fresh
+    finally:
+        await redis.aclose()
+
+
+async def release_details_claim(order_id, token):
+    """Only release our own claim after a definitive non-send / rejection."""
+    import redis.asyncio as aioredis
+    from app.core.config import settings
+    redis = aioredis.from_url(settings.redis_url)
+    try:
+        await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            1, f'cc:cardreq:sent:{order_id}', token)
     finally:
         await redis.aclose()
 

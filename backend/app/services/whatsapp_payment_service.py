@@ -917,6 +917,9 @@ If you have any questions, please contact us. We're here to help!"""
             await self.db.commit()
             return result()
 
+        if metadata.get('manual_receipt_recorded'):
+            return await reconciliation('Manual QR receipt already recorded; review this later native payment before crediting it')
+
         if not transaction_id or len(transaction_id) > 100:
             return await reconciliation("Missing or invalid transaction identity")
         if (type(amount_paise) is not int or amount_paise <= 0 or type(amount_offset) is not int

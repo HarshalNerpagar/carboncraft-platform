@@ -150,6 +150,8 @@ async def reconcile_hosted_receipt(db, payment_id, link_id=None, reference=None,
         return True
     if not payment.payment_link_id:
         return await review('Provider link identity was not saved; reconcile the uncertain create')
+    if metadata.get('manual_receipt_recorded'):
+        return await review('Manual QR receipt already recorded; review this later gateway payment before crediting it')
     # API/network errors propagate, producing 503 so the signed event retries.
     captured = await provider('GET', 'payments/' + payment_id)
     link = await provider('GET', 'payment_links/' + payment.payment_link_id)

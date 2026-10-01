@@ -1,3 +1,15 @@
+# Latest deployment: reviewed private order tasks
+
+1 October 2026. See [STAFF-ACTIONS-2026-10-01.md](STAFF-ACTIONS-2026-10-01.md). Work with Mira can now prepare an exact backend task for review: record a founder/admin-confirmed first QR advance, confirm the existing order, send confirmation and the approved details template; or send the details template for an already verified order. **Assign a task** is available in the composer and Context & tasks. Admin receipt attestation and bank reference precede payment execution. The action and each notification outcome are recorded separately; human control is retained. This is a bounded command gateway, not unrestricted database access. Older notes below saying all private order actions are unsupported are superseded for these two commands.
+
+The affected live order was confirmed with ₹1,000 received via QR and ₹3,499 remaining. Both confirmation and form were delivered and read. The old pending native request remains auditable; Mira now follows the verified manual receipt, and later native/hosted success requires reconciliation. No duplicate order/charge, no new customer sends from test cases. Paid pickup intake uses the existing verification workflow.
+
+Validation: 16 new DB tests, 85 existing focused regressions, later accounting reruns, 43 browser assertions, three no-send model trials, dashboard build/lint. Seven-file backend overlay and dashboard release; no migration or model change. Rollback `1a805fb`, tag `codex/before-mira-staff-actions-20261001`. Private evidence under ignored `output/customer-support-pilot/staff-actions-2026-10-01/`.
+
+Production health and source/build hashes verified. Authenticated read-only desktop/mobile checks show the correct affected order and functioning task-review interface; browser fixtures never created a real task. Live payment context reads the verified manual receipt. Ambiguous action sends or interrupted execution still need technical reconciliation; no automatic retries or reversal of recorded funds.
+
+---
+
 # Latest deployment: approved video drafts and exact AMEX prices
 
 Founder naming correction: use **AMEX (American Express)**, never MX in customer or staff-facing prose. Runtime instructions, knowledge and reviewed sample captions updated; reply rendering also corrects legacy wording. Internal IDs/quote keys remain compatible. This is a terminology correction, with the verified prices retained.

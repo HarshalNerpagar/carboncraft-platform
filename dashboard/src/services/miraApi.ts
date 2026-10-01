@@ -4,12 +4,16 @@ export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
   result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string;
+    action_preview?: { kind: 'record_qr_advance' | 'send_order_details'; order_number: string; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean };
+    ledger_saved?: boolean; executed_at?: string;
+    notifications?: { kind: string; status: string; message_id?: string }[];
     resource?: { id: 'self_transfer' | 'order_guide'; type: 'video' | 'image'; url: string; title: string };
     has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;
 }
 export interface MiraOverview {
   session_id: string; owner: string; status: string; summary: string; summary_at: string | null;
   last_inbound_at: string | null; can_edit: boolean; window_open: boolean; runtime_ready: boolean; last_error: string | null;
+  can_verify_payment?: boolean;
   guidance: { id: string; guidance: string; author_id: string; recorded_at: string }[];
   tasks: { id: string; title: string; summary: string; status: string; outcome: string }[];
   orders: { order_number: string; status: string; paid_inr: string; balance_inr: string; payment_needs_review: boolean; pickup_status: string | null }[];
@@ -36,4 +40,6 @@ export const miraApi = {
     (await api.post(`${path(id)}/tasks/${taskId}/resolve`, { text, request_key: key })).data,
   send: async (id: string, entryId: string, text: string): Promise<{ status: string }> =>
     (await api.post(`${path(id)}/entries/${entryId}/send`, { text })).data,
+  execute: async (id: string, entryId: string, receiptConfirmed: boolean, reference: string): Promise<{ status: string }> =>
+    (await api.post(`${path(id)}/entries/${entryId}/execute`, { receipt_confirmed: receiptConfirmed, reference: reference || null })).data,
 };

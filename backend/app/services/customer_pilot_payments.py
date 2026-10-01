@@ -97,12 +97,25 @@ def button_id(raw):
 
 
 async def prior_payment(db, conv):
-    return (await db.execute(select(Payment).join(Order, Payment.order_id == Order.id).where(
+    payment = (await db.execute(select(Payment).join(Order, Payment.order_id == Order.id).where(
         Order.conversation_id == conv.id, Order.customer_id == conv.customer_id,
         Order.brand_id == conv.brand_id,
         Payment.gateway_response['pilot']['conversation_id'].astext == str(conv.id),
         Payment.gateway_response['pilot']['receipt_probe'].astext.is_distinct_from('true')
     ).order_by(Payment.created_at.desc()).limit(1))).scalar_one_or_none()
+    replacement = (payment.gateway_response or {}).get('manual_receipt_recorded') if payment else None
+    if replacement:
+        try:
+            receipt_id = UUID(replacement)
+        except (TypeError, ValueError):
+            return payment
+        receipt = await db.scalar(select(Payment).where(Payment.id == receipt_id,
+            Payment.order_id == payment.order_id, Payment.brand_id == payment.brand_id,
+            Payment.status == TransactionStatus.SUCCESS, Payment.verified_at.is_not(None),
+            Payment.gateway_response['mechanism'].astext == 'manual_upi_qr'))
+        if receipt:
+            return receipt
+    return payment
 
 
 async def payment_context(db, conv):
