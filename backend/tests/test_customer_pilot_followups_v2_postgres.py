@@ -449,3 +449,111 @@ async def test_compact_prompt_preserves_bounded_active_staff_guidance(pilot,monk
         assert len(context['active_chat_guidance'])==4
         assert context['active_chat_guidance'][0].startswith('4:')
         assert all(len(note)<=600 for note in context['active_chat_guidance'])
+
+
+async def legacy_plan(pilot, *, status='scheduled', reason=None, delivered=True):
+    cid,sid,rid,mid=await opening(pilot,delivered=delivered,lead={'heat':'warm','intent':'browsing'})
+    async with async_session_maker() as db:
+        f=Followup(id=uuid4(),session_id=sid,source_run_id=rid,status=status,
+            due_at=live.now()+timedelta(hours=6),reason='Help with their design choice.',terminal_reason=reason)
+        db.add(f);await db.commit()
+        return cid,sid,rid,mid,f.id
+
+
+@pytest.mark.parametrize('retired',[False,True])
+async def test_adopt_preserves_legacy_plan_id_due_and_original_window(pilot,retired):
+    cid,sid,rid,mid,fid=await legacy_plan(pilot,status='cancelled' if retired else 'scheduled',
+        reason='policy_replaced' if retired else None)
+    async with async_session_maker() as db:
+        conv,s=await live.lock_session(db,sid)
+        f=await db.get(Followup,fid)
+        original_due=f.due_at
+        adopted=await followups.adopt_legacy_plan(db,pilot.cfg,conv,s,f)
+        assert adopted is f and f.id==fid and f.due_at==original_due
+        assert f.policy_version=='v2' and f.purpose=='consideration' and f.status=='scheduled'
+        assert f.expires_at==s.last_inbound_at+timedelta(hours=23)
+        assert f.authorization is None and f.terminal_reason is None
+        await db.flush()
+        assert await followups.adopt_legacy_plan(db,pilot.cfg,conv,s,f) is None
+        assert len(list(await db.scalars(select(Followup).where(Followup.session_id==sid))))==1
+        await db.commit()
+    assert not pilot.sent
+
+
+async def test_scheduler_adopts_future_legacy_plan_without_sending_early(pilot):
+    cid,sid,rid,mid,fid=await legacy_plan(pilot)
+    async with async_session_maker() as db:
+        f=await db.get(Followup,fid);original_due=f.due_at
+        await followups.enqueue_due(db,pilot.cfg)
+        await db.refresh(f)
+        assert f.policy_version=='v2' and f.status=='scheduled' and f.due_at==original_due
+        assert f.delivered_run_id is None
+    assert await pilot.claim() is None and not pilot.sent
+
+
+@pytest.mark.parametrize('change',['stale_revision','human_takeover','new_inbound','staff_cancelled','stopped',
+    'queued','attempted','source_failed','source_missing','cold','support','active_v2_plan'])
+async def test_legacy_adoption_vetoes_changed_or_unauthorized_plan(pilot,change):
+    cid,sid,rid,mid,fid=await legacy_plan(pilot,status='cancelled',reason='policy_replaced')
+    async with async_session_maker() as db:
+        conv,s=await live.lock_session(db,sid)
+        f=await db.get(Followup,fid);source=await db.get(Run,rid)
+        if change=='stale_revision':s.revision+=1
+        elif change=='human_takeover':s.owner,s.status='human','paused'
+        elif change=='new_inbound':s.last_inbound_at=live.now()+timedelta(seconds=1)
+        elif change=='staff_cancelled':f.terminal_reason='staff_cancelled'
+        elif change=='stopped':s.status='stopped'
+        elif change=='queued':f.status='queued'
+        elif change=='attempted':f.attempted_at=live.now()
+        elif change=='source_failed':source.error='failed delivery'
+        elif change=='source_missing':source.status='failed'
+        elif change=='cold':s.lead={'heat':'cold','intent':'browsing'}
+        elif change=='support':s.lead={'heat':'warm','intent':'support'}
+        elif change=='active_v2_plan':
+            other=Run(id=uuid4(),session_id=sid,message_id=mid,status='cancelled',revision=s.revision)
+            db.add(other);await db.flush()
+            db.add(Followup(id=uuid4(),session_id=sid,source_run_id=other.id,policy_version='v2',
+                status='scheduled',due_at=live.now()+timedelta(hours=2),reason='Newer plan'))
+        await db.flush()
+        assert await followups.adopt_legacy_plan(db,pilot.cfg,conv,s,f) is None
+        assert f.policy_version is None and f.authorization is None
+        if change in {'cold','support'}:assert f.terminal_reason=='plan_changed'
+        assert not pilot.sent
+
+
+async def test_adopted_plan_still_requires_delivery_and_never_extends_window(pilot):
+    cid,sid,rid,mid,fid=await legacy_plan(pilot,delivered=False)
+    async with async_session_maker() as db:
+        conv,s=await live.lock_session(db,sid);f=await db.get(Followup,fid)
+        assert await followups.adopt_legacy_plan(db,pilot.cfg,conv,s,f)
+        expiry=f.expires_at
+        f.due_at=live.now()-timedelta(seconds=1);await db.commit()
+        await followups.enqueue_due(db,pilot.cfg);await db.refresh(f)
+        assert f.status=='scheduled' and f.delivered_run_id is None and f.expires_at==expiry
+        assert not pilot.sent
+
+
+async def test_legacy_due_outside_original_window_becomes_expired(pilot):
+    cid,sid,rid,mid,fid=await legacy_plan(pilot)
+    async with async_session_maker() as db:
+        conv,s=await live.lock_session(db,sid);f=await db.get(Followup,fid)
+        f.due_at=s.last_inbound_at+timedelta(hours=23)
+        assert await followups.adopt_legacy_plan(db,pilot.cfg,conv,s,f)
+        assert f.status=='expired' and f.terminal_reason=='window_expired'
+
+
+async def test_adopted_plan_obeys_recipient_cap_in_real_claim_gateway(pilot):
+    cid,sid,rid,mid,fid=await legacy_plan(pilot)
+    for _ in range(2):
+        c2,s2,r2,m2,f2=await plan(pilot)
+        async with async_session_maker() as db:
+            past=await db.get(Followup,f2)
+            past.status='sent';past.reserved_at=live.now();past.attempted_at=live.now()
+            await db.commit()
+    await due(fid)
+    assert await pilot.claim() is None
+    async with async_session_maker() as db:
+        f=await db.get(Followup,fid)
+        assert f.policy_version=='v2' and f.status=='skipped' and f.terminal_reason=='recipient_cap'
+        assert f.delivered_run_id is None
+    assert not pilot.sent

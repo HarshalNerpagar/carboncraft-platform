@@ -439,6 +439,52 @@ async def plan_after_sent(db, cfg, conv, session, run):
     return f
 
 
+async def adopt_legacy_plan(db, cfg, conv, session, f):
+    """Preserve an existing unattempted sales plan under v2; caller holds the conversation lock.
+
+    The existing ID and due time are unchanged. Only rollout retirement is
+    repairable; a customer/staff cancellation is never revived. No commit/send.
+    """
+    if (not _enabled(cfg) or not f or f.policy_version is not None
+        or f.session_id != session.id or session.conversation_id != conv.id
+        or f.delivered_run_id is not None or f.attempted_at or f.accepted_at
+        or f.status != 'scheduled' and not (f.status == 'cancelled' and f.terminal_reason == 'policy_replaced')):
+        return None
+    lead = session.lead or {}
+    latest = lead.get('model_suggestion') or lead
+    if (lead.get('heat') not in {'hot', 'warm'} or lead.get('intent') not in {'buying', 'browsing'}
+        or latest.get('heat') == 'cold' or latest.get('intent') in {'not_interested', 'support'}):
+        if f.status == 'cancelled':
+            f.terminal_reason = 'plan_changed'
+        return None
+    source = await db.get(Run, f.source_run_id)
+    if (not source or source.session_id != session.id or source.status != 'sent' or source.error
+        or source.revision != session.revision or (source.proposal or {}).get('_followup_id')
+        or (source.proposal or {}).get('_source') or await eligibility_reason(db, cfg, conv, session)):
+        return None
+    if await db.scalar(select(Followup.id).where(Followup.session_id == session.id,
+        Followup.id != f.id, Followup.policy_version == VERSION, Followup.status.in_(ACTIVE)).limit(1)):
+        return None
+    messages = list(await db.scalars(select(Message).join(Outbound,
+        Message.whatsapp_message_id == Outbound.provider_id).where(Outbound.run_id == source.id,
+        Outbound.status == 'sent', Message.conversation_id == conv.id, Message.sender_type == SenderType.AI)))
+    if (not messages or not any(m.message_type == MessageType.TEXT for m in messages)
+        or any(m.failed_at and not (m.delivered_at or m.read_at) for m in messages)
+        or session.last_inbound_at > max(m.created_at for m in messages)):
+        return None
+    key, _, _ = await _identity(db, conv)
+    if not key:
+        return None
+    f.policy_version, f.purpose, f.episode_id, f.step = VERSION, 'consideration', uuid4(), 1
+    f.recipient_key, f.source_revision = key, session.revision
+    f.expires_at = session.last_inbound_at + timedelta(hours=WINDOW_HOURS)
+    f.status, f.terminal_reason, f.authorization = 'scheduled', None, None
+    if f.due_at >= f.expires_at:
+        f.status, f.terminal_reason = 'expired', 'window_expired'
+    source.proposal = {**(source.proposal or {}), '_followup_plan_v2': 'adopted_legacy_plan'}
+    return f
+
+
 async def enroll_one_time(db, cfg, sid, source_run_id):
     """Audited exact-cohort exception; caller commits and logs the returned result."""
     conv, session = await pilot.lock_session(db, sid)
@@ -632,11 +678,13 @@ async def enqueue_due(db, cfg):
         Followup.status.in_(ACTIVE)).order_by(Followup.due_at).limit(30))).all()
     for fid, sid in legacy:
         await db.commit()
-        await pilot.lock_session(db, sid)
+        conv, session = await pilot.lock_session(db, sid)
         f = await db.get(Followup, fid, populate_existing=True)
+        if await adopt_legacy_plan(db, cfg, conv, session, f):
+            continue
         await cancel_one(db, f)
         if f.status == 'cancelled':
-            f.terminal_reason = 'policy_replaced'
+            f.terminal_reason = 'plan_changed' if not f.delivered_run_id else 'policy_replaced'
     await db.commit()
     candidates = (await db.execute(select(Followup.id, Followup.session_id).where(
         Followup.policy_version == VERSION, Followup.status == 'scheduled', Followup.due_at <= pilot.now())
