@@ -16,6 +16,7 @@ from app.models.customer import Customer
 from app.models.order import Order
 from app.models.payment import Payment
 from app.services import customer_pilot as pilot
+from app.services.customer_pilot_followup_view import recent_by_session as recent_followups
 
 router = APIRouter(prefix="/customer-pilot", tags=["Sales and support desk"], dependencies=[Depends(require_admin)])
 
@@ -123,7 +124,7 @@ async def overview(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, l
     conv_ids = [c.id for _, c, _ in rows]
     tasks = (await db.execute(select(Task).where(Task.session_id.in_(ids)).order_by(case((Task.status.in_(["resolved", "cancelled"]), 1), else_=0), Task.created_at.desc()).limit(500))).scalars().all()
     task_counts = dict((await db.execute(select(Task.session_id, func.count()).where(Task.session_id.in_(ids), Task.status.notin_(["resolved", "cancelled"])).group_by(Task.session_id))).all())
-    followups = (await db.execute(select(Followup).where(Followup.session_id.in_(ids)).order_by(case((Followup.status.in_(["sent", "cancelled"]), 1), else_=0), Followup.created_at.desc()).limit(500))).scalars().all()
+    followups = await recent_followups(db, ids)
     runs = (await db.execute(select(Run).where(Run.session_id.in_(ids)).order_by(Run.created_at.desc()).limit(100))).scalars().all()
     latest = (await db.execute(select(Run).where(Run.session_id.in_(ids)).distinct(Run.session_id).order_by(Run.session_id, Run.created_at.desc()))).scalars().all()
     latest_by_session = {r.session_id: r for r in latest}
@@ -151,7 +152,7 @@ async def overview(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, l
             "phone_masked": "•••• " + (customer.phone or "")[-4:], "needs_attention": bool(conv.needs_attention),
             "lead": safe_lead(getattr(s, "lead", None)),
             "open_task_count": task_counts.get(s.id, 0),
-            "followups": [{"id": f.id, "status": f.status, "due_at": f.due_at, "reason": safe_text(f.reason)} for f in followups if f.session_id == s.id],
+            "followups": followups.get(s.id, []),
             "last_action": {"status": last.status, "reply": safe_text((last.proposal or {}).get("rendered_reply", (last.proposal or {}).get("reply"))), "created_at": last.created_at} if last else None,
             "design_jobs": [{"id": d.id, "status": d.status, "brief": safe_text(d.brief), "finish_id": d.finish_id, "error": d.error, "created_at": d.created_at} for d in designs if d.session_id == s.id],
             "orders": [{"id": o.id, "order_number": o.order_number, "status": o.status.value, "payment_status": o.payment_status.value,

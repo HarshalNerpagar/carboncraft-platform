@@ -10,7 +10,13 @@ export interface PilotLead {
   source: string;
   updated_at?: string;
 }
-export interface PilotFollowup { id: string; status: string; due_at: string; reason: string; }
+export interface PilotFollowup {
+  id: string; status: string; due_at: string; reason: string;
+  created_at?: string | null; purpose?: string | null; step?: number | null; policy_version?: string | null;
+  expires_at?: string | null; terminal_reason?: string | null;
+  attempted_at?: string | null; accepted_at?: string | null; delivered_at?: string | null; read_at?: string | null;
+  one_time?: boolean;
+}
 export interface PilotOrder {
   id: string; order_number: string; status: string; payment_status: string;
   amount_inr: string; advance_paid_inr: string; balance_paid_inr: string;

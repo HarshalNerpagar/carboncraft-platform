@@ -44,12 +44,17 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     retry = (code in RETRYABLE and not retry_already_used and clean
         and run.created_at > pilot.now() - timedelta(seconds=MAX_RECOVERY_AGE_SECONDS))
     run.proposal = {**previous, '_recovery': {'failures': history}, '_runtime': metrics or {}}
-    run.error, session.last_error = code, code
+    run.error = code
+    if not previous.get('_followup_v2'):
+        session.last_error = code
     run.latency_ms = (metrics or {}).get('elapsed_ms')
     if retry:
         run.status, run.lease_token, run.leased_until = 'queued', None, None
         run.proposal = {**run.proposal,
             '_retry_due_at': (pilot.now() + timedelta(seconds=RETRY_DELAY_SECONDS)).isoformat()}
+    elif previous.get('_followup_v2'):
+        from app.services.customer_pilot_followups import finish_without_send
+        await finish_without_send(db, run, code, status='failed')
     else:
         await handoff(db, conv, session, run, code)
     await db.commit()

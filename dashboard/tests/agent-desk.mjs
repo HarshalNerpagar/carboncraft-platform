@@ -21,7 +21,13 @@ function makeSession(id, name, changes = {}) {
     lead: { heat: 'hot', intent: 'buying', goal: 'Black and gold metal card with initials', reason: 'Chose a finish and asked for the advance payment link.', next_action: 'Confirm the ₹1,000 advance, then collect delivery and card details.', source: 'model_assessment', updated_at: now },
     last_action: { status: 'sent', reply: 'You can confirm your order with ₹1,000 advance. The balance is due when your card is ready.', created_at: now },
     design_jobs: [{ id: 'design-one', status: 'sent', brief: 'A clean gold monogram on a black metal card.', finish_id: 'black_brass', created_at: now, error: null }],
-    orders: [], followups: [{ id: 'followup-one', due_at: now, status: 'scheduled', reason: 'Offer help with the selected design if the customer has questions.' }], ...changes };
+    orders: [], followups: [
+      { id: 'followup-one', due_at: now, created_at: now, status: 'scheduled', purpose: 'silent_welcome', reason: 'Offer help with the selected design if the customer has questions.', expires_at: new Date(Date.now() + 3600000).toISOString() },
+      { id: 'followup-accepted', due_at: now, created_at: now, status: 'sent', purpose: 'consideration', reason: 'Answer the remaining design question.', accepted_at: now },
+      { id: 'followup-provider-failed', due_at: now, created_at: now, status: 'sent', purpose: 'consideration', reason: 'Answer the remaining design question.', accepted_at: now, terminal_reason: 'provider_delivery_failed' },
+      { id: 'followup-delivered', due_at: now, created_at: now, status: 'sent', purpose: 'consideration', reason: 'Help choose a design.', accepted_at: now, delivered_at: now },
+      { id: 'followup-skipped', due_at: now, created_at: now, status: 'skipped', purpose: 'silent_welcome', reason: 'Offer help after the greeting.', terminal_reason: 'customer_replied' },
+    ], ...changes };
 }
 const first = makeSession('one', 'Aarav · test customer');
 const second = makeSession('two', 'Meera · test customer', { needs_attention: true, open_task_count: 1, owner: 'human', status: 'paused', lead: { heat: 'warm', intent: 'support', goal: 'Confirm delivery details for a paid order', reason: 'Advance verified. Asked for help with the details form.', next_action: 'Check submitted details and confirm the next production step.', source: 'staff_review', updated_at: now }, followups: [], orders: [{ id: 'order-two', order_number: 'CC-TEST-1024', status: 'confirmed', payment_status: 'advance_paid', amount_inr: '3499', advance_paid_inr: '1000', balance_paid_inr: '0', payment_verified: true, address_received: true, details_received: false, needs_review: true }] });
@@ -107,8 +113,19 @@ try {
   await page.getByLabel('Reason for your review').fill('Customer said they will decide next week.');
   await page.getByRole('button', { name: 'Save review' }).click();
   await page.getByText('Staff review saved.').waitFor();
-  await page.getByRole('button', { name: 'Cancel follow-up' }).click();
-  await page.getByText('cancelled', { exact: true }).waitFor();
+  const followupPlan = page.getByRole('region', { name: 'Follow-up plan' });
+  await followupPlan.getByText('Reconnect after greeting', { exact: true }).first().waitFor();
+  await followupPlan.getByText('Other follow-ups (4)', { exact: true }).click();
+  await followupPlan.getByText('Accepted · delivery unconfirmed', { exact: true }).waitFor();
+  await followupPlan.locator('[data-followup-id="followup-provider-failed"]').getByText('Not delivered', { exact: true }).waitFor();
+  assert.equal(await followupPlan.locator('[data-followup-id="followup-provider-failed"]').getByText('Accepted · delivery unconfirmed', { exact: true }).count(), 0);
+  await followupPlan.getByText('Delivered', { exact: true }).waitFor();
+  await followupPlan.getByText('Reason: customer replied', { exact: true }).waitFor();
+  assert.equal(await followupPlan.getByRole('button', { name: 'Cancel follow-up' }).count(), 1);
+  await followupPlan.getByRole('button', { name: 'Cancel follow-up' }).click();
+  await followupPlan.getByText('Cancelled', { exact: true }).waitFor();
+  assert.equal(first.owner, 'pilot', 'cancelling a plan must not take over or resume the chat');
+  assert.equal(posts.filter(post => post.path.endsWith('/control')).length, 0);
   await page.getByRole('button', { name: 'Take over', exact: true }).click();
   await page.getByRole('button', { name: 'Resume Mira' }).waitFor();
   assert.equal(posts.length, 4);
@@ -160,5 +177,5 @@ try {
   await page.getByText('Updates are unavailable.', { exact: false }).waitFor({ timeout: 15000 });
   assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'stale state must disable ownership action');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up cancellation', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
+  console.log(JSON.stringify({ passed: ['pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up acceptance vs delivery and skip reason', 'follow-up cancellation preserves ownership', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
 } finally { await browser?.close(); server.kill('SIGTERM'); }

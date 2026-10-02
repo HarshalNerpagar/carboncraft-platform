@@ -15,7 +15,7 @@ try{
  let failVideo=false;
  const time=new Date().toISOString(), brand={id:'brand-test',slug:'carboncraft',name:'CarbonCraft'},actor={id:'actor-test',name:'Sayali',role:'admin',is_active:true};
  const conv={id:'chat-test',customer:{id:'customer-test',name:'Demo customer',phone:'Synthetic customer',lead_status:'new_lead',lead_score:0},brand,channel:'whatsapp',status:'active',tags:[],created_at:time,last_customer_message_at:time,assigned_to_id:null};
- const state={session_id:'session-test',owner:'pilot',status:'active',summary:'Customer has ordered a metal card and wants our team to handle the transfer. Their advance is verified. Pickup address still needs phone confirmation.',summary_at:time,last_inbound_at:time,can_edit:true,can_verify_payment:true,window_open:true,runtime_ready:true,last_error:null,guidance:[],tasks:[{id:'task-test',title:'Verify pickup address',summary:'Customer chose doorstep pickup. Call to verify the saved address before booking.',status:'open',outcome:''}],orders:[{order_number:'DEMO-001',status:'confirmed',paid_inr:'1400',balance_inr:'2499',payment_needs_review:false,pickup_status:'verify_address'}],entries:[],actions:[{id:'run-test',status:'sent',error:null,created_at:time,reply:'Your order is confirmed. Our team will call to verify your pickup address.'}]};
+ const state={session_id:'session-test',owner:'pilot',status:'active',summary:'Customer has ordered a metal card and wants our team to handle the transfer. Their advance is verified. Pickup address still needs phone confirmation.',summary_at:time,last_inbound_at:time,can_edit:true,can_verify_payment:true,can_cancel_followups:true,followups:[{id:'followup-test',status:'scheduled',purpose:'silent_welcome',one_time:true,due_at:time,reason:'Offer a useful next step after the introduction.'}],window_open:true,runtime_ready:true,last_error:null,guidance:[],tasks:[{id:'task-test',title:'Verify pickup address',summary:'Customer chose doorstep pickup. Call to verify the saved address before booking.',status:'open',outcome:''}],orders:[{order_number:'DEMO-001',status:'confirmed',paid_inr:'1400',balance_inr:'2499',payment_needs_review:false,pickup_status:'verify_address'}],entries:[],actions:[{id:'run-test',status:'sent',error:null,created_at:time,reply:'Your order is confirmed. Our team will call to verify your pickup address.'}]};
  await page.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url());
   if(u.hostname==='media.invalid.test'){if(failVideo)return route.fulfill({status:404});return route.fulfill({contentType:'video/mp4',body:await readFile(fileURLToPath(new URL('../../new-website/public/videos/self-transfer-v1.mp4',import.meta.url)))});}
@@ -24,6 +24,7 @@ try{
    if(req.method()==='POST'&&!p.endsWith('/auth/refresh'))writes.push({path:p,body:req.postDataJSON()});
    if(p==='/auth/refresh')data={agent:actor};else if(p==='/auth/agents')data={agents:[actor]};else if(p==='/brands')data={brands:[brand]};
    else if(p==='/conversations/counts')data={all:1,unassigned:1,ad_slugs:[]};else if(p==='/conversations')data={items:[conv],total:1,page:1,total_pages:1};else if(p==='/conversations/chat-test')data=conv;
+   else if(p==='/customer-pilot/followups/followup-test/cancel'){state.followups[0].status='cancelled';state.followups[0].terminal_reason='staff_cancelled';data={status:'cancelled'};}
    else if(p==='/conversations/chat-test/mira')data=state;
    else if(p==='/conversations/chat-test/mira/handler')data={state:state.owner==='pilot'?'mira':'paused',label:state.owner==='pilot'?'Mira handling':'Mira paused',detail:'Current owner from the server',assigned_to:null,needs_attention:true,checked_at:time};
    else if(p.endsWith('/preview'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
@@ -46,7 +47,16 @@ try{
  await page.goto(base+'/inbox/carboncraft?conversation=chat-test');await open();assert.equal(writes.length,0);await page.getByTestId('conversation-handler').getByText('Mira handling',{exact:true}).waitFor();
  await page.getByLabel('Private instruction to Mira').fill('Please explain the next step and draft a concise reply.');await button('Ask Mira').click();await button('Review & send').waitFor();assert.equal(writes.length,1);assert(writes[0].body.request_key);await page.getByTestId('conversation-handler').getByText('Mira paused',{exact:true}).waitFor();
  await button('Review & send').click();assert.equal(writes.length,1);await button('Keep reviewing').click();
- await page.getByRole('button',{name:'Context & tasks'}).click();await button('Record outcome').click();await page.getByLabel('Outcome for Verify pickup address').fill('Address confirmed by phone. Booking still pending.');await button('Save outcome').click();await page.getByText('No outstanding Mira tasks.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Context & tasks'}).click();
+ const followupPlan=page.getByRole('region',{name:'Follow-up plan'});
+ await followupPlan.getByText('Reconnect after greeting',{exact:true}).waitFor();
+ await followupPlan.getByText('One-time outreach · chat ownership stays unchanged',{exact:true}).waitFor();
+ const ownerBeforeCancel=state.owner,controlBeforeCancel=writes.filter(x=>x.path.endsWith('/control')).length;
+ await followupPlan.getByRole('button',{name:'Cancel follow-up'}).click();
+ await followupPlan.getByText('Cancelled',{exact:true}).waitFor();
+ assert.equal(state.owner,ownerBeforeCancel);assert.equal(writes.filter(x=>x.path.endsWith('/control')).length,controlBeforeCancel);
+ await followupPlan.getByText('Reason: staff cancelled',{exact:true}).waitFor();
+ await button('Record outcome').click();await page.getByLabel('Outcome for Verify pickup address').fill('Address confirmed by phone. Booking still pending.');await button('Save outcome').click();await page.getByText('No outstanding Mira tasks.',{exact:true}).waitFor();
  await button('Add chat guidance').click();await page.getByLabel('Guidance for this chat').fill('The customer prefers concise Hindi updates.');await button('Save guidance').click();await page.getByText('Guidance saved for this chat. Mira is paused until you continue.',{exact:true}).waitFor();
  await page.getByLabel('Mira request type').selectOption('draft');await button('Review & send').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,1);assert.equal(writes.filter(x=>x.path.endsWith('/messages')).length,0);
  await button('Continue').click();assert.equal(state.owner,'human');await button('Continue with Mira').click();await page.getByText('Mira is handling this chat',{exact:true}).waitFor();await page.getByTestId('conversation-handler').getByText('Mira handling',{exact:true}).waitFor();
@@ -136,6 +146,6 @@ try{
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:63,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:69,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
 }finally{if(browser)await browser.close();server.kill();}

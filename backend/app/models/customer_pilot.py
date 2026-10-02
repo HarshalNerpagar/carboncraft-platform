@@ -2,7 +2,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +18,7 @@ class PilotSession(Base):
     revision: Mapped[int] = mapped_column(Integer, default=0)
     summary: Mapped[str] = mapped_column(Text, default="")
     lead: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    outreach_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -84,6 +85,13 @@ class PilotDesignJob(Base):
 
 class PilotFollowup(Base):
     __tablename__ = "customer_pilot_followups"
+    __table_args__ = (
+        UniqueConstraint('episode_id', 'step', name='uq_pilot_followup_episode_step'),
+        Index('ix_pilot_followup_due', 'status', 'due_at'),
+        Index('ix_pilot_followup_budget', 'recipient_key', 'reserved_at'),
+        Index('uq_pilot_followup_active_v2', 'session_id', unique=True,
+              postgresql_where=text("policy_version = 'v2' AND status IN ('scheduled', 'queued')")),
+    )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     session_id: Mapped[UUID] = mapped_column(ForeignKey("customer_pilot_sessions.id"), index=True)
     source_run_id: Mapped[UUID] = mapped_column(ForeignKey("customer_pilot_runs.id"), unique=True)
@@ -92,3 +100,17 @@ class PilotFollowup(Base):
     reason: Mapped[str] = mapped_column(Text)
     delivered_run_id: Mapped[UUID | None] = mapped_column(ForeignKey("customer_pilot_runs.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    policy_version: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    purpose: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    episode_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    step: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
+    recipient_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    terminal_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    reserved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    authorization: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

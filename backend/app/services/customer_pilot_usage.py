@@ -93,10 +93,11 @@ async def attempt_active(db, identifier, token):
     conv = await db.get(Conversation, session.conversation_id)
     active = (attempt.outcome == 'issued' and run and run.status == 'running'
         and run.leased_until and run.leased_until > pilot.now()
-        and session.status == 'active' and session.owner == 'pilot'
         and not pilot.runtime_blocked(cfg) and await pilot.scoped(db, cfg, conv))
-    if not attempt.design_job_id:
-        active = active and run.revision == session.revision
+    if attempt.design_job_id:
+        active = active and session.status == 'active' and session.owner == 'pilot'
+    else:
+        active = active and run.revision == session.revision and await pilot.run_owner_allowed(db, cfg, conv, session, run)
     return {'active': bool(active)}
 
 

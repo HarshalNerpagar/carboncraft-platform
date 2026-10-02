@@ -1,4 +1,5 @@
 import api from './api';
+import type { PilotFollowup } from './agentPilotApi';
 
 export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
@@ -14,6 +15,8 @@ export interface MiraOverview {
   session_id: string; owner: string; status: string; summary: string; summary_at: string | null;
   last_inbound_at: string | null; can_edit: boolean; window_open: boolean; runtime_ready: boolean; last_error: string | null;
   can_verify_payment?: boolean;
+  can_cancel_followups?: boolean;
+  followups?: PilotFollowup[];
   guidance: { id: string; guidance: string; author_id: string; recorded_at: string }[];
   tasks: { id: string; title: string; summary: string; status: string; outcome: string }[];
   orders: { order_number: string; status: string; paid_inr: string; balance_inr: string; payment_needs_review: boolean; pickup_status: string | null }[];

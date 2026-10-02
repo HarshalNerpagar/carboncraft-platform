@@ -175,10 +175,14 @@ async def overview(db, cid, actor):
             'sent_message_id': r.sent_message_id}
     runs = (await db.scalars(select(Run).where(Run.session_id == session.id)
         .order_by(Run.created_at.desc()).limit(6))).all()
+    from app.services.customer_pilot_followup_view import recent_by_session
+    followups = await recent_by_session(db, [session.id])
     return {'session_id': session.id, 'owner': session.owner, 'status': session.status,
         'summary': pilot.redact_sensitive_text(session.summary or ''), 'summary_at': session.last_reply_at,
         'last_inbound_at': session.last_inbound_at, 'can_edit': can_edit(conv, actor),
         'can_verify_payment': can_edit(conv, actor) and actor.role == AgentRole.ADMIN,
+        'can_cancel_followups': can_edit(conv, actor) and actor.role == AgentRole.ADMIN,
+        'followups': followups.get(session.id, []),
         'window_open': window_open(conv), 'runtime_ready': not pilot.runtime_blocked(cfg),
         'last_error': session.last_error, 'guidance': state['guidance'], 'tasks': state['tasks'],
         'orders': state['orders']['orders'], 'entries': [public(r) for r in rows],

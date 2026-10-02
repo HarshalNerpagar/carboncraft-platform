@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import DateTime, cast, select, update
+from sqlalchemy import DateTime, case, cast, select, update
 
 from app.models import Brand, Channel, Conversation, Customer, Message, MessageType, SenderType, SystemSettings
 from app.models.conversation import ConversationChannel, ConversationStatus
@@ -99,17 +99,32 @@ async def reset_context(db, sid):
     return cutoff
 
 
+async def run_owner_allowed(db, cfg, conv, session, run):
+    if session.owner == "pilot" and session.status == "active":
+        return True
+    from app.services.customer_pilot_followups import authorization_for_run
+    return await authorization_for_run(db, cfg, conv, session, run)
+
+
 async def fail_run(db, rid, token, code, metrics=None):
     conv, session, run = await leased_run(db, rid, token)
-    run.error, session.last_error = code, code
+    run.error = code
+    if not (run.proposal or {}).get('_followup_v2'):
+        session.last_error = code
     run.latency_ms = (metrics or {}).get("elapsed_ms")
-    if (session.owner != "pilot" or session.status != "active" or session.revision != run.revision
+    cfg = await config(db)
+    if (not await run_owner_allowed(db, cfg, conv, session, run) or session.revision != run.revision
         or conv.status == ConversationStatus.CLOSED or not session.last_inbound_at
         or session.last_inbound_at < now() - timedelta(hours=23)
         or not await scoped(db, await config(db), conv)):
         run.status, run.lease_token = "cancelled", None
         await db.commit()
         return {"status": "cancelled"}
+    if (run.proposal or {}).get('_followup_v2') and code in {'model_usage_limit', 'model_authentication'}:
+        from app.services.customer_pilot_followups import finish_without_send
+        await finish_without_send(db, run, code)
+        await db.commit()
+        return {'status': run.status}
     if code == "model_usage_limit":
         from app.services.customer_pilot_fallback import activate
         cfg = await config(db)
@@ -161,7 +176,7 @@ async def lock_session(db, sid):
 
 async def cancel_pending(db, session, reason):
     from app.services.customer_pilot_followups import cancel as cancel_followups
-    await cancel_followups(db, session)
+    await cancel_followups(db, session, reason)
     if reason not in {"newer_inbound", "verified_payment_received"}:
         from app.services.customer_pilot_designs import cancel
         await cancel(db, session, reason)
@@ -425,7 +440,7 @@ async def claim(db):
         run = (await db.execute(select(Run).where(Run.id == rid).with_for_update().execution_options(populate_existing=True))).scalar_one()
         if run.status not in {"running", "sending"} or run.leased_until >= now():
             continue
-        if session.owner != 'pilot' or session.status != 'active' or session.revision != run.revision:
+        if not await run_owner_allowed(db, cfg, conv, session, run) or session.revision != run.revision:
             run.status, run.lease_token = 'cancelled', None
             continue
         from app.services.customer_pilot_recovery import handoff
@@ -433,6 +448,9 @@ async def claim(db):
             await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == "attempting").values(status="unknown"))
             await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == "pending").values(status="cancelled"))
             await handoff(db, conv, session, run, 'interrupted_dispatch', status='unknown')
+        elif (run.proposal or {}).get('_followup_v2'):
+            from app.services.customer_pilot_followups import finish_without_send
+            await finish_without_send(db, run, 'worker_lease_expired', status='failed')
         else:
             await handoff(db, conv, session, run, 'worker_lease_expired')
     await db.commit()
@@ -445,19 +463,19 @@ async def claim(db):
         | (cast(Run.proposal['_onboarding_due_at'].astext, DateTime(timezone=True)) <= now()),
         Run.proposal['_retry_due_at'].astext.is_(None)
         | (cast(Run.proposal['_retry_due_at'].astext, DateTime(timezone=True)) <= now()))
-        .order_by(Run.created_at).limit(100))).all()
+        .order_by(case((Run.proposal['_followup_id'].astext.is_(None), 0), else_=1), Run.created_at).limit(100))).all()
     for rid, sid in candidates:
         await db.commit()
         conv, session = await lock_session(db, sid)
         run = (await db.execute(select(Run).where(Run.id == rid).with_for_update().execution_options(populate_existing=True))).scalar_one()
         if run.status != "queued":
             continue
-        if (session.owner != "pilot" or session.status != "active" or session.revision != run.revision
+        if (not await run_owner_allowed(db, cfg, conv, session, run) or session.revision != run.revision
             or conv.status == ConversationStatus.CLOSED or not session.last_inbound_at
             or session.last_inbound_at < now() - timedelta(hours=23) or not await scoped(db, cfg, conv)):
             run.status = "cancelled"
             continue
-        if await prepare_onboarding(db, cfg, conv, session, run):
+        if not (run.proposal or {}).get("_followup_id") and await prepare_onboarding(db, cfg, conv, session, run):
             if run.status != "queued":
                 # A guide dispatch is bounded like a payment dispatch; never
                 # send a whole candidate page during a single claim request.
@@ -477,11 +495,21 @@ async def claim(db):
                 runtime={"inference_skipped": True, "reason": "deterministic_payment_confirmation"})
             # Bound claim latency to one deterministic provider dispatch.
             return None
-        prompt, images = await prompt_for(db, session, include_images=True)
+        schema = PilotProposal.model_json_schema()
+        if (run.proposal or {}).get('_followup_v2'):
+            from app.services.customer_pilot_followups import dispatch_allowed, finish_without_send
+            if not await dispatch_allowed(db, cfg, conv, session, run):
+                await finish_without_send(db, run, 'eligibility_changed')
+                continue
+            from app.services.customer_pilot_followup_prompt import FollowupProposal, prompt_for as followup_prompt
+            prompt, images = await followup_prompt(db, run), []
+            schema = FollowupProposal.model_json_schema()
+        else:
+            prompt, images = await prompt_for(db, session, include_images=True)
         await db.commit()
         from app.services.customer_pilot_prompt import inference_payload
         return {"id": str(run.id), "lease_token": run.lease_token,
-            **inference_payload(prompt, images, PilotProposal.model_json_schema(), cfg["model"])}
+            **inference_payload(prompt, images, schema, cfg["model"])}
     await db.commit()
     return None
 
@@ -522,7 +550,7 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
     conv, session, run = await leased_run(db, rid, token)
     cfg = await config(db)
     from app.services.customer_pilot_followups import dispatch_allowed as followup_allowed
-    if model != cfg.get("model") or session.revision != run.revision or session.owner != "pilot" or session.status != "active" or not await scoped(db, cfg, conv) or not await followup_allowed(db, cfg, conv, session, run):
+    if model != cfg.get("model") or session.revision != run.revision or not await run_owner_allowed(db, cfg, conv, session, run) or not await scoped(db, cfg, conv) or not await followup_allowed(db, cfg, conv, session, run):
         run.status, run.lease_token = "cancelled", None
         await db.commit()
         return {"status": "cancelled"}
@@ -531,10 +559,30 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
         # their real inference metrics must not be labelled as skipped.
         return await complete_payment_confirmation(db, cfg, conv, session, run,
             runtime={"model": model, **(metrics or {})}, latency_ms=latency_ms)
+    followup_v2 = bool((run.proposal or {}).get('_followup_v2'))
     recovery = (run.proposal or {}).get('_recovery')
     validation_reason = 'proposal_schema'
     try:
-        proposal = PilotProposal.model_validate(raw)
+        if followup_v2:
+            from app.services.customer_pilot_followup_prompt import FollowupProposal, as_reply
+            checkin = FollowupProposal.model_validate(raw)
+            if checkin.decision != 'send':
+                from app.services.customer_pilot_followups import finish_without_send, record_turn_completion
+                if checkin.reason in {'customer_will_return', 'not_interested'}:
+                    # Save suppression without cancelling this run before its
+                    # explicit outcome is recorded.
+                    session.outreach_state = {'reason': checkin.reason, 'at': now().isoformat(),
+                        'last_inbound_at': session.last_inbound_at.isoformat()}
+                run.proposal = {**run.proposal, '_followup_decision': checkin.model_dump(),
+                    '_runtime': {'model': model, **(metrics or {})}}
+                run.latency_ms = latency_ms
+                await finish_without_send(db, run, checkin.reason,
+                    status='deferred' if checkin.decision == 'defer' else 'skipped')
+                await db.commit()
+                return {'status': run.status}
+            proposal = as_reply(checkin, session.summary)
+        else:
+            proposal = PilotProposal.model_validate(raw)
         followup_id = (run.proposal or {}).get("_followup_id")
         if followup_id:
             from app.models.customer_pilot import PilotFollowup
@@ -558,8 +606,8 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
                 or proposal.shipping_address or proposal.order_change or proposal.lead
                 or not await may_end_turn(db, session, run, proposal.turn_completion)):
                 raise ValueError("Silence is only allowed for a completed closing acknowledgement")
-            from app.services.customer_pilot_followups import cancel
-            await cancel(db, session)
+            from app.services.customer_pilot_followups import record_turn_completion
+            await record_turn_completion(db, session, proposal.turn_completion.reason if proposal.turn_completion else 'acknowledgement')
             run.proposal = {**proposal.model_dump(), "_response_mode": "no_reply", **({'_recovery': recovery} if recovery else {}),
                 "_runtime": {"model": model, **(metrics or {})}}
             run.latency_ms, run.status, run.lease_token, run.error = latency_ms, "no_reply", None, None
@@ -593,7 +641,7 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
     run.proposal = {**proposal.model_dump(), **({'_recovery': recovery} if recovery else {}), "_runtime": {"model": model, **(metrics or {})}}
     run.error = None
     if followup_id:
-        run.proposal = {**run.proposal, "_followup_id": followup_id}
+        run.proposal = {**run.proposal, "_followup_id": followup_id, **({"_followup_v2": True} if followup_v2 else {})}
     run.quote = {**asdict(quote), "spec": quote.spec.model_dump()} if quote else None
     run.latency_ms = latency_ms
     if proposal.shipping_address and cfg.get("mode") != "production":
@@ -658,8 +706,11 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             db.add(Task(id=uuid4(), session_id=session.id, run_id=run.id, kind="callback", title="Customer requested an agent", summary=proposal.memory_summary or "Please review the conversation.", status="open"))
     run.status = "sending"
     run.leased_until = now() + timedelta(seconds=180)
-    session.summary, session.last_error = proposal.memory_summary, None
+    if not followup_v2:
+        session.summary, session.last_error = proposal.memory_summary, None
     if proposal.lead:
+        from app.services.customer_pilot_followups import record_sales_intent
+        await record_sales_intent(db, session, proposal.lead.model_dump())
         assessment = {**proposal.lead.model_dump(), "source": "model_assessment", "updated_at": now().isoformat()}
         session.lead = {**session.lead, "model_suggestion": assessment} if (session.lead or {}).get("source") == "staff_review" else assessment
         from app.models.customer import LeadStatus
@@ -737,7 +788,7 @@ async def dispatch(db, rid):
             await mark_dispatch(db, row.payload, "cancelled")
             await db.commit()
             continue
-        if (run.status != "sending" or session.status != "active" or session.owner != "pilot" or session.revision != run.revision
+        if (run.status != "sending" or not await run_owner_allowed(db, cfg, conv, session, run) or session.revision != run.revision
             or conv.status == ConversationStatus.CLOSED or not session.last_inbound_at
             or session.last_inbound_at < now() - timedelta(hours=23)
             or not await scoped(db, cfg, conv) or not await followup_allowed(db, cfg, conv, session, run)):
@@ -746,6 +797,8 @@ async def dispatch(db, rid):
             continue
         from app.services.customer_pilot_payments import mark_dispatch
         row.status = "attempting"
+        from app.services.customer_pilot_followups import mark_attempt
+        await mark_attempt(db, run)
         await mark_dispatch(db, row.payload, "attempting")
         await db.commit()  # Durable evidence BEFORE any provider call.
         # Recheck ownership under the same lock used by inbound/human reply, and
@@ -753,7 +806,7 @@ async def dispatch(db, rid):
         conv, session = await lock_session(db, initial.session_id)
         run = await db.get(Run, rid, populate_existing=True)
         cfg = await config(db)
-        if (run.status != "sending" or session.owner != "pilot" or session.status != "active" or session.revision != run.revision
+        if (run.status != "sending" or not await run_owner_allowed(db, cfg, conv, session, run) or session.revision != run.revision
             or (row.payload.get("_payment_id") and not payment_dispatch_enabled(cfg, row.payload))
             or conv.status == ConversationStatus.CLOSED or not session.last_inbound_at
             or session.last_inbound_at < now() - timedelta(hours=23) or not await scoped(db, cfg, conv)
@@ -818,6 +871,9 @@ async def dispatch(db, rid):
     if run.status == "sending":
         states = (await db.execute(select(Outbound.status).where(Outbound.run_id == rid))).scalars().all()
         run.status, run.lease_token = ("sent" if states and all(s == "sent" for s in states) else "cancelled"), None
+        if run.status == "sent":
+            from app.services.customer_pilot_followups import plan_after_sent
+            await plan_after_sent(db, await config(db), conv, session, run)
         if run.status == "sent" and run.proposal.get("request_human"):
             session.status, session.owner = "paused", "human"
     await db.commit()

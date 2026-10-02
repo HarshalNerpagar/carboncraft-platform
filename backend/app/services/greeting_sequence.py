@@ -19,6 +19,8 @@ from app.core.database import async_session_maker
 from app.integrations.whatsapp_client import whatsapp_client_for
 from app.models import Brand, Channel, Conversation, Customer, Message, SenderType
 from app.models.conversation import ConversationChannel, ConversationStatus
+from app.models.customer_pilot import PilotSession
+from app.models.qualification import QualificationSession
 from app.queue.client import get_arq_pool
 from app.services.catalogue import wa_welcome_for
 from app.services.greeting_click_tracking import create_tracking_url, token_from_url, record_greeting_sent
@@ -69,6 +71,7 @@ async def start_sequence(db, service, channel, customer, conversation, brand, *,
     url = create_tracking_url(preview=preview, run_id=run_id)
     state = dict(run_id=run_id, conversation_id=str(conversation.id), channel_id=str(channel.id),
                  customer_id=str(customer.id), brand_id=str(brand.id), preview=preview,
+                 source_inbound_at=conversation.last_customer_message_at.isoformat(),
                  created_at=datetime.now(timezone.utc).isoformat(), video_accepted_at=None,
                  video_wamid=None, tracking_url=url, status="reserved")
     key = PREFIX + run_id
@@ -97,6 +100,59 @@ async def start_sequence(db, service, channel, customer, conversation, brand, *,
     return state
 
 
+async def _locked_catalogue_context(db, state):
+    """Use the same recipient lock as inbound/takeover, held through each send.
+
+    Logging commits after a card, so the next card must acquire and check again.
+    A legacy queued job never takes over an enrolled Mira conversation.
+    """
+    conv = await db.scalar(select(Conversation).where(
+        Conversation.id == UUID(state["conversation_id"])).with_for_update()
+        .execution_options(populate_existing=True))
+    channel = await db.get(Channel, UUID(state["channel_id"]), populate_existing=True)
+    customer = await db.get(Customer, UUID(state["customer_id"]), populate_existing=True)
+    brand = await db.get(Brand, UUID(state["brand_id"]), populate_existing=True)
+    context = (conv, channel, customer, brand)
+    if not all(context):
+        return context, "missing_context"
+    if (conv.channel_id != channel.id or conv.customer_id != customer.id or
+        conv.brand_id != brand.id or channel.brand_id != brand.id or brand.slug != "carboncraft" or
+        not channel.is_active or channel.channel_type != ConversationChannel.WHATSAPP):
+        return context, "scope_changed"
+    if not window_open(conv, datetime.now(timezone.utc)):
+        return context, "window_closed"
+    phone = to_wa_send_number(customer.phone or "")
+    if state.get("preview"):
+        # Explicit founder previews retain their existing owner-only exception.
+        return context, None if phone == OWNER_PHONE and channel.phone_number_id == "905436155992099" else "preview_scope"
+    if not await sequence_enabled() or not channel.greeting_enabled:
+        return context, "sequence_disabled"
+    if conv.status == ConversationStatus.CLOSED:
+        return context, "conversation_closed"
+    if await db.scalar(select(PilotSession.id).where(PilotSession.conversation_id == conv.id).limit(1)):
+        return context, "mira_session"
+    if conv.assigned_to_id or conv.status == ConversationStatus.ESCALATED:
+        return context, "human_owned"
+    legacy = await db.scalar(select(QualificationSession).where(
+        QualificationSession.conversation_id == conv.id))
+    if legacy and (legacy.status in {"stopped", "handoff", "paused", "error"}
+        or (legacy.state or {}).get("owner") == "human" or (legacy.state or {}).get("suppression")):
+        return context, "legacy_suppressed"
+    started = datetime.fromisoformat(state.get("created_at") or state["video_accepted_at"])
+    source_inbound = datetime.fromisoformat(state.get("source_inbound_at") or started.isoformat())
+    if conv.last_customer_message_at and conv.last_customer_message_at > source_inbound:
+        return context, "newer_inbound"
+    if conv.last_agent_reply_at and conv.last_agent_reply_at >= started:
+        return context, "human_replied"
+    # Also inspect actual rows: delayed/out-of-order inbound can leave the cached
+    # latest timestamp unchanged, and agent_id is authoritative human authorship.
+    if await db.scalar(select(Message.id).where(Message.conversation_id == conv.id,
+        Message.created_at >= started,
+        (Message.sender_type == SenderType.CUSTOMER) | Message.agent_id.is_not(None)).limit(1)):
+        return context, "conversation_progressed"
+    return context, None
+
+
 async def send_greeting_designs_task(ctx, run_id):
     from app.services.welcome_service import _log_and_broadcast
     from app.services.whatsapp_service import WhatsAppService
@@ -119,47 +175,41 @@ async def send_greeting_designs_task(ctx, run_id):
     if age > 3600:
         return
     async with async_session_maker() as db:
-        conv = await db.get(Conversation, UUID(state["conversation_id"]))
-        channel = await db.get(Channel, UUID(state["channel_id"]))
-        customer = await db.get(Customer, UUID(state["customer_id"]))
-        brand = await db.get(Brand, UUID(state["brand_id"]))
-        if not all((conv,channel,customer,brand)):
-            return
-        if (conv.channel_id != channel.id or conv.customer_id != customer.id or
-            channel.brand_id != brand.id or brand.slug != "carboncraft" or
-            not channel.is_active or channel.channel_type != ConversationChannel.WHATSAPP or
-            not window_open(conv,datetime.now(timezone.utc))):
-            return
-        phone = to_wa_send_number(customer.phone or "")
-        if state["preview"]:
-            if phone != OWNER_PHONE or channel.phone_number_id != "905436155992099":
-                return
-        elif (not await sequence_enabled() or not channel.greeting_enabled or
-              conv.status == ConversationStatus.CLOSED):
-            return
-        video = (await db.execute(select(Message).where(
-            Message.whatsapp_message_id == state["video_wamid"]))).scalar_one_or_none()
-        if video and video.delivery_status == "failed":
-            return
         cfg = wa_welcome_for("carboncraft")
         cards = [("designs",cfg.cat_body,cfg.cat_button,cfg.cat_url,cfg.cat_image_url,cfg.cat_summary),
                  *[("amex",c.body,c.button,c.url,c.image_url,c.summary) for c in cfg.extra_cards]]
-        # Avoid repeating catalogue links already sent by an agent/AI during the wait.
-        existing = (await db.execute(select(Message).where(
-            Message.conversation_id == conv.id, Message.sender_type != SenderType.CUSTOMER,
-            Message.created_at >= datetime.fromisoformat(accepted),
-        ))).scalars().all()
         for part,body,button,url,image,summary in cards:
+            (conv,channel,customer,brand), reason = await _locked_catalogue_context(db, state)
+            if reason:
+                state.update(status="cancelled", cancel_reason=reason,
+                             cancelled_at=datetime.now(timezone.utc).isoformat())
+                await pool.set(PREFIX+run_id,json.dumps(state),ex=TTL)
+                return
+            video = (await db.execute(select(Message).where(
+                Message.conversation_id == conv.id,
+                Message.whatsapp_message_id == state["video_wamid"]))).scalar_one_or_none()
+            if video and video.delivery_status == "failed":
+                state.update(status="cancelled", cancel_reason="video_failed",
+                             cancelled_at=datetime.now(timezone.utc).isoformat())
+                await pool.set(PREFIX+run_id,json.dumps(state),ex=TTL)
+                return
+            # Recheck each card after the previous logging commit released its lock.
+            existing = (await db.execute(select(Message).where(
+                Message.conversation_id == conv.id, Message.sender_type != SenderType.CUSTOMER,
+                Message.created_at >= datetime.fromisoformat(accepted),
+            ))).scalars().all()
             if any(m.delivery_status != "failed" and
                    (url in m.content or summary in m.content or
                     ((link := tracked_link(m)) is not None and link.kind == part)) for m in existing):
+                await db.commit()
                 continue
             claim = f"{PREFIX}{run_id}:{part}"
             if not await pool.set(claim,"attempting",nx=True,ex=TTL):
+                await db.commit()
                 continue
             tracked_url = create_tracking_url(preview=state["preview"], run_id=run_id, kind=part)
             response = await whatsapp_client_for(channel).send_cta_url_once(
-                to=phone,body_text=body,button_text=button,url=tracked_url,header_image_url=image)
+                to=to_wa_send_number(customer.phone or ""),body_text=body,button_text=button,url=tracked_url,header_image_url=image)
             wamid = (response.get("messages") or [{}])[0].get("id")
             if not wamid:
                 raise RuntimeError("Design greeting missing provider acceptance")

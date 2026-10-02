@@ -159,6 +159,10 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
             run = await db.get(Run, rid, populate_existing=True)
             if run.status != "queued" or not await pilot.scoped(db, cfg, conv):
                 continue
+            if (run.proposal or {}).get('_followup_v2'):
+                from app.services.customer_pilot_followups import finish_without_send
+                await finish_without_send(db, run, 'runtime_unavailable')
+                continue
             await pilot.cancel_pending(db, session, "runtime_unavailable")
             session.status, session.owner, conv.needs_attention = "paused", "human", True
             db.add(Task(id=uuid4(), session_id=sid, run_id=rid, kind="other", status="open",

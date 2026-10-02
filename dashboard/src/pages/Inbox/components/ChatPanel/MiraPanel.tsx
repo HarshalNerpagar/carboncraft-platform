@@ -1,11 +1,14 @@
 import { useId, useRef, useState } from 'react';
 import { Dialog, DialogBackdrop, DialogPanel } from '@headlessui/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Check, LockKeyhole, Pause, Play, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Check, Clock3, LockKeyhole, Pause, Play, Sparkles, X } from 'lucide-react';
 import { isAxiosError } from 'axios';
 import { useMediaQuery } from '../../../../hooks/useMediaQuery';
 import { miraApi } from '../../../../services/miraApi';
 import type { MiraOverview } from '../../../../services/miraApi';
+import { cancelPilotFollowup } from '../../../../services/agentPilotApi';
+import FollowupPlan from '../../../../components/FollowupPlan';
+import { followupTime, nextFollowup } from '../../../../utils/followups';
 import MiraEntryCard from './MiraEntryCard';
 import MiraTimeline from './MiraTimeline';
 import MiraTextarea from './MiraTextarea';
@@ -48,10 +51,11 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
   const data = query.data;
   const tasks = data?.tasks.filter(t => ['open', 'in_progress'].includes(t.status)) || [];
   const drafts = [...(data?.entries || [])].filter(e => ['draft', 'design'].includes(e.kind)).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  const disabled = busy || !data?.can_edit;
+  const disabled = busy || !data?.can_edit || query.isError;
+  const plannedFollowup = nextFollowup(data?.followups);
   const active = data?.owner === 'pilot' && data?.status === 'active';
   async function refresh() {
-    await Promise.all([queryClient.invalidateQueries({ queryKey: ['mira', conversationId] }), queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }), queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] }), queryClient.invalidateQueries({ queryKey: ['conversation-counts'] })]);
+    await Promise.all([queryClient.invalidateQueries({ queryKey: ['mira', conversationId] }), queryClient.invalidateQueries({ queryKey: ['customer-pilot'] }), queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }), queryClient.invalidateQueries({ queryKey: ['infinite-conversations'] }), queryClient.invalidateQueries({ queryKey: ['conversation-counts'] })]);
   }
   async function act(action: () => Promise<unknown>, success?: string) {
     if (inFlight.current) return;
@@ -94,6 +98,7 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
             <button disabled={disabled} onClick={() => active ? control('pause') : setShowContinue(!showContinue)} className={smallButton}>{active ? <span className="flex items-center gap-1"><Pause size={12} /> Take over</span> : <span className="flex items-center gap-1"><Play size={12} /> Continue</span>}</button></div>
             {showContinue && <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs text-indigo-900"><p>Mira will handle future customer messages with the saved guidance. This releases the chat’s human assignment. No draft or old request is sent.</p><button disabled={disabled || !data.runtime_ready || data.status === 'stopped'} onClick={() => control('continue')} className="mt-2 rounded-lg bg-indigo-600 px-3 py-2 font-medium text-white disabled:opacity-40">Continue with Mira</button></div>}
             <div className="mt-2 flex gap-5 text-xs"><button aria-pressed={tab === 'work'} onClick={() => setTab('work')} className={`pb-1 ${tab === 'work' ? 'border-b-2 border-indigo-600 font-semibold text-indigo-700' : 'text-slate-500'}`}>Private conversation</button><button aria-pressed={tab === 'overview'} onClick={() => setTab('overview')} className={`flex items-center gap-2 pb-1 ${tab === 'overview' ? 'border-b-2 border-indigo-600 font-semibold text-indigo-700' : 'text-slate-500'}`}>Context & tasks {tasks.length > 0 && <span className="rounded-full bg-amber-100 px-1.5 text-xs text-amber-800">{tasks.length}</span>}</button></div>
+            {plannedFollowup && tab === 'work' && <button type="button" onClick={() => setTab('overview')} className="mt-1 flex w-full items-center gap-1.5 rounded py-1 text-left text-[11px] text-blue-700 hover:text-blue-900"><Clock3 size={12} className="shrink-0" /><span className="truncate">Follow-up {plannedFollowup.status === 'needs_review' ? 'needs review' : 'planned'} · {followupTime(plannedFollowup.due_at)} IST</span></button>}
           </>}
         </div>
         <div className="shrink-0 space-y-2 bg-white px-4 [&:has(>*)]:py-2">
@@ -109,6 +114,7 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
           {drafts.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5"><h3 className="text-sm font-semibold text-slate-800">Work through this chat together</h3><p className="mt-2 text-sm leading-relaxed text-slate-500">Ask a question, prepare a customer reply, or assign an order task. Review the result here before anything is sent.</p><button disabled={disabled} onClick={() => setInstruction('Summarise what this customer needs, what is still pending, and draft a helpful next reply if one is needed.')} className="mt-4 rounded-lg bg-slate-100 px-3 py-2 text-left text-xs text-slate-600">What does this customer need next?</button></div> : <><p className="text-center text-[10px] text-slate-400">Recent private conversation · oldest to newest</p>{drafts.map(entry => <MiraEntryCard key={entry.id} entry={entry} conversationId={conversationId} disabled={disabled || !data.window_open} canVerifyPayment={!!data.can_verify_payment} onExecute={execute} onSend={send} onReuse={text => { setInstruction(text); setMode('draft'); document.getElementById(`${titleId}-instruction`)?.focus(); }} onReview={id => act(() => miraApi.review(conversationId, id), 'Preview kept for the current chat. Review the image and caption before sending.')} />)}</>}
         </MiraTimeline>}
         {tab === 'overview' && data && <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+            <FollowupPlan items={data.followups} disabled={disabled} onCancel={data.can_cancel_followups ? id => { void act(() => cancelPilotFollowup(id), 'Follow-up cancelled. Chat ownership is unchanged.'); } : undefined} />
             {data.orders.map(order => <section key={order.order_number} className="rounded-xl border border-slate-200 bg-white p-3"><h3 className="text-sm font-semibold text-slate-800">{order.order_number}</h3><p className="mt-1 text-xs text-slate-500">Recorded status: {order.status.replaceAll('_', ' ')}</p><p className="mt-2 text-sm text-slate-700">₹{order.paid_inr} received · ₹{order.balance_inr} balance</p>{order.payment_needs_review && <p className="mt-1 text-xs text-amber-800">Payment needs verification</p>}{order.pickup_status && <p className="mt-1 text-xs text-slate-500">Pickup: {order.pickup_status.replaceAll('_', ' ')}</p>}</section>)}
             <section className="space-y-2"><h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Team tasks · {tasks.length} open</h3>{tasks.length ? tasks.map(task => <TaskCard key={task.id} task={task} disabled={disabled} onResolve={(id, text) => act(() => miraApi.resolve(conversationId, id, text, crypto.randomUUID()), 'Outcome recorded. Request a draft if the customer needs an update.')} />) : <p className="text-sm text-slate-500">No outstanding Mira tasks.</p>}</section>
             <section className="rounded-xl border border-indigo-200 bg-indigo-50 p-3"><h3 className="text-sm font-semibold text-indigo-900">Give Mira an order task</h3><p className="mt-1 text-xs leading-relaxed text-slate-600">Record a QR advance, add pickup, or send the details form. You review the exact change before it runs.</p><button disabled={disabled} onClick={() => { setTab('work'); setMode('task'); }} className={`${smallButton} mt-3`}>Assign a task to Mira</button></section>
