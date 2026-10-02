@@ -2,6 +2,10 @@
 
 Updated 29 September 2026 from the founder's direct answers and pricing follow-up. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. They have not yet been wired into a deployed agent or changed website pricing.
 
+## Follow-up timing clarification, 2 October 2026
+
+Founder selected **“Any time while the WhatsApp window is open”** for unsolicited India sales follow-ups. This authorizes any-time scheduling for the proposed new policy, rather than a default quiet-hours restriction. Customer-requested timing, opt-outs, ownership, actual sending eligibility and frequency limits still apply. Incoming customer replies continue as usual. The current engine's 09:00–20:00 IST restriction is unchanged until implementation. The proposed cadence and mechanism are documented in [FOLLOWUP-ARCHITECTURE-2026-10-02.md](FOLLOWUP-ARCHITECTURE-2026-10-02.md); they are not yet deployed.
+
 ## Full service and courier charges
 
 - Doorstep collection of the customer's original card is optional and costs **₹400 extra**.
