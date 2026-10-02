@@ -8,7 +8,7 @@ The founder approved implementation and explicitly authorized one recovery messa
 
 ## Follow-up timing clarification, 2 October 2026
 
-Founder selected **“Any time while the WhatsApp window is open”** for unsolicited India sales follow-ups. This authorizes any-time scheduling for the proposed new policy, rather than a default quiet-hours restriction. Customer-requested timing, opt-outs, ownership, actual sending eligibility and frequency limits still apply. Incoming customer replies continue as usual. The current engine's 09:00–20:00 IST restriction is unchanged until implementation. The proposed cadence and mechanism are documented in [FOLLOWUP-ARCHITECTURE-2026-10-02.md](FOLLOWUP-ARCHITECTURE-2026-10-02.md); they are not yet deployed.
+Founder selected **“Any time while the WhatsApp window is open”** for unsolicited India sales follow-ups. This authorizes any-time scheduling for the proposed new policy, rather than a default quiet-hours restriction. Customer-requested timing, opt-outs, ownership, actual sending eligibility and frequency limits still apply. Incoming customer replies continue as usual. At the time of this research the engine still used 09:00–20:00 IST. The 3 October implementation above supersedes that restriction. The original cadence and mechanism are documented in [FOLLOWUP-ARCHITECTURE-2026-10-02.md](FOLLOWUP-ARCHITECTURE-2026-10-02.md).
 
 ## Full service and courier charges
 
