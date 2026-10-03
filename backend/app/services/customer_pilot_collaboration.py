@@ -178,7 +178,9 @@ async def overview(db, cid, actor):
     followups = await recent_by_session(db, [session.id])
     from app.services.customer_pilot_staff_control import dispatch_pending
     operation_pending = await dispatch_pending(db, session)
-    return {'operation_pending': operation_pending,
+    from app.services import customer_pilot_handback as handback
+    return {'handling': {**handback.view(session), 'enabled': handback.enabled(cfg)},
+        'operation_pending': operation_pending,
         'operation_blocked_reason': ('A customer action is sending or needs delivery review. The current handler is unchanged; automatic replies wait until it is resolved.' if operation_pending else None),
         'session_id': session.id, 'owner': session.owner, 'status': session.status,
         'summary': pilot.redact_sensitive_text(session.summary or ''), 'summary_at': session.last_reply_at,
@@ -197,9 +199,13 @@ def window_open(conv):
     return bool(conv.last_customer_message_at and conv.last_customer_message_at > pilot.now() - timedelta(hours=23))
 
 
-async def control(db, cid, actor, action, key):
+async def control(db, cid, actor, action, key, *, reason=None):
     conv, session, cfg = await access(db, cid, actor, write=True)
-    previous = await repeat(db, session, actor, key, action, '')
+    from app.services import customer_pilot_handback as handback
+    content = (reason or '').strip() if action == 'hold' else ''
+    if action == 'hold' and (not handback.enabled(cfg) or not 3 <= len(content) <= 240):
+        raise HTTPException(422, 'Add a short reason for keeping this chat with your team.')
+    previous = await repeat(db, session, actor, key, action, content)
     if previous:
         return {'status': previous.status}
     if action == 'continue':
@@ -217,19 +223,26 @@ async def control(db, cid, actor, action, key):
             uncertain = any(any(step.get('status') in {'sending', 'unknown'} for step in (e.result or {}).get('notifications', [])) for e in failed_actions)
         if uncertain:
             raise HTTPException(409, 'Review the uncertain send before continuing automatically.')
-        if session.owner == 'pilot' and session.status == 'active' and not conv.assigned_to_id:
+        if session.owner == 'pilot' and session.status == 'active' and (handback.enabled(cfg) or not conv.assigned_to_id):
             return {'status': session.status}
-        await pilot.cancel_pending(db, session, 'staff_continue')
-        session.status, session.owner = 'active', 'pilot'
-        conv.ai_handled, conv.assigned_to_id = True, None
+        if handback.enabled(cfg):
+            if not await handback.resume(db, conv, session, cfg, actor_id=actor.id,
+                reason='staff_continue', recover_pending=True):
+                raise HTTPException(409, 'A previous action needs delivery review before Mira can continue.')
+        else:
+            await pilot.cancel_pending(db, session, 'staff_continue')
+            session.status, session.owner = 'active', 'pilot'
+            conv.ai_handled, conv.assigned_to_id = True, None
         from app.models.conversation_lock import ConversationLock
         from sqlalchemy import delete
         await db.execute(delete(ConversationLock).where(ConversationLock.conversation_id == cid))
+    elif action == 'hold':
+        await handback.hold(db, conv, session, cfg, actor_id=actor.id, reason=content)
     else:
         await pause(db, conv, session, actor)
     await db.execute(update(Entry).where(Entry.session_id == session.id,
         Entry.status.in_(['queued', 'running', 'ready']), Entry.kind == 'draft').values(status='stale', lease_token=None))
-    db.add(Entry(session_id=session.id, actor_id=actor.id, request_key=key, kind=action, content='', status='recorded'))
+    db.add(Entry(session_id=session.id, actor_id=actor.id, request_key=key, kind=action, content=content, status='recorded'))
     await db.commit()
     return {'status': session.status}
 

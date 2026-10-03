@@ -56,7 +56,8 @@ async def completion_context(db, session, run):
     if (not trigger or trigger.sender_type != SenderType.CUSTOMER
         or trigger.conversation_id != session.conversation_id):
         return blocked
-    scope_start = pilot.context_start(await pilot.config(db), session)
+    cfg = await pilot.config(db)
+    scope_start = pilot.context_start(cfg, session)
     latest = await db.scalar(select(Message).where(Message.conversation_id == session.conversation_id,
         Message.sender_type.in_([SenderType.AI, SenderType.AGENT]),
         Message.created_at >= scope_start, Message.created_at <= trigger.created_at)
@@ -71,6 +72,7 @@ async def completion_context(db, session, run):
             PilotOutbound.provider_id.is_not(None)).limit(1))).first()
     previous, outbound = sent if sent else (None, None)
     staff_entry = None
+    direct_human = False
     if not sent:
         # A reviewed reply/action is an actual customer-visible boundary too.
         # Private notes, drafts and ambiguous notification attempts are not.
@@ -84,9 +86,22 @@ async def completion_context(db, session, run):
                 & PilotStaffEntry.result['notifications'].contains([
                     {'status': 'sent', 'message_id': str(latest.id)}]),
             )).limit(1))
-        if not staff_entry:
-            # Do not step past a later human question to silence a yes against
-            # an older Mira answer. Ordinary human sends remain conservative.
+        if not staff_entry and cfg.get('auto_handback_enabled') is True:
+            # An agent_id alone also appears on reviewed drafts and operational
+            # notifications. Only a completed direct-send reservation proves
+            # that this exact message was the human's customer-facing reply.
+            manual = (session.handback_state or {}).get('manual_send') or {}
+            private_evidence = await db.scalar(select(PilotStaffEntry.id).where(or_(
+                PilotStaffEntry.sent_message_id == latest.id,
+                PilotStaffEntry.result['notifications'].contains([{'message_id': str(latest.id)}]),
+            )).limit(1))
+            direct_human = bool(not private_evidence and latest.sender_type == SenderType.AGENT
+                and latest.agent_id is not None and manual.get('status') == 'sent'
+                and manual.get('message_id') == str(latest.id))
+        if not staff_entry and not direct_human:
+            # Unattributed automation is not evidence that a teammate answered
+            # the customer. A provider-accepted, attributed manual answer is:
+            # use that exact message below rather than an older Mira reply.
             return blocked
     cutoff = max(latest.created_at, session.last_reply_at or latest.created_at, scope_start)
     ended_at = await db.scalar(select(Message.created_at).join(PilotRun, PilotRun.message_id == Message.id)
@@ -124,6 +139,7 @@ async def completion_context(db, session, run):
     staff_result = (staff_entry.result or {}) if staff_entry else {}
     question_or_offer = bool('?' in (latest.content or '') or proposal.get('_payment_offer') or payload.get('_payment_offer'))
     pending_approval = bool(question_or_offer or latest.message_type != MessageType.TEXT
+        or (direct_human and semantic_action_required(latest.content or ''))
         or proposal.get('design_request') or proposal.get('design_ids')
         or proposal.get('_source') == 'design_preview'
         or payload.get('_payment_id')

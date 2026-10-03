@@ -21,6 +21,33 @@ from app.services.customer_pilot_followup_view import recent_by_session as recen
 router = APIRouter(prefix="/customer-pilot", tags=["Sales and support desk"], dependencies=[Depends(require_admin)])
 
 
+@router.get('/handback-waiting')
+async def handback_waiting(db=Depends(get_db)):
+    """Read-only bounded ownership desk; no model work or historical replay."""
+    from app.models import Agent
+    from app.services import customer_pilot_handback as handback
+    cfg = await pilot.config(db)
+    rows = (await db.execute(select(Session, Conversation, Customer, Agent.name)
+        .join(Conversation, Conversation.id == Session.conversation_id)
+        .join(Customer, Customer.id == Conversation.customer_id)
+        .outerjoin(Agent, Agent.id == Conversation.assigned_to_id)
+        .where(Conversation.brand_id == cfg.get('brand_id'),
+            Conversation.channel_id == cfg.get('channel_id'),
+            Session.owner == 'human', Session.status != 'stopped',
+            Conversation.status != 'closed')
+        .order_by(Session.handback_state['waiting_since'].astext.asc().nullslast(),
+            Session.last_inbound_at.asc().nullslast()).limit(100))).all()
+    items = []
+    for session, conv, customer, assigned in rows:
+        if not await pilot.scoped(db, cfg, conv):
+            continue
+        items.append({'conversation_id': str(conv.id), 'customer_name': customer.name,
+            'owner': session.owner, 'session_status': session.status,
+            'assigned_to': assigned, 'handling': handback.view(session, cfg),
+            'last_inbound_at': session.last_inbound_at, 'needs_attention': conv.needs_attention})
+    return {'enabled': handback.enabled(cfg), 'limit': 100, 'items': items}
+
+
 @router.get('/pickups')
 async def pickups(db=Depends(get_db)):
     from app.models.order_pickup import OrderPickupTask
@@ -243,6 +270,20 @@ async def cancel_followup(followup_id: UUID, db=Depends(get_db)):
 @router.post("/sessions/{session_id}/control")
 async def control(session_id: UUID, body: Control, db=Depends(get_db)):
     conv, session = await pilot.lock_session(db, session_id)
+    from app.services import customer_pilot_handback as handback
+    cfg = await pilot.config(db)
+    if handback.enabled(cfg):
+        if body.action == 'resume':
+            if (session.status == 'stopped' or conv.status == 'closed' or pilot.runtime_blocked(cfg)
+                or (cfg.get('runtime_health') or {}).get('state') in {'usage_limit', 'authentication'}
+                or session.owner == 'legacy' or not await pilot.scoped(db, cfg, conv)):
+                raise HTTPException(409, 'This conversation cannot resume automatically. Review its current state.')
+            if not await handback.resume(db, conv, session, cfg, reason='admin_resume', recover_pending=True):
+                raise HTTPException(409, 'A previous action needs delivery review before Mira can continue.')
+        else:
+            await handback.hold(db, conv, session, cfg, reason='Explicit pause from Agent Pilot')
+        await db.commit()
+        return {'status': session.status}
     if body.action == "resume":
         cfg = await pilot.config(db)
         if session.owner == "legacy" or session.status == "fallback":

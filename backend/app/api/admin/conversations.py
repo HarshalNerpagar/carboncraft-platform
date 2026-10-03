@@ -1138,10 +1138,9 @@ async def send_message(
     whatsapp_message_id = None
     instagram_message_id = None
     channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
-    if channel_type == "whatsapp":
-        from app.services.qualification_live import human_takeover
-        await human_takeover(db, conv_uuid, agent_id=current_agent.id)
-        await db.commit()
+    from app.services import customer_pilot_manual_send as manual_send
+    manual_token = await manual_send.begin(db, conv_uuid, current_agent.id) if channel_type == "whatsapp" else None
+    message_attempted = False
     try:
         if channel_type == "instagram":
             igsid = conv.customer.instagram_id
@@ -1159,15 +1158,20 @@ async def send_message(
             # WhatsApp: format phone with country code and send from the brand's number.
             phone = to_wa_send_number(conv.customer.phone)
             wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
-            wa_response = await wa_client.send_text_message(
+            message_attempted = True
+            wa_response = await manual_send.provider_call(wa_client, "send_text_message", reserved=bool(manual_token),
                 to=phone,
                 message=request.content,
                 reply_to_whatsapp_id=reply_to_whatsapp_id,
             )
             whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
-    except HTTPException:
+            if not whatsapp_message_id:
+                raise RuntimeError("Provider did not return a message identity; delivery needs review")
+    except HTTPException as e:
+        await manual_send.failed(db, conv_uuid, manual_token, attempted=message_attempted, error=e)
         raise
     except Exception as e:
+        await manual_send.failed(db, conv_uuid, manual_token, attempted=message_attempted, error=e)
         logger.error(
             "Failed to send message",
             error=str(e),
@@ -1214,7 +1218,9 @@ async def send_message(
         instagram_message_id=instagram_message_id,
         reply_to_message_id=reply_to_message_uuid,
         agent_id=current_agent.id,
+        commit=False,
     )
+    await manual_send.finish(db, conv_uuid, manual_token, "sent", message_id=message.id)
 
     # Commit both the locked conversation updates and the saved message
     await db.commit()
@@ -1621,10 +1627,9 @@ async def upload_and_send_file(
     whatsapp_message_id = None
     instagram_message_id = None
     channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
-    if channel_type == "whatsapp":
-        from app.services.qualification_live import human_takeover
-        await human_takeover(db, conv_uuid, agent_id=current_agent.id)
-        await db.commit()
+    from app.services import customer_pilot_manual_send as manual_send
+    manual_token = await manual_send.begin(db, conv_uuid, current_agent.id) if channel_type == "whatsapp" else None
+    message_attempted = False
 
     # Send the media on the conversation's own channel.
     try:
@@ -1651,7 +1656,8 @@ async def upload_and_send_file(
                     detail="Failed to upload file to WhatsApp",
                 )
             phone = to_wa_send_number(conv.customer.phone)
-            wa_response = await wa_client.send_media_by_id(
+            message_attempted = True
+            wa_response = await manual_send.provider_call(wa_client, "send_media_by_id", reserved=bool(manual_token),
                 to=phone,
                 media_id=media_id,
                 media_type=media_type,
@@ -1659,15 +1665,20 @@ async def upload_and_send_file(
                 filename=filename if media_type == "document" else None,
             )
             whatsapp_message_id = wa_response.get("messages", [{}])[0].get("id")
+            if not whatsapp_message_id:
+                raise RuntimeError("Provider did not return a message identity; delivery needs review")
             logger.info("Media sent via WhatsApp", media_type=media_type)
-    except HTTPException:
+    except HTTPException as e:
+        await manual_send.failed(db, conv_uuid, manual_token, attempted=message_attempted, error=e)
         raise
     except (WhatsAppAPIError, InstagramAPIError) as e:
+        await manual_send.failed(db, conv_uuid, manual_token, attempted=message_attempted, error=e)
         logger.error("Media send failed", error=str(e), channel=channel_type, conversation_id=conversation_id)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Media send failed: {str(e)}"
         )
     except Exception as e:
+        await manual_send.failed(db, conv_uuid, manual_token, attempted=message_attempted, error=e)
         logger.error("Failed to upload/send media", error=str(e), channel=channel_type, conversation_id=conversation_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to send file: {str(e)}"
@@ -1685,7 +1696,18 @@ async def upload_and_send_file(
         instagram_message_id=instagram_message_id,
         media_url=local_media_url,
         agent_id=current_agent.id,
+        commit=False,
     )
+    await manual_send.finish(db, conv_uuid, manual_token, "sent", message_id=message.id)
+    conv_locked = await db.scalar(select(Conversation).where(Conversation.id == conv_uuid)
+        .with_for_update().execution_options(populate_existing=True))
+    now = datetime.now(timezone.utc)
+    conv_locked.last_agent_reply_at = now
+    if conv_locked.first_agent_response_at is None:
+        conv_locked.first_agent_response_at = now
+    conv_locked.status = ConversationStatus.ACTIVE
+    conv_locked.needs_attention = False
+    await db.commit()
 
     return {
         "id": str(message.id),
@@ -1733,7 +1755,7 @@ async def update_conversation(
 
     query = select(Conversation).options(
         selectinload(Conversation.customer)
-    ).where(Conversation.id == conv_uuid)
+    ).where(Conversation.id == conv_uuid).with_for_update().execution_options(populate_existing=True)
     result = await db.execute(query)
     conv = result.scalar_one_or_none()
 
@@ -1752,7 +1774,7 @@ async def update_conversation(
     if request.status in {"active", "waiting", "resolved"}:
         from app.services.qualification_live import human_takeover
         await human_takeover(db, conv_uuid, agent_id=current_agent.id,
-                             reason="agent_resolved" if request.status == "resolved" else "agent_status")
+                             reason="agent_resolved" if request.status == "resolved" else "agent_activity")
 
     # Track if conversation is being closed
     is_closing = False
@@ -1776,9 +1798,33 @@ async def update_conversation(
 
     # Update AI handling
     if request.ai_enabled is not None:
-        conv.ai_handled = request.ai_enabled
-        if request.ai_enabled:
-            conv.needs_attention = False
+        from app.services import customer_pilot as pilot, customer_pilot_handback as handback
+        from app.models.customer_pilot import PilotSession
+        cfg = await pilot.config(db)
+        session = await db.scalar(select(PilotSession).where(
+            PilotSession.conversation_id == conv.id).with_for_update())
+        governed = bool(session and handback.enabled(cfg)
+            and str(conv.channel_id) == cfg.get('channel_id')
+            and str(conv.brand_id) == cfg.get('brand_id')
+            and conv.channel == ConversationChannel.WHATSAPP)
+        if governed:
+            if request.ai_enabled:
+                if session.status == 'stopped' or conv.status == ConversationStatus.CLOSED:
+                    raise HTTPException(409, 'Reopen the conversation first. Customer opt-out cannot be overridden here.')
+                if (session.owner == 'legacy' or pilot.runtime_blocked(cfg)
+                    or not await pilot.scoped(db, cfg, conv)):
+                    raise HTTPException(409, 'Mira is unavailable. Review the current handling state before resuming.')
+                if not await handback.resume(db, conv, session, cfg,
+                    actor_id=current_agent.id, reason='staff_enabled', recover_pending=True):
+                    raise HTTPException(409, 'Review the pending or uncertain send before continuing automatically.')
+            else:
+                from app.services.qualification_live import human_takeover
+                await human_takeover(db, conv_uuid, agent_id=current_agent.id, reason='automation_disabled')
+                conv.ai_handled = False
+        else:
+            conv.ai_handled = request.ai_enabled
+            if request.ai_enabled:
+                conv.needs_attention = False
 
     # Update needs_attention flag
     if request.needs_attention is not None:
@@ -2292,11 +2338,19 @@ async def unassign_conversation(
 
     conv.assigned_to_id = None
     conv.assigned_at = None
-    # Only return to AI handling if AI is globally enabled
-    from app.services.settings_service import settings_service
-    global_ai_enabled = await settings_service.is_ai_enabled(db)
-    conv.ai_handled = global_ai_enabled
-    if not global_ai_enabled:
+    # Mira's explicit control policy is authoritative in its scoped channel.
+    # Releasing an assignment cannot clear a hold or pretend a blocked send is safe.
+    from app.services import customer_pilot as pilot, customer_pilot_handback as handback
+    from app.models.customer_pilot import PilotSession
+    cfg = await pilot.config(db)
+    session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == conv.id))
+    if (session and handback.enabled(cfg) and str(conv.channel_id) == cfg.get('channel_id')
+        and str(conv.brand_id) == cfg.get('brand_id')):
+        conv.ai_handled = bool(session.owner in {'pilot', 'legacy'} and session.status in {'active', 'fallback'})
+    else:
+        from app.services.settings_service import settings_service
+        conv.ai_handled = await settings_service.is_ai_enabled(db)
+    if not conv.ai_handled:
         conv.needs_attention = True
 
     # Set status to ACTIVE so it appears in the unassigned pool

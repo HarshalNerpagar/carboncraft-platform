@@ -1,6 +1,16 @@
 import api from './api';
 import type { PilotFollowup } from './agentPilotApi';
 
+export interface MiraHandling {
+  mode: 'auto' | 'temporary' | 'human_only' | 'blocked';
+  reason: string | null;
+  human_until: string | null;
+  rescue_due_at: string | null;
+  activity_until: string | null;
+  waiting_since: string | null;
+  enabled: boolean;
+}
+
 export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
@@ -13,6 +23,7 @@ export interface MiraEntry {
     has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;
 }
 export interface MiraOverview {
+  handling?: MiraHandling;
   session_id: string; owner: string; status: string; summary: string; summary_at: string | null;
   last_inbound_at: string | null; can_edit: boolean; window_open: boolean; runtime_ready: boolean; last_error: string | null;
   can_verify_payment?: boolean;
@@ -27,19 +38,30 @@ export interface MiraOverview {
   actions: { id: string; status: string; error: string | null; created_at: string; reply: string }[];
 }
 export interface MiraHandler {
+  handling?: MiraHandling;
   state: 'mira' | 'human' | 'paused' | 'flow' | 'unavailable' | 'unassigned' | 'closed';
   label: string; detail: string; assigned_to: string | null; needs_attention: boolean; checked_at: string;
 }
+export interface MiraWaitingDesk {
+  enabled: boolean;
+  limit: number;
+  items: { conversation_id: string; customer_name: string; owner: string; session_status: string;
+    assigned_to: string | null; handling: MiraHandling; last_inbound_at: string | null; needs_attention: boolean }[];
+}
 const path = (id: string) => `/conversations/${id}/mira`;
 export const miraApi = {
+  waiting: async (signal?: AbortSignal): Promise<MiraWaitingDesk> =>
+    (await api.get('/customer-pilot/handback-waiting', { signal })).data,
   handler: async (id: string): Promise<MiraHandler> => (await api.get(`${path(id)}/handler`)).data,
   previewUrl: (id: string, entryId: string) => api.getUri({ url: `${path(id)}/entries/${entryId}/preview` }),
   review: async (id: string, entryId: string) => (await api.post(`${path(id)}/entries/${entryId}/review`)).data,
   overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id))).data,
   create: async (id: string, kind: 'draft' | 'guidance', text: string, key: string) =>
     (await api.post(`${path(id)}/entries`, { kind, text, request_key: key })).data,
-  control: async (id: string, action: 'pause' | 'continue', key: string) =>
-    (await api.post(`${path(id)}/control`, { action, request_key: key })).data,
+  control: async (id: string, action: 'pause' | 'continue' | 'hold', key: string, reason?: string) =>
+    (await api.post(`${path(id)}/control`, { action, request_key: key, ...(reason ? { reason } : {}) })).data,
+  activity: async (id: string): Promise<{ handling?: MiraHandling }> =>
+    (await api.post(`${path(id)}/activity`, {})).data,
   revoke: async (id: string, entryId: string, key: string) =>
     (await api.post(`${path(id)}/entries/${entryId}/revoke`, { request_key: key })).data,
   resolve: async (id: string, taskId: string, text: string, key: string) =>

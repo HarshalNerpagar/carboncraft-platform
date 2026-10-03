@@ -51,6 +51,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 1512, height: 1100 } });
   const errors = [], posts = [];
   let fail = false;
+  let failWaiting = false;
+  const waiting = { enabled: true, limit: 100, items: [{ conversation_id: 'waiting-test', customer_name: 'Waiting test customer', owner: 'human', session_status: 'paused', assigned_to: 'Sayali', last_inbound_at: now, needs_attention: true,
+    handling: { enabled: true, mode: 'human_only', reason: 'Customer requested a callback', human_until: null, rescue_due_at: null, activity_until: null, waiting_since: now } }] };
   page.on('pageerror', (e) => errors.push(e.message));
   await page.routeWebSocket(/.*/, () => {});
   await page.route('**/*', async (route) => {
@@ -65,6 +68,7 @@ try {
     else if (path === '/brands') body = { brands: [{ id: 'brand-test', slug: 'carboncraft', name: 'CarbonCraft', color: '#333' }] };
     else if (path === '/auth/agents') body = { agents: [] };
     else if (path === '/customer-pilot/pickups' && method === 'GET') body = pickups;
+    else if (path === '/customer-pilot/handback-waiting' && method === 'GET') { body = waiting; if (failWaiting) status = 503; }
     else if (path === '/customer-pilot' && method === 'GET') { body = data; if (fail) status = 503; }
     else if (path.startsWith('/customer-pilot/') && method === 'POST') {
       const payload = route.request().postDataJSON();
@@ -80,6 +84,20 @@ try {
   await page.goto(`${base}/agent-pilot`);
   await page.getByRole('heading', { name: 'Sales & Support', exact: true }).waitFor();
   await page.getByRole('heading', { name: 'Aarav · test customer' }).waitFor();
+  const waitingDesk = page.getByRole('region', { name: 'Waiting with team', exact: false });
+  await waitingDesk.getByText('Human only · Customer requested a callback', { exact: true }).waitFor();
+  await waitingDesk.getByText('Team owner: Sayali', { exact: false }).waitFor();
+  assert.equal(await waitingDesk.getByRole('link', { name: 'Open chat with Waiting test customer' }).getAttribute('href'), '/inbox?conversation=waiting-test');
+  assert.equal(posts.length, 0, 'the waiting desk is read-only');
+  failWaiting = true;
+  await waitingDesk.getByRole('button', { name: 'Refresh waiting chats' }).click();
+  await waitingDesk.getByRole('alert').waitFor();
+  assert.equal(await waitingDesk.getByRole('link').count(), 0, 'stale waiting records must not appear current after a failed refresh');
+  failWaiting = false; waiting.enabled = false;
+  await waitingDesk.getByRole('button', { name: 'Refresh waiting chats' }).click();
+  await waitingDesk.getByText('Automatic handback is not enabled. Waiting chats still need team review.', { exact: true }).waitFor();
+  waiting.enabled = true;
+  await waitingDesk.getByRole('button', { name: 'Refresh waiting chats' }).click();
   assert.equal(await page.getByText('Payment setup incomplete').count(), 0);
   assert.equal(await page.getByText('Real payments · payment links ready').count(), 1);
   await page.getByRole('region', { name: 'Capacity & usage today', exact: false }).getByText('Scheduled learning-review tokens are shown separately below.', { exact: false }).waitFor();

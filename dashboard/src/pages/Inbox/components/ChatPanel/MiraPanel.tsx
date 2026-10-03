@@ -12,6 +12,7 @@ import { followupTime, nextFollowup } from '../../../../utils/followups';
 import MiraEntryCard from './MiraEntryCard';
 import MiraTimeline from './MiraTimeline';
 import MiraTextarea from './MiraTextarea';
+import MiraHandlingNotice from './MiraHandlingNotice';
 
 const when = (date: string | null) => date ? new Date(date).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'No reply yet';
 function errorText(error: unknown) {
@@ -45,6 +46,8 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
   const inFlight = useRef(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [holdEditing, setHoldEditing] = useState(false);
+  const [holdReason, setHoldReason] = useState('');
   const requestKey = useRef<{ kind: string; text: string; key: string } | null>(null);
   const query = useQuery({ queryKey: ['mira', conversationId], queryFn: () => miraApi.overview(conversationId), retry: false, refetchInterval: q => q.state.data?.entries.some(e => ['queued', 'running', 'sending', 'executing'].includes(e.status)) ? 3000 : 15000 });
   const data = query.data;
@@ -71,7 +74,12 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
     await miraApi.create(conversationId, mode === 'task' ? 'draft' : mode, instruction, key);
     setInstruction(''); requestKey.current = null; setFollowVersion(v => v + 1);
   }, mode === 'guidance' ? 'Guidance saved for this chat. The current handler is unchanged.' : 'Private request saved. Review the result here before sending or executing.');
-  const control = (action: 'pause' | 'continue') => act(() => miraApi.control(conversationId, action, crypto.randomUUID()), action === 'continue' ? 'Mira will handle the next customer message using this chat’s saved guidance.' : 'Mira is paused. Your team is in control.');
+  const control = (action: 'pause' | 'continue' | 'hold') => act(async () => {
+    await miraApi.control(conversationId, action, crypto.randomUUID(), action === 'hold' ? holdReason.trim() : undefined);
+    setHoldEditing(false); setHoldReason('');
+  }, action === 'hold' ? 'Kept with your team until you Continue with Mira. The reason is visible in this chat.'
+    : action === 'continue' ? data?.handling?.enabled ? 'Mira is in charge. She will review any waiting customer message using this chat’s context.' : 'Mira will handle the next customer message using this chat’s saved guidance.'
+    : data?.handling?.enabled ? 'You have temporary control. Mira returns after 15 minutes of inactivity or rescues a waiting customer after 2 minutes.' : 'Mira is paused. Your team is in control.');
   const send = (id: string, text: string) => act(async () => {
     const result = await miraApi.send(conversationId, id, text);
     setNotice(result.status === 'sent' ? 'Reply sent. The current handler is unchanged.' : result.status === 'upload_failed' ? 'Image upload failed. Nothing was sent; review the preview and retry.' : result.status === 'stale' ? 'The chat changed before sending. Review again before sending.' : 'Send result is not confirmed. Check the chat before trying another reply.');
@@ -92,11 +100,19 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
           <div className="min-w-0 flex-1"><h2 id={titleId} className="font-semibold text-slate-900">Work with Mira</h2><p className="truncate text-xs text-slate-500">{customerName}</p></div>
           <button onClick={onClose} aria-label="Close Mira panel" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={20} /></button>
         </header>
-        <div className="shrink-0 border-b border-slate-200 bg-white px-4 pb-2 pt-2">
+        <div className="max-h-[45dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-slate-200 bg-white px-4 pb-2 pt-2">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500"><LockKeyhole size={12} /> Private · visible only to your team</div>
           {data && <><div className="mt-2 flex items-center justify-between gap-2"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${active && !operationHeld ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}><span className={`h-1.5 w-1.5 rounded-full ${active && !operationHeld ? 'bg-emerald-500' : 'bg-amber-500'}`} />{active ? operationHeld ? 'Mira · action review' : 'Mira is handling this chat' : data.status === 'stopped' ? 'Customer opted out' : data.owner === 'legacy' ? 'Legacy flow is handling this chat' : 'Team is in control'}</span>
-            <button disabled={disabled || (!active && (!data.runtime_ready || data.status === 'stopped' || operationHeld))} title={active ? 'Pause Mira and take over this conversation' : 'Let Mira handle future customer messages. This releases the human assignment; saved drafts are not sent.'} onClick={() => control(active ? 'pause' : 'continue')} className={smallButton}>{active ? <span className="flex items-center gap-1"><Pause size={12} /> Take over</span> : <span className="flex items-center gap-1"><Play size={12} /> Continue</span>}</button></div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{operationHeld ? data.operation_blocked_reason || 'A reviewed customer action is in progress. The current handler is unchanged.' : active ? 'Private work keeps Mira active. Take over when you want to handle the customer.' : data.status === 'stopped' ? 'This customer has opted out. Private review remains available.' : 'Private work keeps the current handler. Continue lets Mira handle future messages.'}</p>
+            <button disabled={disabled || (!active && (!data.runtime_ready || data.status === 'stopped' || operationHeld || data.handling?.mode === 'blocked'))} title={active ? data.handling?.enabled ? 'Take temporary control of customer replies' : 'Pause Mira and take over this conversation' : 'Let Mira handle customer messages using saved context. Saved drafts are not sent.'} onClick={() => control(active ? 'pause' : 'continue')} className={smallButton}>{active ? <span className="flex items-center gap-1"><Pause size={12} /> Take over</span> : <span className="flex items-center gap-1"><Play size={12} /> Continue</span>}</button></div>
+            <div className="mt-1.5"><MiraHandlingNotice handling={data.handling} /></div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{operationHeld ? data.operation_blocked_reason || 'A reviewed customer action is in progress. The current handler is unchanged.' : active ? 'Private work keeps Mira active. Take over when you want to handle the customer.' : data.status === 'stopped' ? 'This customer has opted out. Private review remains available.' : data.handling?.enabled ? 'Private coaching keeps the current handler. Continue puts Mira back in charge.' : 'Private work keeps the current handler. Continue lets Mira handle future messages.'}</p>
+            {data.handling?.enabled && data.status !== 'stopped' && data.handling.mode !== 'blocked' && <div className="mt-1.5">
+              {holdEditing ? <form onSubmit={e => { e.preventDefault(); if (!disabled && holdReason.trim().length >= 5) void control('hold'); }} className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+                <label className="block text-xs font-medium text-amber-900">Reason to keep with human<textarea autoFocus aria-label="Reason to keep with human" value={holdReason} onChange={e => setHoldReason(e.target.value)} rows={2} maxLength={200} placeholder="For example: Customer requested a call with Sayali" className="mt-1 w-full resize-none rounded-lg border border-amber-200 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" /></label>
+                <p className="text-[11px] text-amber-900">Mira will not take over automatically. Your team remains responsible until you Continue.</p>
+                <div className="flex gap-2"><button type="submit" disabled={disabled || holdReason.trim().length < 5} className={smallButton}>Save human hold</button><button type="button" disabled={busy} onClick={() => { setHoldEditing(false); setHoldReason(''); }} className="px-2 text-xs text-slate-600">Cancel</button></div>
+              </form> : <button disabled={disabled} onClick={() => { setHoldReason(data.handling?.mode === 'human_only' ? data.handling.reason || '' : ''); setHoldEditing(true); }} className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 underline decoration-slate-300 underline-offset-2 disabled:opacity-40"><LockKeyhole size={11} />{data.handling.mode === 'human_only' ? 'Edit human hold reason' : 'Keep with human'}</button>}
+            </div>}
             <div className="mt-2 flex gap-5 text-xs"><button aria-pressed={tab === 'work'} onClick={() => setTab('work')} className={`pb-1 ${tab === 'work' ? 'border-b-2 border-indigo-600 font-semibold text-indigo-700' : 'text-slate-500'}`}>Private conversation</button><button aria-pressed={tab === 'overview'} onClick={() => setTab('overview')} className={`flex items-center gap-2 pb-1 ${tab === 'overview' ? 'border-b-2 border-indigo-600 font-semibold text-indigo-700' : 'text-slate-500'}`}>Context & tasks {tasks.length > 0 && <span className="rounded-full bg-amber-100 px-1.5 text-xs text-amber-800">{tasks.length}</span>}</button></div>
             {plannedFollowup && tab === 'work' && <button type="button" onClick={() => setTab('overview')} className="mt-1 flex w-full items-center gap-1.5 rounded py-1 text-left text-[11px] text-blue-700 hover:text-blue-900"><Clock3 size={12} className="shrink-0" /><span className="truncate">Follow-up {plannedFollowup.status === 'needs_review' ? 'needs review' : 'planned'} · {followupTime(plannedFollowup.due_at)} IST</span></button>}
           </>}

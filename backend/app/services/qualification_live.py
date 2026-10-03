@@ -54,13 +54,13 @@ async def pilot_routing_allowed(db, conversation):
         and await pilot.scoped(db, cfg, conversation))
 
 
-def _human_ownership_hint(conversation, pilot_allowed):
+def _human_ownership_hint(conversation, pilot_allowed, auto_handback=False):
     # Reviewed Mira replies update the inbox response timestamp without taking
     # over. Inside the pilot cutover, the locked, explicit owner is authoritative;
     # direct inbox replies transfer that owner before provider I/O. Older flows
     # retain their timestamp guard because they have no such ownership record.
-    return (conversation.assigned_to_id is not None or
-        (pilot_allowed is None and conversation.last_agent_reply_at is not None))
+    return (bool(conversation.assigned_to_id and not auto_handback) or (pilot_allowed is None and
+        (conversation.assigned_to_id is not None or conversation.last_agent_reply_at is not None)))
 
 
 def eligible(config, conversation, channel, brand, customer, now):
@@ -172,7 +172,18 @@ async def human_takeover(db, conversation_id, *, agent_id=None, reason='agent_re
     """Called BEFORE an inbox provider send. Caller commits before sending."""
     conv, session = await locked_session(db, conversation_id)
     from app.services.customer_pilot import human_takeover as pilot_human_takeover
-    pilot_owned = await pilot_human_takeover(db, conversation_id)
+    pilot_owned = await pilot_human_takeover(db, conversation_id, actor_id=agent_id, reason=reason)
+    if pilot_owned:
+        from app.services import customer_pilot as pilot, customer_pilot_handback as handback
+        cfg = await pilot.config(db)
+        if handback.enabled(cfg) and await pilot.scoped(db, cfg, conv):
+            if reason == 'agent_unassigned':
+                # Responsibility was released; the shared handback service has
+                # already decided whether this chat can resume. Do not re-pause it.
+                return True
+            conv.ai_handled = False
+            if reason == 'agent_reply' and agent_id and conv.assigned_to_id is None:
+                conv.assigned_to_id, conv.assigned_at = UUID(str(agent_id)), utcnow()
     if not session:
         return pilot_owned
     if reason == 'agent_reply' and agent_id is not None:
@@ -283,7 +294,8 @@ async def _reduce_pending(db, conv, session):
         entry.details = {**entry.details, 'processed': True}
         if not incoming or incoming.conversation_id != conv.id:
             continue
-        if _human_ownership_hint(conv, pilot_allowed):
+        from app.services import customer_pilot as pilot
+        if _human_ownership_hint(conv, pilot_allowed, (await pilot.config(db)).get('auto_handback_enabled') is True):
             if session.status not in {'handoff','resolved'}:
                 await human_takeover(db, conv.id, reason='human_ownership')
         if session.status == 'resolved':
@@ -421,7 +433,8 @@ async def _send_one(session_id, outbox_id):
         if (not row or row.status != 'attempting'):
             return False
         pilot_allowed = await pilot_routing_allowed(db, conv)
-        human_owned = _human_ownership_hint(conv, pilot_allowed)
+        from app.services import customer_pilot as pilot
+        human_owned = _human_ownership_hint(conv, pilot_allowed, (await pilot.config(db)).get('auto_handback_enabled') is True)
         if (pilot_allowed is False or config.get('enabled') is not True or session.status in {'error','resolved','paused'} or session.state.get('_agent_takeover') is True or
             human_owned or conv.status == ConversationStatus.CLOSED or
             not window or not 0 <= (now-window).total_seconds() < 23*3600 or

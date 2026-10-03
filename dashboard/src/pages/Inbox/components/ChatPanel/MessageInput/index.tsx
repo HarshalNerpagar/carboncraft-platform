@@ -15,6 +15,7 @@ import type { Message, Conversation } from '../../../types';
 import { useQuickRepliesByCategory } from '../../../../../hooks/useQuickReplies';
 import { useIsMobile } from '../../../../../hooks/useMediaQuery';
 import BrandLogo from '../../../../../components/BrandLogo';
+import { useMiraComposerActivity } from '../../../../../hooks/useMiraComposerActivity';
 
 interface MessageInputProps {
   value: string;
@@ -46,6 +47,7 @@ function MessageInput({
   isSendingCatalogue,
 }: MessageInputProps) {
   const isMobile = useIsMobile();
+  const reportActivity = useMiraComposerActivity(conversation.id, conversation.channel === 'whatsapp');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
@@ -83,6 +85,7 @@ function MessageInput({
   }, [quickRepliesData, showSlashMenu, slashQuery]);
 
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    reportActivity(e);
     const newValue = e.target.value;
     onChange(newValue);
 
@@ -94,7 +97,7 @@ function MessageInput({
       setShowSlashMenu(false);
       setSlashQuery('');
     }
-  }, [onChange]);
+  }, [onChange, reportActivity]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -113,6 +116,7 @@ function MessageInput({
           e.preventDefault();
           const selected = filteredReplies[slashSelectedIndex];
           if (selected) {
+            reportActivity(e);
             onChange(selected.text);
             setShowSlashMenu(false);
             setSlashQuery('');
@@ -133,7 +137,7 @@ function MessageInput({
       }
       // Shift+Enter allows newline in textarea (default behavior, no preventDefault)
     },
-    [onSend, showSlashMenu, filteredReplies, slashSelectedIndex, onChange]
+    [onSend, showSlashMenu, filteredReplies, slashSelectedIndex, onChange, reportActivity]
   );
 
   const handleAttachClick = useCallback(() => {
@@ -141,10 +145,11 @@ function MessageInput({
   }, []);
 
   const handleEmojiClick = useCallback(
-    (emoji: string) => {
+    (emoji: string, e: React.MouseEvent<HTMLButtonElement>) => {
+      reportActivity(e);
       onChange(value + emoji);
     },
-    [onChange, value]
+    [onChange, value, reportActivity]
   );
 
   return (
@@ -248,7 +253,7 @@ function MessageInput({
                     {replies.map((reply, index) => (
                       <button
                         key={`${category}-${index}`}
-                        onClick={() => { onChange(reply.text); close(); }}
+                        onClick={e => { reportActivity(e); onChange(reply.text); close(); }}
                         className="w-full text-left px-2 py-2 text-sm text-ink-muted hover:bg-surface-subtle hover:text-ink rounded-lg transition-colors"
                       >
                         <span className="block line-clamp-2">{reply.text}</span>
@@ -301,6 +306,7 @@ function MessageInput({
                     }`}
                     onMouseDown={(e) => {
                       e.preventDefault();
+                      reportActivity(e);
                       onChange(reply.text);
                       setShowSlashMenu(false);
                       setSlashQuery('');
@@ -350,7 +356,7 @@ function MessageInput({
                   {QUICK_EMOJIS.map((emoji) => (
                     <button
                       key={emoji}
-                      onClick={() => handleEmojiClick(emoji)}
+                      onClick={e => handleEmojiClick(emoji, e)}
                       className="w-10 h-10 flex items-center justify-center text-xl hover:bg-surface-subtle active:bg-surface-inset rounded transition-colors"
                     >
                       {emoji}

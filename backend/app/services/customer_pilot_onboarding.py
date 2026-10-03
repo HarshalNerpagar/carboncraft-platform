@@ -14,7 +14,7 @@ SOURCE = "onboarding_guide"
 async def state(db, cfg, session):
     """first_reply ignores our guide; pending_intro stays true until a real reply."""
     cutoff = pilot.context_start(cfg, session)
-    conversational = await db.scalar(select(Run.id).where(Run.session_id == session.id,
+    conversational = (session.handback_state or {}).get('skip_onboarding') or await db.scalar(select(Run.id).where(Run.session_id == session.id,
         Run.created_at >= cutoff, Run.status == "sent",
         Run.proposal['_source'].astext.is_distinct_from(SOURCE)).limit(1))
     if not conversational:

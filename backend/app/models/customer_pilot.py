@@ -11,6 +11,8 @@ from app.core.database import Base
 
 class PilotSession(Base):
     __tablename__ = "customer_pilot_sessions"
+    __table_args__ = (Index('ix_pilot_handback_due', 'handback_due_at',
+        postgresql_where=text('handback_due_at IS NOT NULL')),)
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     conversation_id: Mapped[UUID] = mapped_column(ForeignKey("conversations.id"), unique=True)
     status: Mapped[str] = mapped_column(String(24), default="active")
@@ -19,11 +21,30 @@ class PilotSession(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     lead: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     outreach_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    handback_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    handback_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_reply_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PilotControlEvent(Base):
+    """Ownership transitions, independent of the retired qualification flow."""
+    __tablename__ = 'customer_pilot_control_events'
+    __table_args__ = (Index('ix_pilot_control_conversation_created', 'conversation_id', 'created_at'),)
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    conversation_id: Mapped[UUID] = mapped_column(ForeignKey('conversations.id'), nullable=False)
+    session_id: Mapped[UUID | None] = mapped_column(ForeignKey('customer_pilot_sessions.id'), nullable=True)
+    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey('agents.id'), nullable=True)
+    message_id: Mapped[UUID | None] = mapped_column(ForeignKey('messages.id'), nullable=True)
+    from_mode: Mapped[str] = mapped_column(String(24), nullable=False)
+    to_mode: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason: Mapped[str] = mapped_column(String(120), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class PilotRun(Base):

@@ -63,6 +63,10 @@ async def staff_review(db, conv, session, message, reason):
     await pilot.cancel_pending(db, session, "quota_fallback_staff_review")
     await retire_legacy(db, conv, "quota_fallback_staff_review")
     session.status, session.owner, session.last_error = "paused", "human", "quota_fallback_staff_review"
+    from app.services import customer_pilot_handback as handback
+    cfg = await pilot.config(db)
+    if handback.enabled(cfg):
+        await handback.block(db, conv, session, cfg, reason='quota_fallback_staff_review')
     if not message:
         return
     conv.needs_attention = True
@@ -99,7 +103,9 @@ async def activate(db, cfg, conv, session, message=None, *, replay=True):
     # This is an established, explicitly scoped pilot/fallback session. Reviewed
     # staff sends also set last_agent_reply_at while retaining its owner; direct
     # human replies transfer ownership before sending and are rejected above.
-    if conv.assigned_to_id or conv.status == ConversationStatus.CLOSED or legacy_human(legacy):
+    from app.services.customer_pilot_handback import enabled as handback_enabled
+    if ((conv.assigned_to_id and not handback_enabled(cfg))
+        or conv.status == ConversationStatus.CLOSED or legacy_human(legacy)):
         await staff_review(db, conv, session, message, "this conversation belongs to staff or was stopped")
         return None
     if await payment_context(db, conv):
@@ -154,7 +160,8 @@ async def activate(db, cfg, conv, session, message=None, *, replay=True):
 async def restore_on_inbound(db, cfg, conv, session, legacy):
     if session.owner != "legacy":
         return False
-    if conv.assigned_to_id or legacy_human(legacy):
+    from app.services.customer_pilot_handback import enabled as handback_enabled
+    if (conv.assigned_to_id and not handback_enabled(cfg)) or legacy_human(legacy):
         session.status, session.owner = "paused", "human"
         return False
     if (session.status != "fallback" or cfg.get("mode") != "production"

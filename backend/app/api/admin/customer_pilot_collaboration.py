@@ -22,7 +22,8 @@ class Create(StaffRequest):
 
 
 class Control(StaffRequest):
-    action: Literal['pause', 'continue']
+    action: Literal['pause', 'continue', 'hold']
+    reason: str | None = Field(default=None, max_length=240)
 
 
 class Outcome(StaffRequest):
@@ -58,7 +59,20 @@ async def create(conversation_id: UUID, body: Create, db=Depends(get_db), actor=
 
 @router.post('/control')
 async def control(conversation_id: UUID, body: Control, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
-    return await collaboration.control(db, conversation_id, actor, body.action, body.request_key)
+    return await collaboration.control(db, conversation_id, actor, body.action, body.request_key, reason=body.reason)
+
+
+class Activity(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+@router.post('/activity')
+async def activity(conversation_id: UUID, body: Activity, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services import customer_pilot_handback as handback
+    conv, session, cfg = await collaboration.access(db, conversation_id, actor, write=True)
+    await handback.activity(db, conv, session, cfg, actor_id=actor.id)
+    await db.commit()
+    return {'handling': {**handback.view(session), 'enabled': handback.enabled(cfg)}}
 
 
 @router.post('/entries/{entry_id}/revoke')

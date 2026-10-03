@@ -339,7 +339,8 @@ async def eligibility_reason(db, cfg, conv, session, f=None):
     if grant:
         if not await _grant_allowed(db, cfg, conv, session, f):
             return 'grant_changed'
-    elif session.owner != 'pilot' or session.status != 'active' or conv.assigned_to_id:
+    elif session.owner != 'pilot' or session.status != 'active' or (
+        conv.assigned_to_id and cfg.get('auto_handback_enabled') is not True):
         return 'human_ownership'
     state = session.outreach_state or {}
     if state.get('reason') in {'declined', 'customer_will_return', 'not_interested', 'support', 'staff_paused'}:

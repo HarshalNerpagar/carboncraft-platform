@@ -15,9 +15,13 @@ async def handler(db, cid, actor):
         raise HTTPException(404, 'Conversation not found')
     session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == cid))
     agent = await db.get(Agent, conv.assigned_to_id) if conv.assigned_to_id else None
+    from app.services import customer_pilot_handback as handback
+    cfg = await pilot.config(db)
+    handling = {**handback.view(session), 'enabled': handback.enabled(cfg)} if session else None
 
     def result(state, label, detail):
         return {'state': state, 'label': label, 'detail': detail,
+            'handling': handling,
             'assigned_to': agent.name if agent else None,
             'needs_attention': conv.needs_attention,
             'checked_at': pilot.now().isoformat()}
@@ -27,6 +31,13 @@ async def handler(db, cid, actor):
     if session and session.status == 'stopped':
         return result('paused', 'Mira stopped', 'The customer opted out. Mira will not send automated replies.')
     if session and session.owner == 'human':
+        if handling and handling['enabled']:
+            if handling['mode'] == 'human_only':
+                return result('human', 'Human only', handling.get('reason') or 'Your team has kept this conversation under human control.')
+            if handling['mode'] == 'temporary':
+                return result('human', 'Human handling', 'Temporary human control. Mira resumes after inactivity or an unanswered customer message.')
+            if handling['mode'] == 'blocked':
+                return result('paused', 'Team review needed', 'Automatic replies are held for review. Check the reason in the Mira panel.')
         if agent:
             return result('human', 'Human handling', f'{agent.name} is assigned. Mira is paused.')
         return result('paused', 'Mira paused', 'Your team is in control. Continue with Mira from the private panel when ready.')

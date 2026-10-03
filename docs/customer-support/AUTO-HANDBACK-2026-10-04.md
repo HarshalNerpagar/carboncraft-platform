@@ -1,6 +1,6 @@
-# Mira automatic handback: diagnosis and proposed architecture
+# Mira automatic handback: architecture and implementation
 
-4 October 2026. **Architecture only; not implemented or enabled.** The founder requested diagnosis and design before runtime changes. Founder selected **15-minute handback plus 2-minute unanswered-customer rescue**. This supersedes indefinite manual ownership as the desired operating policy, not as an already deployed capability.
+4 October 2026. **Implemented and tested; production rollout in progress.** Founder selected **15-minute handback plus 2-minute unanswered-customer rescue** and subsequently authorized implementation and production deployment. The measured diagnosis below predates this implementation. Live verification will be recorded here after activation.
 
 ## Outcome
 
@@ -133,3 +133,24 @@ Acceptance covers: returns after 15 minutes or two days; a waiting message sent 
 ## Decisions and limits
 
 Founder approved the **15-minute + 2-minute** timing choice in this task. The detailed implementation above is a proposal for the requested architecture, including the activity signal, explicit hold UI and migration behaviour. No production control change, retrospective lead recovery or outbound message is part of this audit. The next phase is implementing and validating this lifecycle, not changing the model or weakening payment correctness.
+
+
+## Implementation and validation
+
+Source rollback checkpoint `cac87fc`, tag `codex/before-mira-handback-20261004`. Exact previous images are preserved as `carboncraft-before-handback-{backend,queue-worker,scheduler,dashboard}:20261004`. Unrelated printer/courier changes were excluded from both Git staging and the production image overlays.
+
+Implemented one `customer_pilot_handback` service with nullable JSON state, an indexed due timestamp and append-only `customer_pilot_control_events`. Migration `pilot_handback_001` follows `pilot_followups_v2_001`. Bounded due scans run from the existing worker claim loop. Ownership clocks require no model call. Only an actual pending customer turn can enter normal inference; quiet expiry creates no message. Existing historical paused chats are classified on fresh inbound, with positive manual evidence required; unidentified pauses stay visible for review. No historical broadcast or payment replay is scheduled.
+
+Manual text and media sends reserve their operation before provider I/O. Active reservations prevent rescue; unknown outcomes remain held. Reserved sends make one provider attempt rather than retrying network timeouts. A newer inbound arriving during the send retains its own pending obligation. Definite rejection differs from an uncertain transport/server result. Completed direct-human replies can support silent acknowledgements only with exact accepted-send provenance; private drafts, notification claims and foreign entries cannot authorize silence.
+
+Private coaching/review preserves handling. Continue is one click, restores any safe unanswered turn and retains the team owner. Take over is temporary. Keep with human requires a reason. Explicit human-only requests, STOP, closed chats, expired messaging windows and unknown effects remain protected. A newly arriving customer reopens a resolved-only hold, but does not erase a separate human-only request. Existing quote/payment/order rules are unchanged.
+
+The customer composer sends an empty, authenticated activity signal only on genuine foreground editing during temporary handling, at most every ten seconds. No draft contents or background heartbeat. The inbox shows countdowns and hold reasons; Agent Pilot has a bounded, read-only waiting-with-team queue. Mobile and short-height layouts retain access to controls and composer.
+
+Validation on the exact backend release image: **1,064 passed, 15 skipped**; all 15 database-specific skips passed separately (9 qualification runtime, 6 qualification analytics). Total 1,079 distinct backend checks. This includes 26 new core, 30 new lifecycle/integration and 6 manual-provider checks. No real provider sends or inference were used. Four pre-existing Pydantic warnings remain. Dashboard TypeScript/production build and handback, panel, inbox-layout and agent-desk browser suites passed. Focused frontend lint passed; pre-existing render-clock lint warnings and bundle-size warnings are unchanged.
+
+Migration validation on a disposable prior-schema clone preserved all 61 session records (identical fingerprint) and 62 messages, installed nullable fields and the due index, and correctly refused to drop existing audit evidence. Concurrency/restart checks cover duplicate sweeps, burst deadlines, genuine activity, delayed provider webhooks, cancelled inference, active/unknown effects, opt-out, holds, assignment retention, first manual contact and manual-upload overlap.
+
+Private release manifests, test logs, schema evidence and screenshots: `output/customer-support-pilot/handback-2026-10-04/`.
+
+Rollback: set `auto_handback_enabled=false` first; restore the saved images/source as needed. Keep the additive schema and control-event history. Do not downgrade away audit/payment/send evidence or replay previously attempted effects.

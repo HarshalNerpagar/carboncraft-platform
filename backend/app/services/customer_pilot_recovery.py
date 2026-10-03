@@ -15,6 +15,10 @@ async def handoff(db, conv, session, run, code, *, status='failed'):
     from app.services import customer_pilot as pilot
     await pilot.cancel_pending(db, session, 'reply_recovery_handoff')
     session.owner, session.status, session.last_error = 'human', 'paused', code
+    from app.services import customer_pilot_handback as handback
+    cfg = await pilot.config(db)
+    if handback.enabled(cfg):
+        await handback.block(db, conv, session, cfg, reason=code)
     conv.needs_attention = True
     run.status, run.error, run.lease_token, run.leased_until = status, code, None, None
     exists = await db.scalar(select(PilotTask.id).where(PilotTask.run_id == run.id,
