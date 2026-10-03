@@ -256,6 +256,13 @@ def start_scheduler():
         id='order_pickup_intake', name='Paid pickup address verification',
         replace_existing=True, max_instances=1)
 
+    # Metadata review is gated by its durable next_due_at. Polling uses no model
+    # and cannot send customers messages or publish business policy.
+    from app.services.customer_pilot_learning import scheduled_review
+    scheduler.add_job(scheduled_review, 'interval', minutes=30,
+        id='mira_learning_review', name='Mira evidence review (approved cadence)',
+        replace_existing=True, max_instances=1)
+
     scheduler.start()
 
     jobs_info = [

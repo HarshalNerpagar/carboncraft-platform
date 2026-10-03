@@ -34,13 +34,18 @@ async def test_resource_previews_privately_then_sends_actual_media_once(pilot, r
         result = state['entries'][0]['result']
         assert result['resource']['type'] == kind and result['resource']['url'].startswith('https://')
         if resource == 'order_guide': assert 'youtube.com/watch' in result['draft']
-        assert state['owner'] == 'human'
+        assert state['owner'] == 'pilot'
         assert (await staff.send(db, cid, actor, identifier, result['draft']))['status'] == 'sent'
         assert (await staff.send(db, cid, actor, identifier, 'Duplicate attempt'))['status'] == 'sent'
         row = await db.get(Entry, identifier)
         message = await db.get(Message, row.sent_message_id)
         assert message.message_type == MessageType(kind)
         assert message.media_url == result['resource']['url'] and message.agent_id == actor.id
+        from app.models.customer_pilot import PilotSession
+        from app.services.customer_pilot_staff_control import sent_resources
+        from app.services.customer_pilot import context_start
+        session = await db.get(PilotSession, row.session_id)
+        assert resource in await sent_resources(db, session, context_start(pilot.cfg, session))
     assert len(pilot.sent) == 1
     assert pilot.sent[0]['type'] == kind
     assert pilot.sent[0][kind] == {'link':result['resource']['url'], 'caption':result['draft']}

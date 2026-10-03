@@ -67,7 +67,7 @@ async def test_private_generation_never_sends_or_creates_customer_design_job(pil
         entry = overview['entries'][0]
         assert entry['kind'] == 'design' and entry['status'] == 'ready'
         assert entry['result']['has_preview'] and 'image_sha256' not in entry['result']
-        assert overview['owner'] == 'human'
+        assert overview['owner'] == 'pilot'
         assert await db.scalar(select(func.count()).select_from(Message).where(Message.conversation_id == cid)) == 1
         session = await db.get(PilotSession, overview['session_id'])
         assert not await db.scalar(select(PilotDesignJob).where(PilotDesignJob.session_id == session.id))
@@ -116,10 +116,11 @@ async def test_continue_while_generating_never_auto_sends(pilot):
     cid, actor, identifier = await requested(pilot)
     async with async_session_maker() as db:
         job = await designs.claim(db)
+        await staff.control(db, cid, actor, 'pause', uuid4().hex)
         await staff.control(db, cid, actor, 'continue', uuid4().hex)
         await designs.complete(db, identifier, job['lease_token'], encoded())
         state = await staff.overview(db, cid, actor)
-        assert state['owner'] == 'pilot' and state['entries'][1]['status'] == 'stale'
+        assert state['owner'] == 'pilot' and next(e for e in state['entries'] if str(e['id']) == str(identifier))['status'] == 'stale'
     assert not pilot.sent
 
 

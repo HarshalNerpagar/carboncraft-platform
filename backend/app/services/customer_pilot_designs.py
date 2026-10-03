@@ -70,6 +70,9 @@ async def claim(db):
             if delivery.status in {"sent", "cancelled", "failed", "unknown"}:
                 job.status = delivery.status
             continue
+        from app.services.customer_pilot_staff_control import dispatch_pending
+        if await dispatch_pending(db, session):
+            continue
         if not await allowed(db, cfg, conv, session, job):
             job.status, job.lease_token = "cancelled", None
             continue

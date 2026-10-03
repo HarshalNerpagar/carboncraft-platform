@@ -117,7 +117,6 @@ async def review(db, cid, actor, identifier):
     if row.status != 'ready':
         raise HTTPException(409, 'This preview cannot be reviewed again')
     preview_bytes(row)
-    await staff.pause(db, conv, session, actor)
     row.result = {**row.result, 'reviewed_at': pilot.now().isoformat(), 'reviewed_by': str(actor.id)}
     row.context_digest = await staff.digest(db, conv, session, cfg)
     await db.commit()

@@ -74,7 +74,7 @@ async def test_preview_is_read_only_then_atomic_receipt_confirmation_and_templat
         assert manual.gateway_response['verified_by'] == str(actor.id) and manual.gateway_response['mechanism'] == 'manual_upi_qr'
         assert await db.scalar(select(func.count()).select_from(OrderAuditLog).where(OrderAuditLog.order_id == oid)) == 2
         assert len((await db.get(Entry, eid)).result['notifications']) == 2
-        assert (await staff.overview(db, cid, actor))['owner'] == 'human'
+        assert (await staff.overview(db, cid, actor))['owner'] == 'pilot'
         # The old native request must not make Mira say payment is still pending.
         order.conversation_id = cid
         pending.gateway_response = {**pending.gateway_response, 'pilot': {'conversation_id': str(cid)}}

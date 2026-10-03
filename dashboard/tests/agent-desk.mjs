@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const base = 'http://127.0.0.1:5194';
-const output = '/opt/carboncraft/output/customer-support-pilot/agent-desk-2026-09-29';
+const output = process.env.MIRA_TEST_ARTIFACT_DIR || '/opt/carboncraft/output/customer-support-pilot/agent-desk-2026-09-29';
 await mkdir(output, { recursive: true, mode: 0o700 });
 const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '5194', '--strictPort'], { cwd: root, env: { ...process.env, VITE_API_URL: `${base}/api/v1/admin` }, stdio: 'ignore' });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,6 +33,7 @@ const first = makeSession('one', 'Aarav · test customer');
 const second = makeSession('two', 'Meera · test customer', { needs_attention: true, open_task_count: 1, owner: 'human', status: 'paused', lead: { heat: 'warm', intent: 'support', goal: 'Confirm delivery details for a paid order', reason: 'Advance verified. Asked for help with the details form.', next_action: 'Check submitted details and confirm the next production step.', source: 'staff_review', updated_at: now }, followups: [], orders: [{ id: 'order-two', order_number: 'CC-TEST-1024', status: 'confirmed', payment_status: 'advance_paid', amount_inr: '3499', advance_paid_inr: '1000', balance_paid_inr: '0', payment_verified: true, address_received: true, details_received: false, needs_review: true }] });
 const third = makeSession('three', 'Rohan · test customer', { lead: { heat: 'cold', intent: 'browsing', goal: 'Explore metal card designs', reason: 'Browsing examples with no stated buying timeline.', next_action: 'Wait for the customer to choose a design.', source: 'model_assessment', updated_at: now }, design_jobs: [], followups: [] });
 const data = { enabled: true, configured: true, recipient_masked: '•••• 0000', model: 'gpt-6-astra', subscription_tier: 'pro_20x', mode: 'production', real_payments: true, native_payment_ready: true, payment_ready: true, payment_mechanism: 'hosted_link', sessions: [first, second, third], tasks: [task], recent_runs: [{ id: 'run-one', session_id: first.id, status: 'sent', created_at: now, reply: first.last_action.reply, quote: { currency: 'INR', total_paise: 299900, pay_now_paise: 100000 }, metrics: { input_tokens: 14868, output_tokens: 229 }, designs: [], tasks: [], error: null, latency_ms: 8800 }], total_sessions: 3, offset: 0, limit: 100,
+  learning_review: { enabled: true, cadence: 'Every 3 days for 2 weeks, then weekly', next_due_at: now, runtime_version: 'learning-test-v1', automatic_publication: false, last_review: null },
   usage_today: { runs: 42, measured_runs: 40, input_tokens: 594720, cached_input_tokens: 438272, output_tokens: 9160, failed_runs: 1, average_latency_ms: 8800, since: now, sample_capped: false },
   attempt_usage_today: { attempts: 7, measured_attempts: 5, reported_attempts: 6, unreported_attempts: 1,
     input_tokens: 60000, cached_input_tokens: 35000, output_tokens: 1400, reasoning_output_tokens: 0,
@@ -46,7 +47,7 @@ const data = { enabled: true, configured: true, recipient_masked: '•••• 
   runtime_health: { state: 'ready' , updated_at: now, quota: { primary: { used_percent: 24, window_minutes: 300, resets_at: Math.floor(Date.now()/1000) + 7200 }, secondary: { used_percent: 18, window_minutes: 10080, resets_at: Math.floor(Date.now()/1000) + 86400 } } } };
 try {
   for (let i = 0; i < 160; i++) { try { if ((await fetch(base)).ok) break; } catch {} await wait(100); }
-  browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--remote-debugging-port=9224'] });
   const page = await browser.newPage({ viewport: { width: 1512, height: 1100 } });
   const errors = [], posts = [];
   let fail = false;
@@ -81,6 +82,32 @@ try {
   await page.getByRole('heading', { name: 'Aarav · test customer' }).waitFor();
   assert.equal(await page.getByText('Payment setup incomplete').count(), 0);
   assert.equal(await page.getByText('Real payments · payment links ready').count(), 1);
+  const learning = page.getByRole('region', { name: 'Learning review', exact: true });
+  await learning.getByText('No review report yet', { exact: true }).waitFor();
+  await learning.getByText('Every 3 days for 2 weeks, then weekly', { exact: true }).waitFor();
+  assert.equal(posts.length, 0);
+  data.learning_review.last_review = { id: 'private-report-id', status: 'review_pending', window_start: now, window_end: now,
+    counts: { sessions_sampled: 24, mira_runs: 48, staff_entries: 8, human_continuations: 3, successful_orders: 4, failed_runs: 1 },
+    candidates: [{ kind: 'staff_correction', label: 'Staff corrections to review', count: 3, evidence: [{ session_id: 'private-evidence-session-id', conversation_id: 'conversation-one', entry_id: 'private-entry-id' }, { conversation_id: 'conversation-one', entry_id: 'another-private-entry' }] }],
+    coverage: { session_cap: 1000, session_sample_capped: true, record_caps: { runs: false, entries: true }, older_history_omitted: true, founder_and_excluded_tests_omitted: true } };
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await learning.getByText('Evidence ready for review', { exact: true }).waitFor();
+  await learning.getByText('Review evidence', { exact: true }).click();
+  await learning.getByText('Conversations sampled', { exact: true }).waitFor();
+  await learning.getByText('Staff corrections to review', { exact: true }).waitFor();
+  await learning.getByText('Sample capped.', { exact: false }).waitFor();await learning.getByText('Older history is not included.', { exact: false }).waitFor();
+  assert.equal(await learning.getByRole('link', { name: 'Staff corrections to review: review chat 1' }).getAttribute('href'), '/inbox?conversation=conversation-one');
+  assert.equal(await learning.getByRole('link').count(), 1, 'duplicate evidence in one chat needs only one link');
+  await learning.getByText('Reports need review; they do not change Mira’s knowledge automatically.', { exact: true }).waitFor();
+  assert.equal(await learning.getByRole('button').count(), 0, 'report review must not expose an automatic publish action');
+  assert.equal((await learning.innerText()).includes('private-evidence-session-id'), false, 'private evidence IDs must not leak into the card');
+  assert.equal(posts.length, 0, 'reading evidence must not mutate knowledge or send messages');
+  await learning.screenshot({ path: `${output}/learning-review.png` });
+  data.learning_review.enabled = false;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();await learning.getByText('Scheduled reviews are paused.', { exact: true }).waitFor();
+  assert.equal(await learning.getByText('Next review:', { exact: false }).count(), 0);
+  data.learning_review.enabled = true;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();await learning.getByText('Every 3 days for 2 weeks, then weekly', { exact: true }).waitFor();
   const attemptUsage = page.getByRole('region', { name: 'Where service usage goes' });
   await attemptUsage.getByText('5 measured of 7 attempts', { exact: true }).waitFor();
   const customerUsage = attemptUsage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Customer chats', exact: true }) });
@@ -152,6 +179,8 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'mobile horizontal overflow');
   await attemptUsage.screenshot({ path: `${output}/mobile-attempt-usage.png` });
   assert(await attemptUsage.evaluate((element) => element.scrollWidth <= element.clientWidth), 'attempt accounting mobile overflow');
+  await learning.screenshot({ path: `${output}/learning-review-mobile.png` });
+  assert(await learning.evaluate(element => element.scrollWidth <= element.clientWidth), 'learning review mobile overflow');
   await page.setViewportSize({ width: 1512, height: 1100 });
   const fallback = makeSession('fallback', 'Existing flow · test customer', { owner: 'legacy', status: 'fallback', last_error: 'subscription_usage_fallback', followups: [], design_jobs: [] });
   data.sessions.push(fallback);
@@ -177,5 +206,6 @@ try {
   await page.getByText('Updates are unavailable.', { exact: false }).waitFor({ timeout: 15000 });
   assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'stale state must disable ownership action');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up acceptance vs delivery and skip reason', 'follow-up cancellation preserves ownership', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
+  console.log(JSON.stringify({ passed: ['learning review cadence, empty report, evidence links, coverage limits and no implicit publication', 'learning review paused scheduling and mobile layout', 'pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up acceptance vs delivery and skip reason', 'follow-up cancellation preserves ownership', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
+  if (process.env.MIRA_KEEP_OPEN === '1') { console.log('Agent desk ready for inspection on CDP 9224'); await new Promise(resolve => process.on('SIGTERM', resolve)); }
 } finally { await browser?.close(); server.kill('SIGTERM'); }

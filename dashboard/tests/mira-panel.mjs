@@ -30,11 +30,12 @@ try{
    else if(p.endsWith('/preview'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
    else if(p.endsWith('/review')){state.entries[0].status='ready';data={status:'ready'};}
    else if(p.endsWith('/mira/entries')){
-    const body=req.postDataJSON();state.owner='human';state.status='paused';
+    const body=req.postDataJSON();
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
     else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
    }else if(p.endsWith('/execute')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
    else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
+   else if(p.endsWith('/revoke')){state.guidance=[];data={status:'revoked'};}
    else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
    else if(p.endsWith('/messages'))data={items:[{id:'msg-test',conversation_id:conv.id,sender_type:'customer',message_type:'text',content:'I selected pickup. What happens next?',created_at:time}],total:1,page:1,total_pages:1};
    else if(p.endsWith('/tags'))data={tags:[]};else if(p.includes('quick-replies'))data={categories:[],replies:[]};
@@ -45,7 +46,7 @@ try{
  const button=name=>page.getByRole('button',{name,exact:true});
  const open=async()=>{await button('Work with Mira').click();await page.getByRole('heading',{name:'Work with Mira',exact:true}).waitFor();};
  await page.goto(base+'/inbox/carboncraft?conversation=chat-test');await open();assert.equal(writes.length,0);await page.getByTestId('conversation-handler').getByText('Mira handling',{exact:true}).waitFor();
- await page.getByLabel('Private instruction to Mira').fill('Please explain the next step and draft a concise reply.');await button('Ask Mira').click();await button('Review & send').waitFor();assert.equal(writes.length,1);assert(writes[0].body.request_key);await page.getByTestId('conversation-handler').getByText('Mira paused',{exact:true}).waitFor();
+ await page.getByLabel('Private instruction to Mira').fill('Please explain the next step and draft a concise reply.');await button('Ask Mira').click();await button('Review & send').waitFor();assert.equal(writes.length,1);assert(writes[0].body.request_key);await page.getByTestId('conversation-handler').getByText('Mira handling',{exact:true}).waitFor();assert.equal(state.owner,'pilot');assert.equal(writes.filter(x=>x.path.endsWith('/control')).length,0);
  await button('Review & send').click();assert.equal(writes.length,1);await button('Keep reviewing').click();
  await page.getByRole('button',{name:'Context & tasks'}).click();
  const followupPlan=page.getByRole('region',{name:'Follow-up plan'});
@@ -57,9 +58,35 @@ try{
  assert.equal(state.owner,ownerBeforeCancel);assert.equal(writes.filter(x=>x.path.endsWith('/control')).length,controlBeforeCancel);
  await followupPlan.getByText('Reason: staff cancelled',{exact:true}).waitFor();
  await button('Record outcome').click();await page.getByLabel('Outcome for Verify pickup address').fill('Address confirmed by phone. Booking still pending.');await button('Save outcome').click();await page.getByText('No outstanding Mira tasks.',{exact:true}).waitFor();
- await button('Add chat guidance').click();await page.getByLabel('Guidance for this chat').fill('The customer prefers concise Hindi updates.');await button('Save guidance').click();await page.getByText('Guidance saved for this chat. Mira is paused until you continue.',{exact:true}).waitFor();
+ await button('Add chat guidance').click();await page.getByLabel('Guidance for this chat').fill('The customer prefers concise Hindi updates.');await button('Save guidance').click();await page.getByText('Guidance saved for this chat. The current handler is unchanged.',{exact:true}).waitFor();
  await page.getByLabel('Mira request type').selectOption('draft');await button('Review & send').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,1);assert.equal(writes.filter(x=>x.path.endsWith('/messages')).length,0);
- await button('Continue').click();assert.equal(state.owner,'human');await button('Continue with Mira').click();await page.getByText('Mira is handling this chat',{exact:true}).waitFor();await page.getByTestId('conversation-handler').getByText('Mira handling',{exact:true}).waitFor();
+ // Private coaching and reviewed sending preserve Mira ownership. Only explicit takeover changes it.
+ assert.equal(state.owner,'pilot');assert.equal(writes.filter(x=>x.path.endsWith('/control')).length,0);
+ await page.getByRole('button',{name:'Context & tasks'}).click();await button('Remove guidance').click();
+ await page.getByText('Guidance removed. The current handler is unchanged.',{exact:true}).waitFor();assert.equal(state.owner,'pilot');
+ await page.getByRole('button',{name:'Private conversation',exact:true}).click();
+ await button('Take over').click();await page.getByText('Team is in control',{exact:true}).waitFor();assert.equal(state.owner,'human');
+ // A private task while a teammate owns the chat does not silently resume Mira.
+ await page.getByLabel('Mira request type').selectOption('task');await page.getByLabel('Task instruction to Mira').fill('Review this order and prepare the next action.');await button('Prepare task').click();
+ await page.getByRole('status').filter({hasText:'Private request saved.'}).waitFor();assert.equal(state.owner,'human');
+ const controlsBeforeContinue=writes.filter(x=>x.path.endsWith('/control')).length;
+ const sendsBeforeContinue=writes.filter(x=>x.path.endsWith('/send')||x.path.endsWith('/execute')).length;
+ await button('Continue').click();await page.getByText('Mira is handling this chat',{exact:true}).waitFor();
+ assert.equal(writes.filter(x=>x.path.endsWith('/control')).length,controlsBeforeContinue+1);assert.equal(await button('Continue with Mira').count(),0);
+ assert.equal(writes.filter(x=>x.path.endsWith('/send')||x.path.endsWith('/execute')).length,sendsBeforeContinue);
+ await page.getByTestId('conversation-handler').getByText('Mira handling',{exact:true}).waitFor();
+ // The direct control still respects runtime, opt-out and edit permissions.
+ state.owner='human';state.status='stopped';await button('Close Mira panel').click();await open();assert(await button('Continue').isDisabled());
+ state.status='paused';state.runtime_ready=false;await button('Close Mira panel').click();await open();assert(await button('Continue').isDisabled());
+ state.runtime_ready=true;state.can_edit=false;await button('Close Mira panel').click();await open();assert(await button('Continue').isDisabled());
+ state.can_edit=true;state.owner='pilot';state.status='active';state.entries=state.entries.filter(entry=>entry.content!=='Review this order and prepare the next action.');await button('Close Mira panel').click();await open();
+ // A provider operation holds customer actions, but does not pretend the team took over.
+ state.entries[0].status='ready';state.operation_pending=true;state.operation_blocked_reason='A customer action needs delivery review. The current handler is unchanged.';
+ await button('Close Mira panel').click();await open();await page.getByText('Mira · action review',{exact:true}).waitFor();
+ assert.equal(await button('Take over').isDisabled(),false);assert(await button('Review & send').isDisabled());assert.equal(await page.getByLabel('Private instruction to Mira').isDisabled(),false);
+ state.owner='human';state.status='paused';await button('Close Mira panel').click();await open();assert(await button('Continue').isDisabled());
+ state.operation_pending=false;state.operation_blocked_reason=null;await button('Close Mira panel').click();await open();assert.equal(await button('Continue').isDisabled(),false);
+ state.owner='pilot';state.status='active';
  state.entries[0].status='stale';state.can_edit=false;await button('Close Mira panel').click();await open();await page.getByText('Context changed. Ask for a fresh draft.',{exact:true}).waitFor();assert(await button('Ask Mira').isDisabled());assert.equal(await button('Review & send').count(),0);
  state.can_edit=true;state.entries[0].status='ready';state.owner='human';state.status='paused';state.tasks[0].status='open';await button('Close Mira panel').click();await open();await button('Review & send').waitFor();
  // A private image remains a reviewable draft; refreshes and review do not send it.
@@ -69,7 +96,7 @@ try{
  await button('Close Mira panel').click();await open();await button('Keep preview for current chat').waitFor();
  assert.equal(await button('Review & send image').count(),0);const sendsBefore=writes.filter(x=>x.path.endsWith('/send')).length;
  await button('Keep preview for current chat').click();await button('Review & send image').waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
- await button('Review & send image').click();await page.getByText('Send this image and caption to the customer? Your team stays in control.',{exact:true}).waitFor();
+ await button('Review & send image').click();await page.getByText('Send this image and caption to the customer? The current handler is unchanged.',{exact:true}).waitFor();
  await button('Keep reviewing').click();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
  await button('Review & send image').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore+1);
  state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send image').waitFor();
@@ -79,7 +106,7 @@ try{
  failVideo=false;await button('Close Mira panel').click();await open();await page.getByLabel('DIY chip-transfer video',{exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('video')?.readyState>=1);assert.equal(await button('Review & send video').isDisabled(),false);
  const videoSends=writes.filter(x=>x.path.endsWith('/send')).length;
- await button('Review & send video').click();await page.getByText('Send this video and caption to the customer? Your team stays in control.',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends);
+ await button('Review & send video').click();await page.getByText('Send this video and caption to the customer? The current handler is unchanged.',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends);
  await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends+1);assert.equal(writes.at(-1).path,'/conversations/chat-test/mira/entries/video-test/send');
  state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send video').waitFor();
  // Backend task is distinct from a text draft; it needs explicit receipt approval.
@@ -170,6 +197,6 @@ try{
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:82,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:103,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
 }finally{if(browser)await browser.close();server.kill();}

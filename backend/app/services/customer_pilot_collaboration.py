@@ -134,7 +134,9 @@ async def create(db, cid, actor, kind, text, key):
         raise HTTPException(409, 'Mira is unavailable. Your team can continue manually.')
     if kind == 'guidance' and len(await guidance(db, session)) >= 10:
         raise HTTPException(409, 'Remove old guidance before adding more (10 active notes per chat)')
-    await pause(db, conv, session, actor)
+    if kind == 'guidance':
+        from app.services.customer_pilot_staff_control import refresh_context
+        await refresh_context(db, conv, session)
     await db.execute(update(Entry).where(Entry.session_id == session.id, Entry.kind == 'draft',
         Entry.status.in_(['queued', 'running', 'ready'])).values(status='stale', lease_token=None))
     row = Entry(id=uuid4(), session_id=session.id, actor_id=actor.id, request_key=key,
@@ -173,7 +175,11 @@ async def overview(db, cid, actor):
         .order_by(Run.created_at.desc()).limit(6))).all()
     from app.services.customer_pilot_followup_view import recent_by_session
     followups = await recent_by_session(db, [session.id])
-    return {'session_id': session.id, 'owner': session.owner, 'status': session.status,
+    from app.services.customer_pilot_staff_control import dispatch_pending
+    operation_pending = await dispatch_pending(db, session)
+    return {'operation_pending': operation_pending,
+        'operation_blocked_reason': ('A customer action is sending or needs delivery review. The current handler is unchanged; automatic replies wait until it is resolved.' if operation_pending else None),
+        'session_id': session.id, 'owner': session.owner, 'status': session.status,
         'summary': pilot.redact_sensitive_text(session.summary or ''), 'summary_at': session.last_reply_at,
         'last_inbound_at': session.last_inbound_at, 'can_edit': can_edit(conv, actor),
         'can_verify_payment': can_edit(conv, actor) and actor.role == AgentRole.ADMIN,
@@ -210,6 +216,8 @@ async def control(db, cid, actor, action, key):
             uncertain = any(any(step.get('status') in {'sending', 'unknown'} for step in (e.result or {}).get('notifications', [])) for e in failed_actions)
         if uncertain:
             raise HTTPException(409, 'Review the uncertain send before continuing automatically.')
+        if session.owner == 'pilot' and session.status == 'active' and not conv.assigned_to_id:
+            return {'status': session.status}
         await pilot.cancel_pending(db, session, 'staff_continue')
         session.status, session.owner = 'active', 'pilot'
         conv.ai_handled, conv.assigned_to_id = True, None
@@ -233,7 +241,8 @@ async def revoke(db, cid, actor, entry_id, key):
     previous = await repeat(db, session, actor, key, 'revoke', str(entry_id))
     if previous or row.status == 'revoked':
         return {'status': 'revoked'}
-    await pause(db, conv, session, actor)
+    from app.services.customer_pilot_staff_control import refresh_context
+    await refresh_context(db, conv, session)
     row.status = 'revoked'
     db.add(Entry(session_id=session.id, actor_id=actor.id, request_key=key, kind='revoke', content=str(entry_id), status='recorded'))
     await db.commit()
@@ -254,8 +263,9 @@ async def resolve(db, cid, actor, task_id, outcome, key):
         raise HTTPException(409, 'Task already resolved or unavailable')
     task.status, task.resolution_note = 'resolved', outcome
     db.add(Entry(session_id=session.id, actor_id=actor.id, request_key=key, kind='task_outcome', content=content, status='recorded'))
-    # Outcomes affect prompts already in flight. Keep review ownership explicit.
-    await pause(db, conv, session, actor)
+    # Outcomes inform Mira without changing the customer-facing handler.
+    from app.services.customer_pilot_staff_control import refresh_context
+    await refresh_context(db, conv, session)
     await db.commit()
     return {'status': 'resolved'}
 
@@ -436,7 +446,8 @@ async def send(db, cid, actor, identifier, text):
     if not text or len(text) > limit:
         raise HTTPException(422, f'Customer reply must be 1–{limit:,} characters')
     # Only reviewed text and the fixed approved resource / actual preview leave.
-    await pause(db, conv, session, actor)
+    from app.services.customer_pilot_staff_control import begin_action
+    await begin_action(db, conv, session, row)
     row.status, row.leased_until = 'sending', pilot.now() + timedelta(seconds=90)
     row.result = {**(row.result or {}), 'approved_text': text, 'approved_by': str(actor.id), 'approved_at': pilot.now().isoformat()}
     await db.flush()
@@ -494,12 +505,11 @@ async def send(db, cid, actor, identifier, text):
     db.add(message)
     await db.flush()
     row.status, row.sent_message_id = 'sent', message.id
+    session.last_reply_at = message.created_at
     conv.last_agent_reply_at = pilot.now()
     if conv.first_agent_response_at is None:
         conv.first_agent_response_at = pilot.now()
     conv.status = ConversationStatus.ACTIVE
-    if conv.assigned_to_id is None:
-        conv.assigned_to_id, conv.assigned_at = actor.id, pilot.now()
     await db.commit()
     try:
         await pilot.broadcast(message, conv, staff_name=actor.name)

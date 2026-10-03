@@ -2,6 +2,18 @@
 
 Recorded 29 September 2026. This is an internal project memory, not a customer-facing policy.
 
+## Current founder direction — 3 October 2026
+
+The discovery/pilot-only wording below records the original phase. Production is now authorized and active; use [SESSION-STATE.md](SESSION-STATE.md) for the actual deployed version and rollback.
+
+- Mira remains the customer-facing handler while staff ask private questions, prepare drafts/actions, save chat guidance or record outcomes. Those operations do not imply human takeover. Direct inbox replies and explicit takeover/pause remain separate control actions.
+- Continue should act in one click. Retain review of the actual customer reply or backend action before it is sent/executed; do not add another Continue confirmation.
+- Founder approved learning reviews **every three days for the first two weeks, then weekly**. Compare actual customer conversations, private staff instructions, human interventions and verified outcomes. A sent draft, open task or pending order is not a conversion or proof of completed work.
+- Keep approved business facts, per-customer memory, and reviewed general lessons distinct. Learn useful reasoning principles rather than fixed replies. Historical staff replies are evidence, not automatically correct policy. Do not promote customer-specific concessions or unverified claims globally.
+- Keep runtime guidance relevant and bounded. The current implementation uses at most three reviewed lessons and no added model call per ordinary turn. Scheduled reports collect evidence for review, not automatic policy publication.
+
+See [learning architecture](LEARNING-2026-10-03.md), [measured audit](LEARNING-AUDIT-2026-10-03.md) and [coaching mechanism](MIRA-COACHING-2026-10-03.md).
+
 ## Founder direction
 
 - Audit and understand the business before building. Improve the complete sales/support journey, including after payment.

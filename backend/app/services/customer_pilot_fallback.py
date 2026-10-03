@@ -96,7 +96,10 @@ async def activate(db, cfg, conv, session, message=None, *, replay=True):
         return None
     legacy = await db.scalar(select(Legacy).where(Legacy.conversation_id == conv.id).with_for_update())
     message = message or await latest_unanswered(db, conv)
-    if conv.assigned_to_id or conv.last_agent_reply_at or conv.status == ConversationStatus.CLOSED or legacy_human(legacy):
+    # This is an established, explicitly scoped pilot/fallback session. Reviewed
+    # staff sends also set last_agent_reply_at while retaining its owner; direct
+    # human replies transfer ownership before sending and are rejected above.
+    if conv.assigned_to_id or conv.status == ConversationStatus.CLOSED or legacy_human(legacy):
         await staff_review(db, conv, session, message, "this conversation belongs to staff or was stopped")
         return None
     if await payment_context(db, conv):
@@ -151,8 +154,11 @@ async def activate(db, cfg, conv, session, message=None, *, replay=True):
 async def restore_on_inbound(db, cfg, conv, session, legacy):
     if session.owner != "legacy":
         return False
-    if conv.assigned_to_id or conv.last_agent_reply_at or legacy_human(legacy):
+    if conv.assigned_to_id or legacy_human(legacy):
         session.status, session.owner = "paused", "human"
+        return False
+    if (session.status != "fallback" or cfg.get("mode") != "production"
+            or cfg.get("production_enabled") is not True or not await pilot.scoped(db, cfg, conv)):
         return False
     if not fresh_ready(cfg):
         return False

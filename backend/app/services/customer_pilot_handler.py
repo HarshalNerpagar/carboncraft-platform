@@ -34,6 +34,9 @@ async def handler(db, cid, actor):
         return result('flow', 'WhatsApp flow', 'The existing automated flow owns this chat while Mira is unavailable.')
     if session and session.owner == 'pilot':
         cfg = await pilot.config(db)
+        from app.services.customer_pilot_staff_control import dispatch_pending
+        if await dispatch_pending(db, session):
+            return result('paused', 'Mira · action review', 'Mira retains this chat. A customer action is sending or needs delivery review before automatic replies continue.')
         if session.status != 'active' or not await pilot.scoped(db, cfg, conv):
             return result('paused', 'Mira paused', 'Automatic replies are paused or disabled for this conversation.')
         if pilot.runtime_blocked(cfg):

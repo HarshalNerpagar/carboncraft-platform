@@ -54,6 +54,15 @@ async def pilot_routing_allowed(db, conversation):
         and await pilot.scoped(db, cfg, conversation))
 
 
+def _human_ownership_hint(conversation, pilot_allowed):
+    # Reviewed Mira replies update the inbox response timestamp without taking
+    # over. Inside the pilot cutover, the locked, explicit owner is authoritative;
+    # direct inbox replies transfer that owner before provider I/O. Older flows
+    # retain their timestamp guard because they have no such ownership record.
+    return (conversation.assigned_to_id is not None or
+        (pilot_allowed is None and conversation.last_agent_reply_at is not None))
+
+
 def eligible(config, conversation, channel, brand, customer, now):
     """New cohort admission only. Existing sessions do not re-enroll."""
     try:
@@ -268,12 +277,13 @@ async def _reduce_pending(db, conv, session):
         QualificationEvent.session_id == session.id, QualificationEvent.kind == 'inbound',
         QualificationEvent.details['processed'].as_boolean() == False
     ).order_by(QualificationEvent.created_at, QualificationEvent.id))).scalars().all()
+    pilot_allowed = await pilot_routing_allowed(db, conv) if pending else None
     for entry in pending:
         incoming = await db.get(Message, UUID(entry.details['input_message_id']))
         entry.details = {**entry.details, 'processed': True}
         if not incoming or incoming.conversation_id != conv.id:
             continue
-        if conv.last_agent_reply_at is not None or conv.assigned_to_id is not None:
+        if _human_ownership_hint(conv, pilot_allowed):
             if session.status not in {'handoff','resolved'}:
                 await human_takeover(db, conv.id, reason='human_ownership')
         if session.status == 'resolved':
@@ -411,8 +421,9 @@ async def _send_one(session_id, outbox_id):
         if (not row or row.status != 'attempting'):
             return False
         pilot_allowed = await pilot_routing_allowed(db, conv)
+        human_owned = _human_ownership_hint(conv, pilot_allowed)
         if (pilot_allowed is False or config.get('enabled') is not True or session.status in {'error','resolved','paused'} or session.state.get('_agent_takeover') is True or
-            conv.last_agent_reply_at is not None or conv.assigned_to_id is not None or conv.status == ConversationStatus.CLOSED or
+            human_owned or conv.status == ConversationStatus.CLOSED or
             not window or not 0 <= (now-window).total_seconds() < 23*3600 or
             not channel or not channel.is_active or channel.channel_type != ConversationChannel.WHATSAPP or
             not brand or brand.slug != 'carboncraft' or channel.brand_id != session.brand_id or
@@ -421,7 +432,7 @@ async def _send_one(session_id, outbox_id):
             (pilot_allowed is not True and to_wa_send_number(customer.phone or '') in {to_wa_send_number(p) for p in config.get('excluded_phones', [])})):
             row.status = 'cancelled'
             await cancel_pending(db, session)
-            if conv.last_agent_reply_at is not None or conv.assigned_to_id is not None:
+            if human_owned and pilot_allowed is not False:
                 await human_takeover(db, conv.id, reason='human_ownership')
             await db.commit()
             return False

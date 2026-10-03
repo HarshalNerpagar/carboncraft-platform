@@ -209,7 +209,8 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
             old, {'pickup_requested': True, 'total': str(order.amount), 'balance': str(order.balance_due),
                 'entry_id': str(row.id), 'pickup_task_id': str(task.id), 'pickup_status': task.status})
         conv.needs_attention = True
-    await staff.pause(db, conv, session, actor)
+    from app.services.customer_pilot_staff_control import begin_action
+    await begin_action(db, conv, session, row)
     steps = (['confirmation'] if action.kind == 'record_qr_advance' else []) + (['details'] if fresh['send_details'] else [])
     if action.kind == 'add_pickup':
         steps = ['pickup']
@@ -231,6 +232,7 @@ async def notify(db, cid, actor, identifier):
     from app.services.order_message_templates import card_details_summary
     # Only execute's first caller invokes this dispatcher. There is no public
     # retry endpoint for partial/unknown results.
+    from app.services.customer_pilot_staff_control import control_current
     for index in range(2):
         details_claim = None
         conv, session, cfg = await staff.access(db, cid, actor, write=True)
@@ -243,7 +245,7 @@ async def notify(db, cid, actor, identifier):
             break
         order = await order_for(db, conv, row.result['action_preview']['order_number'], lock=True)
         from app.services.customer_pilot_orders import details_allowed
-        if not staff.window_open(conv) or session.owner != 'human' or session.status == 'stopped' or conv.status == ConversationStatus.CLOSED or not details_allowed(order):
+        if not staff.window_open(conv) or not control_current(row, conv, session) or session.status == 'stopped' or conv.status == ConversationStatus.CLOSED or not details_allowed(order):
             step['status'] = 'blocked'
         customer = await db.get(Customer, conv.customer_id)
         channel = await db.get(Channel, conv.channel_id)
@@ -301,7 +303,7 @@ async def notify(db, cid, actor, identifier):
         conv, session = await pilot.lock_session(db, session.id)
         row = await db.get(Entry, identifier, populate_existing=True)
         order = await order_for(db, conv, order.order_number, lock=True)
-        if (session.owner != 'human' or session.status == 'stopped' or conv.status == ConversationStatus.CLOSED
+        if (not control_current(row, conv, session) or session.status == 'stopped' or conv.status == ConversationStatus.CLOSED
                 or not staff.window_open(conv) or not staff.can_edit(conv, actor)
                 or not details_allowed(order) or await snapshot(db, order) != order_stamp):
             step['status'] = 'blocked'
@@ -324,6 +326,7 @@ async def notify(db, cid, actor, identifier):
                     db.add(message)
                     await db.flush()
                     step.update(status='sent', message_id=str(message.id))
+                    session.last_reply_at = message.created_at
                     conv.last_agent_reply_at = pilot.now()
                     if conv.first_agent_response_at is None:
                         conv.first_agent_response_at = pilot.now()

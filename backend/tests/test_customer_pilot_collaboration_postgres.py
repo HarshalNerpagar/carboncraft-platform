@@ -40,11 +40,11 @@ async def ready(pilot, text='Draft a concise reply'):
         return cid, actor, UUID(result['id'])
 
 
-async def test_private_draft_pauses_and_has_no_customer_effects(pilot):
+async def test_private_draft_preserves_handler_and_has_no_customer_effects(pilot):
     cid, actor, identifier = await ready(pilot)
     async with async_session_maker() as db:
         state = await staff.overview(db, cid, actor)
-        assert state['owner'] == 'human' and state['status'] == 'paused'
+        assert state['owner'] == 'pilot' and state['status'] == 'active'
         assert state['entries'][0]['status'] == 'ready'
         assert '₹2,999' in state['entries'][0]['result']['draft']
         assert await db.scalar(select(func.count()).select_from(Message).where(Message.conversation_id == cid)) == 1
@@ -97,7 +97,7 @@ async def test_concurrent_duplicate_send_dispatches_once(pilot):
         message = await db.get(Message, row.sent_message_id)
         assert row.result['approved_by'] == str(actor.id)
         assert message.agent_id == actor.id and message.sender_type == SenderType.AGENT
-        assert (await staff.overview(db, cid, actor))['owner'] == 'human'
+        assert (await staff.overview(db, cid, actor))['owner'] == 'pilot'
         assert (await staff.send(db, cid, actor, identifier, 'Different text retry'))['status'] == 'sent'
     assert len(pilot.sent) == 1
 
@@ -116,9 +116,10 @@ async def test_unknown_provider_result_never_retries_or_continues(pilot):
 async def test_continue_does_not_replay_an_old_message(pilot):
     cid, actor, identifier = await ready(pilot)
     async with async_session_maker() as db:
+        await staff.control(db, cid, actor, 'pause', uuid4().hex)
         assert (await staff.control(db, cid, actor, 'continue', uuid4().hex))['status'] == 'active'
         state = await staff.overview(db, cid, actor)
-        assert state['owner'] == 'pilot' and state['entries'][1]['status'] == 'stale'
+        assert state['owner'] == 'pilot' and next(e for e in state['entries'] if str(e['id']) == str(identifier))['status'] == 'stale'
         assert await db.scalar(select(func.count()).select_from(Run).where(Run.session_id == state['session_id'], Run.status.in_(['queued', 'running']))) == 0
     assert not pilot.sent
     await pilot.incoming(cid, 'Thank you, please tell me more')
@@ -188,7 +189,7 @@ async def test_task_outcome_attributed_and_no_automatic_update(pilot):
         state = await staff.overview(db, cid, actor)
         assert state['tasks'][0]['status'] == 'resolved'
         assert state['entries'][0]['author'] == actor.name
-        assert state['entries'][1]['status'] == 'stale'
+        assert next(e for e in state['entries'] if str(e['id']) == str(identifier))['status'] == 'stale'
     assert not pilot.sent
 
 

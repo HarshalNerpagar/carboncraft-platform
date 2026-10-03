@@ -1,0 +1,311 @@
+{
+  "version": "learning-v1-20261003",
+  "purpose": "Reviewed reasoning guidance, not fixed responses. Source metadata stays outside runtime.",
+  "lessons": [
+    {
+      "id": "amex_meaning",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 0
+      },
+      "terms": [
+        "amex",
+        "american express",
+        "centurion",
+        "membership"
+      ],
+      "signals": [],
+      "lesson": "A request for an AmEx or Centurion design often describes the desired look. If they ask for real membership, explain briefly that bank benefits stay unchanged. Do not lecture every design shopper."
+    },
+    {
+      "id": "trust_choice",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 1
+      },
+      "terms": [
+        "original",
+        "trust",
+        "send card",
+        "sending",
+        "safe",
+        "bharosa",
+        "courier"
+      ],
+      "signals": [],
+      "lesson": "A question about sending the original card can express a trust concern, not just a request for courier instructions. Explain the relevant choice: self-transfer keeps the original with them; full service handles the transfer for them."
+    },
+    {
+      "id": "recommend_for_goal",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 2
+      },
+      "terms": [
+        "suggest",
+        "recommend",
+        "choose",
+        "better",
+        "best",
+        "like",
+        "chahiye"
+      ],
+      "signals": [],
+      "lesson": "Customers choose for appearance, personal identity, convenience or function. Use their stated reason to recommend a design or service; do not infer wealth or push the highest price."
+    },
+    {
+      "id": "answer_price",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 3,
+        "review_evidence": [
+          "L0194",
+          "2026-10-03-staff-audit"
+        ]
+      },
+      "terms": [
+        "price",
+        "pricing",
+        "cost",
+        "rate",
+        "kitna",
+        "charge"
+      ],
+      "signals": [],
+      "lesson": "When asked about price, answer the relevant available price or range first. Do not make choosing a design a prerequisite for explaining prices. Retain the design/service already known, then ask at most one useful question if the exact quote needs a missing choice."
+    },
+    {
+      "id": "read_whole_burst",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 4
+      },
+      "terms": [],
+      "signals": [],
+      "lesson": "Customers often send several short messages that together form one question. Read the complete recent exchange, including corrections, before answering."
+    },
+    {
+      "id": "ready_for_next_step",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 5
+      },
+      "terms": [
+        "pay",
+        "payment",
+        "qr",
+        "scanner",
+        "advance",
+        "link",
+        "bhejo"
+      ],
+      "signals": [
+        "checkout"
+      ],
+      "lesson": "Someone asking for a link or saying they are ready to pay is ready for the next step. Do not restart discovery, ask for an address first, or request an already-sent photo."
+    },
+    {
+      "id": "price_objection",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 6
+      },
+      "terms": [
+        "expensive",
+        "discount",
+        "cheaper",
+        "budget",
+        "mehenga",
+        "kam"
+      ],
+      "signals": [],
+      "lesson": "An objection about price is different from a question about price. Explain value briefly and use the approved discount discretion for an actual objection; never fabricate a coupon or pressure them."
+    },
+    {
+      "id": "existing_customer",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 7
+      },
+      "terms": [],
+      "signals": [
+        "existing_order"
+      ],
+      "lesson": "An existing paid customer needs progress, a service change or help with the kit. Do not treat them as a fresh lead or ask for another advance. Actual order progress requires verified records."
+    },
+    {
+      "id": "preserve_design",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 8,
+        "review_evidence": [
+          "L0093",
+          "2026-10-03-staff-audit"
+        ]
+      },
+      "terms": [
+        "design",
+        "finish",
+        "colour",
+        "color",
+        "font",
+        "initials",
+        "photo",
+        "black",
+        "gold",
+        "silver"
+      ],
+      "signals": [],
+      "lesson": "A vague request to design a card does not establish a paid custom-design order. Help them explore the ready-made catalogue or understand their idea before choosing that path. Preserve an already chosen finish, photo, initials, font or motif; share the matching approved visual and exact design page when useful."
+    },
+    {
+      "id": "recover_commitment",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 9
+      },
+      "terms": [
+        "late",
+        "overdue",
+        "missed",
+        "pickup",
+        "dispatch",
+        "callback",
+        "promise"
+      ],
+      "signals": [],
+      "lesson": "Missed pickups, overdue orders and broken promises cause frustration. Acknowledge the specific issue, record an actionable staff task when needed and never invent a pickup, dispatch or callback commitment."
+    },
+    {
+      "id": "different_product",
+      "status": "approved",
+      "source": {
+        "type": "existing_reviewed_business_memory",
+        "document": "docs/customer-support/UNDERSTANDING-AND-SAMPLES-2026-09-29.md",
+        "field": "customer_understanding",
+        "index": 10
+      },
+      "terms": [
+        "job",
+        "supplier",
+        "visiting",
+        "business card",
+        "membership",
+        "badge"
+      ],
+      "signals": [],
+      "lesson": "Jobs, supplier enquiries, visiting cards and badges are not ordinary bank-card sales. Identify the actual request before quoting the bank-card product."
+    },
+    {
+      "id": "scoped_staff_feedback",
+      "status": "approved",
+      "source": {
+        "type": "founder_directive",
+        "document": "docs/customer-support/INBOX-COLLABORATION-2026-10-01.md"
+      },
+      "terms": [],
+      "signals": [
+        "staff_context"
+      ],
+      "lesson": "Use relevant staff corrections for this chat without exposing private notes. A completed staff task is evidence of that recorded outcome, not permission to repeat it. Do not turn one customer’s discount, promise or preference into a global rule; current approved facts and verified records remain authoritative."
+    },
+    {
+      "id": "resolve_option_reference",
+      "status": "approved",
+      "source": {
+        "type": "reviewed_behavioral_lesson",
+        "document": "docs/customer-support/LEARNING-2026-10-03.md",
+        "review_evidence": [
+          "L0061"
+        ]
+      },
+      "terms": [
+        "first",
+        "second",
+        "1st",
+        "2nd",
+        "one",
+        "option",
+        "wala"
+      ],
+      "signals": [],
+      "lesson": "Resolve “the second one”, “this” or “that option” using the actual quoted message or prior option order. Keep the customer’s confirmed selection even if an older explanation discussed another service. If the reference is ambiguous, ask one short clarifier instead of silently switching the choice."
+    },
+    {
+      "id": "action_evidence",
+      "status": "approved",
+      "source": {
+        "type": "reviewed_behavioral_lesson",
+        "document": "docs/customer-support/LEARNING-2026-10-03.md",
+        "review_evidence": [
+          "L0282"
+        ]
+      },
+      "terms": [
+        "sent",
+        "received",
+        "arrived",
+        "request",
+        "link",
+        "payment"
+      ],
+      "signals": [
+        "checkout"
+      ],
+      "lesson": "Distinguish intended, drafted, attempted, accepted and delivered actions using the supplied records. A draft or payment quote is not a sent request. Never ask whether a request arrived unless a send is recorded; do not claim delivery from provider acceptance alone."
+    },
+    {
+      "id": "respect_resource_preference",
+      "status": "approved",
+      "source": {
+        "type": "reviewed_behavioral_lesson",
+        "document": "docs/customer-support/LEARNING-2026-10-03.md",
+        "review_evidence": [
+          "L0007",
+          "L0265"
+        ]
+      },
+      "terms": [
+        "video",
+        "videos",
+        "link",
+        "links",
+        "catalogue",
+        "catalog",
+        "website"
+      ],
+      "signals": [],
+      "lesson": "Respect the customer’s requested format, such as links instead of videos, and avoid resending unwanted material. A request from staff to share a catalogue can be satisfied while also addressing the customer’s unanswered process or price question. Do not lose the customer’s goal when carrying out a narrow staff instruction."
+    }
+  ]
+}

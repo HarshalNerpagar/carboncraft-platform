@@ -57,12 +57,26 @@ export interface AgentPilotOverview {
   sessions: PilotSession[]; tasks: PilotTask[]; recent_runs: PilotRun[];
   total_sessions: number; offset: number; limit: number;
   subscription_tier?: string | null;
+  learning_review?: PilotLearningReview;
   usage_today: { runs: number; measured_runs: number; input_tokens: number; cached_input_tokens: number; output_tokens: number;
     failed_runs: number; average_latency_ms: number | null; since: string; sample_capped: boolean; };
   attempt_usage_today?: PilotAttemptUsage;
   quota_history?: { at: string; quota: { plan_type?: string; primary?: QuotaWindow; secondary?: QuotaWindow; }; }[];
   runtime_health?: { state: string; cooldown_until?: number | null; updated_at?: string;
     quota?: { plan_type?: string; primary?: QuotaWindow; secondary?: QuotaWindow; }; } | null;
+}
+export interface PilotLearningReview {
+  enabled: boolean; cadence: string; next_due_at: string | null; runtime_version: string;
+  automatic_publication: boolean;
+  last_review: {
+    id: string; status: string; window_start: string; window_end: string;
+    counts: { sessions_sampled: number; mira_runs: number; staff_entries: number; human_continuations: number; successful_orders: number; failed_runs: number };
+    candidates: { kind: string; label: string; count: number; evidence?: { conversation_id?: string }[] }[];
+    coverage?: {
+      session_cap: number; session_sample_capped: boolean; record_caps: Record<string, boolean>;
+      older_history_omitted: boolean; founder_and_excluded_tests_omitted: boolean;
+    };
+  } | null;
 }
 export async function getAgentPilot(signal?: AbortSignal, offset = 0): Promise<AgentPilotOverview> {
   return (await api.get('/customer-pilot', { signal, params: { offset, limit: 100 } })).data;

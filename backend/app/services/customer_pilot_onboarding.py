@@ -17,6 +17,16 @@ async def state(db, cfg, session):
     conversational = await db.scalar(select(Run.id).where(Run.session_id == session.id,
         Run.created_at >= cutoff, Run.status == "sent",
         Run.proposal['_source'].astext.is_distinct_from(SOURCE)).limit(1))
+    if not conversational:
+        # A team-reviewed Mira answer is part of the same conversation. It must
+        # not restart onboarding merely because its outbox is a private entry.
+        from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
+        conversational = await db.scalar(select(Message.id).join(Entry,
+            Entry.sent_message_id == Message.id).where(Entry.session_id == session.id,
+            Entry.status.in_(['sent', 'completed']), Message.created_at >= cutoff,
+            Message.conversation_id == session.conversation_id,
+            Message.failed_at.is_(None) | Message.delivered_at.is_not(None) | Message.read_at.is_not(None)
+        ).limit(1))
     guide = await db.scalar(select(Message).join(Outbound,
         Message.whatsapp_message_id == Outbound.provider_id).join(Run, Run.id == Outbound.run_id).where(
         Run.session_id == session.id, Run.created_at >= cutoff,

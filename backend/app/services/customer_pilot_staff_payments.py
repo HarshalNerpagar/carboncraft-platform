@@ -112,7 +112,8 @@ async def execute(db, conv, session, cfg, row, actor, action):
     payload, notice = await payments.create_payment_request(db, cfg, conv, session, source, source, prepared)
     if not payload:
         reject(notice or 'The advance request needs a fresh review. Nothing was sent.')
-    await staff.pause(db, conv, session, actor)
+    from app.services.customer_pilot_staff_control import begin_action
+    await begin_action(db, conv, session, row)
     payment = await db.get(Payment, UUID(payload['_payment_id']))
     payment.gateway_response = {**(payment.gateway_response or {}),
         'staff_request': {'entry_id': str(row.id), 'actor_id': str(actor.id), 'revision': session.revision}}
@@ -188,6 +189,7 @@ async def dispatch(db, cid, actor_id, identifier):
     step.update(status='sent', provider_id=provider_id, message_id=str(message.id), accepted_at=pilot.now().isoformat())
     await payments.mark_dispatch(db, payload, 'sent', provider_id)
     row.status, row.sent_message_id = 'completed', message.id
+    session.last_reply_at = message.created_at
     row.result = {**row.result, 'notifications': [step], 'answer': 'The advance request was accepted by WhatsApp. The order shows the latest payment status.'}
     conv.last_agent_reply_at = pilot.now()
     if conv.first_agent_response_at is None:
@@ -225,7 +227,8 @@ async def allowed(db, conv, session, cfg, row, actor, payment, order):
         return False
     from app.services.conversation_lock_service import conversation_lock_service
     can_send, _ = await conversation_lock_service.can_agent_send_message(db, conv.id, actor.id) if actor else (False, None)
-    return bool(can_send and actor and staff.can_edit(conv, actor) and session.owner == 'human' and session.status == 'paused'
+    from app.services.customer_pilot_staff_control import control_current
+    return bool(can_send and actor and staff.can_edit(conv, actor) and control_current(row, conv, session)
         and session.revision == row.result['executed_revision'] and conv.status != ConversationStatus.CLOSED
         and staff.window_open(conv) and await staff.current(db, row, conv, session, cfg)
         and await pilot.scoped(db, cfg, conv) and payments.payment_dispatch_enabled(cfg, row.result['_payment_payload'])

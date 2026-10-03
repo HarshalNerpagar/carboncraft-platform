@@ -43,21 +43,26 @@ async def completion_context(db, session, run):
     Previously accepted silent turns are a boundary too, without pretending we
     sent a reply or advancing the WhatsApp service window.
     """
-    from sqlalchemy import select
+    from sqlalchemy import select, or_
     from app.models import Message, SenderType, MessageType
     from app.models.customer_pilot import PilotRun, PilotOutbound
+    from app.models.customer_pilot_collaboration import PilotStaffEntry
+    from app.services import customer_pilot as pilot
     from app.services.customer_pilot_policy import redact_sensitive_text
     blocked = {'messages': [], 'allowed_reasons': []}
-    if not session.last_reply_at or not run or run.session_id != session.id:
+    if not run or run.session_id != session.id:
         return blocked
     trigger = await db.get(Message, run.message_id)
     if (not trigger or trigger.sender_type != SenderType.CUSTOMER
         or trigger.conversation_id != session.conversation_id):
         return blocked
+    scope_start = pilot.context_start(await pilot.config(db), session)
     latest = await db.scalar(select(Message).where(Message.conversation_id == session.conversation_id,
-        Message.sender_type == SenderType.AI, Message.created_at <= trigger.created_at)
+        Message.sender_type.in_([SenderType.AI, SenderType.AGENT]),
+        Message.created_at >= scope_start, Message.created_at <= trigger.created_at)
         .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
-    if not latest or (latest.failed_at and not (latest.delivered_at or latest.read_at)):
+    if (not latest or not latest.whatsapp_message_id
+        or (latest.failed_at and not (latest.delivered_at or latest.read_at))):
         return blocked
     sent = (await db.execute(select(PilotRun, PilotOutbound)
         .join(PilotOutbound, PilotOutbound.run_id == PilotRun.id)
@@ -65,9 +70,28 @@ async def completion_context(db, session, run):
             PilotOutbound.provider_id == latest.whatsapp_message_id,
             PilotOutbound.provider_id.is_not(None)).limit(1))).first()
     previous, outbound = sent if sent else (None, None)
-    cutoff = session.last_reply_at
+    staff_entry = None
+    if not sent:
+        # A reviewed reply/action is an actual customer-visible boundary too.
+        # Private notes, drafts and ambiguous notification attempts are not.
+        staff_entry = await db.scalar(select(PilotStaffEntry).where(
+            PilotStaffEntry.session_id == session.id,
+            PilotStaffEntry.kind.in_(['draft', 'design']),
+            or_(
+                (PilotStaffEntry.sent_message_id == latest.id)
+                & PilotStaffEntry.status.in_(['sent', 'completed']),
+                PilotStaffEntry.status.in_(['executing', 'completed', 'action_review_needed'])
+                & PilotStaffEntry.result['notifications'].contains([
+                    {'status': 'sent', 'message_id': str(latest.id)}]),
+            )).limit(1))
+        if not staff_entry:
+            # Do not step past a later human question to silence a yes against
+            # an older Mira answer. Ordinary human sends remain conservative.
+            return blocked
+    cutoff = max(latest.created_at, session.last_reply_at or latest.created_at, scope_start)
     ended_at = await db.scalar(select(Message.created_at).join(PilotRun, PilotRun.message_id == Message.id)
         .where(PilotRun.session_id == session.id, PilotRun.status == 'no_reply',
+            Message.created_at >= scope_start,
             Message.created_at < trigger.created_at).order_by(Message.created_at.desc()).limit(1))
     if ended_at:
         cutoff = max(cutoff, ended_at)
@@ -97,11 +121,15 @@ async def completion_context(db, session, run):
     reasons = ['customer_will_return', 'declined']
     proposal = (previous.proposal or {}) if previous else {}
     payload = (outbound.payload or {}) if outbound else {}
+    staff_result = (staff_entry.result or {}) if staff_entry else {}
     question_or_offer = bool('?' in (latest.content or '') or proposal.get('_payment_offer') or payload.get('_payment_offer'))
     pending_approval = bool(question_or_offer or latest.message_type != MessageType.TEXT
         or proposal.get('design_request') or proposal.get('design_ids')
         or proposal.get('_source') == 'design_preview'
-        or payload.get('_payment_id'))
+        or payload.get('_payment_id')
+        or (staff_entry and staff_entry.kind == 'design')
+        or staff_result.get('design_request')
+        or (staff_result.get('action_request') or {}).get('kind') == 'send_advance_request')
     gratitude = all(thanks_only(m.content) for m in messages)
     if pending_approval and not gratitude and all(closing_ack(m.content) or re.fullmatch(
         r'(?:done|approved|confirmed|perfect|looks good|go ahead|this one)[.!🙏👍😊✨\s]*',

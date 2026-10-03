@@ -39,7 +39,7 @@ export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onEx
         <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-700"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} className="mt-0.5" />I have checked that this payment was received.</label>
       </> : <p className="text-xs text-amber-800">An admin must review and confirm this payment.</p>)}
       <button disabled={!eligible} onClick={() => onExecute(entry.id, confirmed, reference.trim())} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{advance ? 'Send advance payment request' : payment ? 'Confirm payment & send details' : pickup ? 'Add ₹400 pickup & notify customer' : 'Send details form'}</button>
-      <p className="text-[11px] text-slate-500">{advance ? 'Records the payment request. Your team stays in control.' : 'Records the action in the order audit. Your team stays in control.'}</p>
+      <p className="text-[11px] text-slate-500">{advance ? 'Records the payment request. The current handler is unchanged.' : 'Records the action in the order audit. The current handler is unchanged.'}</p>
     </>}
   </section>;
 }

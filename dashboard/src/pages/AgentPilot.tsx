@@ -5,6 +5,7 @@ import { Activity, AlertCircle, ArrowDownLeft, ArrowUpRight, Bot, Check, CheckCi
 import clsx from 'clsx';
 import PickupQueue from '../components/PickupQueue';
 import FollowupPlan from '../components/FollowupPlan';
+import MiraLearningReview from '../components/MiraLearningReview';
 import { cancelPilotFollowup, controlPilotSession, getAgentPilot, resolvePilotTask, reviewPilotLead } from '../services/agentPilotApi';
 import type { AgentPilotOverview, PilotLead, PilotRun, PilotSession, PilotTask, PilotValue, QuotaWindow } from '../services/agentPilotApi';
 
@@ -201,6 +202,7 @@ export default function AgentPilot() {
       </section>
       <PickupQueue />
       <Usage data={data} />
+      <MiraLearningReview review={data.learning_review} />
       <p className="text-center text-[11px] text-gray-400">Times in IST · Updates every 15 seconds · Last fetched {when(new Date(query.dataUpdatedAt).toISOString())} · Queue counts cover the current page</p>
     </>}
   </div>;
