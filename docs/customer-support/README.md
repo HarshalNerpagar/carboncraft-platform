@@ -1,6 +1,8 @@
 # WhatsApp sales and support project
 
-Latest deployment: [Mira coaching and measured learning](MIRA-COACHING-2026-10-03.md), 3 October 2026. Private coaching keeps Mira in control; Continue acts in one click. [Recurring learning reviews](LEARNING-2026-10-03.md) combine bounded evidence collection with read-only analysis, separate usage accounting and reviewed lesson promotion. Read the [measured conversation audit](LEARNING-AUDIT-2026-10-03.md) for actual findings and limitations, and [session state](SESSION-STATE.md) for release verification and rollback.
+Latest deployment: [complete design catalogue and production update](CATALOGUE-2026-10-03.md), 3 October 2026. Mira can send the approved 310-design PDF as an actual WhatsApp document; the private panel supports preview and reviewed sending. Bulk pricing stays with the team. Pickup is ₹400 per separate collection, not per card. Native Meta catalogue publishing is pending app permissions; the complete import feed is prepared.
+
+Previous deployment: [Mira coaching and measured learning](MIRA-COACHING-2026-10-03.md), 3 October 2026. Private coaching keeps Mira in control; Continue acts in one click. [Recurring learning reviews](LEARNING-2026-10-03.md) combine bounded evidence collection with read-only analysis, separate usage accounting and reviewed lesson promotion. Read the [measured conversation audit](LEARNING-AUDIT-2026-10-03.md) for actual findings and limitations, and [session state](SESSION-STATE.md) for release verification and rollback.
 
 Previous deployment: [Mira decision gates and state-based review](DECISION-GATES-2026-10-03.md), 3 October 2026. Removes arbitrary consent/draft expiry and conversational keyword vetoes while retaining current commercial facts, ownership, opt-out and duplicate-payment protections. Live incident review, validation and rollback are recorded in [session state](SESSION-STATE.md).
 

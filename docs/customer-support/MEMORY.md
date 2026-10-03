@@ -1,3 +1,7 @@
+## Founder update, 3 October 2026: catalogue and pricing ownership
+
+Production authorized. Bulk/multi-card quotes belong to the team; Mira can still help with designs and other questions. Pickup is ₹400 per separate collection, including multiple cards/orders collected together from one address. Separate dates/addresses are separate ₹400 pickups. Cross-order pickup accounting is coordinated by the team until grouping is implemented. See COMMERCIAL-RULES.md for authority and CATALOGUE-2026-10-03.md for delivery and Meta status.
+
 # Durable business memory
 
 Recorded 29 September 2026. This is an internal project memory, not a customer-facing policy.

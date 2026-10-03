@@ -154,3 +154,29 @@ async def test_guide_and_nonimage_messages_unchanged():
         {'type': 'video', 'video': {'link': 'https://example.com/guide.mp4'}},
     ]:
         assert await media.materialize(payload, CLIENT) is payload
+
+
+@pytest.mark.asyncio
+async def test_approved_pdf_uploaded_as_document_id(tmp_path, monkeypatch):
+    import hashlib
+    from app.services import customer_pilot_catalogue_document as document
+    raw = b'%PDF-1.7\nsynthetic catalogue'
+    info = dict(filename='catalogue.pdf', url='https://approved.invalid/catalogue.pdf',
+                sha256=hashlib.sha256(raw).hexdigest())
+    monkeypatch.setattr(document, 'metadata', lambda: info)
+    monkeypatch.setattr(media, 'UPLOADS', tmp_path)
+    (tmp_path / 'catalogue.pdf').write_bytes(raw)
+    def handler(request):
+        assert request.method == 'POST' and request.url.path.endswith('/media')
+        assert b'Content-Type: application/pdf' in request.content and raw in request.content
+        return httpx.Response(200, json={'id':'approved-document-id'})
+    transport(monkeypatch, handler)
+    payload = {'type':'document','document':{'link':info['url'],'caption':'Our designs'}}
+    result = await media.materialize(payload, CLIENT)
+    assert result['document'] == dict(id='approved-document-id', filename='catalogue.pdf', caption='Our designs')
+    assert result['_media_log'] == info['url']
+    (tmp_path / 'catalogue.pdf').write_bytes(b'%PDF-1.7\nchanged')
+    with pytest.raises(ValueError, match='changed'):
+        await media.materialize(payload, CLIENT)
+    with pytest.raises(ValueError, match='not approved'):
+        await media.materialize({'type':'document','document':{'link':'https://untrusted.invalid/file.pdf'}}, CLIENT)

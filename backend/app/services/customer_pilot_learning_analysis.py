@@ -323,6 +323,9 @@ def approved_facts(cases):
         result['amex'] = {k: memory['amex_style'][k] for k in ('meaning', 'pricing', 'terminology', 'quote_rule')}
     if any(term in text for term in ('days', 'delivery', 'courier', 'pickup')):
         result['timelines'] = memory['estimated_journey_days']
+        result['combined_pickup'] = memory['product_and_service_facts']['combined_pickup']
+    if any(term in text for term in ('bulk', 'quantity', 'multiple', 'membership', 'visiting')):
+        result['bulk_pricing'] = memory['product_and_service_facts']['bulk_pricing']
     if any(term in text for term in ('warranty', 'scratch', 'fade', 'uv', 'laser')):
         result['wear'] = memory['product_and_service_facts']['laser_and_uv_wear']
     if any(term in text for term in ('price', 'cost', '₹', 'advance', 'payment', 'pickup', 'discount', 'charges')):

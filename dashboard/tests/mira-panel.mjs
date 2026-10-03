@@ -12,12 +12,13 @@ try{
  browser=await chromium.launch({headless:true,args:['--no-sandbox','--remote-debugging-port=9223']});
  const page=await browser.newPage({viewport:{width:1512,height:982}}),errors=[],writes=[];
  page.on('pageerror',e=>errors.push(e.message));await page.routeWebSocket(/.*/,()=>{});
- let failVideo=false;
+ let failVideo=false, failPdf=false;
  const time=new Date().toISOString(), brand={id:'brand-test',slug:'carboncraft',name:'CarbonCraft'},actor={id:'actor-test',name:'Sayali',role:'admin',is_active:true};
  const conv={id:'chat-test',customer:{id:'customer-test',name:'Demo customer',phone:'Synthetic customer',lead_status:'new_lead',lead_score:0},brand,channel:'whatsapp',status:'active',tags:[],created_at:time,last_customer_message_at:time,assigned_to_id:null};
  const state={session_id:'session-test',owner:'pilot',status:'active',summary:'Customer has ordered a metal card and wants our team to handle the transfer. Their advance is verified. Pickup address still needs phone confirmation.',summary_at:time,last_inbound_at:time,can_edit:true,can_verify_payment:true,can_cancel_followups:true,followups:[{id:'followup-test',status:'scheduled',purpose:'silent_welcome',one_time:true,due_at:time,reason:'Offer a useful next step after the introduction.'}],window_open:true,runtime_ready:true,last_error:null,guidance:[],tasks:[{id:'task-test',title:'Verify pickup address',summary:'Customer chose doorstep pickup. Call to verify the saved address before booking.',status:'open',outcome:''}],orders:[{order_number:'DEMO-001',status:'confirmed',paid_inr:'1400',balance_inr:'2499',payment_needs_review:false,pickup_status:'verify_address'}],entries:[],actions:[{id:'run-test',status:'sent',error:null,created_at:time,reply:'Your order is confirmed. Our team will call to verify your pickup address.'}]};
  await page.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url());
+  if(u.hostname==='pdf.invalid.test')return route.fulfill({status:failPdf?404:200,contentType:'application/pdf',body:''});
   if(u.hostname==='media.invalid.test'){if(failVideo)return route.fulfill({status:404});return route.fulfill({contentType:'video/mp4',body:await readFile(fileURLToPath(new URL('../../new-website/public/videos/self-transfer-v1.mp4',import.meta.url)))});}
   if(u.pathname.startsWith('/api/v1/admin/')){
    const p=u.pathname.slice('/api/v1/admin'.length);let data={};
@@ -109,6 +110,13 @@ try{
  await button('Review & send video').click();await page.getByText('Send this video and caption to the customer? The current handler is unchanged.',{exact:true}).waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends);
  await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,videoSends+1);assert.equal(writes.at(-1).path,'/conversations/chat-test/mira/entries/video-test/send');
  state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send video').waitFor();
+ // PDF attachments are validated without downloading/rendering the entire catalogue.
+ state.entries.unshift({id:'pdf-test',kind:'draft',content:'Send the full catalogue.',status:'ready',author:actor.name,created_at:time,result:{answer:'Catalogue ready for review.',draft:'Browse our designs.',resource:{id:'design_catalogue',type:'document',url:'https://pdf.invalid.test/catalogue.pdf',title:'CarbonCraft design catalogue',bytes:15518461}}});
+ failPdf=true;await button('Close Mira panel').click();await open();await page.getByText('PDF could not load. Refresh the panel before sending.',{exact:true}).waitFor();assert(await button('Review & send PDF').isDisabled());
+ failPdf=false;await button('Close Mira panel').click();await open();await page.getByText('Catalogue is ready to send.',{exact:true}).waitFor();assert.equal(await button('Review & send PDF').isDisabled(),false);
+ assert.equal(await page.getByRole('link',{name:/Open catalogue/}).getAttribute('href'),'https://pdf.invalid.test/catalogue.pdf');
+ const pdfSends=writes.filter(x=>x.path.endsWith('/send')).length;
+ await button('Review & send PDF').click();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,pdfSends);await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.at(-1).path,'/conversations/chat-test/mira/entries/pdf-test/send');
  // Backend task is distinct from a text draft; it needs explicit receipt approval.
  state.entries.unshift({id:'task-action-test',kind:'draft',content:'I received ₹1,000 via QR. Confirm order DEMO-001 and send the details form.',status:'ready',author:actor.name,created_at:time,result:{answer:'Task prepared for review.',draft:'',action_preview:{kind:'record_qr_advance',order_number:'DEMO-001',amount_inr:'1000',paid_before_inr:'0',paid_after_inr:'1000',balance_after_inr:'3499',status_before:'pending',status_after:'confirmed',method:'UPI via QR',send_details:true}}});
  await button('Close Mira panel').click();await open();await page.getByRole('region',{name:'Task review for DEMO-001'}).waitFor();

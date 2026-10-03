@@ -219,7 +219,7 @@ class PilotProposal(_StrictModel):
     design_ids: list[str] = Field(max_length=3)
     design_request: DesignRequest | None
     lead: LeadAssessment | None
-    resource_ids: list[Literal["order_guide", "self_transfer"]] = Field(max_length=2)
+    resource_ids: list[Literal["order_guide", "self_transfer", "design_catalogue"]] = Field(max_length=3)
     button_ids: list[Literal["pricing", "designs", "services", "order_guide", "self_transfer", "human", "advance", "cod"]] = Field(max_length=3)
     tasks: list[TaskProposal] = Field(max_length=3)
     request_human: bool

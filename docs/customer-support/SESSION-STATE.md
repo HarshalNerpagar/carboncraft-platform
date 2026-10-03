@@ -1,3 +1,15 @@
+# Latest deployment: complete catalogue and confirmed pickup policy
+
+3 October 2026, verified at approximately 16:57 IST. See [catalogue release](CATALOGUE-2026-10-03.md). Production coaching, follow-ups and recurring learning remain active. Bulk pricing belongs to the team; Mira creates a quote task and keeps assisting. Pickup is ₹400 per separate collection, including several cards/orders collected together from one address. Separate dates/addresses mean separate ₹400 pickups. Team coordination still handles combined accounting across existing separate orders.
+
+**Delivered:** published 310-design / 13-collection / 85-page PDF (15.5 MB), complete Meta import CSV and 310 approved JPEGs. Native Meta catalogue access is currently rejected by the app API; this release uses the founder-authorized owned-catalogue option. Mira and the private panel now attach and send the real approved PDF through native document upload, with exact-file validation and correct document persistence. No additional model call or full-PDF prompt context. No customer broadcast.
+
+**Validation:** 109 backend checks on final image; four synthetic no-send model trials; frontend lint/type/build and mocked browser suite; real configured-channel native PDF upload accepted. Recipient delivery was not tested or claimed. Authenticated live desktop/mobile checks passed against the new bundle with the real PDF/cover in a browser-only fixture, no page errors or failed Mira reads, zero customer mutations forwarded. All 24 backend source hashes, 22 dashboard build files and 313 published files verified; four app containers healthy, both subscription workers active, public endpoints HTTP 200.
+
+**Rollback:** source 3e5429d, tag codex/before-catalogue-production-20261003; prior images carboncraft-before-catalogue-{backend,queue-worker,scheduler,dashboard}:20261003. No migration or model change. Keep public attachments and outbound/payment evidence on rollback. Private manifests, evidence and browser screenshots under output/customer-support-pilot/catalogue-2026-10-03/. Unrelated printer/courier work excluded.
+
+---
+
 # Latest deployment: Mira coaching and recurring learning reviews
 
 3 October 2026. Main coordination source `b643f26`, analysis source `be32e9b`; final analysis-context source `3ae0d0b`. Read [coaching design and validation](MIRA-COACHING-2026-10-03.md), [measured audit](LEARNING-AUDIT-2026-10-03.md), and [learning architecture](LEARNING-2026-10-03.md).

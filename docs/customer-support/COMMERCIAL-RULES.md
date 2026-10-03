@@ -2,6 +2,14 @@
 
 Initial rules recorded 29 September 2026 from the founder's direct answers and pricing follow-up, with dated updates below. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. Mira is now deployed in production; use [SESSION-STATE.md](SESSION-STATE.md) for implemented capabilities and the latest release. Historical proposed-work language below does not override later implementation records. This document alone does not change website pricing.
 
+## Catalogue, bulk quotes and combined pickups, 3 October 2026
+
+The founder approved production deployment of the current Mira coaching and learning work, and either a complete Meta catalogue or an owned catalogue of the website designs. The owned 310-design PDF is the selected route because the existing Meta app's catalogue access was rejected; an import feed is prepared separately. This does not authorize a broadcast to all customers.
+
+Bulk/multi-card pricing is **handled manually by the team**. Mira collects/reuses quantity, design and service context, records a quote task and continues useful conversation. A team quote requirement alone does not transfer the chat away from Mira. Do not multiply single-card payment requests or discretionary concessions into bulk pricing.
+
+Pickup is **₹400 per separate pickup**, confirmed by the founder's follow-up answer. Several cards/orders in the same collection from one address cost ₹400 in total, never ₹400 per card. Different addresses or collection dates mean separate pickups at ₹400 each. Existing separate order ledgers require team consolidation before another fee is added; automated cross-order grouping is not implemented. This does not change international shipping quotes or free domestic return shipping.
+
 ## Follow-up implementation authorization, 3 October 2026
 
 The founder approved implementation and explicitly authorized one recovery message for each of the exact 72 previously audited silent-opening leads, including human-owned chats. This overrides ownership for that recorded cohort only, without resuming Mira or removing fresh STOP, customer reply, payment, team-obligation or window checks. Future follow-ups preserve human control. Any-time scheduling within the valid window remains approved. See [implementation](FOLLOWUP-IMPLEMENTATION-2026-10-03.md) for execution evidence and rollout state.

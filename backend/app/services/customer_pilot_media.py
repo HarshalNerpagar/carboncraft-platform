@@ -108,6 +108,13 @@ def design_payload(asset):
 
 async def materialize(payload, client):
     """The model selects IDs only. It cannot supply a file path or provider ID."""
+    if payload.get("type") == "document":
+        from app.services.customer_pilot_catalogue_document import read_document
+        reference = payload.get("document", {}).get("link")
+        filename, content = await asyncio.to_thread(read_document, UPLOADS, reference)
+        media_id = await upload_media(client, filename, content, "application/pdf")
+        return {**payload, "_media_log": reference, "document": {
+            "id": media_id, "filename": filename, "caption": payload["document"].get("caption", "")}}
     remote = payload.get("image", {}).get("link") if payload.get("type") == "image" else None
     if not payload.get("_sample_id") and not payload.get("_local_media") and not remote:
         return payload
@@ -138,6 +145,12 @@ async def materialize(payload, client):
     if not 0 < len(content) <= MAX_IMAGE_BYTES:
         raise ValueError("Media size invalid")
     mime = "image/png" if filename.endswith(".png") else "image/jpeg"
+    media_id = await upload_media(client, filename, content, mime)
+    return {**payload, "_media_log": "local:" + filename,
+        "image": {"id": media_id, "caption": payload["image"]["caption"]}}
+
+
+async def upload_media(client, filename, content, mime):
     from app.integrations.http_pool import pooled_client
     url = client.base_url.replace("https://graph.facebook.com/v18.0/", "https://graph.facebook.com/v21.0/") + "/media"
     headers = {k: v for k, v in client._get_headers().items() if k.lower() != "content-type"}
@@ -149,5 +162,4 @@ async def materialize(payload, client):
     media_id = response.json().get("id")
     if not isinstance(media_id, str) or not media_id:
         raise ValueError("Media upload missing identity")
-    return {**payload, "_media_log": "local:" + filename,
-        "image": {"id": media_id, "caption": payload["image"]["caption"]}}
+    return media_id

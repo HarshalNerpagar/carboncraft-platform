@@ -9,7 +9,7 @@ export interface MiraEntry {
     payment_request_saved?: boolean; order_number?: string;
     ledger_saved?: boolean; pickup_saved?: boolean; executed_at?: string;
     notifications?: { kind: string; status: string; message_id?: string; provider_id?: string; accepted_at?: string }[];
-    resource?: { id: 'self_transfer' | 'order_guide'; type: 'video' | 'image'; url: string; title: string };
+    resource?: { id: 'self_transfer' | 'order_guide' | 'design_catalogue'; type: 'video' | 'image' | 'document'; url: string; title: string; preview_url?: string; filename?: string; bytes?: number; count?: number };
     has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;
 }
 export interface MiraOverview {

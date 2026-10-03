@@ -25,8 +25,11 @@ async def resource_draft(pilot, resource='self_transfer', **overrides):
             'design_request':None, 'resource_id':resource, **overrides})
         return cid, actor, UUID(created['id'])
 
-@pytest.mark.parametrize('resource,kind', [('self_transfer','video'), ('order_guide','image')])
-async def test_resource_previews_privately_then_sends_actual_media_once(pilot, resource, kind):
+@pytest.mark.parametrize('resource,kind', [('self_transfer','video'), ('order_guide','image'), ('design_catalogue','document')])
+async def test_resource_previews_privately_then_sends_actual_media_once(pilot, resource, kind, monkeypatch):
+    if kind == 'document':
+        from app.services import customer_pilot_catalogue_document as document
+        monkeypatch.setattr(document, 'read_document', lambda uploads, reference: ('catalogue.pdf', b'%PDF-synthetic'))
     cid, actor, identifier = await resource_draft(pilot, resource)
     assert pilot.sent == []
     async with async_session_maker() as db:
@@ -48,8 +51,36 @@ async def test_resource_previews_privately_then_sends_actual_media_once(pilot, r
         assert resource in await sent_resources(db, session, context_start(pilot.cfg, session))
     assert len(pilot.sent) == 1
     assert pilot.sent[0]['type'] == kind
-    assert pilot.sent[0][kind] == {'link':result['resource']['url'], 'caption':result['draft']}
+    expected = {'id':'synthetic-media-id', 'filename':'catalogue.pdf'} if kind == 'document' else {'link':result['resource']['url']}
+    assert pilot.sent[0][kind] == {**expected, 'caption':result['draft']}
     assert '_resource' not in pilot.sent[0] and 'text' not in pilot.sent[0]
+
+async def test_catalogue_autonomous_reply_saves_document_and_deduplicates(pilot, monkeypatch):
+    from app.services import customer_pilot_catalogue_document as document
+    monkeypatch.setattr(document, 'read_document', lambda uploads, reference: ('catalogue.pdf', b'%PDF-synthetic'))
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Please send your full catalogue')
+    job = await pilot.claim()
+    value = proposal(reply='Here are our designs.', resource_ids=['design_catalogue'])
+    await pilot.complete(job, value)
+    with pytest.raises(HTTPException) as duplicate:
+        await pilot.complete(job, value)
+    assert duplicate.value.status_code == 409
+    assert len(pilot.sent) == 2 and pilot.sent[-1]['type'] == 'document'
+    assert pilot.sent[-1]['document']['id'] == 'synthetic-media-id'
+    async with async_session_maker() as db:
+        message = await db.scalar(select(Message).where(Message.conversation_id == cid, Message.message_type == MessageType.DOCUMENT))
+        assert message and message.media_url == document.metadata()['url']
+
+async def test_catalogue_missing_file_never_sends_text_substitute(pilot, monkeypatch):
+    from app.services import customer_pilot_catalogue_document as document
+    def missing(*args): raise FileNotFoundError('Synthetic missing catalogue')
+    monkeypatch.setattr(document, 'read_document', missing)
+    cid, actor, identifier = await resource_draft(pilot, 'design_catalogue')
+    async with async_session_maker() as db:
+        assert (await staff.send(db, cid, actor, identifier, 'Our designs'))['status'] == 'upload_failed'
+        assert (await db.get(Entry, identifier)).status == 'ready'
+    assert not pilot.sent
 
 async def test_resource_staleness_cannot_send_old_caption(pilot):
     cid, actor, identifier = await resource_draft(pilot)

@@ -3,6 +3,7 @@ import { Check, ChevronDown, Sparkles } from 'lucide-react';
 import { miraApi, type MiraEntry } from '../../../../services/miraApi';
 import MiraTaskReview from './MiraTaskReview';
 import MiraTextarea from './MiraTextarea';
+import MiraDocumentPreview from './MiraDocumentPreview';
 const when = (date: string) => new Date(date).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const smallButton = 'rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40';
 
@@ -18,7 +19,7 @@ export default function MiraEntryCard({ entry, conversationId, disabled, canVeri
   const isDesign = entry.kind === 'design';
   const resource = entry.result?.resource;
   const hasMedia = isDesign || !!resource;
-  const mediaLabel = resource?.type === 'video' ? 'video' : 'image';
+  const mediaLabel = resource?.type === 'document' ? 'PDF' : resource?.type === 'video' ? 'video' : 'image';
   const cannotSend = disabled || !text.trim() || (hasMedia && !imageLoaded);
   const ready = entry.status === 'ready';
   const [lastStatus, setLastStatus] = useState(entry.status);
@@ -54,10 +55,13 @@ export default function MiraEntryCard({ entry, conversationId, disabled, canVeri
     </div>}
     {displayBody && resource && <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
       <p className="text-xs font-semibold text-slate-800">{resource.title}</p>
-      {resource.type === 'video'
+      {resource.type === 'document'
+        ? <MiraDocumentPreview key={resource.url} url={resource.url} title={resource.title} previewUrl={resource.preview_url} bytes={resource.bytes} onReady={setImageLoaded} />
+        : resource.type === 'video'
         ? <video controls preload="metadata" playsInline aria-label={resource.title} src={resource.url} onLoadedMetadata={() => { setImageLoaded(true); setImageFailed(false); }} onError={() => { setImageLoaded(false); setImageFailed(true); }} className="max-h-[300px] w-full rounded-lg bg-slate-900" />
         : <img src={resource.url} alt={resource.title} onLoad={() => { setImageLoaded(true); setImageFailed(false); }} onError={() => { setImageLoaded(false); setImageFailed(true); }} className="max-h-[300px] w-full rounded-lg object-contain" />}
-      <p className="text-xs text-slate-500">{resource.type === 'video' ? 'The actual video and caption will be sent together.' : 'The thumbnail and guide link will be sent together.'}</p>
+      <p className="text-xs text-slate-500">{resource.type === 'document' ? 'The full PDF and caption will be sent together.' : resource.type === 'video' ? 'The actual video and caption will be sent together.' : 'The thumbnail and guide link will be sent together.'}</p>
+      {entry.result?.error === 'media_upload_failed' && <p role="alert" className="text-xs text-amber-900">Attachment upload failed before a message was sent. You can review and try sending again.</p>}
       {imageFailed && <p role="alert" className="text-xs text-red-700">Guide preview could not load. Refresh the panel before sending.</p>}
     </div>}
     {displayBody && !!entry.result?.draft && <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
