@@ -28,7 +28,7 @@ Verified provider payment receipts can continue with the receipt and secure card
 
 ## Validation and release
 
-Validation and deployment results are recorded in SESSION-STATE.md when completed. Five synthetic no-send model trials covered a QR request quoting reassurance, quoted “Okk”, pickup removal, a UPI-method question and the private advance command. All selected the appropriate action/no-action and passed schema, quote binding and rendering checks. These trials did not send customer messages or create live orders/payments.
+Deployed as `6a9e8fd`. All 303 checks passed against the exact backend release image; 82 desktop/mobile browser checks and the production dashboard build passed. Live file hashes, four healthy containers, two active subscription workers and public HTTP 200 checks are recorded in SESSION-STATE.md. Five synthetic no-send model trials covered a QR request quoting reassurance, quoted “Okk”, pickup removal, a UPI-method question and the private advance command. All selected the appropriate action/no-action and passed schema, quote binding and rendering checks. These trials did not send customer messages or create live orders/payments.
 
 Source rollback: `3322969`, tag `codex/before-payment-intent-20261003`. Exact production-image rollback tags and scoped file hashes are retained with private release evidence. No database migration. Unrelated working-tree printer/courier changes are excluded from deployment.
 
