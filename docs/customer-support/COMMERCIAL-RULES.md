@@ -2,6 +2,10 @@
 
 Initial rules recorded 29 September 2026 from the founder's direct answers and pricing follow-up, with dated updates below. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. Mira is now deployed in production; use [SESSION-STATE.md](SESSION-STATE.md) for implemented capabilities and the latest release. Historical proposed-work language below does not override later implementation records. This document alone does not change website pricing.
 
+## Automatic handback direction, 4 October 2026
+
+Founder wants Mira to be the default customer handler and selected **15-minute handback plus 2-minute rescue** when a customer is waiting and the human shows no active work. Human control should be temporary for normal manual replies, while private coaching remains separate. The requested [diagnosis and architecture](AUTO-HANDBACK-2026-10-04.md) is complete; implementation is not yet deployed. Timing approval does not authorize replaying old payments/actions or messaging all historical paused chats. Explicit customer opt-out/person-only requests and operational uncertainty remain distinct from ordinary inactivity.
+
 ## Catalogue, bulk quotes and combined pickups, 3 October 2026
 
 The founder approved production deployment of the current Mira coaching and learning work, and either a complete Meta catalogue or an owned catalogue of the website designs. The owned 310-design PDF is the selected route because the existing Meta app's catalogue access was rejected; an import feed is prepared separately. This does not authorize a broadcast to all customers.

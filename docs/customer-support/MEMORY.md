@@ -8,6 +8,8 @@ Recorded 29 September 2026. This is an internal project memory, not a customer-f
 
 ## Current founder direction — 3 October 2026
 
+4 October update: founder wants Mira as the default customer handler, with temporary manual control instead of permanent abandonment after staff leave. Selected **15-minute inactivity handback plus 2-minute rescue for an unanswered customer when the human is not actively working**. Private coaching continues to retain Mira ownership. Explicit human-only requests/holds and true operational blocks must be distinguished from temporary handling. [Architecture and measured diagnosis](AUTO-HANDBACK-2026-10-04.md) are saved; **not implemented yet**. Do not claim the timer is running or bulk resume historical pauses based on this memory.
+
 The discovery/pilot-only wording below records the original phase. Production is now authorized and active; use [SESSION-STATE.md](SESSION-STATE.md) for the actual deployed version and rollback.
 
 - Mira remains the customer-facing handler while staff ask private questions, prepare drafts/actions, save chat guidance or record outcomes. Those operations do not imply human takeover. Direct inbox replies and explicit takeover/pause remain separate control actions.

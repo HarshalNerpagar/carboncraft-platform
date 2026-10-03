@@ -1,3 +1,11 @@
+# Current architecture task: automatic handback to Mira
+
+4 October 2026. [Diagnosis and architecture](AUTO-HANDBACK-2026-10-04.md) are complete; no runtime changes or customer sends. Founder approved **15-minute handback plus 2-minute unanswered-customer rescue**. Implement explicit temporary human control, real activity evidence, reasoned holds, one shared ownership policy and durable pending-turn recovery before enabling it. Preserve current private coaching/review behaviour and payment/send correctness. Detailed semantics and migration remain proposed, not deployed.
+
+Read-only 01:27:38 IST snapshot: 369 non-test conversations active in the preceding 72 hours in the configured production scope; 167 Mira-active, 201 human-paused, one stopped. Thirty-seven human-paused conversations had a latest inbound with no later accepted/nonfailed outbound for at least 15 minutes, eighteen within the application's current sending deadline. Reviewed the latest five messages or fewer in all 37: this includes closings, refusals and media, not 37 confirmed lost leads. Concrete unanswered payment/location/international-service questions were found. Nine source files matched the live backend. Private evidence: `output/customer-support-pilot/ownership-2026-10-04/`. Source at audit: `ee2e260`. Next phase needs the normal fresh rollback checkpoint, implementation and concurrency validation; production still behaves as below.
+
+---
+
 # Latest deployment: complete original AMEX sample and video set
 
 3 October 2026. The three direct Drive links supplied the missing Gold front-and-back photo and Gold/Platinum-Silver showcase videos. The founder confirmed the visible Silver video number is a dummy sample number. All five variants now have original paired photographs; both original videos are available in customer replies and the private panel through native upload. No AI enhancement or artwork alteration. Original source and public bytes match. Videos are stored in persistent uploads; their manifest is versioned. See [AMEX sample release](AMEX-SAMPLES-2026-10-03.md).

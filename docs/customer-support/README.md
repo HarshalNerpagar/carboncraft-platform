@@ -1,5 +1,7 @@
 # WhatsApp sales and support project
 
+Latest architecture, **not deployed**: [temporary human control and automatic handback](AUTO-HANDBACK-2026-10-04.md), 4 October 2026. Founder selected 15-minute handback plus 2-minute rescue for a waiting customer when no human is actively working. The read-only audit found permanent ownership pauses and documented a shared control model, durable waiting-turn recovery, exceptions, UI and rollout. Production still uses the previously deployed ownership behaviour.
+
 Latest deployment: [original AMEX samples and showcase videos](AMEX-SAMPLES-2026-10-03.md), 3 October 2026. All five labelled front/back photographs plus original Gold and Platinum/Silver videos are available to Mira and the private panel; all three newly supplied media tests were confirmed delivered to the founder.
 
 Previous deployment: [complete design catalogue and production update](CATALOGUE-2026-10-03.md), 3 October 2026. Mira can send the approved 310-design PDF as an actual WhatsApp document; the private panel supports preview and reviewed sending. Bulk pricing stays with the team. Pickup is ₹400 per separate collection, not per card. Native Meta catalogue publishing is pending app permissions; the complete import feed is prepared.
