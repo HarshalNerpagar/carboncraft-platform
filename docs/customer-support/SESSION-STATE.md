@@ -1,3 +1,13 @@
+# Latest deployment: original AMEX front-and-back samples
+
+3 October 2026. See [original AMEX sample release](AMEX-SAMPLES-2026-10-03.md). Founder rejected generated enhancements and selected original labelled paired photos. Centurion Black, Forest, Platinum/Silver and Satellite originals are now available to Mira and the private panel with correct variant/face metadata, real previews, hash-verified native image upload and existing reviewed-send semantics. All four test images were delivered to the authorized founder WhatsApp. No generated AMEX image was published.
+
+The provided Drive folder has 11 JPEGs, including one duplicate, and no Gold pair or video files. Direct links for the Gold front-and-back photo and two showcase videos have been requested and remain pending. Do not claim those assets are integrated or sent. Gold still has only its existing front design preview in the approved library. No pricing change.
+
+63 focused backend checks and the dashboard TypeScript build passed. Three backend services are healthy, all eleven overlay files match their expected hashes and both subscription workers are active. Rollback source `a454757`, tag `codex/before-amex-originals-20261003`, exact prior images `carboncraft-before-amex-originals-{backend,queue-worker,scheduler}:20261003`. Private delivery evidence is under `output/customer-support-pilot/amex-originals-2026-10-03/`.
+
+---
+
 # Latest deployment: complete catalogue and confirmed pickup policy
 
 3 October 2026, verified at approximately 16:57 IST. See [catalogue release](CATALOGUE-2026-10-03.md). Production coaching, follow-ups and recurring learning remain active. Bulk pricing belongs to the team; Mira creates a quote task and keeps assisting. Pickup is ₹400 per separate collection, including several cards/orders collected together from one address. Separate dates/addresses mean separate ₹400 pickups. Team coordination still handles combined accounting across existing separate orders.

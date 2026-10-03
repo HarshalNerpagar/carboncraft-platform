@@ -1,5 +1,17 @@
 # Reviewed customer sample library
 
+## Original AMEX pairs, 3 October 2026
+
+The founder rejected AI-enhanced AMEX recreations and selected the existing labelled front-and-back photographs. Four original JPEG pairs were imported unchanged from the supplied Drive folder: Centurion Black, Forest, Platinum/Silver and Satellite. Each has `view=front_and_back`, its exact `variant`, and `preferred_sample=true`. Their SHA-256 hashes match the downloaded originals and the public preview bytes. No generated image was added. The library now contains 18 real sample photographs and three existing design previews.
+
+Mira should prefer the exact paired photo for a sample request, keeping single-face photographs for a specific useful view. The same four photos are approved resources in the private panel, with actual image preview and native upload on reviewed send. Select a photo through `design_ids` or its corresponding resource, not both. Public preview URLs are not fetched for transmission: the original local file is hash-checked and uploaded to the configured WhatsApp channel.
+
+The current shared folder contains 11 JPEGs (one duplicate), no Gold pair and no videos. The existing Gold front preview remains honestly labelled as a preview. The founder was asked for direct links to the Gold pair and the two showcase videos. Do not substitute a different variant, make a new image, or claim a video was attached. The screenshot of the video thumbnails is not the video asset. Private download provenance is under `output/laser-engraving/amex-samples-2026-10-03/`.
+
+No pair contains a visible personal cardholder name, full card number, CVV, payment QR or address. Printed contactless symbols and bank-service text belong to the sample artwork; they do not establish chip compatibility, bank benefits or CarbonCraft's support phone.
+
+## Initial library
+
 14 real product photographs selected from 234 human-agent image messages (91 distinct files) on 29 September 2026. Each selected original was inspected at full size; no selected image contains a visible customer name, card number, CVV, payment QR or shipping label. These are sample appearances, not evidence of NFC capability, bank membership, stock or a customer's production approval. Finish labels describe visible appearance, not verified substrate.
 
 The manifest is the sending allowlist. The backend verifies SHA-256, uploads the selected bytes to Meta, and records a local media reference. The model receives identifiers and descriptions only. Original message IDs remain in the private audit provenance outside this directory. Do not auto-import future outbound images.

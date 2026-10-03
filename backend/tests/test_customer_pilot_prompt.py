@@ -19,6 +19,15 @@ def test_image_quote_and_customer_burst_keep_catalogue():
         assert context_catalogue(turns)
 
 
+def test_amex_original_pairs_are_available_with_face_metadata():
+    for variant in ('centurion', 'forest', 'platinum', 'satellite'):
+        rows = context_catalogue([{'speaker': 'customer', 'text': f'Show AMEX {variant} front and back sample'}])
+        sample = next(a for a in rows if a['id'] == f'sample-amex-{variant}-front-back')
+        assert sample['asset_kind'] == 'sample_photo'
+        assert sample['view'] == 'front_and_back' and sample['preferred_sample'] is True
+        assert rows[0]['id'] == sample['id']
+
+
 def test_static_policy_does_not_contain_customer_data():
     policies=[]
     for text in ('CUSTOMER_ALPHA_PRIVATE', 'CUSTOMER_BETA_PRIVATE'):

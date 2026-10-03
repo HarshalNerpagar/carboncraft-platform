@@ -120,7 +120,7 @@ async def materialize(payload, client):
         return payload
     if remote == ORDER_GUIDE_IMAGE:
         return payload  # Already a supported JPEG; retain guide-context identity.
-    if remote:
+    if remote and not payload.get('_sample_id') and not payload.get('_local_media'):
         filename, content = await catalogue_image(remote)
     elif payload.get("_sample_id"):
         asset = next(a for a in samples() if a["id"] == payload["_sample_id"])

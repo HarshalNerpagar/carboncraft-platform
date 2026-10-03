@@ -12,6 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.services.customer_pilot_payment_payload import ShippingAddress
+from app.services.customer_pilot_amex_resources import ApprovedResource
 
 
 POLICY_VERSION = "founder-IN-2026-10-01-mx-v2"
@@ -219,7 +220,7 @@ class PilotProposal(_StrictModel):
     design_ids: list[str] = Field(max_length=3)
     design_request: DesignRequest | None
     lead: LeadAssessment | None
-    resource_ids: list[Literal["order_guide", "self_transfer", "design_catalogue"]] = Field(max_length=3)
+    resource_ids: list[ApprovedResource] = Field(max_length=3)
     button_ids: list[Literal["pricing", "designs", "services", "order_guide", "self_transfer", "human", "advance", "cod"]] = Field(max_length=3)
     tasks: list[TaskProposal] = Field(max_length=3)
     request_human: bool

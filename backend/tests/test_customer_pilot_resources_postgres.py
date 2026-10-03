@@ -82,6 +82,42 @@ async def test_catalogue_missing_file_never_sends_text_substitute(pilot, monkeyp
         assert (await db.get(Entry, identifier)).status == 'ready'
     assert not pilot.sent
 
+
+@pytest.mark.parametrize('resource', ['amex_centurion_sample', 'amex_forest_sample', 'amex_platinum_sample', 'amex_satellite_sample'])
+async def test_original_sample_review_sends_native_image_not_preview_url(pilot, resource, monkeypatch, tmp_path):
+    from app.services import customer_pilot_media as media
+    monkeypatch.setattr(media, 'UPLOADS', tmp_path)
+    cid, actor, identifier = await resource_draft(pilot, resource)
+    assert not pilot.sent
+    async with async_session_maker() as db:
+        row = await db.get(Entry, identifier)
+        assert row.status == 'ready'
+        assert 'front & back' in row.result['resource']['title']
+        result = await staff.send(db, cid, actor, identifier, 'Here are the front and back of your selected AMEX design.')
+        assert result['status'] == 'sent'
+        assert (await staff.send(db, cid, actor, identifier, 'Second click'))['status'] == 'sent'
+        message = await db.get(Message, row.sent_message_id)
+        assert message.message_type == MessageType.IMAGE
+        assert message.media_url.startswith('local:pilot-sample-')
+        assert (tmp_path / message.media_url[6:]).is_file()
+    assert len(pilot.sent) == 1
+    assert pilot.sent[0]['image']['id'] == 'synthetic-media-id'
+    assert 'link' not in pilot.sent[0]['image']
+    assert not any(k.startswith('_') for k in pilot.sent[0])
+
+
+async def test_autonomous_original_pair_uses_same_native_transport(pilot, monkeypatch, tmp_path):
+    from app.services import customer_pilot_media as media
+    monkeypatch.setattr(media, 'UPLOADS', tmp_path)
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Show the front and back of AMEX Forest')
+    await pilot.complete(await pilot.claim(), proposal(reply='Here is the Forest sample, front and back.', resource_ids=['amex_forest_sample']))
+    assert len(pilot.sent) == 2
+    assert pilot.sent[-1]['type'] == 'image'
+    assert pilot.sent[-1]['image']['id'] == 'synthetic-media-id'
+    assert 'link' not in pilot.sent[-1]['image']
+    assert not any(k.startswith('_') for k in pilot.sent[-1])
+
 async def test_resource_staleness_cannot_send_old_caption(pilot):
     cid, actor, identifier = await resource_draft(pilot)
     await pilot.incoming(cid, 'Actually please do not send a video')
