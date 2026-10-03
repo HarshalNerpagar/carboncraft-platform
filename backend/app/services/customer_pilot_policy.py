@@ -203,6 +203,13 @@ class TurnCompletion(_StrictModel):
         description='Every message ID from turn_completion_context.messages, without omissions')
 
 
+class PaymentDecision(_StrictModel):
+    kind: Literal['explicit_request', 'accept_offer']
+    quote_run_id: str = Field(pattern=r'^[0-9a-f-]{36}$')
+    message_ids: list[str] = Field(min_length=1, max_length=30,
+        description='Every ID in checkout_context.customer_messages; never omit a changed term or question')
+
+
 class PilotProposal(_StrictModel):
     """Only proposals: no executable tools or free-form actions are accepted."""
 
@@ -220,6 +227,7 @@ class PilotProposal(_StrictModel):
     shipping_address: ShippingAddress | None
     order_change: OrderChange | None = None
     turn_completion: TurnCompletion | None = None
+    payment_decision: PaymentDecision | None = None
 
     @classmethod
     def model_json_schema(cls, **kwargs):
@@ -229,6 +237,7 @@ class PilotProposal(_StrictModel):
         schema['required'] = list(schema['properties'])
         schema['properties']['order_change'].pop('default', None)
         schema['properties']['turn_completion'].pop('default', None)
+        schema['properties']['payment_decision'].pop('default', None)
         return schema
 
     @field_validator("shipping_address")

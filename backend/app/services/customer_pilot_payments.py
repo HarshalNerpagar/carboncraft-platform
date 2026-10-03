@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from app.models import Brand, Channel, Customer
 from app.utils.phone import to_wa_send_number
-from app.models.order import Order, OrderStatus, CardType, ServiceType, OrderSource, OrderCreatedByType
+from app.models.order import Order, OrderStatus, PaymentStatus, CardType, ServiceType, OrderSource, OrderCreatedByType
 from app.models.payment import Payment, PaymentType, TransactionStatus
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
 from app.services.customer_pilot_policy import QuoteSpec, compute_quote, _inr, same_quote_spec, product_name
@@ -305,24 +305,95 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id, *, direct_reque
     elif not offer or offer.session_id != session.id or offer.status != 'sent' or offer.revision != run.revision - 1:
         return None, 'That payment confirmation is no longer current. Please ask for an updated payment summary.'
     prepared = (offer.proposal or {}).get('_payment_offer')
-    sent = (await db.execute(select(Outbound.id).where(Outbound.run_id == offer.id,
-        Outbound.status == 'sent', Outbound.payload['_payment_offer'].astext == str(offer.id)))).scalar_one_or_none()
-    if not prepared or (not sent and not direct_request) or offer.created_at < datetime.now(timezone.utc) - timedelta(hours=1):
+    from app.models import Message
+    sent_at = await db.scalar(select(Message.created_at).join(Outbound,
+        Outbound.provider_id == Message.whatsapp_message_id).where(Outbound.run_id == offer.id,
+        Outbound.status == 'sent', Outbound.payload['_payment_offer'].astext == str(offer.id),
+        (Message.failed_at.is_(None) | Message.delivered_at.is_not(None) | Message.read_at.is_not(None)))
+        .order_by(Message.created_at.desc()).limit(1))
+    if not prepared or (not direct_request and (not sent_at or sent_at < datetime.now(timezone.utc) - timedelta(hours=1))):
         return None, 'Please request a fresh payment summary before proceeding.'
+    payload, notice = await create_payment_request(db, cfg, conv, session, run, offer, prepared)
+    if payload:
+        quote = compute_quote(QuoteSpec.model_validate(prepared['quote']))
+        run.quote = {**asdict(quote), 'spec': quote.spec.model_dump()}
+    return payload, notice
+
+
+async def payment_order_disposition(db, conv, quote):
+    """Read-only preview and reservation check share the same exact unpaid-order rules."""
+    order = await active_existing_order(db, conv)
+    if not order:
+        return None, None
+    expected_type = (CardType.AMERICAN_EXPRESS if quote.spec.mx_variant else CardType.NFC if quote.spec.tier == 'tapnpay'
+        else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN)
+    expected_service = ServiceType.DIY if quote.spec.service == 'self' else ServiceType.FULL_SERVICE
+    money = lambda value: Decimal(value) / 100
+    has_payment = await db.scalar(select(Payment.id).where(Payment.order_id == order.id).limit(1))
+    if (order.conversation_id != conv.id or order.customer_id != conv.customer_id or order.brand_id != conv.brand_id
+        or order.status != OrderStatus.PENDING or order.payment_status != PaymentStatus.PENDING or order.total_paid != 0 or has_payment
+        or order.flagged_for_review or order.awaiting_payment_verification
+        or order.amount != money(quote.total_paise) or order.advance_amount != money(quote.pay_now_paise)
+        or order.discount != money(quote.discount_paise) or order.service_type != expected_service
+        or order.card_type != expected_type or bool(order.pickup_requested) != bool(quote.pickup_fee_paise)
+        or order.currency != 'INR' or order.market != 'IN' or order.shipping_country != 'IN'):
+        return None, 'You already have an order with us. Our team will check it before creating another payment request.'
+    # AMEX variants share card type/price; the exact product identity must agree.
+    if quote.spec.mx_variant and order.card_design != product_name(quote.spec):
+        return None, 'The existing order has different design details. Our team will check it before another payment request.'
+    # QuoteSpec has no CarbonCraft design identity. Matching price/card type
+    # cannot authorize reusing a different named design or selected line item.
+    if not quote.spec.mx_variant and (order.card_design not in {None, '', 'Metal card', 'Your customised metal card'}
+        or order.product_id or order.design_description or order.customization_notes or order.items):
+        return None, 'The existing order has selected design details. Our team will check it before another payment request.'
+    return order, None
+
+
+async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
+    """Reserve one native/hosted request after caller-validated customer or staff consent.
+
+    Caller holds Conversation -> Session locks. No provider call or source-Run
+    mutation; both autonomous and reviewed staff paths use these same guards.
+    """
+    if not cfg.get('real_payments'):
+        return None, 'The WhatsApp payment connection needs a setup check. No payable request was created.'
+    if offer.session_id != session.id or session.conversation_id != conv.id:
+        return None, 'The payment request does not belong to this conversation.'
+    quote = compute_quote(QuoteSpec.model_validate(prepared['quote']))
+    if not offer.quote or not same_quote_spec(offer.quote.get('spec'), quote.spec):
+        return None, 'The agreed payment details have changed. Please review the current terms.'
+    await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
+    previous = await prior_payment(db, conv)
+    if previous:
+        return None, (verified_payment_notice(previous, await db.get(Order, previous.order_id))
+            if previous.status == TransactionStatus.SUCCESS and previous.verified_at else existing_request_notice(previous))
+    existing_order, conflict = await payment_order_disposition(db, conv, quote)
+    if conflict:
+        return None, conflict
+    if existing_order:
+        existing_id = existing_order.id
+        await db.scalar(select(Order).where(Order.id == existing_id).with_for_update().execution_options(populate_existing=True))
+        existing_order, conflict = await payment_order_disposition(db, conv, quote)
+        if conflict or not existing_order or existing_order.id != existing_id:
+            return None, conflict or 'The existing order changed while preparing payment. Our team will review it.'
     quote = compute_quote(QuoteSpec.model_validate(prepared['quote']))
     hosted = prepared.get('mechanism') == 'hosted_link'
     if not payment_dispatch_enabled(cfg, {'_hosted_payment': hosted}):
         return None, 'The payment connection needs a setup check.'
     deferred_native = not hosted and prepared.get('address') is None and cfg.get('native_payment', {}).get('deferred_address_ready') is True
+    if not hosted and prepared.get('address') is None and (not deferred_native or quote.spec.payment_plan == 'full'):
+        return None, 'Our team needs to check this payment setup. No new payment request has been sent.'
     address = None if hosted or deferred_native else ShippingAddress.model_validate(prepared['address'])
     channel = await db.get(Channel, conv.channel_id)
     native = cfg.get('native_payment', {})
     if not hosted and native.get('phone_number_id') != channel.phone_number_id:
         return None, 'The payment sender needs a setup check. No payable request was created.'
     customer = await db.get(Customer, conv.customer_id)
-    order_id, payment_id = uuid4(), uuid4()
+    order_id, payment_id = existing_order.id if existing_order else uuid4(), uuid4()
     production = cfg.get('production_orders') is True
-    if production:
+    if existing_order:
+        order_number = existing_order.order_number
+    elif production:
         from app.services.order_service import OrderService
         brand = await db.get(Brand, conv.brand_id)
         order_number = await OrderService(db).generate_order_number(brand.order_prefix)
@@ -341,7 +412,7 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id, *, direct_reque
     # Payload is ready and validated before writing commercial records. No shared
     # create_order hooks, SMS, reminders, production or courier calls run here.
     money = lambda p: Decimal(p) / 100
-    order = Order(id=order_id, order_number=order_number, customer_id=conv.customer_id,
+    order = existing_order or Order(id=order_id, order_number=order_number, customer_id=conv.customer_id,
         brand_id=conv.brand_id, conversation_id=conv.id, source=OrderSource.WHATSAPP,
         created_by_type=OrderCreatedByType.SYSTEM,
         pickup_requested=bool(quote.pickup_fee_paise),
@@ -373,16 +444,89 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id, *, direct_reque
             'mechanism': 'hosted_link' if hosted else 'native',
             **({'hosted': {'creation_state': 'prepared', 'expires_at': int((current + timedelta(hours=24)).timestamp())}} if hosted else {})},
         notes='WhatsApp order advance; collect secure details after verified payment' if production else 'Founder pilot payment; hold fulfilment for review')
-    db.add(order)
-    await db.flush()
+    if not existing_order:
+        db.add(order)
+        await db.flush()
     db.add(payment)
     await db.flush()
     # Destination is always re-bound by pilot.dispatch, never taken from a model.
     for key in ['to', 'messaging_product', 'recipient_type']:
         payload.pop(key, None)
     payload['_payment_id'] = str(payment.id)
-    run.quote = {**asdict(quote), 'spec':quote.spec.model_dump()}
     return payload, None
+
+
+async def payment_dispatch_blocker(db, conv, session, run, payload, *, expected_state):
+    """Recheck the committed checkout immediately before I/O; retain ledger locks.
+
+    The caller already holds Conversation -> Session. Receipt reconciliation uses
+    Order -> Payment too, so neither can change the ledger during this send.
+    """
+    if not payload.get('_payment_id'):
+        return None
+    try:
+        payment_id = UUID(payload['_payment_id'])
+    except (ValueError, TypeError):
+        return 'invalid_payment_binding'
+    order_id = await db.scalar(select(Payment.order_id).where(Payment.id == payment_id))
+    if not order_id:
+        return 'payment_missing'
+    order = await db.scalar(select(Order).where(Order.id == order_id).with_for_update().execution_options(populate_existing=True))
+    payment = await db.scalar(select(Payment).where(Payment.id == payment_id).with_for_update().execution_options(populate_existing=True))
+    if not order or not payment or payment.order_id != order.id:
+        return 'payment_order_changed'
+    metadata = payment.gateway_response or {}
+    binding = metadata.get('pilot') or {}
+    if (order.conversation_id != conv.id or order.customer_id != conv.customer_id or order.brand_id != conv.brand_id
+        or payment.brand_id != conv.brand_id
+        or any(binding.get(key) != str(value) for key, value in {
+            'conversation_id':conv.id, 'customer_id':conv.customer_id, 'channel_id':conv.channel_id,
+            'session_id':session.id}.items())):
+        return 'payment_binding_changed'
+    if (payment.status != TransactionStatus.PENDING or payment.verified_at or order.total_paid != 0
+        or order.status != OrderStatus.PENDING or order.payment_status != PaymentStatus.PENDING
+        or order.awaiting_payment_verification):
+        return 'payment_or_order_no_longer_unpaid'
+    if metadata.get('dispatch_state') != expected_state:
+        return 'payment_dispatch_already_attempted'
+    if (payment.currency != 'INR' or order.currency != 'INR' or order.market != 'IN'
+        or order.shipping_country != 'IN'
+        or bool(payload.get('_hosted_payment')) != (metadata.get('mechanism') == 'hosted_link')):
+        return 'payment_mechanism_changed'
+    probe = binding.get('receipt_probe') is True
+    if probe:
+        if (run.proposal.get('_source') != 'founder_receipt_probe' or binding.get('quote_run_id') != str(run.id)
+            or not binding.get('fulfilment_hold') or binding.get('production_order')
+            or payment.amount != Decimal('1') or order.amount != Decimal('1') or not order.flagged_for_review):
+            return 'receipt_probe_binding_changed'
+    else:
+        if order.flagged_for_review and not (binding.get('fulfilment_hold') is True and binding.get('production_order') is False):
+            return 'order_requires_review'
+        try:
+            quote = compute_quote(QuoteSpec.model_validate(metadata['quote']['spec']))
+            source = await db.get(Run, UUID(binding['quote_run_id']), populate_existing=True)
+        except (KeyError, ValueError, TypeError):
+            return 'quote_binding_invalid'
+        money = lambda value: Decimal(value) / 100
+        expected_type = CardType.AMERICAN_EXPRESS if quote.spec.mx_variant else CardType.NFC if quote.spec.tier == 'tapnpay' else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN
+        if (not source or source.session_id != session.id or not source.quote
+            or not same_quote_spec(source.quote.get('spec'), quote.spec)
+            or payment.amount != money(quote.pay_now_paise) or order.amount != money(quote.total_paise)
+            or order.advance_amount != money(quote.pay_now_paise) or order.discount != money(quote.discount_paise)
+            or order.card_type != expected_type
+            or order.service_type != (ServiceType.DIY if quote.spec.service == 'self' else ServiceType.FULL_SERVICE)
+            or bool(order.pickup_requested) != bool(quote.pickup_fee_paise)
+            or (quote.spec.mx_variant and binding.get('production_order') and order.card_design != product_name(quote.spec))
+            or any(metadata['quote'].get(key) != getattr(quote, key) for key in ('total_paise', 'pay_now_paise', 'balance_paise'))):
+            return 'payment_terms_changed'
+    if not payload.get('_hosted_payment'):
+        parameters = payload.get('interactive', {}).get('action', {}).get('parameters', {})
+        if (parameters.get('reference_id') != payment.bank_reference
+            or parameters.get('currency') != payment.currency
+            or parameters.get('total_amount', {}).get('value') != int(payment.amount * 100)
+            or parameters.get('total_amount', {}).get('offset') != 100):
+            return 'payment_payload_changed'
+    return None
 
 
 async def mark_dispatch(db, payload, state, provider_id=None):

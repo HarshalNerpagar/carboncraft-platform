@@ -27,7 +27,7 @@ export default function MiraEntryCard({ entry, conversationId, disabled, canVeri
   const displayBody = !complete || expanded;
   const action = entry.result?.action_preview;
   const money = (value: string) => Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
-  const receipt = action?.kind === 'add_pickup' ? `Pickup added. Remaining balance ${money(action.balance_after_inr)}. Address verification queued.` : action?.kind === 'record_qr_advance' ? `${money(action.amount_inr!)} received. Order ${action.order_number} confirmed.` : entry.result?.approved_text || entry.result?.answer || 'Completed. Expand to see the recorded result.';
+  const receipt = action?.kind === 'send_advance_request' ? `${money(action.amount_inr!)} advance request accepted by WhatsApp. Check the order for payment status.` : action?.kind === 'add_pickup' ? `Pickup added. Remaining balance ${money(action.balance_after_inr)}. Address verification queued.` : action?.kind === 'record_qr_advance' ? `${money(action.amount_inr!)} received. Order ${action.order_number} confirmed.` : entry.result?.approved_text || entry.result?.answer || 'Completed. Expand to see the recorded result.';
   const labels: Record<string, string> = { executing: 'Executing reviewed task', completed: 'Task completed', action_review_needed: 'Review notification results before taking another action.', queued: 'Waiting for Mira', running: 'Mira is preparing a reply', ready: 'Ready for review', stale: 'Context changed. Ask for a fresh draft.', sent: 'Sent by your team', sending: 'Send in progress. Do not resend.', unknown: 'Delivery uncertain. Check the customer chat before taking another action.', failed: entry.result?.error === 'model_timeout' ? 'Preparation timed out. No action was executed.' : 'Preparation failed. No action was executed.' };
   if (isDesign) Object.assign(labels, { queued: 'Image queued', running: 'Creating your private preview', stale: 'Review this preview against the latest chat.' });
   return <article data-mira-entry={entry.id} className="space-y-3">
@@ -71,4 +71,3 @@ export default function MiraEntryCard({ entry, conversationId, disabled, canVeri
     </div>
   </article>;
 }
-

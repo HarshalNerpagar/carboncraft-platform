@@ -65,8 +65,11 @@ async def notify_verified_payment(db, payment_id):
     if not binding.get('session_id'):
         return
     # Accounting locks must already have been released by the caller. Match the
-    # established conversation/session -> payment ordering used by dispatch.
+    # established conversation/session -> order -> payment ordering used by
+    # reviewed requests. Keep the receipt balance stable while it is prepared.
     conv, session = await pilot.lock_session(db, UUID(binding['session_id']))
+    order = await db.scalar(select(Order).where(Order.id == initial.order_id)
+        .with_for_update().execution_options(populate_existing=True))
     payment = await db.scalar(select(Payment).where(Payment.id == payment_id)
         .with_for_update().execution_options(populate_existing=True))
     metadata = dict(payment.gateway_response or {})
@@ -78,15 +81,23 @@ async def notify_verified_payment(db, payment_id):
     if payment.status != TransactionStatus.SUCCESS or not payment.verified_at:
         await db.commit()
         return
-    order = await db.get(Order, payment.order_id)
     cfg = await pilot.config(db)
+    staff_entry = None
+    if metadata.get('staff_request'):
+        from app.services.customer_pilot_staff_payment_receipt import authorized_entry, pending_request
+        staff_entry = await authorized_entry(db, conv, session, payment)
+        if not staff_entry and await pending_request(db, payment, session):
+            # The staff sender calls this again after persisting its accepted
+            # Message. Do not permanently suppress an early verified webhook.
+            await db.commit()
+            return
     reason = None
     if (metadata.get('mechanism') not in {'hosted_link', 'native'} or not cfg.get('real_payments')
         or not await pilot.scoped(db, cfg, conv)
         or str(conv.id) != binding.get('conversation_id') or order.conversation_id != conv.id
         or order.brand_id != conv.brand_id or order.customer_id != conv.customer_id):
         reason = 'scope_disabled'
-    elif session.owner != 'pilot' or session.status != 'active' or conv.status == ConversationStatus.CLOSED:
+    elif ((session.owner != 'pilot' or session.status != 'active') and not staff_entry) or conv.status == ConversationStatus.CLOSED:
         reason = 'human_or_stopped'
     elif not session.last_inbound_at or session.last_inbound_at < pilot.now() - timedelta(hours=23):
         reason = 'customer_window_closed'
@@ -100,7 +111,11 @@ async def notify_verified_payment(db, payment_id):
         payment.gateway_response = {**metadata, 'receipt_notification': {'status': 'skipped', 'reason': reason}}
         await db.commit()
         return
-    await pilot.cancel_pending(db, session, 'verified_payment_received')
+    if staff_entry:
+        from app.services.customer_pilot_followups import cancel
+        await cancel(db, session, 'verified_payment_received')
+    else:
+        await pilot.cancel_pending(db, session, 'verified_payment_received')
     body = f"✅ *Payment received: {_inr(int(payment.amount * 100))}*"
     if binding.get('receipt_probe'):
         body = ('✅ *₹1 test payment received and verified*\n\nThe payment confirmation is working.'
@@ -118,7 +133,8 @@ async def notify_verified_payment(db, payment_id):
     run = Run(id=uuid4(), session_id=session.id, message_id=source.id, revision=session.revision,
         status='sending', leased_until=pilot.now() + timedelta(seconds=180),
         proposal={'reply': body, 'rendered_reply': body, 'request_human': False,
-                  '_source': 'verified_payment_receipt', '_payment_receipt_id': str(payment.id)})
+                  '_source': 'verified_payment_receipt', '_payment_receipt_id': str(payment.id),
+                  **({'_staff_payment_receipt_entry_id': str(staff_entry.id)} if staff_entry else {})})
     db.add(run)
     await db.flush()
     db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=0, status='pending',

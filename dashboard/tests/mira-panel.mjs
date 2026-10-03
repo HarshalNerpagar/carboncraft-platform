@@ -33,7 +33,7 @@ try{
     const body=req.postDataJSON();state.owner='human';state.status='paused';
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
     else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
-   }else if(p.endsWith('/execute')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.ledger_saved=true;entry.result.executed_at=time;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
+   }else if(p.endsWith('/execute')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
    else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
    else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
    else if(p.endsWith('/messages'))data={items:[{id:'msg-test',conversation_id:conv.id,sender_type:'customer',message_type:'text',content:'I selected pickup. What happens next?',created_at:time}],total:1,page:1,total_pages:1};
@@ -96,6 +96,30 @@ try{
  state.can_verify_payment=true;await button('Close Mira panel').click();await open();
  await page.getByRole('button',{name:'Context & tasks'}).click();await button('Assign a task to Mira').click();await page.getByLabel('Task instruction to Mira').waitFor();await page.getByLabel('Mira request type').selectOption('draft');
 
+ // A request to pay is an explicit reviewed action, never a receipt or a text-only draft.
+ state.entries.unshift({id:'advance-test',kind:'draft',content:'Send the customer the advance request. They already asked for the QR.',status:'ready',author:actor.name,created_at:time,result:{answer:'Review the advance, total and remaining balance. Nothing was sent.',draft:'',action_preview:{kind:'send_advance_request',order_number:null,amount_inr:'1400',total_inr:'4899',pickup_fee_inr:'400',product:'Your customised metal card',service:'full',payment_plan:'advance',paid_before_inr:'0',paid_after_inr:'0',balance_after_inr:'3499',status_before:'not_created',status_after:'pending',method:'WhatsApp Review and Pay',send_details:false}}});
+ await button('Close Mira panel').click();await open();
+ const advanceRegion=page.getByRole('region',{name:'Task review for new order'});
+ await advanceRegion.getByRole('heading',{name:'Send WhatsApp advance request'}).waitFor();
+ await advanceRegion.getByText('New order created when you approve',{exact:true}).waitFor();
+ for(const amount of ['₹1,400.00','₹4,899.00','₹400.00','₹3,499.00'])await advanceRegion.getByText(amount,{exact:true}).waitFor();
+ assert.equal(await advanceRegion.getByRole('checkbox').count(),0);
+ assert.equal(await advanceRegion.getByLabel('Bank transaction reference / UTR').count(),0);
+ const beforeAdvance=writes.filter(x=>x.path.endsWith('/execute')).length;
+ state.window_open=false;await button('Close Mira panel').click();await open();
+ assert(await button('Send advance payment request').isDisabled());
+ state.window_open=true;await button('Close Mira panel').click();await open();
+ assert.equal(writes.filter(x=>x.path.endsWith('/execute')).length,beforeAdvance);
+ if(process.env.MIRA_TEST_ARTIFACT_DIR){await advanceRegion.scrollIntoViewIfNeeded();await mkdir(process.env.MIRA_TEST_ARTIFACT_DIR,{recursive:true});await page.screenshot({path:process.env.MIRA_TEST_ARTIFACT_DIR+'/mira-advance-review.png'});}
+ await button('Send advance payment request').click();
+ await page.locator('[data-mira-entry="advance-test"]').getByText('₹1,400.00 advance request accepted by WhatsApp. Check the order for payment status.',{exact:true}).waitFor();
+ assert.equal(writes.filter(x=>x.path.endsWith('/execute')).length,beforeAdvance+1);
+ assert.equal(writes.at(-1).body.receipt_confirmed,false);assert.equal(writes.at(-1).body.reference,null);
+ assert.equal(await button('Send advance payment request').count(),0);
+ await page.locator('[data-mira-entry="advance-test"]').getByRole('button',{name:'Task completed',exact:true}).click();
+ await page.getByText('Payment request: Accepted by WhatsApp · check the order for payment status',{exact:true}).waitFor();
+ assert.equal(state.owner,'human');
+
  // Chronology, completed receipts, sticky scroll and stable edit state.
  const clock=Date.now();
  state.entries=Array.from({length:18},(_,i)=>({id:'history-'+i,kind:'draft',content:`Past request ${i+1}: please help with this order.`,status:'sent',author:actor.name,created_at:new Date(clock-(20-i)*60000).toISOString(),result:{answer:'The team reviewed this reply.',draft:'Historical draft',approved_text:`Completed reply ${i+1}. Your order details were received.`}})).reverse();
@@ -146,6 +170,6 @@ try{
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:69,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:82,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
 }finally{if(browser)await browser.close();server.kill();}

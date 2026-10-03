@@ -26,8 +26,8 @@ from app.services import customer_pilot as pilot
 
 class StaffAction(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    kind: Literal['record_qr_advance', 'send_order_details', 'add_pickup']
-    order_number: str = Field(min_length=4, max_length=50)
+    kind: Literal['record_qr_advance', 'send_order_details', 'add_pickup', 'send_advance_request']
+    order_number: str | None = Field(min_length=4, max_length=50)
     amount_paise: int | None = Field(ge=1, le=10000000)
 
 
@@ -56,7 +56,10 @@ async def snapshot(db, order):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-async def preview(db, conv, action):
+async def preview(db, conv, action, *, payment_decision=None):
+    if action.kind == 'send_advance_request':
+        from app.services.customer_pilot_staff_payments import preview as advance_preview
+        return await advance_preview(db, conv, action, payment_decision=payment_decision)
     order = await order_for(db, conv, action.order_number)
     paid = (order.advance_paid or Decimal(0)) + (order.balance_paid or Decimal(0))
     if order.status not in {OrderStatus.PENDING, OrderStatus.ADVANCE_RECEIVED, OrderStatus.CONFIRMED}:
@@ -136,6 +139,9 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
         raise HTTPException(409, 'The chat or order changed. Ask Mira for a fresh task review.')
     if not staff.window_open(conv) or conv.status == ConversationStatus.CLOSED or session.status == 'stopped':
         raise HTTPException(409, 'Check the customer messaging window and chat status before executing this task.')
+    if action.kind == 'send_advance_request':
+        from app.services.customer_pilot_staff_payments import execute as advance_execute
+        return await advance_execute(db, conv, session, cfg, row, actor, action)
     order = await order_for(db, conv, action.order_number, lock=True)
     fresh = await preview(db, conv, action)
     if fresh != row.result['action_preview']:
