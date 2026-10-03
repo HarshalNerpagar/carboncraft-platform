@@ -1,4 +1,5 @@
 """No-model checks for review redaction, evidence limits and sampling."""
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 from uuid import uuid4
@@ -78,3 +79,31 @@ def test_usage_records_known_and_unknown_attempts_without_double_counting():
     assert len(value['attempt_usage']) == 2
     assert value['attempt_usage'][0]['metrics'] == {}
     assert value['attempt_usage'][1]['metrics'] == {'input_tokens': 123}
+
+
+def test_background_review_receives_full_registry_without_changing_turn_context():
+    from app.services import customer_pilot_learning as learning
+    facts = analysis.approved_facts([])
+    registry = facts['reviewed_lessons']
+    assert registry['version'] == learning.VERSION
+    assert registry['total_count'] == len(registry['lessons']) == 15
+    assert registry['omitted_count'] == 0
+    assert {'respect_resource_preference', 'different_product'} <= {r['id'] for r in registry['lessons']}
+    assert len(json.dumps(registry, ensure_ascii=False, separators=(',', ':'))) <= 8000
+    assert 'never sends a technical customer-facing failure notice' in facts['runtime_contract']
+    assert 'do not establish a current regression' in facts['runtime_contract']
+    current = learning.prepare_context({'conversation': [{'speaker': 'customer',
+        'text': 'price design payment card trust Amex full service link video send'}]})
+    assert len(current['reviewed_sales_lessons']['lessons']) <= 3
+
+
+def test_future_registry_growth_is_bounded_and_omissions_are_explicit(monkeypatch):
+    from app.services import customer_pilot_learning as learning
+    rows = [{'id': f'future_{i}', 'lesson': 'A conditional lesson. ' + 'x' * 440} for i in range(100)]
+    monkeypatch.setattr(learning, 'lessons', lambda: rows)
+    registry = analysis.approved_facts([])['reviewed_lessons']
+    assert registry['total_count'] == 100
+    assert 0 < len(registry['lessons']) < 100
+    assert registry['omitted_count'] == 100 - len(registry['lessons'])
+    assert registry['serialized_char_budget'] == 8000
+    assert len(json.dumps(registry, ensure_ascii=False, separators=(',', ':'))) <= 8000

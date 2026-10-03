@@ -29,6 +29,7 @@ MAX_CASES = 12
 MAX_POOL = 200
 MAX_PROMPT_CHARS = 60000
 CASE_CHARS = 3800
+REVIEWED_LESSONS_CHARS = 8000
 LEASE_SECONDS = 120
 RETRY_SECONDS = 300
 MAX_ATTEMPTS = 2
@@ -314,7 +315,8 @@ def approved_facts(cases):
     text = json.dumps(cases, ensure_ascii=False).lower()
     result = {'version': memory['version'], 'use_of_knowledge': memory['use_of_knowledge'],
         'payment': 'Customer acceptance of actually disclosed current terms authorizes one payment request; a draft or quote is not a sent request. Only verified ledger receipts confirm payment. Never infer global authority from a customer-specific staff instruction.',
-        'learning': 'Human interventions are evidence, not automatically correct. Business facts cannot be inferred from one historical promise.'}
+        'learning': 'Human interventions are evidence, not automatically correct. Business facts cannot be inferred from one historical promise.',
+        'runtime_contract': 'The current runtime handles inference errors through bounded internal recovery or a team handoff. It never sends a technical customer-facing failure notice. Historical failure notices do not establish a current regression; verify the current path with a no-send evaluation before proposing a fix.'}
     if any(term in text for term in ('chip', 'tap', 'swipe', 'atm')):
         result['functions'] = memory['confirmed_functions']
     if any(term in text for term in ('amex', 'american express', 'centurion')):
@@ -329,8 +331,17 @@ def approved_facts(cases):
             'custom design self-transfer {{custom_self}}, full service {{custom_full}}; TapNpay {{tapnpay}}. '
             'Classic advance {{classic_deposit}}, TapNpay advance {{tapnpay_deposit}}, optional full-service pickup {{pickup_fee}}.', None)
         result['price_scope'] = 'Approved India single-card pricing. Classic card-only discount at most INR500 for a real objection; no automatic TapNpay discount. Pickup is additional and non-discountable. International and special-product pricing needs an approved quote.'
-    from app.services.customer_pilot_learning import prepare_context
-    result['reviewed_lessons'] = prepare_context({'conversation': [{'speaker': 'customer', 'text': text[:6000]}]})['reviewed_sales_lessons']
+    from app.services.customer_pilot_learning import VERSION, lessons
+    registry = lessons()
+    selected = []
+    for row in registry:
+        trial = {'version': VERSION, 'lessons': selected + [{'id': row['id'], 'lesson': row['lesson']}],
+                 'total_count': len(registry), 'omitted_count': len(registry) - len(selected) - 1,
+                 'serialized_char_budget': REVIEWED_LESSONS_CHARS}
+        if len(json.dumps(trial, ensure_ascii=False, separators=(',', ':'))) <= REVIEWED_LESSONS_CHARS:
+            selected = trial['lessons']
+    result['reviewed_lessons'] = {'version': VERSION, 'lessons': selected, 'total_count': len(registry),
+        'omitted_count': len(registry) - len(selected), 'serialized_char_budget': REVIEWED_LESSONS_CHARS}
     return result
 
 
