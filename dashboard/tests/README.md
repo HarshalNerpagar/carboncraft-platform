@@ -1,5 +1,11 @@
 # Inbox scroll regression coverage
 
+Production builds require an explicit, valid HTTPS `VITE_API_URL`, for example
+`VITE_API_URL=https://api-dashboard.carboncraft.in/admin VITE_ENVIRONMENT=production npm run build`.
+Run `npm run test:build-config` to check missing/invalid production configuration,
+dotenv/process-env precedence and the localhost development fixture. This test
+loads the real Vite config without replacing `dist` or contacting the API.
+
 Run `npm ci`, `npx playwright install chromium`, and `npm run test:inbox-scroll`.
 The test starts a local Vite server and drives Chromium against the real inbox.
 All API calls and WebSockets are mocked. No customer data, credentials, or real

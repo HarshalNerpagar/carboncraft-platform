@@ -82,6 +82,7 @@ try {
   await page.getByRole('heading', { name: 'Aarav · test customer' }).waitFor();
   assert.equal(await page.getByText('Payment setup incomplete').count(), 0);
   assert.equal(await page.getByText('Real payments · payment links ready').count(), 1);
+  await page.getByRole('region', { name: 'Capacity & usage today', exact: false }).getByText('Scheduled learning-review tokens are shown separately below.', { exact: false }).waitFor();
   const learning = page.getByRole('region', { name: 'Learning review', exact: true });
   await learning.getByText('No review report yet', { exact: true }).waitFor();
   await learning.getByText('Every 3 days for 2 weeks, then weekly', { exact: true }).waitFor();
@@ -103,6 +104,94 @@ try {
   assert.equal((await learning.innerText()).includes('private-evidence-session-id'), false, 'private evidence IDs must not leak into the card');
   assert.equal(posts.length, 0, 'reading evidence must not mutate knowledge or send messages');
   await learning.screenshot({ path: `${output}/learning-review.png` });
+  const analysis = learning.getByRole('region', { name: 'Conversation analysis', exact: true }).first();
+  const setAnalysis = async value => {
+    data.learning_review.last_review.analysis = { attempts: 0, attempt_usage: [], automatic_publication: false, ...value };
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  };
+  await setAnalysis({ status: 'queued' });
+  await analysis.getByText('Analysis queued', { exact: true }).waitFor();
+  assert.equal(await analysis.getByText('Read findings and proposed lessons', { exact: true }).count(), 0);
+  await setAnalysis({ status: 'running', attempts: 1 });
+  await analysis.getByText('Review in progress', { exact: true }).waitFor();
+  await analysis.getByText('Token usage not measured', { exact: false }).waitFor();
+  await analysis.getByText('1 attempt has no complete token reading', { exact: false }).waitFor();
+  await setAnalysis({ status: 'retry_wait', attempts: 1, retry_at: now,
+    attempt_usage: [{ attempt: 1, outcome: 'invalid_result', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 4000, output_tokens: 200 } }] });
+  await analysis.getByText('Retry scheduled', { exact: true }).waitFor();
+  await analysis.getByText('Next attempt:', { exact: false }).waitFor();
+  await setAnalysis({ status: 'failed', attempts: 2, attempt_usage: [
+    { attempt: 1, outcome: 'invalid_result', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 4000, output_tokens: 200 } },
+    { attempt: 2, outcome: 'timeout', model: 'gpt-6-astra', reported: false, metrics: {} },
+  ] });
+  await analysis.getByText('Analysis failed', { exact: true }).waitFor();
+  await analysis.getByText('The review could not finish. No lessons were published.', { exact: true }).waitFor();
+  await analysis.getByText('4,000 input / 200 output tokens measured', { exact: false }).waitFor();
+  await analysis.getByText('1 attempt has no complete token reading', { exact: false }).waitFor();
+  await setAnalysis({ status: 'deferred', reason: 'usage_limit' });
+  await analysis.getByText('Analysis deferred', { exact: true }).waitFor();
+  assert.equal(await analysis.getByText('Read findings and proposed lessons', { exact: true }).count(), 0);
+  await setAnalysis({ status: 'no_evidence' });
+  await analysis.getByText('Not enough evidence', { exact: true }).waitFor();
+  await setAnalysis({ status: 'ready', attempts: 2, model: 'gpt-6-astra', finished_at: now,
+    coverage: { eligible_case_pool: 24, cases_sampled: 2, pool_capped: true, max_cases: 12, prompt_chars: 5400,
+      redacted: true, text_only: true, case_char_limit: 3800 },
+    cases: [{ alias: 'C01', conversation_id: 'conversation-one', categories: ['conversation'], truncated: false },
+      { alias: 'C02', conversation_id: 'conversation-two', categories: ['knowledge_gap'], truncated: true }],
+    attempt_usage: [
+      { attempt: 1, outcome: 'invalid_result', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 4000, output_tokens: 200 } },
+      { attempt: 2, outcome: 'ready', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 5000, output_tokens: 800, cached_input_tokens: 3200 } },
+    ],
+    result: { summary: 'Direct payment requests should move to the reviewed payment action once terms are clear.',
+      findings: [{ category: 'conversation', case_aliases: ['C01'], diagnosis: 'An accepted offer was followed by another confirmation question.', evidence: 'The customer had already asked for the request.' },
+        { category: 'knowledge_gap', case_aliases: ['C02', 'C99'], diagnosis: 'An unusual finish question still needs an approved answer.', evidence: 'The sampled conversation ended with a team question.' }],
+      lesson_candidates: [{ case_aliases: ['C01'], lesson: 'Use the customer’s existing acceptance.', applies_when: 'The current offer and customer request agree.',
+        counterexample: 'The customer changes service or price.', evaluation_scenario: 'Check a payment request with an unchanged quote and a changed quote.' }],
+      questions: [{ case_aliases: ['C02'], question: 'Which finish limitation should the team confirm?' }],
+      limitations: ['A small text sample cannot establish overall conversion performance.'] } });
+  await analysis.getByText('Analysis ready for review', { exact: true }).waitFor();
+  assert.equal(await analysis.getByText('Use the customer’s existing acceptance.', { exact: true }).isVisible(), false, 'written analysis starts collapsed');
+  await learning.getByText('Review evidence', { exact: true }).click();
+  await learning.screenshot({ path: `${output}/learning-analysis-collapsed.png` });
+  await analysis.getByText('Read findings and proposed lessons', { exact: true }).click();
+  await analysis.getByText('Proposed lessons · not published', { exact: true }).waitFor();
+  await analysis.getByText('The customer changes service or price.', { exact: true }).waitFor();
+  await analysis.getByText('Check a payment request with an unchanged quote and a changed quote.', { exact: true }).waitFor();
+  await analysis.getByText('Which finish limitation should the team confirm?', { exact: true }).waitFor();
+  await analysis.getByText('9,000 input / 1,000 output tokens measured', { exact: true }).waitFor();
+  await analysis.getByText('Text only; images were not reviewed.', { exact: false }).waitFor();
+  await analysis.getByText('Some chat excerpts were shortened.', { exact: false }).waitFor();
+  assert.equal(await analysis.getByRole('link', { name: 'Review source C01', exact: true }).first().getAttribute('href'), '/inbox?conversation=conversation-one');
+  assert.equal(await analysis.getByRole('link', { name: 'Review source C99', exact: true }).count(), 0, 'unknown case aliases must not invent source links');
+  await analysis.getByText('Attempt details', { exact: true }).click();
+  await analysis.getByText('3,200 input tokens cached (included in input)', { exact: false }).waitFor();
+  assert.equal(await analysis.getByRole('button').count(), 0, 'no automatic lesson publication or customer action');
+  assert.equal(posts.length, 0, 'analysis review does not call mutation endpoints');
+  await learning.screenshot({ path: `${output}/learning-analysis.png` });
+  data.learning_review.analysis_history = [
+    { id: 'private-old-report', window_start: '2026-09-25T00:00:00Z', window_end: '2026-09-28T00:00:00Z',
+      analysis: { ...structuredClone(data.learning_review.last_review.analysis),
+        cases: [{ alias: 'C01', conversation_id: 'older-conversation', categories: ['conversation'], truncated: false }] } },
+    { id: 'private-failed-report', window_start: '2026-09-22T00:00:00Z', window_end: '2026-09-25T00:00:00Z',
+      analysis: { status: 'failed', attempts: 2, attempt_usage: [], automatic_publication: false } },
+  ];
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  const history = learning.getByRole('region', { name: 'Previous conversation reviews', includeHidden: true });
+  assert.equal(await history.isVisible(), false, 'older reviews start collapsed');
+  await learning.getByText('Previous reviews (2)', { exact: true }).click();
+  const oldReady = history.getByRole('article').first();
+  const oldFailed = history.getByRole('article').nth(1);
+  await oldReady.getByText('Analysis ready for review', { exact: true }).waitFor();
+  await oldFailed.getByText('Analysis failed', { exact: true }).waitFor();
+  await oldFailed.getByText('2 attempts have no complete token reading', { exact: false }).waitFor();
+  assert.match(await oldReady.getByRole('heading').first().innerText(), /25 Sept.*28 Sept.*IST/);
+  await oldReady.getByText('Read findings and proposed lessons', { exact: true }).click();
+  assert.equal(await oldReady.getByRole('link', { name: 'Review source C01', exact: true }).first().getAttribute('href'), '/inbox?conversation=older-conversation', 'case aliases must resolve within their own report');
+  assert.equal(await oldReady.getByRole('link', { name: 'Review source C02', exact: true }).count(), 0, 'older reports must not inherit current case mappings');
+  assert.equal((await history.innerText()).includes('private-old-report'), false, 'private report IDs should not be displayed');
+  assert.equal(posts.length, 0, 'reading older reviews must remain read-only');
+  await history.screenshot({ path: `${output}/learning-analysis-history.png` });
+  await learning.getByText('Previous reviews (2)', { exact: true }).click();
   data.learning_review.enabled = false;
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();await learning.getByText('Scheduled reviews are paused.', { exact: true }).waitFor();
   assert.equal(await learning.getByText('Next review:', { exact: false }).count(), 0);
@@ -206,6 +295,6 @@ try {
   await page.getByText('Updates are unavailable.', { exact: false }).waitFor({ timeout: 15000 });
   assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'stale state must disable ownership action');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['learning review cadence, empty report, evidence links, coverage limits and no implicit publication', 'learning review paused scheduling and mobile layout', 'pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up acceptance vs delivery and skip reason', 'follow-up cancellation preserves ownership', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
+  console.log(JSON.stringify({ passed: ['learning review cadence, empty report, evidence links, coverage limits and no implicit publication', 'learning review paused scheduling and mobile layout', 'analysis queued, running, retry, failed, deferred and no-evidence states', 'analysis findings, unpublished lessons, questions and scoped source links', 'analysis measured token subtotal and incomplete attempt readings', 'analysis text-only coverage and desktop/mobile no overflow', 'pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up acceptance vs delivery and skip reason', 'follow-up cancellation preserves ownership', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
   if (process.env.MIRA_KEEP_OPEN === '1') { console.log('Agent desk ready for inspection on CDP 9224'); await new Promise(resolve => process.on('SIGTERM', resolve)); }
 } finally { await browser?.close(); server.kill('SIGTERM'); }

@@ -85,14 +85,21 @@ def next_due(started_at, completed_at):
 
 
 def review_view(cfg):
+    from app.services.customer_pilot_learning_analysis import public_view
     state = cfg.get('learning_review') or {}
     last = state.get('last_review')
     if last and last.get('scope') != {'brand_id': str(cfg.get('brand_id')), 'channel_id': str(cfg.get('channel_id'))}:
         last = None
+    if last:
+        last = {**last, 'analysis': public_view(last.get('analysis'))}
+    history = [{'id': item['id'], 'window_start': item['window_start'], 'window_end': item['window_end'],
+        'analysis': public_view(item.get('analysis'))} for item in (state.get('history') or [])[:REPORT_HISTORY - 1]
+        if item.get('scope') == {'brand_id': str(cfg.get('brand_id')), 'channel_id': str(cfg.get('channel_id'))}]
     return {'enabled': state.get('enabled') is True, 'cadence': 'Every 3 days for 2 weeks, then weekly',
             'next_due_at': state.get('next_due_at'), 'started_at': state.get('started_at'),
-            'runtime_version': VERSION, 'last_review': last,
-            'automatic_publication': False, 'model_calls_per_review': 0}
+            'runtime_version': VERSION, 'last_review': last, 'analysis_history': history,
+            'automatic_publication': False, 'model_calls_per_collection': 0,
+            'max_model_attempts_per_review': 2}
 
 
 async def collect_review(db, cfg, start, end):
@@ -113,23 +120,34 @@ async def collect_review(db, cfg, start, end):
 
     activity = union_all(
         select(Run.session_id.label('sid'), Run.created_at.label('at'),
-               case((Run.status.in_(['failed', 'error', 'unknown']), 3), else_=0).label('priority'))
+               case((Run.status.in_(['failed', 'error', 'unknown']), 3), else_=0).label('priority'),
+               literal(True).label('chat_activity'))
                .where(Run.created_at >= start, Run.created_at < end),
         select(Entry.session_id.label('sid'), Entry.updated_at.label('at'),
-               case((Entry.status.in_(['failed', 'unknown']), 3), (Entry.kind.in_(['guidance', 'task_outcome']), 2), else_=1).label('priority'))
+               case((Entry.status.in_(['failed', 'unknown']), 3), (Entry.kind.in_(['guidance', 'task_outcome']), 2), else_=1).label('priority'),
+               literal(True).label('chat_activity'))
                .where(Entry.updated_at >= start, Entry.updated_at < end),
-        select(Task.session_id.label('sid'), Task.created_at.label('at'), literal(2).label('priority'))
+        select(Task.session_id.label('sid'), Task.created_at.label('at'), literal(2).label('priority'),
+               literal(True).label('chat_activity'))
                .where(Task.created_at >= start, Task.created_at < end),
-        select(Session.id.label('sid'), Payment.verified_at.label('at'), literal(1).label('priority'))
-               .join(Order, Order.conversation_id == Session.conversation_id)
+        select(Session.id.label('sid'), Message.created_at.label('at'), literal(0).label('priority'),
+               literal(True).label('chat_activity'))
+               .join(Message, Message.conversation_id == Session.conversation_id)
+               .where(Message.created_at >= start, Message.created_at < end),
+        select(Session.id.label('sid'), Payment.verified_at.label('at'), literal(1).label('priority'),
+               literal(False).label('chat_activity'))
+               .join(Conversation, Conversation.id == Session.conversation_id)
+               .join(Order, (Order.customer_id == Conversation.customer_id) & (Order.brand_id == Conversation.brand_id))
                .join(Payment, Payment.order_id == Order.id).where(*verified),
     ).subquery()
-    rows = (await db.execute(select(Session.id, Session.conversation_id, func.max(activity.c.at))
+    rows = (await db.execute(select(Session.id, Session.conversation_id, Conversation.customer_id,
+        func.max(activity.c.at).label('latest_activity'),
+        func.max(case((activity.c.chat_activity, activity.c.at))).label('latest_chat_activity'))
         .join(activity, activity.c.sid == Session.id).join(Conversation, Conversation.id == Session.conversation_id)
         .join(Customer, Customer.id == Conversation.customer_id)
         .where(Conversation.brand_id == cfg['brand_id'], Conversation.channel_id == cfg['channel_id'],
                func.right(func.regexp_replace(Customer.phone, '[^0-9]', '', 'g'), 10).notin_(sorted(excluded)))
-        .group_by(Session.id, Session.conversation_id)
+        .group_by(Session.id, Session.conversation_id, Conversation.customer_id)
         .order_by(func.max(activity.c.priority).desc(), func.max(activity.c.at).desc(), Session.id)
         .limit(MAX_SESSIONS + 1))).all()
     capped = len(rows) > MAX_SESSIONS
@@ -137,6 +155,12 @@ async def collect_review(db, cfg, start, end):
     ids = [r.id for r in rows]
     conversation_ids = {r.conversation_id: r.id for r in rows}
     session_conversations = {str(r.id): str(r.conversation_id) for r in rows}
+    scoped_conversations = {r.conversation_id: r for r in rows}
+    customer_sessions = {}
+    # A shared customer's payment must not make every chat look equally recent.
+    # Prefer actual scoped chat activity, then a stable session-ID tie-break.
+    for row in sorted(rows, key=lambda r: (-(r.latest_chat_activity or r.latest_activity).timestamp(), str(r.id))):
+        customer_sessions.setdefault(row.customer_id, row.id)
     # Metadata projections intentionally exclude content, summaries and result JSON.
     runs = (await db.execute(select(Run.id, Run.session_id, Run.status, Run.created_at)
         .where(Run.session_id.in_(ids), Run.created_at >= start, Run.created_at < end)
@@ -156,8 +180,10 @@ async def collect_review(db, cfg, start, end):
                    Entry.result['notifications'].contains(func.jsonb_build_array(
                        func.jsonb_build_object('message_id', cast(Message.id, String))))).exists())
         .order_by(Message.created_at.desc(), Message.id).limit(MAX_RECORDS + 1))).all()
-    paid = (await db.execute(select(Order.id, Order.conversation_id).where(
-        Order.conversation_id.in_(conversation_ids), Order.brand_id == cfg['brand_id'],
+    # Select orders directly rather than joining conversations: website orders
+    # may have no conversation link, and multiple chats must not multiply them.
+    paid = (await db.execute(select(Order.id, Order.conversation_id, Order.customer_id).where(
+        Order.customer_id.in_(customer_sessions), Order.brand_id == cfg['brand_id'],
         select(Payment.id).where(Payment.order_id == Order.id, *verified).exists())
         .order_by(Order.updated_at.desc(), Order.id).limit(MAX_RECORDS + 1))).all()
     limits = {name: len(values) > MAX_RECORDS for name, values in
@@ -198,7 +224,9 @@ async def collect_review(db, cfg, start, end):
     candidate('open_tasks', 'Check unresolved team tasks and missing business knowledge',
               [{'session_id': str(t.session_id), 'task_id': str(t.id)} for t in tasks if t.status not in {'resolved', 'cancelled'}])
     candidate('successful_order', 'Review successful orders without assuming AI attribution',
-              [{'session_id': str(conversation_ids[o.conversation_id]), 'order_id': str(o.id)} for o in paid])
+              [{'session_id': str(scoped_conversations[o.conversation_id].id
+                  if o.conversation_id in scoped_conversations and scoped_conversations[o.conversation_id].customer_id == o.customer_id
+                  else customer_sessions[o.customer_id]), 'order_id': str(o.id)} for o in paid])
     identity = f"{cfg['brand_id']}:{cfg['channel_id']}:{start.isoformat()}:{end.isoformat()}"
     return {'id': hashlib.sha256(identity.encode()).hexdigest()[:20], 'status': 'review_pending',
             'window_start': start.isoformat(), 'window_end': end.isoformat(),
@@ -212,7 +240,7 @@ async def collect_review(db, cfg, start, end):
                          'sampling': 'Failed runs, staff feedback and team tasks first, then recent scoped activity; metadata only',
                          'founder_and_excluded_tests_omitted': True,
                          'human_attribution': 'Direct human-authored messages after a recorded Mira send; reviewed Mira sends excluded',
-                         'order_basis': 'Successful verified non-refund payment in this window, excluding receipt probes'},
+                         'order_basis': 'Unique orders for an exact scoped customer and the configured brand, with a successful verified non-refund payment in this window; includes unlinked website orders and excludes receipt probes'},
             'candidates': candidates,
             'review_note': 'Evidence is ready for review, not learned policy. Compare full scoped conversations before proposing a lesson. Human follow-up or a paid order alone does not prove answer quality or AI conversion. Order outcomes cover only the configured brand; a purchase on the other brand website is not counted.'}
 

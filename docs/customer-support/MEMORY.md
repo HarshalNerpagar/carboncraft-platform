@@ -10,7 +10,7 @@ The discovery/pilot-only wording below records the original phase. Production is
 - Continue should act in one click. Retain review of the actual customer reply or backend action before it is sent/executed; do not add another Continue confirmation.
 - Founder approved learning reviews **every three days for the first two weeks, then weekly**. Compare actual customer conversations, private staff instructions, human interventions and verified outcomes. A sent draft, open task or pending order is not a conversion or proof of completed work.
 - Keep approved business facts, per-customer memory, and reviewed general lessons distinct. Learn useful reasoning principles rather than fixed replies. Historical staff replies are evidence, not automatically correct policy. Do not promote customer-specific concessions or unverified claims globally.
-- Keep runtime guidance relevant and bounded. The current implementation uses at most three reviewed lessons and no added model call per ordinary turn. Scheduled reports collect evidence for review, not automatic policy publication.
+- Keep runtime guidance relevant and bounded. The current implementation uses at most three reviewed lessons and no added model call per ordinary turn. Scheduled reports collect evidence and run a separate bounded analysis of up to twelve redacted cases. Findings, proposed lessons, source links and measured usage are visible in Agent Pilot. Automatic policy publication is disabled.
 
 See [learning architecture](LEARNING-2026-10-03.md), [measured audit](LEARNING-AUDIT-2026-10-03.md) and [coaching mechanism](MIRA-COACHING-2026-10-03.md).
 

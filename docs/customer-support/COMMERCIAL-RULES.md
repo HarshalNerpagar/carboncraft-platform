@@ -1,6 +1,6 @@
 # Founder-confirmed operating rules
 
-Updated 29 September 2026 from the founder's direct answers and pricing follow-up. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. They have not yet been wired into a deployed agent or changed website pricing.
+Initial rules recorded 29 September 2026 from the founder's direct answers and pricing follow-up, with dated updates below. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. Mira is now deployed in production; use [SESSION-STATE.md](SESSION-STATE.md) for implemented capabilities and the latest release. Historical proposed-work language below does not override later implementation records. This document alone does not change website pricing.
 
 ## Follow-up implementation authorization, 3 October 2026
 

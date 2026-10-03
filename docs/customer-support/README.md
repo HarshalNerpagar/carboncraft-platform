@@ -1,6 +1,8 @@
 # WhatsApp sales and support project
 
-Latest deployment: [Mira decision gates and state-based review](DECISION-GATES-2026-10-03.md), 3 October 2026. Removes arbitrary consent/draft expiry and conversational keyword vetoes while retaining current commercial facts, ownership, opt-out and duplicate-payment protections. Live incident review, validation and rollback are recorded in [session state](SESSION-STATE.md).
+Latest deployment: [Mira coaching and measured learning](MIRA-COACHING-2026-10-03.md), 3 October 2026. Private coaching keeps Mira in control; Continue acts in one click. [Recurring learning reviews](LEARNING-2026-10-03.md) combine bounded evidence collection with read-only analysis, separate usage accounting and reviewed lesson promotion. Read the [measured conversation audit](LEARNING-AUDIT-2026-10-03.md) for actual findings and limitations, and [session state](SESSION-STATE.md) for release verification and rollback.
+
+Previous deployment: [Mira decision gates and state-based review](DECISION-GATES-2026-10-03.md), 3 October 2026. Removes arbitrary consent/draft expiry and conversational keyword vetoes while retaining current commercial facts, ownership, opt-out and duplicate-payment protections. Live incident review, validation and rollback are recorded in [session state](SESSION-STATE.md).
 
 Previous deployment: [payment intent and reviewed native advance requests](PAYMENT-INTENT-2026-10-03.md), 3 October 2026. Explicit payment requests now bind to actual sent terms instead of a phrase/revision gate; the private panel supports a reviewed native advance request. Validation, production verification and rollback are in [session state](SESSION-STATE.md).
 

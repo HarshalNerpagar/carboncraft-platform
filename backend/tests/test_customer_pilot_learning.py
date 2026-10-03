@@ -84,3 +84,20 @@ def test_api_never_exposes_report_from_another_scope():
         'last_review': {'scope': {'brand_id': 'OTHER', 'channel_id': 'C'}, 'id': 'private-other'}}}
     assert learning.review_view(cfg)['last_review'] is None
     assert learning.review_view(cfg)['automatic_publication'] is False
+
+
+def test_review_projection_strips_leases_and_scopes_retained_history():
+    report = {'id': 'report', 'scope': {'brand_id': 'B', 'channel_id': 'C'},
+        'window_start': '2026-10-01', 'window_end': '2026-10-03',
+        'analysis': {'status': 'running', 'attempts': 1, 'lease_token': 'PRIVATE',
+            'leased_until': 'PRIVATE', 'prompt_sha256': 'PRIVATE', 'attempt_usage': []}}
+    cfg = {'brand_id': 'B', 'channel_id': 'C', 'learning_review': {'enabled': True,
+        'last_review': report, 'history': [dict(report, id='older'),
+            dict(report, id='other', scope={'brand_id': 'OTHER', 'channel_id': 'C'})]}}
+    view = learning.review_view(cfg)
+    assert [item['id'] for item in view['analysis_history']] == ['older']
+    assert 'PRIVATE' not in json.dumps(view)
+    assert view['last_review']['analysis']['status'] == 'running'
+    assert view['model_calls_per_collection'] == 0
+    assert view['max_model_attempts_per_review'] == 2
+    assert report['analysis']['lease_token'] == 'PRIVATE'

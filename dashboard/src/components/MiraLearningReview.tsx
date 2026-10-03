@@ -1,14 +1,66 @@
 import { ArrowUpRight, BookOpenCheck, Clock3 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { PilotLearningReview } from '../services/agentPilotApi';
+import type { PilotLearningAnalysis, PilotLearningReview } from '../services/agentPilotApi';
 
 const when = (value: string) => new Date(value).toLocaleString('en-IN', {
   day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata',
 });
 
+const analysisLabels: Record<PilotLearningAnalysis['status'], string> = {
+  queued: 'Analysis queued', running: 'Review in progress', retry_wait: 'Retry scheduled',
+  ready: 'Analysis ready for review', failed: 'Analysis failed', deferred: 'Analysis deferred',
+  no_evidence: 'Not enough evidence',
+};
+const categoryLabels = { strength: 'Working well', conversation: 'Conversation', knowledge_gap: 'Knowledge gap',
+  capability_gap: 'Capability gap', runtime: 'Runtime issue', uncertain: 'Uncertain' };
+
+function AnalysisUsage({ analysis }: { analysis: PilotLearningAnalysis }) {
+  if (!analysis.attempts) return null;
+  const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  const measured = analysis.attempt_usage.filter(a => number(a.metrics.input_tokens) && number(a.metrics.output_tokens));
+  const missing = Math.max(0, analysis.attempts - measured.length);
+  const sum = (key: 'input_tokens' | 'output_tokens') => measured.reduce((n, a) => n + (a.metrics[key] || 0), 0).toLocaleString('en-IN');
+  return <div className="mt-3 rounded-lg bg-gray-50 p-3 text-xs text-gray-600" aria-label="Analysis token usage">
+    <p className="font-medium text-gray-700">Analysis usage · {analysis.attempts} {analysis.attempts === 1 ? 'attempt' : 'attempts'}</p>
+    <p className="mt-1">{measured.length ? `${sum('input_tokens')} input / ${sum('output_tokens')} output tokens measured` : 'Token usage not measured'}{missing > 0 ? ` · ${missing} ${missing === 1 ? 'attempt has' : 'attempts have'} no complete token reading` : ''}</p>
+    <p className="mt-1 text-[11px] text-gray-500">This review only, separate from customer replies. Token readings are not a weekly allowance balance.</p>
+    <details className="mt-2"><summary className="cursor-pointer text-[11px]">Attempt details</summary><ul className="mt-2 space-y-1">{analysis.attempt_usage.map(a => <li key={a.attempt} className="break-words">Attempt {a.attempt} · {a.outcome.replaceAll('_', ' ')} · {a.model || 'Model not recorded'}{number(a.metrics.cached_input_tokens) ? ` · ${a.metrics.cached_input_tokens.toLocaleString('en-IN')} input tokens cached (included in input)` : ''}</li>)}</ul></details>
+  </div>;
+}
+
+function AnalysisReview({ analysis }: { analysis: PilotLearningAnalysis }) {
+  const result = analysis.status === 'ready' ? analysis.result : undefined;
+  const sources = new Map((analysis.cases || []).map(c => [c.alias, c.conversation_id]));
+  const sourceLinks = (aliases: string[]) => <div className="mt-2 flex flex-wrap gap-2">{[...new Set(aliases)].map(alias => sources.has(alias)
+    ? <Link key={alias} to={`/inbox?conversation=${encodeURIComponent(sources.get(alias)!)}`} aria-label={`Review source ${alias}`} className="inline-flex items-center gap-1 rounded bg-primary-50 px-2 py-1 text-[11px] font-medium text-primary-700 hover:bg-primary-100">Case {alias}<ArrowUpRight className="h-3 w-3" aria-hidden="true" /></Link>
+    : <span key={alias} className="text-[11px] text-gray-500">Case {alias}</span>)}</div>;
+  const waiting = analysis.status === 'queued' || analysis.status === 'running';
+  return <section aria-label="Conversation analysis" className="mt-4 border-t border-gray-100 pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold text-gray-900">Conversation analysis</h3><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${analysis.status === 'failed' ? 'bg-red-50 text-red-700' : waiting ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-800'}`}>{analysisLabels[analysis.status] || 'Review status unavailable'}</span></div>
+    {analysis.status === 'queued' && <p className="mt-2 text-xs text-gray-500">A bounded sample is waiting for review. Customer conversations take priority.</p>}
+    {analysis.status === 'running' && <p className="mt-2 text-xs text-gray-500">Comparing sampled Mira replies, staff feedback and customer context.</p>}
+    {analysis.status === 'failed' && <p className="mt-2 text-xs text-red-700">The review could not finish. No lessons were published.</p>}
+    {analysis.status === 'deferred' && <p className="mt-2 text-xs text-amber-800">The analysis is deferred. The saved evidence remains available for review.</p>}
+    {analysis.status === 'no_evidence' && <p className="mt-2 text-xs text-gray-500">There is not enough suitable conversation evidence for a written review.</p>}
+    {analysis.retry_at && <p className="mt-2 text-xs text-gray-600">Next attempt: {when(analysis.retry_at)} IST</p>}
+    {analysis.coverage && <p className="mt-2 text-[11px] leading-relaxed text-gray-500">{analysis.coverage.cases_sampled} cases sampled from {analysis.coverage.eligible_case_pool.toLocaleString('en-IN')} eligible cases.{analysis.coverage.pool_capped ? ' The eligible pool reached its sampling limit.' : ''}{analysis.coverage.text_only ? ' Text only; images were not reviewed.' : ''}{analysis.cases?.some(c => c.truncated) ? ' Some chat excerpts were shortened.' : ''}</p>}
+    {result && <details className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3">
+      <summary className="cursor-pointer text-sm font-medium text-primary-700">Read findings and proposed lessons</summary>
+      <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-700">{result.summary}</p>
+      {!!result.findings.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Findings</h4><ul className="mt-2 space-y-3">{result.findings.map((finding, i) => <li key={i} className="rounded-lg border border-gray-100 bg-white p-3"><span className="text-[11px] font-medium text-primary-700">{categoryLabels[finding.category]}</span><p className="mt-1 break-words text-sm leading-relaxed text-gray-700">{finding.diagnosis}</p><p className="mt-2 break-words text-xs leading-relaxed text-gray-500">Evidence: {finding.evidence}</p>{sourceLinks(finding.case_aliases)}</li>)}</ul></div>}
+      {!!result.lesson_candidates.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Proposed lessons · not published</h4><ol className="mt-2 space-y-3">{result.lesson_candidates.map((lesson, i) => <li key={i} className="rounded-lg border border-gray-100 bg-white p-3"><p className="break-words text-sm font-medium leading-relaxed text-gray-800">{lesson.lesson}</p><dl className="mt-2 space-y-2 text-xs leading-relaxed">{([['Use when', lesson.applies_when], ['Do not apply when', lesson.counterexample], ['Test before adopting', lesson.evaluation_scenario]] as const).map(([label, value]) => <div key={label}><dt className="font-medium text-gray-600">{label}</dt><dd className="break-words text-gray-500">{value}</dd></div>)}</dl>{sourceLinks(lesson.case_aliases)}</li>)}</ol></div>}
+      {!!result.questions.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Questions for your team</h4><ul className="mt-2 space-y-2">{result.questions.map((item, i) => <li key={i} className="rounded-lg bg-white p-3"><p className="break-words text-sm leading-relaxed text-gray-700">{item.question}</p>{sourceLinks(item.case_aliases)}</li>)}</ul></div>}
+      {!!result.limitations.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Review limits</h4><ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-gray-500">{result.limitations.map((limit, i) => <li key={i} className="break-words">{limit}</li>)}</ul></div>}
+      {analysis.finished_at && <p className="mt-3 text-[11px] text-gray-400">Reviewed {when(analysis.finished_at)} IST{analysis.model ? ` · ${analysis.model}` : ''}</p>}
+    </details>}
+    <AnalysisUsage analysis={analysis} />
+  </section>;
+}
+
 export default function MiraLearningReview({ review }: { review?: PilotLearningReview }) {
   if (!review) return null;
   const report = review.last_review;
+  const history = (review.analysis_history || []).filter(item => item.id !== report?.id).slice(0, 5);
   const coverage = report?.coverage;
   const capped = coverage?.session_sample_capped || Object.values(coverage?.record_caps || {}).some(Boolean);
   return <section aria-labelledby="mira-learning-heading" className="rounded-2xl border border-gray-200 bg-white p-5">
@@ -35,6 +87,14 @@ export default function MiraLearningReview({ review }: { review?: PilotLearningR
       })}</ul> : <p className="mt-3 text-sm text-gray-500">No improvement candidates were recorded in this report.</p>}
       <p className="mt-3 text-[11px] leading-relaxed text-gray-500">Human continuations are observations, not a failure score. Review the evidence before deciding what to change.</p>
       <p className="mt-2 break-words text-[11px] text-gray-400">Review version: {review.runtime_version}</p>
+    </details>}
+    {report?.analysis && <AnalysisReview analysis={report.analysis} />}
+    {!!history.length && <details className="mt-4 border-t border-gray-100 pt-3">
+      <summary className="cursor-pointer text-sm font-medium text-primary-700">Previous reviews ({history.length})</summary>
+      <div role="region" aria-label="Previous conversation reviews" className="mt-3 space-y-3">{history.map(item => <article key={item.id} className="rounded-xl border border-gray-200 p-3">
+        <h3 className="text-xs font-medium text-gray-600">{when(item.window_start)} to {when(item.window_end)} IST</h3>
+        <AnalysisReview analysis={item.analysis} />
+      </article>)}</div>
     </details>}
     <p className="mt-3 text-xs leading-relaxed text-gray-500">Reports need review; they do not change Mira’s knowledge automatically.</p>
   </section>;

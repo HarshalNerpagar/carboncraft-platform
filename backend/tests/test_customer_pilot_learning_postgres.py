@@ -6,10 +6,10 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.core.database import async_session_maker
-from app.models import Conversation, Customer, Message, MessageType, SenderType, SystemSettings
+from app.models import Brand, Conversation, Customer, Message, MessageType, SenderType, SystemSettings
 from app.models.customer_pilot import PilotSession as Session, PilotRun as Run, PilotOutbound as Outbound
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
 from app.models.order import Order, OrderStatus, PaymentStatus, CardType, ServiceType
@@ -132,6 +132,98 @@ async def test_order_success_requires_current_verified_receipt_not_updated_order
         await db.commit()
         result = await learning.collect_review(db, cfg, at - timedelta(days=3), at)
         assert result['counts']['successful_orders'] == (1 if mode == 'verified_now' else 0)
+
+
+async def add_verified_order(db, pilot, customer_id, conversation_id, at, *, brand_id=None):
+    brand_id = brand_id or pilot.brand_id
+    order = Order(id=uuid4(), brand_id=brand_id, customer_id=customer_id, conversation_id=conversation_id,
+        order_number='LEARN-'+uuid4().hex[:12], status=OrderStatus.CONFIRMED, amount=Decimal('2999'),
+        advance_paid=Decimal('1000'), balance_paid=Decimal('0'), payment_status=PaymentStatus.ADVANCE_PAID,
+        card_type=CardType.MATTE_BLACK, service_type=ServiceType.DIY)
+    db.add(order)
+    await db.flush()
+    db.add(Payment(order_id=order.id, brand_id=brand_id, amount=Decimal('1000'),
+        status=TransactionStatus.SUCCESS, payment_type=PaymentType.ADVANCE,
+        verified_at=at - timedelta(seconds=1), gateway_response={}))
+    await db.flush()
+    return order.id
+
+
+@pytest.mark.parametrize('link', ['unlinked', 'explicit_older_chat', 'equal_activity'])
+async def test_website_orders_count_once_across_customer_chats_with_scoped_evidence(pilot, link):
+    cid, actor, sid, rid, cfg, at = await prepare_review(pilot)
+    other_cid = await pilot.conversation()
+    async with async_session_maker() as db:
+        conv = await db.get(Conversation, cid)
+        assert (await db.get(Conversation, other_cid)).customer_id == conv.customer_id
+        other_sid = uuid4()
+        db.add(Session(id=other_sid, conversation_id=other_cid))
+        await db.execute(update(Run).where(Run.id == rid).values(created_at=at - timedelta(days=4)))
+        first_at = at - timedelta(hours=2)
+        await db.execute(update(Message).where(Message.conversation_id == cid).values(created_at=first_at))
+        db.add(Message(conversation_id=other_cid, sender_type=SenderType.AGENT, agent_id=actor.id,
+            message_type=MessageType.TEXT, content='PRIVATE_HUMAN_FOLLOWUP',
+            created_at=first_at if link == 'equal_activity' else at - timedelta(hours=1)))
+        oid = await add_verified_order(db, pilot, conv.customer_id, cid if link == 'explicit_older_chat' else None, at)
+        # More than one verified receipt must not multiply the order either.
+        db.add(Payment(order_id=oid, brand_id=pilot.brand_id, amount=Decimal('1999'),
+            status=TransactionStatus.SUCCESS, payment_type=PaymentType.ADVANCE,
+            verified_at=at - timedelta(milliseconds=500), gateway_response={}))
+        await db.commit()
+        report = await learning.collect_review(db, cfg, at - timedelta(days=3), at)
+        assert report['counts']['sessions_sampled'] == 2
+        assert report['counts']['successful_orders'] == 1
+        expected_sid = sid if link == 'explicit_older_chat' else min([sid, other_sid], key=str) if link == 'equal_activity' else other_sid
+        expected_cid = cid if expected_sid == sid else other_cid
+        orders = next(c for c in report['candidates'] if c['kind'] == 'successful_order')
+        assert orders['count'] == 1
+        assert orders['evidence'] == [{'session_id': str(expected_sid), 'conversation_id': str(expected_cid), 'order_id': str(oid)}]
+        assert 'PRIVATE_' not in json.dumps(report)
+    assert not pilot.sent
+
+
+@pytest.mark.parametrize('mismatch', ['foreign_customer', 'other_brand'])
+async def test_order_matching_requires_exact_customer_and_brand_even_with_conversation_link(pilot, mismatch):
+    cid, actor, sid, rid, cfg, at = await prepare_review(pilot)
+    other_cid = await pilot.conversation(allowed=False)
+    async with async_session_maker() as db:
+        conv = await db.get(Conversation, cid)
+        customer_id, brand_id = conv.customer_id, pilot.brand_id
+        if mismatch == 'foreign_customer':
+            customer_id = (await db.get(Conversation, other_cid)).customer_id
+        else:
+            brand = Brand(id=uuid4(), slug='learning-'+uuid4().hex[:12], name='Other synthetic brand')
+            db.add(brand)
+            await db.flush()
+            brand_id = brand.id
+        await add_verified_order(db, pilot, customer_id, cid, at, brand_id=brand_id)
+        await db.commit()
+        report = await learning.collect_review(db, cfg, at - timedelta(days=3), at)
+        assert report['counts']['sessions_sampled'] == 1
+        assert report['counts']['successful_orders'] == 0
+        assert not any(c['kind'] == 'successful_order' for c in report['candidates'])
+
+
+@pytest.mark.parametrize('recent_activity', ['human_message', 'unlinked_payment'])
+async def test_enrolled_chat_included_without_recent_mira_run_or_private_entry(pilot, recent_activity):
+    cid, actor, sid, rid, cfg, at = await prepare_review(pilot)
+    async with async_session_maker() as db:
+        await db.execute(update(Run).where(Run.id == rid).values(created_at=at - timedelta(days=4)))
+        await db.execute(update(Message).where(Message.conversation_id == cid).values(created_at=at - timedelta(days=4)))
+        if recent_activity == 'human_message':
+            db.add(Message(conversation_id=cid, sender_type=SenderType.AGENT, agent_id=actor.id,
+                message_type=MessageType.TEXT, content='PRIVATE_RECENT_SUPPORT', created_at=at - timedelta(seconds=1)))
+        else:
+            conv = await db.get(Conversation, cid)
+            await add_verified_order(db, pilot, conv.customer_id, None, at)
+        await db.commit()
+        report = await learning.collect_review(db, cfg, at - timedelta(days=3), at)
+        assert report['counts']['sessions_sampled'] == 1
+        assert report['counts']['mira_runs'] == 0
+        assert report['counts']['staff_entries'] == 0
+        assert report['counts']['human_continuations'] == 0
+        assert report['counts']['successful_orders'] == (1 if recent_activity == 'unlinked_payment' else 0)
+        assert 'PRIVATE_' not in json.dumps(report)
 
 
 async def test_failure_priority_survives_recent_session_cap(pilot, monkeypatch):

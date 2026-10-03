@@ -68,6 +68,7 @@ export interface AgentPilotOverview {
 export interface PilotLearningReview {
   enabled: boolean; cadence: string; next_due_at: string | null; runtime_version: string;
   automatic_publication: boolean;
+  analysis_history?: { id: string; window_start: string; window_end: string; analysis: PilotLearningAnalysis }[];
   last_review: {
     id: string; status: string; window_start: string; window_end: string;
     counts: { sessions_sampled: number; mira_runs: number; staff_entries: number; human_continuations: number; successful_orders: number; failed_runs: number };
@@ -76,7 +77,26 @@ export interface PilotLearningReview {
       session_cap: number; session_sample_capped: boolean; record_caps: Record<string, boolean>;
       older_history_omitted: boolean; founder_and_excluded_tests_omitted: boolean;
     };
+    analysis?: PilotLearningAnalysis;
   } | null;
+}
+export interface PilotLearningAnalysis {
+  status: 'queued' | 'running' | 'retry_wait' | 'ready' | 'failed' | 'deferred' | 'no_evidence';
+  reason?: string; attempts: number; model?: string;
+  started_at?: string; finished_at?: string; retry_at?: string; automatic_publication: boolean;
+  coverage?: { eligible_case_pool: number; pool_capped: boolean; cases_sampled: number; max_cases: number;
+    prompt_chars: number; redacted: boolean; text_only: boolean; case_char_limit: number };
+  cases?: { alias: string; conversation_id: string; categories: string[]; truncated: boolean }[];
+  result?: {
+    summary: string;
+    findings: { category: 'strength' | 'conversation' | 'knowledge_gap' | 'capability_gap' | 'runtime' | 'uncertain';
+      case_aliases: string[]; diagnosis: string; evidence: string }[];
+    lesson_candidates: { case_aliases: string[]; lesson: string; applies_when: string; counterexample: string; evaluation_scenario: string }[];
+    questions: { case_aliases: string[]; question: string }[];
+    limitations: string[];
+  };
+  attempt_usage: { attempt: number; outcome: string; model: string; reported: boolean;
+    metrics: { input_tokens?: number; output_tokens?: number; cached_input_tokens?: number; [key: string]: unknown } }[];
 }
 export async function getAgentPilot(signal?: AbortSignal, offset = 0): Promise<AgentPilotOverview> {
   return (await api.get('/customer-pilot', { signal, params: { offset, limit: 100 } })).data;

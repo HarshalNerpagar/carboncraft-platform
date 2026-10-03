@@ -120,7 +120,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(list(self.config.work_dir.iterdir()), [])
 
     def test_private_tasks_have_bounded_longer_timeout(self):
-        for kind, expected in [('staff', 90), ('reply', 45)]:
+        for kind, expected in [('staff', 90), ('learning', 90), ('reply', 45)]:
             process = Mock(returncode=None, pid=12345)
             process.communicate.side_effect = subprocess.TimeoutExpired('codex', expected)
             with patch.object(worker.subprocess, 'Popen', return_value=process), patch.object(worker.os, 'killpg'):
@@ -205,6 +205,26 @@ class WorkerTests(unittest.TestCase):
         with patch.object(worker, 'infer', return_value=({'answer': 'Private', 'draft': '', 'next_actions': []}, 30)):
             self.assertTrue(worker.process_one(self.config, bridge))
         self.assertEqual(bridge.post.call_args_list[-1].args[0], '/staff/job-123/complete')
+
+    def test_learning_review_has_no_customer_completion_or_usage_identity(self):
+        job = dict(self.job, job_kind='learning', _metrics={'input_tokens': 1200, 'output_tokens': 180})
+        bridge = Mock()
+        bridge.post.side_effect = [{'job': job}, {'status': 'ready'}]
+        proposal = {'summary': 'Review only', 'findings': [], 'lesson_candidates': [], 'questions': [], 'limitations': []}
+        with patch.object(worker, 'infer', return_value=(proposal, 30)), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(worker.process_one(self.config, bridge))
+        self.assertEqual([call.args[0] for call in bridge.post.call_args_list], ['/claim', '/learning/job-123/complete'])
+        self.assertEqual(bridge.post.call_args_list[-1].args[1]['metrics'], job['_metrics'])
+
+    def test_failed_learning_review_reports_failure_without_customer_action(self):
+        job = dict(self.job, job_kind='learning', _metrics={'input_tokens': 900})
+        bridge = Mock()
+        bridge.post.side_effect = [{'job': job}, {'status': 'retry_wait'}]
+        with patch.object(worker, 'infer', side_effect=worker.WorkerError('model_timeout')), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(worker.WorkerError, 'model_timeout'):
+                worker.process_one(self.config, bridge)
+        self.assertEqual([call.args[0] for call in bridge.post.call_args_list], ['/claim', '/learning/job-123/fail'])
+        self.assertEqual(bridge.post.call_args_list[-1].args[1]['metrics'], {'input_tokens': 900})
 
     def test_failed_usage_transport_is_spooled_and_retried_without_model(self):
         job=dict(self.job, attempt_id='12345678-1234-1234-1234-123456789abc', attempt_token='b'*64,

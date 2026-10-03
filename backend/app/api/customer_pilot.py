@@ -61,7 +61,30 @@ async def claim(db=Depends(worker_db)):
     job = await pilot.claim(db)
     if job:
         return {"job": await issue_attempt(db, job)}
-    return {"job": await issue_attempt(db, await collaboration.claim(db), kind='staff')}
+    job = await collaboration.claim(db)
+    if job:
+        return {"job": await issue_attempt(db, job, kind='staff')}
+    from app.services import customer_pilot_learning_analysis as learning
+    return {"job": await learning.claim(db)}
+
+
+@router.post('/learning/{report_id}/complete')
+async def complete_learning(report_id: str, body: Completion, db=Depends(worker_db)):
+    from app.services import customer_pilot_learning_analysis as learning
+    if len(report_id) != 20 or any(c not in '0123456789abcdef' for c in report_id):
+        raise HTTPException(404, 'Learning review unavailable')
+    if len(json.dumps(body.proposal, ensure_ascii=False).encode('utf-8')) > 64000:
+        raise HTTPException(413, 'Learning review too large')
+    return await learning.complete(db, report_id, body.lease_token, body.proposal,
+        body.model, body.latency_ms, safe_metrics(body.metrics))
+
+
+@router.post('/learning/{report_id}/fail')
+async def fail_learning(report_id: str, body: Failure, db=Depends(worker_db)):
+    from app.services import customer_pilot_learning_analysis as learning
+    if len(report_id) != 20 or any(c not in '0123456789abcdef' for c in report_id):
+        raise HTTPException(404, 'Learning review unavailable')
+    return await learning.fail(db, report_id, body.lease_token, body.error_code, safe_metrics(body.metrics))
 
 
 @router.post('/staff/{job_id}/complete')

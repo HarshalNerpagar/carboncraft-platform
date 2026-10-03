@@ -30,6 +30,7 @@ MAX_IMAGES = 4
 MAX_OUTPUT_BYTES = 64_000
 MODEL_TIMEOUT_SECONDS = 45
 STAFF_TIMEOUT_SECONDS = 90  # Private review remains within the 150-second backend lease.
+LEARNING_TIMEOUT_SECONDS = 90  # Read-only background review, within its 120-second lease.
 DISABLED_FEATURES = (
     "shell_tool", "unified_exec", "apps", "plugins", "multi_agent",
     "computer_use", "browser_use", "image_generation", "view_image", "hooks",
@@ -264,7 +265,8 @@ def prepare_images(job, workspace):
 
 
 def infer(config, job, should_continue=None):
-    timeout = STAFF_TIMEOUT_SECONDS if job.get("job_kind") == "staff" else MODEL_TIMEOUT_SECONDS
+    timeout = (LEARNING_TIMEOUT_SECONDS if job.get("job_kind") == "learning" else
+        STAFF_TIMEOUT_SECONDS if job.get("job_kind") == "staff" else MODEL_TIMEOUT_SECONDS)
     if job.get("model") not in ALLOWED_MODELS:
         raise WorkerError("model_not_allowed")
     prompt, schema = job.get("prompt"), job.get("schema")
@@ -447,7 +449,7 @@ def process_one(config, bridge, circuit=None):
     if job is None:
         return False
     identifier, lease = job_identity(job)
-    completion_path = '/staff/' if job.get('job_kind') == 'staff' else '/jobs/'
+    completion_path = {'staff': '/staff/', 'learning': '/learning/'}.get(job.get('job_kind'), '/jobs/')
     def current():
         try:
             status = bridge.post('/attempts/' + job['attempt_id'] + '/status',
