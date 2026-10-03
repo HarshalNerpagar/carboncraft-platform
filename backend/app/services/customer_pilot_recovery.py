@@ -9,7 +9,6 @@ from app.models.customer_pilot import PilotOutbound, PilotTask, PilotDesignJob
 RETRYABLE = frozenset({'invalid_proposal', 'model_timeout', 'model_connection',
     'model_failed', 'model_start_failed', 'model_output_invalid', 'model_output_too_large'})
 RETRY_DELAY_SECONDS = 8
-MAX_RECOVERY_AGE_SECONDS = 600
 
 
 async def handoff(db, conv, session, run, code, *, status='failed'):
@@ -33,7 +32,8 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     previous = run.proposal or {}
     history = list(previous.get('_recovery', {}).get('failures', []))[:1]
     retry_already_used = bool(history)
-    history.append({'code': code, 'at': pilot.now().isoformat(), 'metrics': metrics or {}})
+    failed_at = pilot.now()
+    history.append({'code': code, 'at': failed_at.isoformat(), 'metrics': metrics or {}})
     # An inference callback is safe to retry only before entering completion's
     # effect phase. Do not extend this to abandoned leases or provider failures:
     # those may have succeeded outside the transaction.
@@ -41,8 +41,12 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
         and not any(not k.startswith('_') for k in previous)
         and not await db.scalar(select(PilotOutbound.id).where(PilotOutbound.run_id == run.id).limit(1))
         and not await db.scalar(select(PilotDesignJob.id).where(PilotDesignJob.run_id == run.id).limit(1)))
-    retry = (code in RETRYABLE and not retry_already_used and clean
-        and run.created_at > pilot.now() - timedelta(seconds=MAX_RECOVERY_AGE_SECONDS))
+    # Queue age is not attempt age. An old queued turn may have only just been
+    # claimed. The active inference lease bounds this actual failure callback;
+    # fail_run and the next claim separately enforce revision/owner/window checks.
+    # Expired/abandoned attempts and any commercial effects remain non-retryable.
+    active_attempt = bool(run.status == 'running' and run.leased_until and run.leased_until > failed_at)
+    retry = code in RETRYABLE and not retry_already_used and clean and active_attempt
     run.proposal = {**previous, '_recovery': {'failures': history}, '_runtime': metrics or {}}
     run.error = code
     if not previous.get('_followup_v2'):
@@ -51,7 +55,7 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     if retry:
         run.status, run.lease_token, run.leased_until = 'queued', None, None
         run.proposal = {**run.proposal,
-            '_retry_due_at': (pilot.now() + timedelta(seconds=RETRY_DELAY_SECONDS)).isoformat()}
+            '_retry_due_at': (failed_at + timedelta(seconds=RETRY_DELAY_SECONDS)).isoformat()}
     elif previous.get('_followup_v2'):
         from app.services.customer_pilot_followups import finish_without_send
         await finish_without_send(db, run, code, status='failed')

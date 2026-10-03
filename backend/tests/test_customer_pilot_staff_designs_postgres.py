@@ -185,11 +185,22 @@ async def test_usage_and_caption_and_window_guards(pilot):
         row = await db.get(Entry, identifier)
         row.result = {**row.result, 'reviewed_at': (live.now()-timedelta(minutes=21)).isoformat()}
         await db.commit()
-        with pytest.raises(HTTPException): await staff.send(db, cid, actor, identifier, 'Expired')
+        assert (await staff.overview(db, cid, actor))['entries'][0]['status'] == 'ready'
         await designs.review(db, cid, actor, identifier)
         conv = await db.get(Conversation, cid)
         conv.last_customer_message_at = live.now()-timedelta(hours=25)
         await db.commit()
         await designs.review(db, cid, actor, identifier)
         with pytest.raises(HTTPException): await staff.send(db, cid, actor, identifier, 'Closed window')
+    assert not pilot.sent
+
+
+async def test_unchanged_private_design_can_start_after_twenty_minutes(pilot):
+    cid, actor, identifier = await requested(pilot)
+    async with async_session_maker() as db:
+        (await db.get(Entry, identifier)).created_at = live.now() - timedelta(minutes=25)
+        await db.commit()
+        job = await designs.claim(db)
+        assert job and job['id'] == str(identifier)
+        assert (await designs.complete(db, identifier, job['lease_token'], encoded())) == {'status': 'ready'}
     assert not pilot.sent

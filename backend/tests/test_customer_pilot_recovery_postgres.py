@@ -110,6 +110,9 @@ async def test_exhausted_recovery_hands_ownership_to_team_once(pilot):
 async def test_retry_respects_new_state(pilot,case):
     from app.models.conversation import ConversationStatus
     cid=await pilot.conversation();await pilot.incoming(cid,'Hello');job=await pilot.claim()
+    async with async_session_maker() as db:
+        (await db.get(Run,UUID(job['id']))).created_at=live.now()-timedelta(hours=2)
+        await db.commit()
     await fail(job);await retry_due(job)
     if case=='new_message':await pilot.incoming(cid,'Changed my mind')
     elif case=='stop':await pilot.incoming(cid,'STOP')
@@ -128,17 +131,83 @@ async def test_retry_respects_new_state(pilot,case):
     else: assert next_job is None
     assert pilot.sent==[]
 
-@pytest.mark.parametrize('case',['outbound_attempted','payment_confirmation','authentication','expired_age'])
+@pytest.mark.parametrize('case',['outbound_attempted','payment_confirmation','authentication'])
 async def test_no_retry_when_effects_or_nontransient_error_possible(pilot,case):
     cid=await pilot.conversation();await pilot.incoming(cid,'Hello');job=await pilot.claim()
     async with async_session_maker() as db:
         r=await db.get(Run,UUID(job['id']))
+        r.created_at=live.now()-timedelta(hours=2)
         if case=='outbound_attempted':db.add(Outbound(id=uuid4(),run_id=r.id,ordinal=0,status='attempting',payload={'type':'text','text':{'body':'already attempted'}}))
         elif case=='payment_confirmation':r.proposal={'_payment_confirmation':str(uuid4())}
-        elif case=='expired_age':r.created_at=live.now()-timedelta(minutes=11)
         await db.commit()
     assert (await fail(job,'model_authentication' if case=='authentication' else 'model_timeout'))['status']=='failed'
     assert not await pilot.claim() and pilot.sent==[]
+
+
+@pytest.mark.parametrize('queued_minutes',[11,120])
+@pytest.mark.parametrize('error',['model_timeout','invalid_proposal'])
+async def test_old_queued_turn_has_one_retry_for_its_fresh_inference_attempt(pilot,queued_minutes,error):
+    from datetime import datetime
+    cid=await pilot.conversation();await pilot.incoming(cid,'What is the price?')
+    async with async_session_maker() as db:
+        run=await db.scalar(select(Run).join(Session).where(Session.conversation_id==cid))
+        run.created_at=live.now()-timedelta(minutes=queued_minutes)
+        await db.commit()
+    job=await pilot.claim()
+    before_failure=live.now()
+    assert (await fail(job,error))['status']=='retry_queued'
+    async with async_session_maker() as db:
+        run=await db.get(Run,UUID(job['id']))
+        failures=run.proposal['_recovery']['failures']
+        assert len(failures)==1
+        recorded=datetime.fromisoformat(failures[0]['at'])
+        assert before_failure <= recorded <= live.now()
+        assert datetime.fromisoformat(run.proposal['_retry_due_at'])==recorded+timedelta(seconds=8)
+        session=await db.get(Session,run.session_id)
+        assert (session.owner,session.status)==('pilot','active')
+        assert not await db.scalar(select(Task.id).where(Task.run_id==run.id))
+    await retry_due(job);again=await pilot.claim()
+    assert again['id']==job['id'] and again['lease_token']!=job['lease_token']
+    # Queue-age tolerance cannot grant a second recovery attempt.
+    assert (await fail(again,error))['status']=='failed'
+    assert pilot.sent==[] and await pilot.claim() is None
+    async with async_session_maker() as db:
+        session=await db.scalar(select(Session).where(Session.conversation_id==cid))
+        assert (session.owner,session.status)==('human','paused')
+        assert await db.scalar(select(func.count()).select_from(Task).where(Task.session_id==session.id))==1
+
+
+async def test_old_queued_turn_can_finish_on_the_single_repair(pilot):
+    cid=await pilot.conversation();await pilot.incoming(cid,'How much?')
+    async with async_session_maker() as db:
+        run=await db.scalar(select(Run).join(Session).where(Session.conversation_id==cid))
+        run.created_at=live.now()-timedelta(hours=2)
+        await db.commit()
+    job=await pilot.claim()
+    assert (await fail(job))['status']=='retry_queued'
+    await retry_due(job);again=await pilot.claim()
+    assert (await pilot.complete(again,proposal(reply='Our metal cards start at {{classic_self}}.')))['status']=='sent'
+    assert len(pilot.sent)==1
+    async with async_session_maker() as db:
+        run=await db.get(Run,UUID(job['id']))
+        assert not await db.scalar(select(Task.id).where(Task.run_id==run.id))
+
+
+async def test_expired_attempt_is_not_retried_even_for_old_queued_turn(pilot):
+    cid=await pilot.conversation();await pilot.incoming(cid,'Hello');job=await pilot.claim()
+    async with async_session_maker() as db:
+        run=await db.get(Run,UUID(job['id']))
+        run.created_at=live.now()-timedelta(hours=2)
+        run.leased_until=live.now()-timedelta(seconds=1)
+        await db.commit()
+    with pytest.raises(HTTPException) as error:
+        await fail(job)
+    assert error.value.status_code==409
+    assert await pilot.claim() is None and pilot.sent==[]
+    async with async_session_maker() as db:
+        run=await db.get(Run,UUID(job['id']))
+        assert run.status=='failed' and run.error=='worker_lease_expired'
+        assert not (run.proposal or {}).get('_retry_due_at')
 
 async def test_quoted_ack_of_latest_answer_is_handled_without_reply(pilot):
     cid=await pilot.conversation();await pilot.incoming(cid,'Where is your workshop?')

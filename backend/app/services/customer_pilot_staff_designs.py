@@ -45,7 +45,8 @@ async def claim(db):
         if row.status != 'queued':
             continue
         actor = await db.get(Agent, row.actor_id)
-        if staff.expired(row) or not actor or not staff.can_edit(conv, actor) or not await pilot.scoped(db, cfg, conv):
+        if (not actor or not staff.can_edit(conv, actor) or not await pilot.scoped(db, cfg, conv)
+            or not await staff.current(db, row, conv, session, cfg)):
             row.status = 'stale'
             await db.commit()
             continue

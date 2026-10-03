@@ -233,14 +233,14 @@ async def test_read_receipts_do_not_invalidate_a_draft(pilot):
         assert (await staff.overview(db, cid, actor))['entries'][0]['status'] == 'ready'
 
 
-async def test_draft_age_and_actor_reassignment_are_checked(pilot):
+async def test_unchanged_draft_is_reviewable_after_twenty_minutes(pilot):
     cid, actor, identifier = await ready(pilot)
     async with async_session_maker() as db:
         row = await db.get(Entry, identifier)
         row.created_at = live.now() - timedelta(minutes=21)
         await db.commit()
-        with pytest.raises(HTTPException): await staff.send(db, cid, actor, identifier, 'Expired reply')
-    assert not pilot.sent
+        assert (await staff.send(db, cid, actor, identifier, 'Reviewed reply'))['status'] == 'sent'
+    assert len(pilot.sent) == 1
 
 
 async def test_private_draft_uses_verified_order_amounts(pilot):

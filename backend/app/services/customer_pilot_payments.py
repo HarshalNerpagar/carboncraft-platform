@@ -37,7 +37,8 @@ async def requested_quote_evidence(db, conv, run, quote):
         .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
     if (not seller or not seller.whatsapp_message_id
         or (seller.failed_at and not (seller.delivered_at or seller.read_at))
-        or seller.created_at < datetime.now(timezone.utc) - timedelta(hours=1)):
+        or not conv.last_customer_message_at
+        or conv.last_customer_message_at < datetime.now(timezone.utc) - timedelta(hours=23)):
         return None
     burst = list(await db.scalars(select(Message).where(Message.conversation_id == conv.id,
         Message.sender_type == SenderType.CUSTOMER, Message.created_at > seller.created_at,
@@ -49,7 +50,7 @@ async def requested_quote_evidence(db, conv, run, quote):
         return None
     for m in burst:
         if (m.message_type != MessageType.TEXT or not payment_acceptance(m.content)
-            or (m.provider_sent_at and m.provider_sent_at < seller.created_at)
+            or (m.provider_sent_at and m.provider_sent_at < seller.created_at.replace(microsecond=0))
             or (m.reply_to_message_id and m.reply_to_message_id != seller.id)
             or (m.reply_to_whatsapp_id and m.reply_to_whatsapp_id != seller.whatsapp_message_id)):
             return None
@@ -140,6 +141,31 @@ async def payment_context(db, conv):
             'total_inr': str(order.amount), 'received_inr': str(order.total_paid),
             'balance_inr': str(order.balance_due), 'service': order.service_type.value,
             'new_request_allowed': False}
+
+
+async def request_delivery_context(db, conv):
+    """Actual payment-card dispatch, separate from a quote or an instruction.
+
+    Missing evidence is an explicit fact so a model cannot mistake a repeated
+    price summary, task draft or unpaid order for a payment request sent.
+    """
+    from app.models import Message, SenderType
+    payment = await prior_payment(db, conv)
+    if not payment:
+        return {'state': 'not_created', 'request_sent': False, 'delivery_confirmed': False}
+    meta = payment.gateway_response or {}
+    message = await db.scalar(select(Message).where(Message.conversation_id == conv.id,
+        Message.sender_type != SenderType.CUSTOMER,
+        Message.whatsapp_message_id == meta['whatsapp_message_id']).limit(1)) if meta.get('whatsapp_message_id') else None
+    sent = bool(message and meta.get('dispatch_state') == 'sent')
+    delivered = bool(sent and (message.delivered_at or message.read_at))
+    failed = bool(message and message.failed_at and not delivered)
+    state = ('verified' if payment.verified_at else 'failed' if failed else
+        'read' if sent and message.read_at else 'delivered' if delivered else
+        'sent' if sent else meta.get('dispatch_state') or 'prepared')
+    return {'state': state, 'request_sent': sent and not failed, 'delivery_confirmed': delivered,
+        'message_id': str(message.id) if message else None,
+        'verified': payment.verified_at is not None}
 
 
 async def active_existing_order(db, conv):
@@ -311,7 +337,9 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id, *, direct_reque
         Outbound.status == 'sent', Outbound.payload['_payment_offer'].astext == str(offer.id),
         (Message.failed_at.is_(None) | Message.delivered_at.is_not(None) | Message.read_at.is_not(None)))
         .order_by(Message.created_at.desc()).limit(1))
-    if not prepared or (not direct_request and (not sent_at or sent_at < datetime.now(timezone.utc) - timedelta(hours=1))):
+    from app.services import customer_pilot as pilot
+    if not prepared or (not direct_request and (not sent_at or sent_at < pilot.context_start(cfg, session)
+        or not conv.last_customer_message_at or conv.last_customer_message_at <= pilot.now() - timedelta(hours=23))):
         return None, 'Please request a fresh payment summary before proceeding.'
     payload, notice = await create_payment_request(db, cfg, conv, session, run, offer, prepared)
     if payload:

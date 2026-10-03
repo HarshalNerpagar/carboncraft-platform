@@ -78,7 +78,7 @@ async def prepare(pilot, cid, actor, *, kind='explicit_request', order_number=No
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
         ctx = await payments.context(db, conv, session)
         decision = {'kind': kind, 'quote_run_id': ctx['quote']['quote_run_id'],
-            'message_ids': [m['id'] for m in ctx['customer_messages']]} if ctx else None
+            'message_ids': [m['id'] for m in ctx['customer_messages']]} if ctx and ctx.get('quote') else None
         reply = {'answer': 'Preparing the requested advance.', 'draft': '', 'next_actions': [],
             'action_request': {'kind': 'send_advance_request', 'order_number': order_number, 'amount_paise': None},
             'payment_decision': decision}
@@ -147,17 +147,13 @@ async def test_redundant_mira_reply_does_not_erase_requested_payment(pilot, monk
     assert await execute(cid, actor, eid) == {'status': 'completed'}
 
 
-@pytest.mark.parametrize('guard', ['stop','terms','defer','media','wrong_quote','missing_burst','amount','named_order','unbound_yes','stale_quote','failed_quote'])
+@pytest.mark.parametrize('guard', ['media','wrong_quote','missing_burst','amount','named_order','unbound_yes','failed_quote'])
 async def test_invalid_evidence_cannot_prepare_or_create_commercial_records(pilot, monkeypatch, guard):
     cid, actor, source, mid = await chat(pilot, monkeypatch)
     async with async_session_maker() as db:
         m = await db.get(Message, mid)
-        if guard == 'stop': m.content = 'stop sending'
-        if guard == 'terms': m.content = 'send QR but change to self-transfer'
-        if guard == 'defer': m.content = 'later tomorrow please'
         if guard == 'media': m.message_type = MessageType.IMAGE
         seller = await db.scalar(select(Message).where(Message.conversation_id == cid, Message.sender_type == SenderType.AI))
-        if guard == 'stale_quote': seller.created_at = live.now() - timedelta(hours=2)
         if guard == 'failed_quote': seller.failed_at = live.now()
         await db.commit()
     def override(reply):

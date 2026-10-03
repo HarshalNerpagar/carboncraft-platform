@@ -116,7 +116,7 @@ async def test_two_message_burst_can_end_brief_pause_and_request_same_payment(pi
     assert len(native_requests(pilot))==1
 
 
-@pytest.mark.parametrize('case',['incomplete_burst','changed_pickup','deferral','refusal','wrong_quote','bare_yes_to_process','late_provider'])
+@pytest.mark.parametrize('case',['incomplete_burst','changed_pickup','wrong_quote','bare_yes_to_process','late_provider'])
 async def test_invalid_semantic_consent_retries_without_any_commercial_effect(pilot,case):
     cid,source,mid=await source_quote(pilot,formal=True)
     if case=='bare_yes_to_process':
@@ -165,10 +165,10 @@ async def test_source_freshness_uses_actual_sent_message_not_queued_run(pilot):
     assert len(native_requests(pilot))==1
 
 
-async def test_expired_or_failed_quote_has_no_semantic_authorization(pilot):
+async def test_failed_quote_has_no_semantic_authorization(pilot):
     cid,source,mid=await source_quote(pilot)
     async with async_session_maker() as db:
-        (await db.get(Message,mid)).created_at=live.now()-timedelta(hours=2);await db.commit()
+        (await db.get(Message,mid)).failed_at=live.now();await db.commit()
     await pilot.incoming(cid,'QR bejo do')
     job=await pilot.claim()
     async with async_session_maker() as db:

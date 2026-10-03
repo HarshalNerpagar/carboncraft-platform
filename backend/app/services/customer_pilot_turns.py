@@ -29,6 +29,12 @@ def closing_ack(text):
         r'(?:(?:ok|okay|oky|okk|okkk|ji|yes|ha|haan|han|thanks|thank you|thankyou|shukriya|dhanyawad|so much|sir|maam|ma\x27am|madam|theek hai|thik hai)\s*)+', value))
 
 
+def thanks_only(text):
+    value = re.sub(r'[.!🙏👍😊✨]+', ' ', text.lower()).strip()
+    return bool(re.fullmatch(
+        r'(?:(?:thanks|thank you|thankyou|shukriya|dhanyawad|so much|sir|maam|ma\x27am|madam)\s*)+', value))
+
+
 async def completion_context(db, session, run):
     """Bind a semantic end-of-turn decision to all unhandled inbound messages.
 
@@ -42,18 +48,23 @@ async def completion_context(db, session, run):
     from app.models.customer_pilot import PilotRun, PilotOutbound
     from app.services.customer_pilot_policy import redact_sensitive_text
     blocked = {'messages': [], 'allowed_reasons': []}
-    if not session.last_reply_at or not run:
+    if not session.last_reply_at or not run or run.session_id != session.id:
         return blocked
     trigger = await db.get(Message, run.message_id)
-    if not trigger or trigger.sender_type != SenderType.CUSTOMER:
+    if (not trigger or trigger.sender_type != SenderType.CUSTOMER
+        or trigger.conversation_id != session.conversation_id):
         return blocked
     latest = await db.scalar(select(Message).where(Message.conversation_id == session.conversation_id,
         Message.sender_type == SenderType.AI, Message.created_at <= trigger.created_at)
         .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
-    if not latest or latest.failed_at:
+    if not latest or (latest.failed_at and not (latest.delivered_at or latest.read_at)):
         return blocked
-    previous = await db.scalar(select(PilotRun).join(PilotOutbound, PilotOutbound.run_id == PilotRun.id)
-        .where(PilotOutbound.provider_id == latest.whatsapp_message_id).limit(1))
+    sent = (await db.execute(select(PilotRun, PilotOutbound)
+        .join(PilotOutbound, PilotOutbound.run_id == PilotRun.id)
+        .where(PilotRun.session_id == session.id, PilotOutbound.status == 'sent',
+            PilotOutbound.provider_id == latest.whatsapp_message_id,
+            PilotOutbound.provider_id.is_not(None)).limit(1))).first()
+    previous, outbound = sent if sent else (None, None)
     cutoff = session.last_reply_at
     ended_at = await db.scalar(select(Message.created_at).join(PilotRun, PilotRun.message_id == Message.id)
         .where(PilotRun.session_id == session.id, PilotRun.status == 'no_reply',
@@ -62,37 +73,83 @@ async def completion_context(db, session, run):
         cutoff = max(cutoff, ended_at)
     messages = list(await db.scalars(select(Message).where(Message.conversation_id == session.conversation_id,
         Message.sender_type == SenderType.CUSTOMER, Message.created_at > cutoff,
-        Message.created_at <= trigger.created_at).order_by(Message.created_at).limit(31)))
-    if not messages or len(messages) > 30:
+        Message.created_at <= trigger.created_at).order_by(Message.created_at, Message.id).limit(31)))
+    if not messages or len(messages) > 30 or trigger.id not in {m.id for m in messages}:
         return blocked
     result = {'messages': [{'id': str(m.id), 'text': redact_sensitive_text(m.content or '')[:1200]} for m in messages],
         'allowed_reasons': []}
     if any(m.message_type != MessageType.TEXT or not (m.content or '').strip()
-        or actionable_text(m.content) for m in messages):
+        # WhatsApp inbound timestamps have second precision, unlike local sends.
+        or (m.provider_sent_at and m.provider_sent_at < latest.created_at.replace(microsecond=0))
+        or semantic_action_required(m.content) for m in messages):
         return result
     for message in messages:
         if not message.reply_to_message_id and not message.reply_to_whatsapp_id:
             continue
         # A thanks quoting the answer we just gave can close a turn. A quoted
         # yes/design selection, older question or unresolved reference cannot.
-        quotes_latest = (message.reply_to_message_id == latest.id if message.reply_to_message_id
-            else message.reply_to_whatsapp_id == latest.whatsapp_message_id)
-        if not quotes_latest or latest.message_type != MessageType.TEXT or payment_acceptance(message.content):
+        quotes_latest = (not message.reply_to_message_id or message.reply_to_message_id == latest.id) and (
+            not message.reply_to_whatsapp_id or message.reply_to_whatsapp_id == latest.whatsapp_message_id)
+        if not quotes_latest or payment_acceptance(message.content):
             return result
     # A yes after a question/offer is an answer requiring action, not a closing
     # acknowledgement. Explicitly deferring or declining can end that exchange.
     reasons = ['customer_will_return', 'declined']
-    if '?' not in (latest.content or '') and not (previous and (previous.proposal or {}).get('_payment_offer')):
+    proposal = (previous.proposal or {}) if previous else {}
+    payload = (outbound.payload or {}) if outbound else {}
+    question_or_offer = bool('?' in (latest.content or '') or proposal.get('_payment_offer') or payload.get('_payment_offer'))
+    pending_approval = bool(question_or_offer or latest.message_type != MessageType.TEXT
+        or proposal.get('design_request') or proposal.get('design_ids')
+        or proposal.get('_source') == 'design_preview'
+        or payload.get('_payment_id'))
+    gratitude = all(thanks_only(m.content) for m in messages)
+    if pending_approval and not gratitude and all(closing_ack(m.content) or re.fullmatch(
+        r'(?:done|approved|confirmed|perfect|looks good|go ahead|this one)[.!🙏👍😊✨\s]*',
+        m.content.strip(), re.I) for m in messages):
+        return result
+    if not question_or_offer and (not pending_approval or gratitude):
         reasons.insert(0, 'acknowledgement')
     result['allowed_reasons'] = reasons
     return result
 
 
 def actionable_text(text):
-    """Additional fail-closed guards, not the semantic conversation classifier."""
+    """Conservative legacy-worker guard; not used to veto semantic endings."""
     return bool('?' in text or payment_acceptance(text, explicit=True) or re.search(
         r'\b(?:what|why|where|when|how|which|price|cost|refund|cancel|change|update|batao|kitna|kab|kahan)\b'
         r'|\b(?:please|pls|plz|can you|could you|send me|bhej do)\b', text, re.I))
+
+
+def semantic_action_required(text):
+    """Protect actual questions/requests without classifying endings by keywords.
+
+    A courtesy or embedded temporal clause ("please wait", "when I get home")
+    does not imply an action. An imperative to send/call/change still does,
+    including "send the request now, I will pay later". The model determines
+    the meaning of everything else; it must cover the complete customer burst.
+    """
+    if '?' in text or payment_acceptance(text, explicit=True):
+        return True
+    clauses = re.split(r'[.!;\n,]+|\b(?:but|also|and|lekin|magar)\b', text, flags=re.I)
+    for clause in clauses:
+        value = clause.strip().lower()
+        value = re.sub(r'^(?:(?:ok|okay|yes|ji|haan|ha|sure|thanks)\s+)+', '', value)
+        value = re.sub(r'^(?:please|pls|plz)\s+', '', value)
+        if re.match(r'^(?:what|why|where|when|how|which)\s+(?:is|are|do|does|did|will|can|could|would|should|much|many)\b', value):
+            return True
+        if re.match(r'^(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?'
+            r'(?:send|share|show|give|call|remind|refund|cancel|change|update|confirm|book|create|approve|proceed|batao|bhej(?:o|iye)?)\b', value):
+            return True
+        if re.match(r'^(?:qr|scanner|(?:whatsapp\s+)?payment(?:\s+(?:link|request|interface))?|link|request)\s+'
+            r'(?:dalo|bhej(?:o|iye)?|send|share|de\s+do)\b', value):
+            return True
+        if re.match(r'^i\s+(?:want|need|would like)\s+(?:(?:a|the)\s+)?'
+            r'(?:refund|payment\s+(?:link|request|interface)|callback|call|change|update)\b', value):
+            return True
+        if re.match(r'^(?:i\s+(?:approve|confirm|accept)\b|approved\b|confirmed\b|'
+            r'(?:i(?:\s+have|\x27ve)?\s+)?paid\b|payment\s+(?:done|successful|complete(?:d)?|sent)\b)', value):
+            return True
+    return False
 
 
 async def may_end_turn(db, session, run, decision=None):
@@ -103,7 +160,7 @@ async def may_end_turn(db, session, run, decision=None):
         # Compatibility only for workers already in flight at rollout. New
         # model schemas require the explicit semantic decision.
         return ('acknowledgement' in state['allowed_reasons']
-            and all(closing_ack(m['text']) for m in state['messages']))
+            and all(not actionable_text(m['text']) and closing_ack(m['text']) for m in state['messages']))
     actual = [m['id'] for m in state['messages']]
     if len(decision.message_ids) != len(set(decision.message_ids)) or set(decision.message_ids) != set(actual):
         return False

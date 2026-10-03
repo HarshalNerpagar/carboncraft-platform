@@ -31,11 +31,11 @@ async def context(db, conv, session):
     This context is assembled exclusively from persisted chat/quote evidence.
     The private model interprets the whole burst; execution revalidates it.
     """
-    from app.services.customer_pilot_payment_intent import latest_sent_quote
+    from app.services.customer_pilot_payment_intent import latest_sent_quote, evidence_context, unavailable
     trigger = await db.scalar(select(Message).where(Message.conversation_id == conv.id,
         Message.sender_type == SenderType.CUSTOMER).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
-    if not trigger or trigger.created_at < pilot.now() - timedelta(hours=1):
-        return None
+    if not trigger:
+        return unavailable('customer_evidence_missing', 'No customer payment request is recorded in this conversation yet.')
     seller = await db.scalar(select(Message).where(Message.conversation_id == conv.id,
         Message.sender_type != SenderType.CUSTOMER, Message.created_at < trigger.created_at)
         .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
@@ -44,29 +44,20 @@ async def context(db, conv, session):
         Message.sender_type == SenderType.CUSTOMER, Message.created_at > cutoff,
         Message.created_at <= trigger.created_at).order_by(Message.created_at, Message.id).limit(31)))
     quote = await latest_sent_quote(db, session, before=burst[0].created_at if burst else trigger.created_at)
-    latest = await latest_sent_quote(db, session)
-    if not quote or not latest:
-        return None
-    return {'quote': quote, 'customer_messages': [{'id': str(m.id),
-        'text': pilot.clean_context_text(m.content or '')[:1200], 'type': m.message_type.value,
-        'reply_to_message_id': str(m.reply_to_message_id) if m.reply_to_message_id else None,
-        'reply_to_whatsapp_id': m.reply_to_whatsapp_id} for m in burst],
-        'latest_seller_message_id': str(seller.id) if seller else None,
-        'decision_allowed': bool(burst and len(burst) <= 30 and quote['spec'] == latest['spec']
-            and quote['disclosed'] and quote['current_prices'] and not quote['failed']
-            and not latest['failed'] and latest['current_prices']
-            and datetime.fromisoformat(quote['expires_at']) > pilot.now())}
+    return await evidence_context(db, conv, session, quote, burst, seller)
 
 
 async def binding(db, conv, session, decision):
     from app.services.customer_pilot_payment_intent import validate_payment_decision
     evidence = await context(db, conv, session)
+    if not evidence['decision_allowed']:
+        reject(evidence['blocker_message'])
     if not decision:
         reject('Review the customer’s current request to pay against the sent price and advance first.')
     decision = PaymentDecision.model_validate(decision)
     validated, reason = await validate_payment_decision(db, conv, session, None, decision, None, context=evidence)
     if not validated:
-        reject('The current payment terms or customer request need a fresh review (' + reason + '). Nothing was sent.')
+        reject('The agreed terms and complete customer request need review. Nothing was sent.')
     return evidence['quote'], validated['evidence']
 
 
@@ -105,7 +96,7 @@ async def preview(db, conv, action, *, payment_decision=None):
         'pickup_fee_inr': str(Decimal(quote.pickup_fee_paise) / 100),
         'product': product_name(quote.spec), 'service': quote.spec.service,
         'payment_plan': quote.spec.payment_plan, 'quote_run_id': source['quote_run_id'],
-        'quote_spec': quote.spec.model_dump(), 'quote_expires_at': source['expires_at'],
+        'quote_spec': quote.spec.model_dump(), 'authorization_expires_at': evidence['authorization_expires_at'],
         'recipient': to_wa_send_number(customer.phone), 'channel_id': str(channel.id),
         'configuration_name': native.get('configuration_name'),
         'evidence': evidence, 'snapshot': await snapshot(db, order) if order else None}
@@ -224,6 +215,14 @@ async def allowed(db, conv, session, cfg, row, actor, payment, order):
     channel = await db.get(Channel, conv.channel_id, populate_existing=True)
     customer = await db.get(Customer, conv.customer_id, populate_existing=True)
     reviewed = row.result['action_preview']
+    try:
+        deadline = datetime.fromisoformat(reviewed['authorization_expires_at'])
+        if deadline <= pilot.now():
+            return False
+    except (KeyError, TypeError, ValueError):
+        # A previously persisted action has no new authorization grant. Do not
+        # extend it on restart, and do not crash an outbox recovery attempt.
+        return False
     from app.services.conversation_lock_service import conversation_lock_service
     can_send, _ = await conversation_lock_service.can_agent_send_message(db, conv.id, actor.id) if actor else (False, None)
     return bool(can_send and actor and staff.can_edit(conv, actor) and session.owner == 'human' and session.status == 'paused'
@@ -240,8 +239,7 @@ async def allowed(db, conv, session, cfg, row, actor, payment, order):
         and payment.order_id == order.id and str(payment.id) == row.result['_payment_payload']['_payment_id']
         and order.amount == Decimal(reviewed['total_inr'])
         and (payment.gateway_response or {}).get('staff_request', {}).get('entry_id') == str(row.id)
-        and order.customer_id == conv.customer_id and order.brand_id == conv.brand_id and order.conversation_id == conv.id
-        and datetime.fromisoformat(reviewed['quote_expires_at']) > pilot.now())
+        and order.customer_id == conv.customer_id and order.brand_id == conv.brand_id and order.conversation_id == conv.id)
 
 
 async def finish(db, conv, row, payload, step, status):

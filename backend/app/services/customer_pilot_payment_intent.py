@@ -22,7 +22,8 @@ async def latest_sent_quote(db, session, before=None):
     """Latest actually sent structured quote, even if its disclosure is incomplete.
 
     Keeping incomplete/newer terms prevents an older offer being silently revived.
-    Freshness uses actual message send time, not when model work was queued.
+    Quote age is not customer intent. Current prices and the sending window are
+    revalidated separately, without forgetting unchanged terms after one hour.
     """
     before = before or _now()
     from app.services import customer_pilot as pilot
@@ -54,7 +55,7 @@ async def latest_sent_quote(db, session, before=None):
         formal_offer = outbound.payload.get('_payment_offer') == str(run.id)
         result = {'quote_run_id': str(run.id), 'quote_message_id': str(message.id),
             'quote_whatsapp_id': message.whatsapp_message_id, 'spec': spec.model_dump(),
-            'sent_at': message.created_at.isoformat(), 'expires_at': (message.created_at + timedelta(hours=1)).isoformat(),
+            'sent_at': message.created_at.isoformat(),
             'payment_question': formal_offer, 'disclosed': disclosed, 'current_prices': current_prices,
             'failed': failed, 'total_paise': quote.total_paise, 'pay_now_paise': quote.pay_now_paise,
             'balance_paise': quote.balance_paise}
@@ -63,6 +64,55 @@ async def latest_sent_quote(db, session, before=None):
         if disclosed or failed or not current_prices:
             return result
     return candidate
+
+
+def unavailable(reason, message):
+    return {'decision_allowed': False, 'reason': reason, 'blocker_message': message,
+        'quote': None, 'customer_messages': [], 'review_messages': [],
+        'authorization_expires_at': None}
+
+
+async def evidence_context(db, conv, session, quote, burst, seller):
+    """Shared customer/staff evidence. No language classifier or quote-age timer.
+
+    Review all intervening messages, including human changes to the terms, not
+    just the short customer burst. An incomplete review never silently revives
+    an old agreement. Deadlines come from the customer window, never staff work.
+    """
+    from app.services import customer_pilot as pilot
+    from app.models.conversation import ConversationStatus
+    if session.status == 'stopped' or conv.status == ConversationStatus.CLOSED:
+        return unavailable('chat_closed', 'The conversation is closed or the customer has opted out.')
+    deadline = conv.last_customer_message_at + timedelta(hours=23) if conv.last_customer_message_at else None
+    if not deadline or deadline <= pilot.now():
+        return unavailable('window_closed', 'The customer needs to message again before a native payment request can be sent.')
+    if not quote:
+        return unavailable('quote_missing', 'The agreed card, service, total and advance need to be established in this conversation.')
+    latest = await latest_sent_quote(db, session)
+    if not latest or latest['spec'] != quote['spec']:
+        return unavailable('terms_changed', 'The quoted card or service has changed. Review the current terms with the customer.')
+    if not quote['disclosed'] or not quote['current_prices'] or not latest['current_prices']:
+        return unavailable('terms_not_current', 'Review the current total and advance with the customer before preparing payment.')
+    if quote['failed'] or latest['failed']:
+        return unavailable('quote_failed', 'The price message failed to reach the customer. Send the current terms first.')
+    cutoff = pilot.context_start(await pilot.config(db), session)
+    if not burst or len(burst) > 30 or any(m.created_at < cutoff for m in burst):
+        return unavailable('customer_evidence_missing', 'The complete current customer request needs review before payment.')
+    rows = list(await db.scalars(select(Message).where(Message.conversation_id == conv.id,
+        Message.created_at >= datetime.fromisoformat(quote['sent_at']))
+        .order_by(Message.created_at, Message.id).limit(81)))
+    if len(rows) > 80 or sum(len(m.content or '') for m in rows) > 24000:
+        return unavailable('review_incomplete', 'There is more discussion after this quote than Mira can review in one payment task. Review and restate the current terms first.')
+    def item(m):
+        return {'id': str(m.id), 'text': pilot.clean_context_text(m.content or ''),
+            'type': m.message_type.value, 'speaker': m.sender_type.value,
+            'reply_to_message_id': str(m.reply_to_message_id) if m.reply_to_message_id else None,
+            'reply_to_whatsapp_id': m.reply_to_whatsapp_id}
+    return {'quote': quote, 'customer_messages': [item(m) for m in burst],
+        'review_messages': [item(m) for m in rows],
+        'latest_seller_message_id': str(seller.id) if seller else None,
+        'authorization_expires_at': deadline.isoformat(),
+        'decision_allowed': True, 'reason': None, 'blocker_message': None}
 
 
 async def checkout_context(db, conv, session, run):
@@ -74,7 +124,6 @@ async def checkout_context(db, conv, session, run):
     quote = await latest_sent_quote(db, session, trigger.created_at)
     if not quote:
         return None
-    from app.services.customer_pilot import clean_context_text
     cutoff = session.last_reply_at or session.created_at
     silent = await db.scalar(select(Message.created_at).join(Run, Run.message_id == Message.id).where(
         Run.session_id == session.id, Run.status == 'no_reply', Message.created_at < trigger.created_at)
@@ -102,18 +151,7 @@ async def checkout_context(db, conv, session, run):
     latest_seller = await db.scalar(select(Message).where(Message.conversation_id == conv.id,
         Message.sender_type != SenderType.CUSTOMER, Message.created_at < trigger.created_at)
         .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
-    return {'quote': quote, 'customer_messages': [{'id': str(m.id), 'text': clean_context_text(m.content or '')[:1200],
-        'type': m.message_type.value, 'reply_to_message_id': str(m.reply_to_message_id) if m.reply_to_message_id else None,
-        'reply_to_whatsapp_id': m.reply_to_whatsapp_id} for m in burst],
-        'latest_seller_message_id': str(latest_seller.id) if latest_seller else None,
-        'decision_allowed': bool(burst and len(burst) <= 30 and quote['disclosed'] and quote['current_prices']
-            and not quote['failed'] and _now() < datetime.fromisoformat(quote['expires_at']))}
-
-
-def contradicts_acceptance(text):
-    """Additional explicit change/refusal guard; never an affirmative whitelist."""
-    return bool(re.search(r'\b(?:cancel|refund|change|instead|dont|don\x27t|do not|not now|later|tomorrow|wait|stop|'
-        r'nahi|nahin|mat|ruk|baad|kal|badal|ruko|but|lekin|magar)\b', text, re.I))
+    return await evidence_context(db, conv, session, quote, burst, latest_seller)
 
 
 async def validate_payment_decision(db, conv, session, run, decision, proposed_quote, *, context=None):
@@ -135,10 +173,8 @@ async def validate_payment_decision(db, conv, session, run, decision, proposed_q
     for item in context['customer_messages']:
         m = await db.get(Message, UUID(item['id']))
         if (m.message_type != MessageType.TEXT or not (m.content or '').strip()
-            or (m.provider_sent_at and m.provider_sent_at < source_sent)):
+            or (m.provider_sent_at and m.provider_sent_at < source_sent.replace(microsecond=0))):
             return None, 'unsupported_or_delayed_customer_message'
-        if contradicts_acceptance(m.content):
-            return None, 'customer_changed_or_deferred_terms'
         # An explicit send request may quote a trust/process answer. It must not
         # accept a DIFFERENT commercial quote hidden in that reply target.
         target = await db.get(Message, m.reply_to_message_id) if m.reply_to_message_id else None
@@ -162,4 +198,6 @@ async def validate_payment_decision(db, conv, session, run, decision, proposed_q
     return {'source': source, 'prepared': prepared,
         'evidence': {'kind': decision.kind, 'quote_run_id': quoted['quote_run_id'],
             'quote_message_id': quoted['quote_message_id'], 'customer_message_ids': actual,
+            'review_message_ids': [m['id'] for m in context['review_messages']],
+            'authorization_expires_at': context['authorization_expires_at'],
             'reason': 'customer_accepted_current_terms'}}, None
