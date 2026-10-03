@@ -1,6 +1,6 @@
 # Mira automatic handback: architecture and implementation
 
-4 October 2026. **Implemented and tested; production rollout in progress.** Founder selected **15-minute handback plus 2-minute unanswered-customer rescue** and subsequently authorized implementation and production deployment. The measured diagnosis below predates this implementation. Live verification will be recorded here after activation.
+4 October 2026. **Deployed and enabled in production at 02:14:45 IST.** Founder selected **15-minute handback plus 2-minute unanswered-customer rescue** and subsequently authorized implementation and production deployment. The measured diagnosis below predates this implementation. Implementation source `18d52c2`; live verification is recorded below.
 
 ## Outcome
 
@@ -28,7 +28,7 @@ Concrete text evidence included a customer asking for a payment scanner and sayi
 
 No live messages, orders, settings or ownership records were changed. No inference was used for the audit. Relevant nine local source files were hash-matched to the running backend. Private scripts, scoped IDs, metadata and message excerpts remain under `output/customer-support-pilot/ownership-2026-10-04/`, excluded from Git. Excerpts are only partially redacted and remain confidential.
 
-## Root causes in the deployed system
+## Root causes in the pre-release system
 
 1. `customer_pilot.human_takeover()` cancels pending work and sets `owner=human`, `status=paused`, with no expiry or dedicated takeover timestamp/reason in the pilot session. Later `record_inbound()` records customer activity but returns before queuing a Mira response while ownership is human.
 2. New enrollment treats a historical `last_agent_reply_at` or assignment as human ownership, even if the last actual human activity was long ago.
@@ -154,3 +154,12 @@ Migration validation on a disposable prior-schema clone preserved all 61 session
 Private release manifests, test logs, schema evidence and screenshots: `output/customer-support-pilot/handback-2026-10-04/`.
 
 Rollback: set `auto_handback_enabled=false` first; restore the saved images/source as needed. Keep the additive schema and control-event history. Do not downgrade away audit/payment/send evidence or replay previously attempted effects.
+
+
+## Production activation and verification
+
+Enabled `SystemSettings.customer_pilot.auto_handback_enabled=true` at **4 October 2026, 02:14:45 IST** (`2026-10-03T20:44:45.966600+00:00`). Code was deployed with this flag disabled, health checked, then activated. Migration is `pilot_handback_001`; runtime heartbeat reports ready. All four application services are healthy and both subscription workers are active. Sixteen expected backend file hashes match in each of three services; all 22 dashboard build files match. API and dashboard return HTTP 200.
+
+Authenticated live desktop/mobile verification used the deployed bundle and real read-only endpoints. No page errors, failed Mira requests or horizontal overflow. All customer-affecting requests were blocked in the test browser; none were forwarded. Synthetic browser suites separately exercised typing, temporary countdown, rescue, holds and controls. No organic handback transition had occurred in the short immediate verification window; timing and concurrency are verified by the isolated PostgreSQL tests, not claimed as an observed production conversion.
+
+One queue-worker startup Redis DNS timeout caused a restart before activation. The worker recovered and processed subsequent webhook/scheduled jobs. All four services had zero application tracebacks in the verification interval since activation. Retained private logs distinguish this transient startup event from the stable post-activation check.

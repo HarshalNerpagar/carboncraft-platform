@@ -4,7 +4,7 @@ Initial rules recorded 29 September 2026 from the founder's direct answers and p
 
 ## Automatic handback direction, 4 October 2026
 
-Founder wants Mira to be the default customer handler and selected **15-minute handback plus 2-minute rescue** when a customer is waiting and the human shows no active work. Human control should be temporary for normal manual replies, while private coaching remains separate. The requested [diagnosis and architecture](AUTO-HANDBACK-2026-10-04.md) is complete; implementation is not yet deployed. Timing approval does not authorize replaying old payments/actions or messaging all historical paused chats. Explicit customer opt-out/person-only requests and operational uncertainty remain distinct from ordinary inactivity.
+Founder wants Mira to be the default customer handler and selected **15-minute handback plus 2-minute rescue** when a customer is waiting and the human shows no active work. Human control should be temporary for normal manual replies, while private coaching remains separate. The [architecture and implementation](AUTO-HANDBACK-2026-10-04.md) were deployed and enabled on 4 October 2026 at 02:14:45 IST after explicit production authorization. Timing approval does not authorize replaying old payments/actions or messaging all historical paused chats. Explicit customer opt-out/person-only requests and operational uncertainty remain distinct from ordinary inactivity.
 
 ## Catalogue, bulk quotes and combined pickups, 3 October 2026
 
