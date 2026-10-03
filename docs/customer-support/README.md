@@ -1,6 +1,8 @@
 # WhatsApp sales and support project
 
-Latest deployment: [payment intent and reviewed native advance requests](PAYMENT-INTENT-2026-10-03.md), 3 October 2026. Explicit payment requests now bind to actual sent terms instead of a phrase/revision gate; the private panel supports a reviewed native advance request. Validation, production verification and rollback are in [session state](SESSION-STATE.md).
+Latest deployment: [Mira decision gates and state-based review](DECISION-GATES-2026-10-03.md), 3 October 2026. Removes arbitrary consent/draft expiry and conversational keyword vetoes while retaining current commercial facts, ownership, opt-out and duplicate-payment protections. Live incident review, validation and rollback are recorded in [session state](SESSION-STATE.md).
+
+Previous deployment: [payment intent and reviewed native advance requests](PAYMENT-INTENT-2026-10-03.md), 3 October 2026. Explicit payment requests now bind to actual sent terms instead of a phrase/revision gate; the private panel supports a reviewed native advance request. Validation, production verification and rollback are in [session state](SESSION-STATE.md).
 
 Previous deployment: [durable contextual follow-ups and exact-cohort recovery](FOLLOWUP-IMPLEMENTATION-2026-10-03.md), 3 October 2026. Prospective follow-ups are enabled; the one-time 72-lead recovery has completed with per-lead eligibility checks. Actual send/delivery results, validation and rollback are recorded in [session state](SESSION-STATE.md). The [prior audit and architecture](FOLLOWUP-ARCHITECTURE-2026-10-02.md) preserve the evidence and design rationale.
 
