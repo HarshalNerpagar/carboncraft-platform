@@ -20,7 +20,7 @@ def test_image_quote_and_customer_burst_keep_catalogue():
 
 
 def test_amex_original_pairs_are_available_with_face_metadata():
-    for variant in ('centurion', 'forest', 'platinum', 'satellite'):
+    for variant in ('gold', 'centurion', 'forest', 'platinum', 'satellite'):
         rows = context_catalogue([{'speaker': 'customer', 'text': f'Show AMEX {variant} front and back sample'}])
         sample = next(a for a in rows if a['id'] == f'sample-amex-{variant}-front-back')
         assert sample['asset_kind'] == 'sample_photo'

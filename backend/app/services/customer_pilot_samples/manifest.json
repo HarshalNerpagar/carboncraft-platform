@@ -221,5 +221,20 @@
     "sha256": "b36d2cb34cd29d02aacdf9b949ce081fb58d43004a1c457aa110d498f1dd2901",
     "website_url": "https://metalexpress.in/?design=amex-satellite",
     "link_kind": "product"
+  },
+  {
+    "id": "sample-amex-gold-front-back",
+    "name": "AMEX Gold · front & back",
+    "category": "AMEX-style",
+    "finish": "Gold",
+    "asset_kind": "sample_photo",
+    "view": "front_and_back",
+    "variant": "amex-gold",
+    "preferred_sample": true,
+    "description": "Original labelled real sample photo showing both front and back. Use for this exact variant instead of a front-only mockup.",
+    "filename": "pilot-sample-15d3726f147706bae31dae52.jpg",
+    "sha256": "15d3726f147706bae31dae5236f830d0dad727ac55db98cf3ddc957956758960",
+    "website_url": "https://metalexpress.in/?design=amex-gold",
+    "link_kind": "product"
   }
 ]

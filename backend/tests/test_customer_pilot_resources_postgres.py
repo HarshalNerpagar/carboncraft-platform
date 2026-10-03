@@ -83,7 +83,7 @@ async def test_catalogue_missing_file_never_sends_text_substitute(pilot, monkeyp
     assert not pilot.sent
 
 
-@pytest.mark.parametrize('resource', ['amex_centurion_sample', 'amex_forest_sample', 'amex_platinum_sample', 'amex_satellite_sample'])
+@pytest.mark.parametrize('resource', ['amex_gold_sample', 'amex_centurion_sample', 'amex_forest_sample', 'amex_platinum_sample', 'amex_satellite_sample'])
 async def test_original_sample_review_sends_native_image_not_preview_url(pilot, resource, monkeypatch, tmp_path):
     from app.services import customer_pilot_media as media
     monkeypatch.setattr(media, 'UPLOADS', tmp_path)
@@ -117,6 +117,47 @@ async def test_autonomous_original_pair_uses_same_native_transport(pilot, monkey
     assert pilot.sent[-1]['image']['id'] == 'synthetic-media-id'
     assert 'link' not in pilot.sent[-1]['image']
     assert not any(k.startswith('_') for k in pilot.sent[-1])
+
+
+@pytest.mark.parametrize('resource', ['amex_gold_video', 'amex_platinum_video'])
+@pytest.mark.parametrize('autonomous', [False, True])
+async def test_showcase_video_native_delivery_and_once_only(pilot, monkeypatch, autonomous, resource):
+    from app.services import customer_pilot_amex_resources as resources
+    monkeypatch.setattr(resources, 'read_video', lambda *args: ('showcase.mp4', b'synthetic-video'))
+    if autonomous:
+        cid = await pilot.conversation()
+        await pilot.incoming(cid, 'Please send the real AMEX Gold video')
+        job = await pilot.claim()
+        value = proposal(reply='Here is the Gold card in the video.', resource_ids=[resource])
+        await pilot.complete(job, value)
+        with pytest.raises(HTTPException): await pilot.complete(job, value)
+    else:
+        cid, actor, identifier = await resource_draft(pilot, resource)
+        async with async_session_maker() as db:
+            row = await db.get(Entry, identifier)
+            assert row.result['resource']['type'] == 'video'
+            assert 'AMEX' in row.result['resource']['title']
+            assert (await staff.send(db, cid, actor, identifier, row.result['draft']))['status'] == 'sent'
+            assert (await staff.send(db, cid, actor, identifier, 'Repeated click'))['status'] == 'sent'
+    videos = [p for p in pilot.sent if p['type'] == 'video']
+    assert len(videos) == 1
+    assert videos[0]['video']['id'] == 'synthetic-media-id'
+    assert 'link' not in videos[0]['video']
+    assert not any(k.startswith('_') for k in videos[0])
+    async with async_session_maker() as db:
+        message = await db.scalar(select(Message).where(Message.conversation_id == cid, Message.message_type == MessageType.VIDEO))
+        assert message.media_url == 'local:showcase.mp4'
+
+
+async def test_showcase_preflight_failure_never_sends_caption_alone(pilot, monkeypatch):
+    from app.services import customer_pilot_amex_resources as resources
+    def corrupt(*args): raise ValueError('Reviewed showcase video changed')
+    monkeypatch.setattr(resources, 'read_video', corrupt)
+    cid, actor, identifier = await resource_draft(pilot, 'amex_gold_video')
+    async with async_session_maker() as db:
+        assert (await staff.send(db, cid, actor, identifier, 'See the video'))['status'] == 'upload_failed'
+        assert (await db.get(Entry, identifier)).status == 'ready'
+    assert not pilot.sent
 
 async def test_resource_staleness_cannot_send_old_caption(pilot):
     cid, actor, identifier = await resource_draft(pilot)

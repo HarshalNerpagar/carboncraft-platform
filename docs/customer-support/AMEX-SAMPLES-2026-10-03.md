@@ -2,6 +2,22 @@
 
 3 October 2026. Founder rejected generated enhancements because the original artwork must stay intact and requested the existing labelled front-and-back photos plus two showcase videos.
 
+## Follow-up release: Gold pair and two original showcase videos
+
+The founder supplied three direct Drive file links, completing the original sample set. Gold's labelled front/back JPEG (162,073 bytes), the Gold showcase MP4 (5,800,287 bytes, 14 seconds) and the Platinum/Silver showcase MP4 (4,419,515 bytes, 12 seconds) were downloaded and visually inspected. The founder explicitly confirmed that the visible Silver video number is a dummy sample number. All three assets are original, unchanged bytes; no regeneration, retouching or transcoding. The new Gold pair masks most card digits. Both videos use H.264/AAC; sizes and formats fit [Meta's documented media requirements](https://www.postman.com/meta/whatsapp-business-platform/folder/13382743-ecb27be5-4d27-4763-bbee-6a8002c04bf3).
+
+The approved library now offers all five original paired AMEX photographs: Gold, Platinum/Silver, Centurion Black, Forest and Satellite. `amex_gold_sample`, `amex_gold_video` and `amex_platinum_video` are selectable in both customer replies and the private Mira panel. Prefer the matching paired photograph for sample requests; use the relevant showcase video when requested or useful to show the finish in motion. No blanket sending of every asset, no substituted DIY/order guide, no pricing change. The old Gold front preview is retained for historical identity but no longer the preferred sample.
+
+The video registry pins each exact filename, byte size, hash, title, caption and variant. Videos live in persistent uploads outside Git. Shared native-media transmission reads only these approved local files, checks size/hash, uploads to the selected WhatsApp channel, then sends Meta's returned media ID. Preview links are for the panel, not a fallback that asks Meta to fetch Drive. Changed/missing files fail before any customer message; uncertain sends retain existing no-replay behavior. No extra model inference is introduced.
+
+Validation: 76 focused checks passed against the exact release image, including both videos through private preview/review/send and autonomous outbox paths, native media persistence, repeat-click protection, tamper/missing/symlink/size/URL rejection, original samples and existing collaboration behavior. Dashboard TypeScript passed; only resource-ID typing changed, so the existing generic video renderer needs no new bundle. Public file bytes match the three sources. All eight deployed file hashes match in backend, queue worker and scheduler; all three services are healthy and both host workers active. Three founder-only real test messages were accepted, then Meta delivery webhooks confirmed all three **delivered** with no failures. Test sends preserved Mira ownership.
+
+Rollback: source `8442e88`, tag `codex/before-amex-gold-videos-20261003`; exact prior images `carboncraft-before-amex-gold-videos-{backend,queue-worker,scheduler}:20261003`. Release images `carboncraft-mira-amex-gold-videos-{backend,queue-worker,scheduler}:20261003`. Deploy used an eight-file overlay and the approved compose snapshot, excluding unrelated printer/courier work. No database migration. Preserve published files and sent-message evidence on rollback. Source provenance, deployment manifest, checks and delivery evidence: `output/customer-support-pilot/amex-gold-videos-2026-10-03/` (private, outside Git).
+
+## Earlier release, before the three direct links
+
+The pending-assets statements below describe the earlier release and are superseded by the follow-up above.
+
 ## Verified source and implemented behavior
 
 The provided Google Drive folder was downloaded and visually inspected: 11 JPEG files, one exact duplicate, ten unique images. Four are labelled front-and-back pairs: AMEX Centurion Black, Forest, Platinum/Silver and Satellite. The other images are individual views. Both the connector listing and public folder page lacked the Gold pair and the two video files shown in the later screenshot. Direct links were requested; those three assets remain pending. No Gold back or video was invented or substituted.

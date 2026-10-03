@@ -1,3 +1,11 @@
+# Latest deployment: complete original AMEX sample and video set
+
+3 October 2026. The three direct Drive links supplied the missing Gold front-and-back photo and Gold/Platinum-Silver showcase videos. The founder confirmed the visible Silver video number is a dummy sample number. All five variants now have original paired photographs; both original videos are available in customer replies and the private panel through native upload. No AI enhancement or artwork alteration. Original source and public bytes match. Videos are stored in persistent uploads; their manifest is versioned. See [AMEX sample release](AMEX-SAMPLES-2026-10-03.md).
+
+76 focused checks and dashboard TypeScript passed. All eight scoped deployed hashes match across three healthy services; both host workers are active. Three real founder-only media tests were confirmed delivered by Meta webhooks, with Mira ownership retained. No pricing, schema or model change. Rollback source `8442e88`, tag `codex/before-amex-gold-videos-20261003`, prior images `carboncraft-before-amex-gold-videos-{backend,queue-worker,scheduler}:20261003`. Private evidence: `output/customer-support-pilot/amex-gold-videos-2026-10-03/`. Earlier pending Gold/video notes below are superseded.
+
+---
+
 # Latest deployment: original AMEX front-and-back samples
 
 3 October 2026. See [original AMEX sample release](AMEX-SAMPLES-2026-10-03.md). Founder rejected generated enhancements and selected original labelled paired photos. Centurion Black, Forest, Platinum/Silver and Satellite originals are now available to Mira and the private panel with correct variant/face metadata, real previews, hash-verified native image upload and existing reviewed-send semantics. All four test images were delivered to the authorized founder WhatsApp. No generated AMEX image was published.

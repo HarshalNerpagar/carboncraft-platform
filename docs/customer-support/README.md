@@ -1,6 +1,8 @@
 # WhatsApp sales and support project
 
-Latest deployment: [complete design catalogue and production update](CATALOGUE-2026-10-03.md), 3 October 2026. Mira can send the approved 310-design PDF as an actual WhatsApp document; the private panel supports preview and reviewed sending. Bulk pricing stays with the team. Pickup is ₹400 per separate collection, not per card. Native Meta catalogue publishing is pending app permissions; the complete import feed is prepared.
+Latest deployment: [original AMEX samples and showcase videos](AMEX-SAMPLES-2026-10-03.md), 3 October 2026. All five labelled front/back photographs plus original Gold and Platinum/Silver videos are available to Mira and the private panel; all three newly supplied media tests were confirmed delivered to the founder.
+
+Previous deployment: [complete design catalogue and production update](CATALOGUE-2026-10-03.md), 3 October 2026. Mira can send the approved 310-design PDF as an actual WhatsApp document; the private panel supports preview and reviewed sending. Bulk pricing stays with the team. Pickup is ₹400 per separate collection, not per card. Native Meta catalogue publishing is pending app permissions; the complete import feed is prepared.
 
 Previous deployment: [Mira coaching and measured learning](MIRA-COACHING-2026-10-03.md), 3 October 2026. Private coaching keeps Mira in control; Continue acts in one click. [Recurring learning reviews](LEARNING-2026-10-03.md) combine bounded evidence collection with read-only analysis, separate usage accounting and reviewed lesson promotion. Read the [measured conversation audit](LEARNING-AUDIT-2026-10-03.md) for actual findings and limitations, and [session state](SESSION-STATE.md) for release verification and rollback.
 

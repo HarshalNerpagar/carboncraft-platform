@@ -108,6 +108,13 @@ def design_payload(asset):
 
 async def materialize(payload, client):
     """The model selects IDs only. It cannot supply a file path or provider ID."""
+    if payload.get('type') == 'video' and payload.get('_video_resource'):
+        from app.services.customer_pilot_amex_resources import read_video
+        filename, content = await asyncio.to_thread(read_video, UPLOADS,
+            payload['_video_resource'], payload['video'].get('link'))
+        media_id = await upload_media(client, filename, content, 'video/mp4')
+        return {**payload, '_media_log': 'local:' + filename, 'video': {
+            'id': media_id, 'caption': payload['video'].get('caption', '')}}
     if payload.get("type") == "document":
         from app.services.customer_pilot_catalogue_document import read_document
         reference = payload.get("document", {}).get("link")

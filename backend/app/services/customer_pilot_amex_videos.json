@@ -1,0 +1,27 @@
+{
+  "amex_gold_video": {
+    "name": "AMEX Gold · original showcase video",
+    "variant": "amex-gold",
+    "filename": "pilot-amex-gold-showcase-306840fe86e4be71682a991f.mp4",
+    "sha256": "306840fe86e4be71682a991f0af97dff2061da08ae86765f4ea73425f704b363",
+    "bytes": 5800287,
+    "url": "https://api-dashboard.carboncraft.in/uploads/pilot-amex-gold-showcase-306840fe86e4be71682a991f.mp4",
+    "caption": "🎥 *AMEX Gold*\nA real card showing the front, back and gold finish.",
+    "duration_seconds": 14.016333,
+    "video_codec": "h264",
+    "audio_codec": "aac"
+  },
+  "amex_platinum_video": {
+    "name": "AMEX Platinum / Silver · original showcase video",
+    "variant": "amex-platinum",
+    "filename": "pilot-amex-platinum-showcase-7d9e1b398719675f6b240b46.mp4",
+    "sha256": "7d9e1b398719675f6b240b4623c18d67e511cda39d98ec0719badb2e4ce1b678",
+    "bytes": 4419515,
+    "url": "https://api-dashboard.carboncraft.in/uploads/pilot-amex-platinum-showcase-7d9e1b398719675f6b240b46.mp4",
+    "caption": "🎥 *AMEX Platinum / Silver*\nA real card showing the front, back and silver finish.",
+    "duration_seconds": 12.353016,
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "review_note": "Founder confirmed 3 October 2026 that the visible card number is a dummy sample number."
+  }
+}
