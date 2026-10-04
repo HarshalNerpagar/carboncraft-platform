@@ -1,3 +1,17 @@
+# Mira operational workflows — 4 October 2026
+
+Deployed **20:48 IST**. Implementation `b7c217d`; rollback checkpoint `7525c84`. See [operational mechanism and boundaries](OPERATIONS-WORKFLOWS-2026-10-04.md).
+
+Private Mira now has seven typed order operations: existing native advance request, existing-order QR receipt, details form and pickup, plus unpaid order creation, combined order creation/QR receipt/confirmation/details form, and pre-production term updates. Staff-edited sent replies are included in private history. One admin review shows terms, receipts, before/after values and discrepancy notes. Financial changes, audit and notification intents commit together. Safe notification recovery skips completed steps and refuses ambiguous delivery. Internal order work is no longer blocked by the messaging window; customer sends retain their window checks. Chat ownership and human-only holds are preserved.
+
+Missing information/capabilities are saved privately and shown in Context & tasks. This is an extensible operations layer, not a self-deploying engineering agent or arbitrary backend access. New commercial handlers cover CarbonCraft India before production; bulk pricing remains team-managed. No automatic refund or live courier booking added.
+
+Validation: **117 PostgreSQL checks** on the release image with synthetic providers, **116 desktop/mobile browser checks** on the release dashboard, TypeScript/production build. Actual subscription-model read-only replay selected the combined order workflow, used sent staff approval, retained the receipt discrepancy and passed preview against live read-only records. No real order/payment or customer message created during testing. Live authenticated desktop/mobile checks found seven capabilities, unchanged order/ownership state, matching release assets and zero page errors; analytics writes blocked.
+
+Only API and dashboard deployed; host workers active, no migration. Rollback images `carboncraft-before-operations-{backend,dashboard}:20261004`; exact compose and evidence under ignored `output/customer-support-pilot/operations-2026-10-04/`. Pre-existing printer/courier edits preserved separately and excluded.
+
+---
+
 # Conversation transfer fix — 4 October 2026
 
 Root cause: the modular Inbox passed an empty async callback to TransferModal, whose resolved promise triggered a false success state without any HTTP request. Connected the Inbox to the existing useTransferConversation mutation (including its list/detail/count cache invalidation). Pending state now disables repeat submissions and dismissal; errors remain visible for retry. Modal state is scoped to the selected conversation and pending close timers are cleaned up.

@@ -1,5 +1,7 @@
 # WhatsApp sales and support project
 
+Current operational extension: [Mira order workflows and notification recovery](OPERATIONS-WORKFLOWS-2026-10-04.md), deployed 4 October 2026. See SESSION-STATE for release and verification.
+
 Latest deployment: [catalogue document visibility and opening](CATALOGUE-INBOX-2026-10-04.md), 4 October 2026. The inbox now shows PDF attachments instead of caption-only messages, with authenticated access to the verified catalogue. Existing real delivery/read receipts and live desktop/mobile rendering were checked.
 
 Latest deployment: [reference-aware private designs and staff-priced drafts](DESIGN-WORKFLOW-2026-10-04.md), 4 October 2026 at 12:24 IST. The private panel passes selected source images to the skill-aware image worker, distinguishes engraving artwork from mockups, surfaces visual review findings and prepares usable drafts from chat-specific staff-approved prices. Validation and rollback are in [session state](SESSION-STATE.md).
