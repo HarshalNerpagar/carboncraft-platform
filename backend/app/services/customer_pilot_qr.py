@@ -65,9 +65,9 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
     # Integer module scaling avoids blurred or uneven QR modules.
     qr.box_size = 660 // (qr.modules_count + 8)
     qr_image = qr.make_image(fill_color="black", back_color="white").convert("RGB")
-    frame = Image.new("RGB", (1080, 1480), "#F7F5F0")
+    frame = Image.new("RGB", (1080, 1512), "#171C1C")
     d = ImageDraw.Draw(frame)
-    dark, gold, muted = "#171A1B", "#BD964A", "#626662"
+    dark, gold, muted = "#202726", "#CCAE71", "#69716D"
 
     def font(size, bold=False):
         return ImageFont.truetype(str(font_dir / ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf")), size)
@@ -79,25 +79,47 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
             f = font(size, bold)
         d.text(((1080-d.textlength(text, font=f))/2, y), text, font=f, fill=color)
 
-    d.rectangle((0, 0, 1080, 196), fill=dark)
-    d.rectangle((0, 194, 1080, 198), fill=gold)
+    # Restrained metal-inspired linework belongs outside the scannable area.
+    for offset in range(0, 420, 48):
+        d.line((790+offset, 0, 1080, 290-offset), fill="#293231", width=1)
     with Image.open(logo_path) as logo:
-        logo = logo.convert("RGB").resize((112, 112), Image.Resampling.LANCZOS)
-        frame.paste(logo, (76, 40))
-    d.text((218, 55), "CarbonCraft", font=font(48, True), fill="#FFFFFF")
-    d.text((222, 119), "CUSTOM METAL CARDS", font=font(20), fill="#D7C498")
-    centered("PAY WITH UPI", 242, 26, muted, True)
-    amount = f"₹{amount_paise // 100:,}" + (f".{amount_paise % 100:02d}" if amount_paise % 100 else "")
-    centered(amount, 281, 96, bold=True)
-    centered("Payment experience test", 405, 25, muted)
+        logo = logo.convert("RGB").resize((98, 98), Image.Resampling.LANCZOS)
+        frame.paste(logo, (72, 56))
+    d.text((196, 56), "CarbonCraft", font=font(48, True), fill="#FAFAF6")
+    d.text((199, 121), "CUSTOM METAL CARDS", font=font(18), fill=gold)
+    d.line((72, 193, 1008, 193), fill="#5C5340", width=1)
 
-    d.rounded_rectangle((156, 471, 924, 1230), radius=30, fill="white", outline="#E5DFD2", width=2)
-    frame.paste(qr_image, ((1080-qr_image.width)//2, 507))
-    centered("Scan with your UPI app", 1177, 25)
-    centered("PAYING TO", 1260, 19, muted, True)
-    centered(recipient, 1292, 30, bold=True)
-    centered(reference + "  ·  Test only, no card order", 1352, 19, muted)
-    centered("carboncraft.in", 1413, 21, muted)
+    # A single white payment sheet keeps the mobile reading order clear.
+    d.rounded_rectangle((56, 235, 1024, 1357), radius=36, fill="#FCFDFB")
+    d.rounded_rectangle((56, 235, 1024, 440), radius=36, fill="#F4F2EC")
+    d.rectangle((56, 398, 1024, 440), fill="#F4F2EC")
+    d.text((104, 280), "Pay with UPI", font=font(38, True), fill=dark)
+    d.text((106, 345), "Scan. Check the name. Pay.", font=font(24), fill=muted)
+    amount = f"₹{amount_paise // 100:,}" + (f".{amount_paise % 100:02d}" if amount_paise % 100 else "")
+    amount_size = 76
+    while d.textlength(amount, font=font(amount_size, True)) > 270 and amount_size > 24:
+        amount_size -= 1
+    d.text((972-d.textlength(amount, font=font(amount_size, True)), 271), amount,
+           font=font(amount_size, True), fill=dark)
+    label = "TEST PAYMENT"
+    d.text((970-d.textlength(label, font=font(16, True)), 365), label,
+           font=font(16, True), fill=muted)
+    d.line((104, 427, 976, 427), fill="#DEDCCF", width=1)
+
+    # Name is adjacent to the QR so it can be compared with the UPI app.
+    centered("PAYING TO", 478, 17, muted, True)
+    centered(recipient, 512, 30, bold=True, max_width=850)
+    qr_x, qr_y = (1080-qr_image.width)//2, 570
+    frame.paste(qr_image, (qr_x, qr_y))
+    # Corner marks remain outside the QR's existing four-module quiet zone.
+    x0, x1, y0, y1 = qr_x-12, qr_x+qr_image.width+12, qr_y-12, qr_y+qr_image.height+12
+    for x, y, dx, dy in [(x0,y0,1,1),(x1,y0,-1,1),(x0,y1,1,-1),(x1,y1,-1,-1)]:
+        d.line((x+dx*25,y,x,y,x,y+dy*25),fill=gold,width=3)
+    centered("Open your UPI app to scan", 1242, 26, bold=True)
+    centered("On the same phone? Choose this image from your gallery.", 1290, 21, muted)
+    centered("carboncraft.in", 1400, 26, "#F5F3EA", True)
+    centered("Questions? WhatsApp +91 89990 10753", 1445, 20, "#B6BDB6")
+    centered("Test only · No card order", 1480, 16, "#9BA39D")
     out = BytesIO()
     frame.save(out, format="PNG", optimize=True)
     return out.getvalue()

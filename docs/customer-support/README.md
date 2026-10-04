@@ -1,4 +1,4 @@
-Latest payment direction: [QR-first collection and branded founder trial](QR-TRIAL-2026-10-05.md). A branded ₹1 prefilled QR was sent and read on the founder's WhatsApp. Provider fixed-amount QR access is unavailable; customer rollout and real payment confirmation remain pending. This supersedes the earlier native-first preference.
+Latest payment direction: [direct QR-first collection and branded founder trial](QR-TRIAL-2026-10-05.md). The founder confirmed the ₹1 amount/recipient scan and selected existing receiving-account QR over Razorpay QR. A refined design preserves that tested payload. Customer routing remains unchanged pending rollout; provider QR activation is not a prerequisite for the chosen direct-UPI path. This supersedes the earlier native-first preference.
 
 Latest production release: [Mira sales autonomy and purposeful follow-ups](REVIEW-AUTONOMY-2026-10-05.md), deployed 5 October 2026. Routine design and callback tasks no longer stop Mira from assisting or following up. Fresh lead episodes use contextual check-ins around hours 1, 4 and 20; exact validation and rollback are in [session state](SESSION-STATE.md).
 
