@@ -24,6 +24,16 @@ class FollowupProposal(BaseModel):
     resource_id: Literal['design_catalogue', 'self_transfer'] | None = None
     design_ids: list[str] = Field(default_factory=list, max_length=3)
 
+    @classmethod
+    def model_json_schema(cls, **kwargs):
+        # Existing queued text-only results remain valid, while structured model
+        # output must explicitly return every field (null/[] for no attachment).
+        schema = super().model_json_schema(**kwargs)
+        schema['required'] = list(schema['properties'])
+        for value in schema['properties'].values():
+            value.pop('default', None)
+        return schema
+
     @field_validator('reply')
     @classmethod
     def text_only(cls, value):
