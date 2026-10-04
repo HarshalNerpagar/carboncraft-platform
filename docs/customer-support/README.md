@@ -1,5 +1,7 @@
 # WhatsApp sales and support project
 
+Latest deployment: [catalogue document visibility and opening](CATALOGUE-INBOX-2026-10-04.md), 4 October 2026. The inbox now shows PDF attachments instead of caption-only messages, with authenticated access to the verified catalogue. Existing real delivery/read receipts and live desktop/mobile rendering were checked.
+
 Latest deployment: [reference-aware private designs and staff-priced drafts](DESIGN-WORKFLOW-2026-10-04.md), 4 October 2026 at 12:24 IST. The private panel passes selected source images to the skill-aware image worker, distinguishes engraving artwork from mockups, surfaces visual review findings and prepares usable drafts from chat-specific staff-approved prices. Validation and rollback are in [session state](SESSION-STATE.md).
 
 Latest deployment: [temporary human control and automatic handback](AUTO-HANDBACK-2026-10-04.md), enabled 4 October 2026 at 02:14:45 IST. Mira returns after 15-minute inactivity or 2-minute unanswered-customer rescue, with explicit holds, safe manual-send reservations and visible inbox control. Historical unknown pauses remain reviewable; no bulk replay.

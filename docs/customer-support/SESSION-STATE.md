@@ -1,3 +1,15 @@
+# Catalogue inbox attachment fix — 4 October 2026
+
+Deployed and live-verified **13:00 IST**. Implementation `6fc79de`; rollback checkpoint `86881c1`. See [diagnosis and verification](CATALOGUE-INBOX-2026-10-04.md).
+
+Three existing native catalogue sends had delivery/read receipts, but the inbox rendered documents as caption-only text. Added document tiles for existing/new incoming/outgoing files, filenames, captions and authenticated opening. The catalogue media endpoint reads the locally stored hash-verified PDF with the correct filename/content type. No re-sends or commercial/model changes.
+
+Validation: 25 backend checks on the exact image, 103 existing Mira panel checks, dedicated desktop/mobile document checks against source and the exact dashboard image, successful TypeScript/build. Authenticated live browser confirmed an existing PDF/read receipt, click returning HTTP 200, exact PDF bytes, anonymous denial, correct deployed bundle, no overflow or page/media errors. Three analytics writes were blocked; zero customer mutations. Chromium's built-in PDF viewer does not emit the ordinary page DOM event, so final live verification uses the actual PDF response, checksum and new-tab request rather than a DOM-load assertion. All 22 dashboard files and backend source hashes match; backend/dashboard healthy and both Mira workers active.
+
+Only backend API and dashboard redeployed. Rollback images: `carboncraft-before-catalogue-inbox-{backend,dashboard}:20261004`; exact compose and private evidence in `output/customer-support-pilot/catalogue-inbox-2026-10-04/`. No migration. Unrelated printer/courier work excluded. A separate stale private draft was not sent or revived; the founder can still identify another failing attempt for tracing.
+
+---
+
 # Reference-aware private designs and staff-priced drafts — 4 October 2026
 
 Deployed **12:24:42 IST**. Implementation `a94aa7d`; rollback checkpoint `4dbbf1d`. See [workflow and diagnosed causes](DESIGN-WORKFLOW-2026-10-04.md).
