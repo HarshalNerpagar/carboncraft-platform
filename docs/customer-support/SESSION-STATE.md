@@ -1,3 +1,21 @@
+# Private-panel reliability and blocker audit — 5 October 2026
+
+Deployed and verified around **03:03 IST**. Implementation `d04e07c`; rollback checkpoint `fe850d8`, tag `codex/before-private-panel-reliability-20261005`. Read [root causes, removed checks and remaining capabilities](PRIVATE-PANEL-RELIABILITY-2026-10-05.md).
+
+Founder explicitly requested removal of noncritical blockers while retaining checks for critical effects. Private preparation now survives ordinary customer replies, new independent private tasks and handler changes. Queued drafts read fresh context; completed work stays available for review. Changed-context text/resources/previews can be kept through a context-bound review, without another model call. This cannot refresh financial/backend operation approvals. New instructions still invalidate send review; ownership and customer effects are unchanged.
+
+Fixed `Rs.1000` and other normal currency prefix parsing. Generator and reviewer share the structured mockup layout contract. Default paired front/back previews no longer fail a contradictory model-written front-only requirement; explicit front-only is supported. Rejected private images retain their actual preview and specific issues as unsendable `needs_changes`, with a refinement action. Large valid reference photos adapt to the transport limit. Removed the harmless-form-of-address validation failure; professional tone stays prompt guidance. Closed messaging windows no longer disable private review/refinement.
+
+Validation: **182 focused backend checks passed**, plus **82 additional regression checks** (some overlap), **35 worker checks**, TypeScript/build, synthetic desktop/mobile browser suite with new stale-draft/rejected-preview cases, and read-only schema preflight. Three actual subscription-model no-send replays validated the exact price instruction, correct reference-aware layout, and real catalogue attachment. Re-review of the existing generated concept against its references and corrected contract returned no visual issues; it was not regenerated.
+
+Restored all three reported Mr_shaikh entries privately: catalogue, original image and ₹1,000 service reply. Previous error and recovery metadata are recorded; catalogue/image retain changed-context review. No customer messages, orders, receipt entries or ownership were changed by recovery. Actual authenticated desktop/mobile verification loaded the image and all three recovered results, with zero page errors and all customer mutations blocked. Historical source instructions were not promoted into global pricing policy.
+
+All seven scoped backend hashes match across healthy API/queue/scheduler containers, all 22 dashboard assets match, and the host design-worker hash matches the release. Both Mira host workers are active; normal work continued. Blue direct-UPI QR remains the default and receipt verification remains manual. No schema/config changes.
+
+Release images: `carboncraft-private-reliability-backend:20261005` (`sha256:c19eae5645a903262ba5ae7cd6d3abf93500501f01a933df2e971991f6cfbe80`) and dashboard `carboncraft-private-reliability-dashboard:20261005` (`sha256:1d6224c5b69a1166c3237c9676c289cbdbcc857a43e4066118936bb19bab115c`). Rollback uses the four `carboncraft-before-private-reliability-{backend,queue-worker,scheduler,dashboard}:20261005` images and saved `design-worker-before.py`. Preserve chat/order/recovery records. Private audit, rollback/build manifests, tests, model results and live browser evidence are under ignored `output/customer-support-pilot/private-panel-reliability-2026-10-05/`. Unrelated printer/courier/site changes were excluded.
+
+---
+
 # Catalogue-led discovery and media follow-ups, 5 October 2026
 
 Deployed and verified **02:48 IST**. [Mechanism, capability audit and validation](CATALOGUE-OUTREACH-2026-10-05.md). Source commits `ba62c9e`, `0e8560c`, `d120426`; isolated pre-change checkpoint `e2ab767`. The existing blue QR-first checkout is preserved.
