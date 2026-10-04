@@ -1,3 +1,19 @@
+# Automatic receipt reading — 4 October 2026
+
+Deployed and live-verified **23:23 IST**. Implementation `48c080c`, worker-contract correction `36d1d8c`; rollback checkpoint `d36acad`.
+
+The private receipt executor previously required a typed bank reference even though Mira could see images. Payment proposals now return structured same-chat screenshot evidence: source message, visible UTR if readable, exact observed amount and payment state. Existing saved reviews get a bounded screenshot-only read when opened. Hidden/covered references remain null. An admin can confirm receipt using the saved screenshot without entering or fabricating a UTR. Amounts are never silently rounded or copied into verified funds; the panel shows discrepancies separately from the approved recording amount. The existing admin receipt attestation remains the verification source.
+
+Receipt image hashes are validated against the supplied image manifest and again before execution. Reference and identical-image duplicate checks run under transaction locks before order writes. Cross-chat images are refused. The task survives unreadable/ambiguous media, failed inference and expired leases, with a private retry/manual fallback. Version 3 reviews bind screenshot evidence into the approval token, reset stale controls and protect already-open older clients. The evidence and verification source are retained in payment audit metadata. Chat ownership and customer sends are unaffected by reading.
+
+Validation: 141 backend checks across receipt, operations, payment, collaboration and protocol behavior; 142 desktop/mobile browser checks on the release dashboard; TypeScript/build; read-only schema preflight. The exact-image migration test was rerun with the test folder mounted at its expected location (initial test-only mount used the wrong relative migration path). The live verification then caught a receipt attachment label rejected by the worker before inference. Corrected to the worker's canonical image labels and reran all 11 receipt checks against the exact release with the actual worker attachment validator; repository and deployed worker hashes match. No worker code change was required.
+
+Actual subscription-model replay and the production worker both read the reported screenshot as **₹1,999.99, with no visible UTR**. The saved review remains ready, preserving the founder-confirmed ₹2,000 recording amount and displaying the difference. Live browser verified the private receipt image, optional reference, required receipt attestation, compatible/legacy UI, unchanged orders and ownership, desktop/mobile layout and zero page errors. One private read request was permitted; every customer mutation was blocked. No real payment/order was recorded and no message sent by this verification.
+
+Only API/dashboard deployed; no migration. Five backend source files and 22 dashboard assets match the release manifest. Containers healthy; both Mira workers active. Images `carboncraft-receipt-reading-{backend,dashboard}:20261004`; rollback `carboncraft-before-receipt-reading-{backend,dashboard}:20261004`. Use the saved compose and image override under ignored `output/customer-support-pilot/receipt-reading-2026-10-04/`. Unrelated printer/courier edits remain excluded. Reload older dashboard tabs once.
+
+---
+
 # Operational task execution repair — 4 October 2026
 
 Deployed and verified **22:09 IST**. Code `0a3ccc2`; rollback checkpoint `3da079b`. Read [root cause, upgrade and review contract](OPERATIONS-REPAIR-2026-10-04.md).

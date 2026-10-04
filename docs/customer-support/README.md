@@ -1,3 +1,5 @@
+Latest: [automatic screenshot-backed receipt review, production verification and rollback](SESSION-STATE.md). Visible UTRs are read automatically; a hidden UTR does not block an admin-confirmed receipt with saved image evidence.
+
 # WhatsApp sales and support project
 
 Latest repair: [operational task execution and release compatibility](OPERATIONS-REPAIR-2026-10-04.md), deployed 4 October 2026 at 22:09 IST. Fixes the missing TapNpay database enum migration and older panels mislabelling new actions. Real production schema upgrade and exact-image tests completed.
