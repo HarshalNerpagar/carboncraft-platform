@@ -1,3 +1,13 @@
+# Routine chip compatibility autonomy, 5 October 2026
+
+Deployed and verified 05 October 2026, 00:29 IST. See [diagnosis, founder rules and validation](CHIP-COMPATIBILITY-2026-10-05.md). Mira may confirm ordinary Indian rectangular EMV chip families from usable customer photos without exact old-chart matching or separate team approval. The four newly approved real-chip examples are the primary visual reference; older-chart exclusions are supplemental and cannot override a newer approved match. Old review notes alone do not block progress. Missing/unreadable photos get one targeted close-up request; genuinely unusual or still-uncertain cases retain review. Prices and the TapNpay/full-service requirement are unchanged.
+
+85 focused checks passed, plus four actual subscription-model no-send trials covering all four approved photos, older review context, missing photos and unreadable photos. No review task or handoff in those trials; all outputs validated. The private policy fits the actual worker limit (59,717 of 60,000 bytes). Read-only production schema preflight passed; no migration. All four scoped hashes match across three healthy services and both host workers are active. Initial deploy waited for an active customer reply to finish. No historical customer messages were replayed or tasks bulk-closed.
+
+Rollback tag `codex/before-chip-guidance-20261005`, source `f0edc7b`; exact images `carboncraft-before-chip-guidance-{backend,queue-worker,scheduler}:20261005`. Release tags `carboncraft-chip-guidance-{backend,queue-worker,scheduler}:20261005`. Private manifests, original trial photos and evidence: `output/customer-support-pilot/chip-compatibility-2026-10-05/`. The release was built from exact running images with only the four chip-related files overlaid, excluding concurrent uncommitted autonomy/follow-up and printer/courier changes. Keep sent-message and task history on rollback.
+
+---
+
 # Staff-approved quote arithmetic repair, 5 October 2026
 
 Deployed shortly before midnight on 4 October, verified **00:01 IST on 5 October**. Implementation `31c883c`; rollback checkpoint `e5ddfd6`.
