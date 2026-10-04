@@ -1,3 +1,17 @@
+# Reference-aware private designs and staff-priced drafts — 4 October 2026
+
+Deployed **12:24:42 IST**. Implementation `a94aa7d`; rollback checkpoint `4dbbf1d`. See [workflow and diagnosed causes](DESIGN-WORKFLOW-2026-10-04.md).
+
+Private design requests now select actual same-chat image/preview references, retain a complete brief, and distinguish a card mockup from flat engraving artwork. References are pinned by hash and delivered as bounded high-resolution bytes to the isolated worker. The worker loads the relevant CarbonCraft skill documents, uses medium reasoning for generation, and separately checks output against sources. Local cleanup findings are shown with a private proof for staff review; fundamental errors cannot become sendable. Ordinary chat reasoning is unchanged. The public customer design contract remains text-concept based, with the shared skill and visual checks; arbitrary public image editing is not claimed.
+
+Private history now includes original staff-source identities, drafts and prior designs. Reviewed reply drafts may bind prices to exact staff-authored amounts in the same chat. The reported customised AMEX incident replay now produces the requested price reply instead of an empty draft and repeated instructions to prepare a quote elsewhere. This is a scoped text-draft capability, not authority to override the payment calculator or ledger. Existing Review & send, ownership, window and duplicate/uncertain-send protections remain. No historical request or customer message was replayed in production.
+
+**Validation:** 124 focused database/policy checks passed on source and on the exact backend release image; 34 host-worker checks passed. Two real no-send model replays exercised the pricing incident and reference selection/engraving mode. A real reference-based image generation preserved the principal design as black-on-white artwork. The visual reviewer identified an extra outer outline for cleanup; the refined review contract surfaces this finding rather than claiming machine-ready output or hiding the useful proof. No claim of deterministic image quality or perfect reconstruction. All three application services healthy; both Mira services active; 21 backend file hashes, both installed worker files and all five skill documents match source. API health HTTP 200. No migration or dashboard bundle deployment.
+
+Rollback images: `carboncraft-before-designworkflow-backend:20261004`, `carboncraft-before-designworkflow-queue-worker:20261004`, `carboncraft-before-designworkflow-scheduler:20261004`. Stop/drain the image worker, restore service image tags and the saved `worker-before` files before restarting with the saved compose configuration. Preserve private entries and evidence; do not restore the database over new customer work. Private manifests, test results, replays and worker backup are under `output/customer-support-pilot/design-workflow-2026-10-04/`. Unrelated printer/website changes were excluded.
+
+---
+
 # Manual image/text send database fix — 4 October 2026
 
 The manual-send reservation refreshes the conversation with `populate_existing`, invalidating the caller's eagerly loaded customer/channel relationships. The upload path then read `conv.customer.phone` after the reservation; text replies also read the channel then. Both could raise SQLAlchemy MissingGreenlet before dispatch. Recipient number and WhatsApp client are now resolved before reserving, preserving channel identity without implicit asynchronous SQL.

@@ -1,5 +1,7 @@
 # WhatsApp sales and support project
 
+Latest deployment: [reference-aware private designs and staff-priced drafts](DESIGN-WORKFLOW-2026-10-04.md), 4 October 2026 at 12:24 IST. The private panel passes selected source images to the skill-aware image worker, distinguishes engraving artwork from mockups, surfaces visual review findings and prepares usable drafts from chat-specific staff-approved prices. Validation and rollback are in [session state](SESSION-STATE.md).
+
 Latest deployment: [temporary human control and automatic handback](AUTO-HANDBACK-2026-10-04.md), enabled 4 October 2026 at 02:14:45 IST. Mira returns after 15-minute inactivity or 2-minute unanswered-customer rescue, with explicit holds, safe manual-send reservations and visible inbox control. Historical unknown pauses remain reviewable; no bulk replay.
 
 Latest deployment: [original AMEX samples and showcase videos](AMEX-SAMPLES-2026-10-03.md), 3 October 2026. All five labelled front/back photographs plus original Gold and Platinum/Silver videos are available to Mira and the private panel; all three newly supplied media tests were confirmed delivered to the founder.
