@@ -128,6 +128,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         debug=settings.debug,
     )
 
+    # Refuse a release with unmigrated enum values before it serves requests.
+    # Deployment also runs this read-only check before replacing the live API.
+    from app.core.database import async_session_maker
+    from app.core.schema_compatibility import assert_compatible
+    async with async_session_maker() as db:
+        await assert_compatible(db)
+
     # TODO: Initialize database connection pool
     # TODO: Initialize Redis connection pool
 

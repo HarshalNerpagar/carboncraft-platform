@@ -26,7 +26,11 @@ try{
    if(p==='/auth/refresh')data={agent:actor};else if(p==='/auth/agents')data={agents:[actor]};else if(p==='/brands')data={brands:[brand]};
    else if(p==='/conversations/counts')data={all:1,unassigned:1,ad_slugs:[]};else if(p==='/conversations')data={items:[conv],total:1,page:1,total_pages:1};else if(p==='/conversations/chat-test')data=conv;
    else if(p==='/customer-pilot/followups/followup-test/cancel'){state.followups[0].status='cancelled';state.followups[0].terminal_reason='staff_cancelled';data={status:'cancelled'};}
-   else if(p==='/conversations/chat-test/mira')data=state;
+   else if(p==='/conversations/chat-test/mira'){
+    assert.equal(req.headers()['x-mira-review-version'],'2');
+    for(const entry of state.entries)if(entry.result?.action_preview)entry.result.review_token ||= 'synthetic-review-'+entry.id;
+    data={...state,review_contract:state.review_contract || {version:2,compatible:true}};
+   }
    else if(p==='/conversations/chat-test/mira/handler')data={state:state.owner==='pilot'?'mira':'paused',label:state.owner==='pilot'?'Mira handling':'Mira paused',detail:'Current owner from the server',assigned_to:null,needs_attention:true,checked_at:time};
    else if(p.endsWith('/preview'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
    else if(p.endsWith('/review')){state.entries[0].status='ready';data={status:'ready'};}
@@ -34,7 +38,7 @@ try{
     const body=req.postDataJSON();
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
     else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
-   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
+   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){assert.equal(req.headers()['x-mira-review-version'],'2');assert(req.postDataJSON().review_token);const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
    else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
    else if(p.endsWith('/revoke')){state.guidance=[];data={status:'revoked'};}
    else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
@@ -216,7 +220,7 @@ try{
  await button('Create order, record receipt & send details').click();
  await page.locator('[data-mira-entry="operation-review-test"]').getByRole('button',{name:'Task completed',exact:true}).waitFor();
  assert.equal(writes.filter(w=>w.path.endsWith('/execute')).length,executesBefore+1);
- assert.deepEqual(writes.filter(w=>w.path.endsWith('/execute')).at(-1).body,{receipt_confirmed:true,reference:'SYNTHETICREF001'});
+ assert.deepEqual(writes.filter(w=>w.path.endsWith('/execute')).at(-1).body,{receipt_confirmed:true,reference:'SYNTHETICREF001',review_token:'synthetic-review-operation-review-test'});
  // Recovery uses its own endpoint and never calls the receipt executor again.
  operation.status='action_review_needed';operation.result.action_preview.order_number='DEMO-002';operation.result.order_saved=true;
  operation.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'blocked'}];
@@ -229,9 +233,34 @@ try{
  assert.equal(await button('Retry unsent notifications').count(),0);
  state.entries.unshift({id:'capability-test',kind:'draft',content:'Arrange an unsupported operation.',status:'capability_missing',author:actor.name,created_at:new Date(clock+5).toISOString(),result:{answer:'Courier booking needs a supported booking operation.',operation_issue:{kind:'capability_missing',summary:'Courier booking needs a supported booking operation.'}}});
  await page.locator('[data-mira-entry="capability-test"]').getByText('Capability requested',{exact:true}).waitFor();
+
+ // Unknown future actions never fall through to the details-form executor.
+ const unknown={...structuredClone(operation),id:'unknown-operation',status:'ready',created_at:new Date(clock+6).toISOString()};
+ unknown.result.action_preview.kind='future_operation';state.entries.unshift(unknown);
+ await page.locator('[data-mira-entry="unknown-operation"]').getByRole('alert').waitFor();
+ assert.equal(await page.locator('[data-mira-entry="unknown-operation"]').getByRole('button',{name:'Send details form',exact:true}).count(),0);
+ const writesBeforeUnknown=writes.length;
+ // Refreshing a review clears previously entered bank attestation and reference.
+ operation.status='ready';operation.result.notifications=[];
+ await button('Create order, record receipt & send details').waitFor();
+ await page.getByLabel('Bank transaction reference / UTR').fill('SYNTHETICRESET');
+ await page.getByText('I have checked that this payment was received.',{exact:true}).click();
+ assert(!(await button('Create order, record receipt & send details').isDisabled()));
+ operation.result.review_token='changed-review-token';
+ await delay(16000);
+ assert(await button('Create order, record receipt & send details').isDisabled());
+ assert.equal(await page.getByLabel('Bank transaction reference / UTR').inputValue(),'');
+ assert.equal(writes.length,writesBeforeUnknown);
+ // A future server contract gives a visible reload path and disables mutations.
+ state.review_contract={version:3,compatible:false};
+ await page.getByRole('alert').filter({hasText:'A dashboard update is available.'}).waitFor();
+ assert(await button('Ask Mira').isDisabled());
+ assert(await button('Create order, record receipt & send details').isDisabled());
+ state.review_contract={version:2,compatible:true};state.entries=state.entries.filter(e=>e.id!==unknown.id);
+ operation.status='completed';
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:116,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:126,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
 }finally{if(browser)await browser.close();server.kill();}

@@ -1,7 +1,7 @@
 """Private conversation collaboration for authenticated staff."""
 from typing import Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from app.api.deps import require_agent_or_admin
@@ -39,11 +39,15 @@ class Execute(BaseModel):
     model_config = ConfigDict(extra='forbid')
     receipt_confirmed: bool = False
     reference: str | None = Field(default=None, max_length=64)
+    review_token: str | None = Field(default=None, max_length=64)
 
 
 @router.get('')
-async def overview(conversation_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
-    return await collaboration.overview(db, conversation_id, actor)
+async def overview(conversation_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin),
+                   x_mira_review_version: str = Header(default='')):
+    from app.services.customer_pilot_review_contract import present, VERSION
+    return present(await collaboration.overview(db, conversation_id, actor),
+        VERSION if x_mira_review_version == str(VERSION) else 0)
 
 
 @router.get('/handler')
@@ -99,10 +103,15 @@ async def preview(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), act
 
 
 @router.post('/entries/{entry_id}/execute')
-async def execute(conversation_id: UUID, entry_id: UUID, body: Execute, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+async def execute(conversation_id: UUID, entry_id: UUID, body: Execute, db=Depends(get_db), actor=Depends(require_agent_or_admin),
+                  x_mira_review_version: str = Header(default='')):
     from app.services.customer_pilot_staff_actions import execute as execute_action
+    from app.services.customer_pilot_review_contract import VERSION, UPDATE_MESSAGE
+    if x_mira_review_version != str(VERSION):
+        raise HTTPException(409, UPDATE_MESSAGE)
     return await execute_action(db, conversation_id, actor, entry_id,
-        receipt_confirmed=body.receipt_confirmed, reference=body.reference)
+        receipt_confirmed=body.receipt_confirmed, reference=body.reference,
+        review_token=body.review_token or '')
 
 
 @router.post('/entries/{entry_id}/review')

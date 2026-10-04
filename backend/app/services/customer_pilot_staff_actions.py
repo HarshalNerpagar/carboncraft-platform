@@ -132,7 +132,7 @@ async def preview(db, conv, action, *, payment_decision=None):
         'snapshot': await snapshot(db, order)}
 
 
-async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, reference=None):
+async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, reference=None, review_token=None):
     from app.services import customer_pilot_collaboration as staff
     conv, session, cfg = await staff.access(db, cid, actor, write=True)
     row = await db.scalar(select(Entry).where(Entry.id == identifier, Entry.session_id == session.id))
@@ -143,6 +143,12 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
         raise HTTPException(403, 'An admin must approve receipt verification and commercial order changes.')
     if row.status in {'executing', 'completed', 'action_review_needed'}:
         return {'status': row.status}  # At-most-once across retries and concurrent approvals.
+    # HTTP callers always supply a token (empty if an older client omitted it).
+    # Internal callers still use the same current-context and ledger checks.
+    if review_token is not None:
+        from app.services.customer_pilot_review_contract import review_token as expected_token
+        if not review_token or review_token != expected_token(row.id, row.result):
+            raise HTTPException(409, 'This task review changed. Reload the panel and review the complete action before executing.')
     if row.status != 'ready' or not await staff.current(db, row, conv, session, cfg):
         raise HTTPException(409, 'The chat or order changed. Ask Mira for a fresh task review.')
     if action.kind not in ORDER_OPERATIONS and (not staff.window_open(conv) or conv.status == ConversationStatus.CLOSED or session.status == 'stopped'):
@@ -150,6 +156,13 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
     if action.kind == 'send_advance_request':
         from app.services.customer_pilot_staff_payments import execute as advance_execute
         return await advance_execute(db, conv, session, cfg, row, actor, action)
+    # Validate receipt input before any order insert/update or sequence allocation.
+    if action.kind in RECEIPT_OPERATIONS:
+        if receipt_confirmed is not True:
+            raise HTTPException(422, 'Confirm that you checked receipt of these funds before recording the payment.')
+        reference = (reference or '').strip().upper()
+        if not re.fullmatch(r'[A-Z0-9-]{6,64}', reference):
+            raise HTTPException(422, 'Enter the bank transaction reference / UTR from the received payment.')
     # Serialize operational creation across two conversations for the same customer.
     await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
     order = await order_for(db, conv, action.order_number, lock=True) if action.order_number else None
@@ -162,11 +175,6 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
         fresh = {**fresh, 'order_number': order.order_number, 'order_id': str(order.id)}
         row.result = {**row.result, 'action_preview': fresh, 'order_saved': True}
     if action.kind in RECEIPT_OPERATIONS:
-        if receipt_confirmed is not True:
-            raise HTTPException(422, 'Confirm that you checked receipt of these funds before recording the payment.')
-        reference = (reference or '').strip().upper()
-        if not re.fullmatch(r'[A-Z0-9-]{6,64}', reference):
-            raise HTTPException(422, 'Enter the bank transaction reference / UTR from the received payment.')
         # Serialise the same receipt across different orders, not just this chat.
         await db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))'),
             {'key': 'mira-qr-receipt:' + reference})

@@ -2,17 +2,22 @@ import { useState } from 'react';
 import type { MiraEntry } from '../../../../services/miraApi';
 
 const money = (value: string) => Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const supported = new Set(['record_qr_advance', 'send_order_details', 'add_pickup', 'send_advance_request', 'create_order', 'create_paid_order', 'update_order_terms']);
 const labels: Record<string, string> = { pending: 'Not attempted', sending: 'Attempt in progress; check before resending', sent: 'Sent', unknown: 'Delivery uncertain; check the chat', rejected: 'Provider rejected the message', blocked: 'Needs team review', already_requested: 'Form already requested; check delivery in the chat', already_completed: 'Details already submitted' };
 
 export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onExecute, onRetry }: {
   entry: MiraEntry; disabled: boolean; canVerifyPayment: boolean;
   onRetry: (id: string) => Promise<void>;
-  onExecute: (id: string, confirmed: boolean, reference: string) => Promise<void>;
+  onExecute: (id: string, confirmed: boolean, reference: string, token: string) => Promise<void>;
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [reference, setReference] = useState('');
   const action = entry.result?.action_preview;
   if (!action) return null;
+  const requiresTerms = ['create_order', 'create_paid_order', 'update_order_terms'].includes(action.kind);
+  if (!supported.has(action.kind) || (requiresTerms && !action.order_after) || !entry.result?.review_token) {
+    return <section role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This task needs an updated review. Reload the page to show the complete action. Your saved request is unchanged.<button onClick={() => window.location.reload()} className="mt-2 block font-medium underline">Reload dashboard</button></section>;
+  }
   const payment = ['record_qr_advance', 'create_paid_order'].includes(action.kind);
   const terms = action.order_after;
   const title = action.kind === 'create_paid_order' ? 'Create order, confirm payment & send details' : action.kind === 'create_order' ? 'Create unpaid order' : action.kind === 'update_order_terms' ? 'Update order terms' : null;
@@ -54,7 +59,7 @@ export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onEx
         <label className="block text-xs font-medium text-slate-700">Bank transaction reference / UTR<input aria-label="Bank transaction reference / UTR" value={reference} maxLength={64} onChange={event => setReference(event.target.value)} className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white p-2 text-sm" /></label>
         <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-700"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} className="mt-0.5" />I have checked that this payment was received.</label>
       </> : <p className="text-xs text-amber-800">An admin must review and confirm this payment.</p>)}
-      <button disabled={!eligible} onClick={() => onExecute(entry.id, confirmed, reference.trim())} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{terms && !payment ? 'Save order terms' : action.kind === 'create_paid_order' ? 'Create order, record receipt & send details' : advance ? 'Send advance payment request' : payment ? 'Confirm payment & send details' : pickup ? 'Add ₹400 pickup & notify customer' : 'Send details form'}</button>
+      <button disabled={!eligible} onClick={() => onExecute(entry.id, confirmed, reference.trim(), entry.result!.review_token!)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{terms && !payment ? 'Save order terms' : action.kind === 'create_paid_order' ? 'Create order, record receipt & send details' : advance ? 'Send advance payment request' : payment ? 'Confirm payment & send details' : pickup ? 'Add ₹400 pickup & notify customer' : 'Send details form'}</button>
       <p className="text-[11px] text-slate-500">{advance ? 'Records the payment request. The current handler is unchanged.' : 'Records the action in the order audit. The current handler is unchanged.'}</p>
     </>}
   </section>;

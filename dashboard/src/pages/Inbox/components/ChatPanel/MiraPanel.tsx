@@ -18,7 +18,9 @@ const when = (date: string | null) => date ? new Date(date).toLocaleString('en-I
 function errorText(error: unknown) {
   if (isAxiosError(error)) {
     const detail = error.response?.data?.detail;
-    return typeof detail === 'string' ? detail : 'Could not complete this action. Refresh and try again.';
+    if (typeof detail === 'string') return detail;
+    if (error.response?.status === 422) return 'Some task details were not accepted. Review the required fields before trying again.';
+    return 'The server could not confirm the result. Check the saved task status below before trying again.';
   }
   return 'Could not reach the server. Your instruction has not been confirmed.';
 }
@@ -53,7 +55,8 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
   const data = query.data;
   const tasks = data?.tasks.filter(t => ['open', 'in_progress'].includes(t.status)) || [];
   const drafts = [...(data?.entries || [])].filter(e => ['draft', 'design'].includes(e.kind)).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  const disabled = busy || !data?.can_edit || query.isError;
+  const updateRequired = data?.review_contract?.compatible === false;
+  const disabled = busy || !data?.can_edit || query.isError || updateRequired;
   const plannedFollowup = nextFollowup(data?.followups);
   const active = data?.owner === 'pilot' && data?.status === 'active';
   const operationHeld = !!data?.operation_pending;
@@ -84,8 +87,8 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
     const result = await miraApi.send(conversationId, id, text);
     setNotice(result.status === 'sent' ? 'Reply sent. The current handler is unchanged.' : result.status === 'upload_failed' ? 'Image upload failed. Nothing was sent; review the preview and retry.' : result.status === 'stale' ? 'The chat changed before sending. Review again before sending.' : 'Send result is not confirmed. Check the chat before trying another reply.');
   });
-  const execute = (id: string, confirmed: boolean, reference: string) => act(async () => {
-    const result = await miraApi.execute(conversationId, id, confirmed, reference);
+  const execute = (id: string, confirmed: boolean, reference: string, token: string) => act(async () => {
+    const result = await miraApi.execute(conversationId, id, confirmed, reference, token);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['order'] }),
       queryClient.invalidateQueries({ queryKey: ['orders'] }),
@@ -121,6 +124,7 @@ export default function MiraPanel({ conversationId, customerName, onClose }: { c
           {query.isPending && <p role="status" className="text-sm text-slate-500">Loading Mira’s context…</p>}
           {query.error && <div role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{errorText(query.error)} <button onClick={() => query.refetch()} className="underline">Refresh</button></div>}
           {error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+          {updateRequired && <div role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">A dashboard update is available. Copy any unsaved instruction, then reload to review tasks.<button onClick={() => window.location.reload()} className="ml-2 underline">Reload dashboard</button></div>}
           {notice && <div role="status" className="flex items-start gap-2 rounded-xl bg-indigo-50 p-3 text-xs leading-relaxed text-indigo-800"><Check size={15} className="shrink-0" /><span className="flex-1">{notice}</span><button aria-label="Dismiss update" onClick={() => setNotice('')} className="shrink-0 rounded hover:bg-indigo-100"><X size={14} /></button></div>}
           {data && !data.can_edit && <p className="text-xs text-amber-900">Assigned to another teammate. You can review context; reassign the chat to make changes.</p>}
           {data && !data.window_open && <p className="text-xs text-amber-900">The free-form messaging window is closed or near expiry. Private review remains available.</p>}

@@ -16,7 +16,7 @@ export interface MiraOrderTerms { design: string; card_type: string; service_typ
 export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
-  result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string;
+  result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string; review_token?: string;
     action_preview?: { kind: 'record_qr_advance' | 'send_order_details' | 'add_pickup' | 'send_advance_request' | 'create_order' | 'create_paid_order' | 'update_order_terms'; order_number: string | null; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean; pickup_fee_inr?: string; total_before_inr?: string; total_after_inr?: string; pickup_address_available?: boolean; total_inr?: string; product?: string; service?: string; payment_plan?: string; new_order?: boolean; order_before?: MiraOrderTerms | null; order_after?: MiraOrderTerms; receipt_difference_inr?: string; evidence?: { entry_id: string; instruction: string; approved_text: string }[] };
     payment_request_saved?: boolean; order_number?: string;
     preparation_note?: string; operation_issue?: { kind: string; summary: string }; order_saved?: boolean; ledger_saved?: boolean; pickup_saved?: boolean; executed_at?: string;
@@ -25,6 +25,7 @@ export interface MiraEntry {
     has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;
 }
 export interface MiraOverview {
+  review_contract?: { version: number; compatible: boolean };
   capabilities?: Record<string, string>;
   handling?: MiraHandling;
   session_id: string; owner: string; status: string; summary: string; summary_at: string | null;
@@ -52,6 +53,7 @@ export interface MiraWaitingDesk {
     assigned_to: string | null; handling: MiraHandling; last_inbound_at: string | null; needs_attention: boolean }[];
 }
 const path = (id: string) => `/conversations/${id}/mira`;
+const reviewHeaders = { 'X-Mira-Review-Version': '2' };
 export const miraApi = {
   waiting: async (signal?: AbortSignal): Promise<MiraWaitingDesk> =>
     (await api.get('/customer-pilot/handback-waiting', { signal })).data,
@@ -60,7 +62,7 @@ export const miraApi = {
   retryNotifications: async (id: string, entryId: string): Promise<{ status: string }> =>
     (await api.post(`${path(id)}/entries/${entryId}/retry-notifications`)).data,
   review: async (id: string, entryId: string) => (await api.post(`${path(id)}/entries/${entryId}/review`)).data,
-  overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id))).data,
+  overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id), { headers: reviewHeaders })).data,
   create: async (id: string, kind: 'draft' | 'guidance', text: string, key: string) =>
     (await api.post(`${path(id)}/entries`, { kind, text, request_key: key })).data,
   control: async (id: string, action: 'pause' | 'continue' | 'hold', key: string, reason?: string) =>
@@ -73,6 +75,6 @@ export const miraApi = {
     (await api.post(`${path(id)}/tasks/${taskId}/resolve`, { text, request_key: key })).data,
   send: async (id: string, entryId: string, text: string): Promise<{ status: string }> =>
     (await api.post(`${path(id)}/entries/${entryId}/send`, { text })).data,
-  execute: async (id: string, entryId: string, receiptConfirmed: boolean, reference: string): Promise<{ status: string }> =>
-    (await api.post(`${path(id)}/entries/${entryId}/execute`, { receipt_confirmed: receiptConfirmed, reference: reference || null })).data,
+  execute: async (id: string, entryId: string, receiptConfirmed: boolean, reference: string, reviewToken: string): Promise<{ status: string }> =>
+    (await api.post(`${path(id)}/entries/${entryId}/execute`, { receipt_confirmed: receiptConfirmed, reference: reference || null, review_token: reviewToken }, { headers: reviewHeaders })).data,
 };

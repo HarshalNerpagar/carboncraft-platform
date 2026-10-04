@@ -7,7 +7,7 @@ import MiraDocumentPreview from './MiraDocumentPreview';
 const when = (date: string) => new Date(date).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const smallButton = 'rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40';
 
-export default function MiraEntryCard({ entry, conversationId, disabled, canVerifyPayment, onExecute, onRetry, onSend, onReview, onReuse }: { entry: MiraEntry; conversationId: string; disabled: boolean; canVerifyPayment: boolean; onExecute: (id: string, confirmed: boolean, reference: string) => Promise<void>; onRetry: (id: string) => Promise<void>; onSend: (id: string, text: string) => Promise<void>; onReview: (id: string) => Promise<void>; onReuse: (text: string) => void }) {
+export default function MiraEntryCard({ entry, conversationId, disabled, canVerifyPayment, onExecute, onRetry, onSend, onReview, onReuse }: { entry: MiraEntry; conversationId: string; disabled: boolean; canVerifyPayment: boolean; onExecute: (id: string, confirmed: boolean, reference: string, token: string) => Promise<void>; onRetry: (id: string) => Promise<void>; onSend: (id: string, text: string) => Promise<void>; onReview: (id: string) => Promise<void>; onReuse: (text: string) => void }) {
   const [editedText, setText] = useState<string | null>(null);
   const text = editedText ?? entry.result?.draft ?? '';
   const [confirmation, setConfirmation] = useState<string | null>(null);
@@ -44,7 +44,7 @@ export default function MiraEntryCard({ entry, conversationId, disabled, canVeri
       {displayBody && !!entry.result?.next_actions?.length && <ul className="mt-3 list-disc space-y-1 pl-4 text-xs leading-relaxed text-slate-500">{entry.result.next_actions.map((action, i) => <li key={i}>{action}</li>)}</ul>}
     </div>
     {['failed', 'stale', 'needs_information', 'capability_missing'].includes(entry.status) && !isDesign && <button disabled={disabled} onClick={() => onReuse(entry.content)} className={`${smallButton} mt-2`}>Use this request again</button>}
-    {displayBody && entry.result?.action_preview && <MiraTaskReview key={entry.status} entry={entry} disabled={disabled} canVerifyPayment={canVerifyPayment} onExecute={onExecute} onRetry={onRetry} />}
+    {displayBody && entry.result?.action_preview && <MiraTaskReview key={`${entry.status}:${entry.result.review_token || ""}`} entry={entry} disabled={disabled} canVerifyPayment={canVerifyPayment} onExecute={onExecute} onRetry={onRetry} />}
     {displayBody && isDesign && entry.result?.has_preview && <div className="space-y-2">
       <img src={miraApi.previewUrl(conversationId, entry.id)} alt="Mira’s private customised card concept" onLoad={() => setImageLoaded(true)} onError={() => { setImageLoaded(false); setImageFailed(true); }} className="max-h-[480px] w-full rounded-xl border border-slate-200 bg-white object-contain" />
       {imageFailed && <p role="alert" className="text-xs text-red-700">Preview could not load. Refresh the panel before sending.</p>}
