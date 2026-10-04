@@ -229,6 +229,7 @@ class PilotProposal(_StrictModel):
     order_change: OrderChange | None = None
     turn_completion: TurnCompletion | None = None
     payment_decision: PaymentDecision | None = None
+    payment_method: Literal['direct_upi_qr', 'hosted_link', 'native'] | None = None
 
     @classmethod
     def model_json_schema(cls, **kwargs):
@@ -239,6 +240,7 @@ class PilotProposal(_StrictModel):
         schema['properties']['order_change'].pop('default', None)
         schema['properties']['turn_completion'].pop('default', None)
         schema['properties']['payment_decision'].pop('default', None)
+        schema['properties']['payment_method'].pop('default', None)
         return schema
 
     @field_validator("shipping_address")

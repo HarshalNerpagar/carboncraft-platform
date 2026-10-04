@@ -64,25 +64,45 @@ async def binding(db, conv, session, decision):
 async def preview(db, conv, action, *, payment_decision=None):
     from app.services import customer_pilot_payments as payments
     session = await db.scalar(select(Session).where(Session.conversation_id == conv.id))
-    cfg = await pilot.config(db)
+    cfg = payments.method_config(await pilot.config(db), action.payment_method)
     if action.amount_paise is not None:
         reject('The advance amount comes from the agreed quote, not a manual override.')
     native = cfg.get('native_payment') or {}
     channel = await db.get(Channel, conv.channel_id)
     customer = await db.get(Customer, conv.customer_id)
-    if (not cfg.get('real_payments') or cfg.get('payment_mechanism', 'native') != 'native'
-            or not native.get('ready') or not native.get('deferred_address_ready')
-            or not channel or not channel.is_active or native.get('phone_number_id') != channel.phone_number_id):
-        reject('The native WhatsApp advance connection needs a setup check. No request was sent.')
+    method = cfg.get('payment_mechanism', 'native')
+    setup = 'direct_qr' if method == 'direct_upi_qr' else 'hosted_payment' if method == 'hosted_link' else 'native_payment'
+    if (not cfg.get('real_payments') or not cfg.get(setup, {}).get('ready')
+        or not channel or not channel.is_active):
+        reject('The requested payment connection needs a setup check. No request was sent.')
+    receiving = None
+    if method == 'direct_upi_qr':
+        from app.services.customer_pilot_direct_qr import profile_for
+        try:
+            receiving = await profile_for(db, conv)
+        except ValueError:
+            reject('The receiving QR profile needs a setup check.')
+    elif method == 'native' and (not native.get('deferred_address_ready') or native.get('phone_number_id') != channel.phone_number_id):
+        reject('The native WhatsApp advance connection needs a setup check.')
     if not session or not customer or not customer.phone:
         reject('The customer or conversation is unavailable for this request.')
     source, evidence = await binding(db, conv, session, payment_decision)
     quote = compute_quote(QuoteSpec.model_validate(source['spec']))
     if quote.spec.payment_plan not in {'advance', 'cod'}:
         reject('This action sends an advance request. Review the full-payment request separately.')
-    order, notice = await payments.payment_order_disposition(db, conv, quote)
-    if notice:
-        reject(notice)
+    previous = await payments.prior_payment(db, conv)
+    if previous and (method == 'direct_upi_qr' or (previous.gateway_response or {}).get('mechanism') == 'direct_upi_qr'):
+        order = await db.get(Order, previous.order_id)
+        from app.services.customer_pilot_policy import same_quote_spec
+        if (previous.status != TransactionStatus.PENDING or previous.verified_at or order.total_paid
+            or order.awaiting_payment_verification or order.flagged_for_review
+            or not same_quote_spec((previous.gateway_response or {}).get('quote', {}).get('spec'), quote.spec)
+            or previous.amount != Decimal(quote.pay_now_paise) / 100):
+            reject('The existing order or receipt needs review before another payment request.')
+    else:
+        order, notice = await payments.payment_order_disposition(db, conv, quote)
+        if notice:
+            reject(notice)
     if action.order_number and (not order or order.order_number != action.order_number):
         reject('The named order does not match this customer’s current unpaid quote.')
     from app.services.customer_pilot_staff_actions import snapshot
@@ -92,7 +112,7 @@ async def preview(db, conv, action, *, payment_decision=None):
         'paid_before_inr': '0', 'paid_after_inr': '0',
         'balance_after_inr': str(Decimal(quote.balance_paise) / 100),
         'status_before': order.status.value if order else 'not_created', 'status_after': 'pending',
-        'method': 'WhatsApp Review and Pay', 'send_details': False,
+        'method': {'direct_upi_qr': 'UPI QR', 'hosted_link': 'Razorpay payment link', 'native': 'WhatsApp Review and Pay'}[method], 'mechanism': method, 'receiving_profile': receiving, 'send_details': False,
         'pickup_fee_inr': str(Decimal(quote.pickup_fee_paise) / 100),
         'product': product_name(quote.spec), 'service': quote.spec.service,
         'payment_plan': quote.spec.payment_plan, 'quote_run_id': source['quote_run_id'],
@@ -108,7 +128,7 @@ async def execute(db, conv, session, cfg, row, actor, action):
     if fresh != row.result['action_preview']:
         reject('The quote, customer or payment state changed. Ask Mira for a fresh task review.')
     source = await db.get(Run, UUID(fresh['quote_run_id']))
-    prepared = {'quote': fresh['quote_spec'], 'address': None, 'mechanism': 'native'}
+    prepared = {'quote': fresh['quote_spec'], 'address': None, 'mechanism': fresh.get('mechanism', 'native')}
     payload, notice = await payments.create_payment_request(db, cfg, conv, session, source, source, prepared)
     if not payload:
         reject(notice or 'The advance request needs a fresh review. Nothing was sent.')
@@ -118,11 +138,13 @@ async def execute(db, conv, session, cfg, row, actor, action):
     payment.gateway_response = {**(payment.gateway_response or {}),
         'staff_request': {'entry_id': str(row.id), 'actor_id': str(actor.id), 'revision': session.revision}}
     row.status, row.leased_until = 'executing', pilot.now() + timedelta(seconds=120)
+    from app.services.customer_pilot_direct_qr import expand
+    outgoing = expand(payload)
     row.result = {**row.result, 'executed_by': str(actor.id), 'executed_at': pilot.now().isoformat(),
         'executed_revision': session.revision, 'payment_id': str(payment.id),
         'order_number': (await db.get(Order, payment.order_id)).order_number,
-        'payment_request_saved': True, '_payment_payload': payload,
-        'notifications': [{'kind': 'payment_request', 'status': 'pending'}]}
+        'payment_request_saved': True, '_payment_payload': payload, '_payment_payloads': outgoing,
+        'notifications': [{'kind': 'payment_request' if i == 0 else 'payment_explanation', 'status': 'pending'} for i in range(len(outgoing))]}
     await db.flush()
     await db.refresh(payment)
     await db.refresh(await db.get(Order, payment.order_id))
@@ -133,80 +155,97 @@ async def execute(db, conv, session, cfg, row, actor, action):
 
 async def dispatch(db, cid, actor_id, identifier):
     from app.services import customer_pilot_collaboration as staff, customer_pilot_payments as payments
-    from app.services.customer_pilot_staff_actions import snapshot
     from app.integrations.whatsapp_client import whatsapp_client_for
     from app.integrations.http_pool import pooled_client
+    from app.services.customer_pilot_direct_qr import materialize as materialize_qr, body as payment_body
     original = await db.get(Entry, identifier)
-    conv, session = await pilot.lock_session(db, original.session_id)
-    cfg = await pilot.config(db)
-    actor = await db.get(Agent, actor_id, populate_existing=True)
-    row = await db.get(Entry, identifier, populate_existing=True)
-    step = dict(row.result['notifications'][0])
-    if row.status != 'executing' or step['status'] != 'pending':
-        return {'status': row.status}
-    payload = row.result['_payment_payload']
-    payment = await db.get(Payment, UUID(row.result['payment_id']), populate_existing=True)
-    order = await db.get(Order, payment.order_id, populate_existing=True)
-    order_stamp = await snapshot(db, order)
-    if not await allowed(db, conv, session, cfg, row, actor, payment, order):
-        return await finish(db, conv, row, payload, step, 'blocked')
-    step.update(status='sending', attempted_at=pilot.now().isoformat())
-    row.result = {**row.result, 'notifications': [step]}
-    await payments.mark_dispatch(db, payload, 'attempting')
-    await db.flush()
-    row.context_digest = await staff.digest(db, conv, session, cfg)
-    await db.commit()  # Durable intent; an interrupted attempt is never automatically replayed.
-    conv, session = await pilot.lock_session(db, session.id)
-    row = await db.get(Entry, identifier, populate_existing=True)
-    actor = await db.get(Agent, actor_id, populate_existing=True)
-    cfg = await pilot.config(db)
-    await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
-    order = await db.scalar(select(Order).where(Order.id == order.id).with_for_update().execution_options(populate_existing=True))
-    payment = await db.scalar(select(Payment).where(Payment.id == payment.id).with_for_update().execution_options(populate_existing=True))
-    if not await allowed(db, conv, session, cfg, row, actor, payment, order) or await snapshot(db, order) != order_stamp:
-        return await finish(db, conv, row, payload, step, 'blocked')
-    channel = await db.get(Channel, conv.channel_id, populate_existing=True)
-    customer = await db.get(Customer, conv.customer_id, populate_existing=True)
-    client = whatsapp_client_for(channel)
-    url = client.base_url.replace('/v18.0/', '/v21.0/') + '/messages'
-    try:
-        async with pooled_client(timeout=20) as http:
-            response = await http.post(url, headers=client._get_headers(), json={
-                'messaging_product': 'whatsapp', 'recipient_type': 'individual', 'to': to_wa_send_number(customer.phone),
-                **{key: value for key, value in payload.items() if not key.startswith('_')}})
-        if response.status_code >= 400:
-            return await finish(db, conv, row, payload, step, 'rejected')
-        provider_id = response.json()['messages'][0]['id']
-        if not isinstance(provider_id, str) or not provider_id:
-            raise ValueError('Missing provider message identity')
-    except Exception:
-        return await finish(db, conv, row, payload, step, 'unknown')
-    message = Message(id=uuid4(), conversation_id=cid, sender_type=SenderType.AGENT,
-        agent_id=actor.id, message_type=MessageType.TEXT, content=payload['interactive']['body']['text'],
-        whatsapp_message_id=provider_id)
-    db.add(message)
-    await db.flush()
-    step.update(status='sent', provider_id=provider_id, message_id=str(message.id), accepted_at=pilot.now().isoformat())
-    await payments.mark_dispatch(db, payload, 'sent', provider_id)
-    row.status, row.sent_message_id = 'completed', message.id
-    session.last_reply_at = message.created_at
-    row.result = {**row.result, 'notifications': [step], 'answer': 'The advance request was accepted by WhatsApp. The order shows the latest payment status.'}
-    conv.last_agent_reply_at = pilot.now()
-    if conv.first_agent_response_at is None:
-        conv.first_agent_response_at = pilot.now()
-    await db.commit()
-    try:
-        await pilot.broadcast(message, conv, staff_name=actor.name)
-    except Exception:
-        pass
-    # A receipt can race Meta's message response. The receipt handler safely
-    # waits for this durable completed entry before the transactional next step.
+    outgoing = original.result.get('_payment_payloads') or [original.result['_payment_payload']]
+    for index in range(len(outgoing)):
+        conv, session = await pilot.lock_session(db, original.session_id)
+        cfg = await pilot.config(db)
+        actor = await db.get(Agent, actor_id, populate_existing=True)
+        row = await db.get(Entry, identifier, populate_existing=True)
+        steps = [dict(s) for s in row.result['notifications']]
+        step = steps[index]
+        if step['status'] == 'sent':
+            continue
+        if row.status != 'executing' or step['status'] != 'pending':
+            return {'status': row.status}
+        payload = outgoing[index]
+        payment = await db.get(Payment, UUID(row.result['payment_id']), populate_existing=True)
+        order = await db.get(Order, payment.order_id, populate_existing=True)
+        source = await db.get(Run, UUID(row.result['action_preview']['quote_run_id']))
+        if (not await allowed(db, conv, session, cfg, row, actor, payment, order)
+            or await payments.payment_dispatch_blocker(db, conv, session, source, payload, expected_state='prepared')):
+            return await finish(db, conv, row, payload, step, 'blocked', index=index)
+        step.update(status='sending', attempted_at=pilot.now().isoformat())
+        steps[index] = step
+        row.result = {**row.result, 'notifications': steps}
+        await payments.mark_dispatch(db, payload, 'attempting')
+        await db.flush()
+        row.context_digest = await staff.digest(db, conv, session, cfg)
+        await db.commit()
+        conv, session = await pilot.lock_session(db, session.id)
+        row = await db.get(Entry, identifier, populate_existing=True)
+        actor = await db.get(Agent, actor_id, populate_existing=True)
+        cfg = await pilot.config(db)
+        await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
+        order = await db.scalar(select(Order).where(Order.id == order.id).with_for_update().execution_options(populate_existing=True))
+        payment = await db.scalar(select(Payment).where(Payment.id == payment.id).with_for_update().execution_options(populate_existing=True))
+        if (not await allowed(db, conv, session, cfg, row, actor, payment, order)
+            or await payments.payment_dispatch_blocker(db, conv, session, source, payload, expected_state='attempting')):
+            return await finish(db, conv, row, payload, step, 'blocked', index=index)
+        channel = await db.get(Channel, conv.channel_id, populate_existing=True)
+        customer = await db.get(Customer, conv.customer_id, populate_existing=True)
+        client = whatsapp_client_for(channel)
+        url = client.base_url.replace('/v18.0/', '/v21.0/') + '/messages'
+        message_attempted = False
+        try:
+            if payload.get('_direct_qr'):
+                payload = await materialize_qr(db, payload, client)
+            elif payload.get('_hosted_payment'):
+                from app.services.customer_pilot_hosted_payment import materialize_hosted_payload
+                payload = await materialize_hosted_payload(db, payload)
+            async with pooled_client(timeout=20) as http:
+                message_attempted = True
+                response = await http.post(url, headers=client._get_headers(), json={
+                    'messaging_product': 'whatsapp', 'recipient_type': 'individual', 'to': to_wa_send_number(customer.phone),
+                    **{key: value for key, value in payload.items() if not key.startswith('_')}})
+            if response.status_code >= 400:
+                return await finish(db, conv, row, payload, step, 'unknown' if response.status_code >= 500 else 'rejected', index=index)
+            provider_id = response.json()['messages'][0]['id']
+            if not isinstance(provider_id, str) or not provider_id:
+                raise ValueError('Missing provider message identity')
+        except Exception:
+            return await finish(db, conv, row, payload, step,
+                'rejected' if payload.get('_direct_qr') and not message_attempted else 'unknown', index=index)
+        message = Message(id=uuid4(), conversation_id=cid, sender_type=SenderType.AGENT, agent_id=actor.id,
+            message_type=MessageType.IMAGE if payload.get('_direct_qr') else MessageType.TEXT,
+            content='' if payload.get('_direct_qr') else payment_body(payload),
+            media_url=payload.get('_media_log'), whatsapp_message_id=provider_id)
+        db.add(message)
+        await db.flush()
+        step.update(status='sent', provider_id=provider_id, message_id=str(message.id), accepted_at=pilot.now().isoformat())
+        await payments.mark_dispatch(db, payload, 'sent', provider_id)
+        steps[index] = step
+        row.status = 'completed' if index == len(outgoing)-1 else 'executing'
+        row.sent_message_id = message.id
+        session.last_reply_at = message.created_at
+        row.result = {**row.result, 'notifications': steps, 'answer': 'The payment request was accepted by WhatsApp. Payment remains pending until receipt is confirmed.'}
+        conv.last_agent_reply_at = pilot.now()
+        if conv.first_agent_response_at is None:
+            conv.first_agent_response_at = pilot.now()
+        await db.flush()
+        row.context_digest = await staff.digest(db, conv, session, cfg)
+        await db.commit()
+        try:
+            await pilot.broadcast(message, conv, staff_name=actor.name)
+        except Exception:
+            pass
     from app.services.customer_pilot_receipt_notification import notify_verified_payment
     try:
         await notify_verified_payment(db, payment.id)
     except Exception:
-        # Provider acceptance is already durable. Receipt reconciliation can
-        # recover independently; this must never turn into a second send.
         import logging
         logging.getLogger(__name__).exception('Staff payment receipt reconciliation deferred')
     return {'status': 'completed'}
@@ -232,10 +271,10 @@ async def allowed(db, conv, session, cfg, row, actor, payment, order):
         and session.revision == row.result['executed_revision'] and conv.status != ConversationStatus.CLOSED
         and staff.window_open(conv) and await staff.current(db, row, conv, session, cfg)
         and await pilot.scoped(db, cfg, conv) and payments.payment_dispatch_enabled(cfg, row.result['_payment_payload'])
-        and cfg.get('payment_mechanism', 'native') == 'native'
         and channel and channel.is_active and str(channel.id) == reviewed['channel_id']
-        and (cfg.get('native_payment') or {}).get('phone_number_id') == channel.phone_number_id
-        and (cfg.get('native_payment') or {}).get('configuration_name') == reviewed['configuration_name']
+        and (reviewed.get('mechanism', 'native') != 'native' or (
+            (cfg.get('native_payment') or {}).get('phone_number_id') == channel.phone_number_id
+            and (cfg.get('native_payment') or {}).get('configuration_name') == reviewed['configuration_name']))
         and customer and customer.phone and to_wa_send_number(customer.phone) == reviewed['recipient']
         and payment.status == TransactionStatus.PENDING and not payment.verified_at and order.total_paid == 0
         and payment.amount == Decimal(reviewed['amount_inr']) and payment.currency == 'INR'
@@ -245,11 +284,13 @@ async def allowed(db, conv, session, cfg, row, actor, payment, order):
         and order.customer_id == conv.customer_id and order.brand_id == conv.brand_id and order.conversation_id == conv.id)
 
 
-async def finish(db, conv, row, payload, step, status):
+async def finish(db, conv, row, payload, step, status, *, index=0):
     from app.services.customer_pilot_payments import mark_dispatch
     step['status'] = status
     row.status, conv.needs_attention = 'action_review_needed', True
-    row.result = {**row.result, 'notifications': [step],
+    steps = [dict(s) for s in row.result['notifications']]
+    steps[index] = step
+    row.result = {**row.result, 'notifications': steps,
         'answer': 'The request was not confirmed as sent. Review its recorded result before creating another request.'}
     await mark_dispatch(db, payload, status)
     await db.commit()

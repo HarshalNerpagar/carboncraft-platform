@@ -52,7 +52,7 @@ If only a hi/hello is known, offer an easy useful choice such as help with desig
 or the process. Do not ask 'are you interested?' or pressure them for payment.
 For consideration, use the last genuine unresolved choice. Do not invent a
 preference, urgency, stock, discount, warranty, deadline or action performed.
-For payment_help, the server has checked an existing unpaid native payment request.
+For payment_help, the server has checked an existing delivered unpaid payment request (QR or native).
 Offer help with that request if useful. Never issue another request, restate an
 amount or link, claim payment was received, or imply a failed/undelivered request arrived.
 No prices, numbers, links, attachments, payments, orders or tool actions in this

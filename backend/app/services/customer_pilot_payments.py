@@ -131,10 +131,15 @@ async def payment_context(db, conv):
                 'total_inr': str(order.amount), 'received_inr': str(order.total_paid),
                 'balance_inr': str(order.balance_due), 'service': order.service_type.value}
     order = await db.get(Order, payment.order_id)
+    from app.services.customer_pilot_direct_qr import active_presentation
+    meta = payment.gateway_response or {}
+    direct = active_presentation(meta) == 'direct_upi_qr'
     return {'address_required': bool(payment.verified_at and order and not order.shipping_address),
             'status': payment.status.value, 'verified': payment.verified_at is not None,
             'purpose': payment.payment_type.value, 'amount_inr': str(payment.amount),
-            'dispatch_state': (payment.gateway_response or {}).get('dispatch_state'),
+            'dispatch_state': meta.get('direct_qr', {}).get('image_state') if direct else meta.get('dispatch_state'),
+            'mechanism': active_presentation(meta),
+            'verification': 'team_confirms_receipt' if direct or meta.get('mechanism') == 'manual_upi_qr' else 'provider',
             'fulfilment': 'held_for_staff_review' if (payment.gateway_response or {}).get('pilot', {}).get('fulfilment_hold') else 'awaiting_details_and_design_approval',
             'order_number': order.order_number, 'order_status': order.status.value,
             'details_submitted': order.card_details_submitted_at is not None,
@@ -154,6 +159,9 @@ async def request_delivery_context(db, conv):
     if not payment:
         return {'state': 'not_created', 'request_sent': False, 'delivery_confirmed': False}
     meta = payment.gateway_response or {}
+    from app.services.customer_pilot_direct_qr import active_presentation
+    if active_presentation(meta) == 'direct_upi_qr':
+        meta = {**meta, 'dispatch_state': meta['direct_qr']['image_state'], 'whatsapp_message_id': meta['direct_qr'].get('image_provider_id')}
     message = await db.scalar(select(Message).where(Message.conversation_id == conv.id,
         Message.sender_type != SenderType.CUSTOMER,
         Message.whatsapp_message_id == meta['whatsapp_message_id']).limit(1)) if meta.get('whatsapp_message_id') else None
@@ -235,6 +243,9 @@ async def apply_verified_order_workflow(db, payment, order, conversation):
 
 
 def existing_request_notice(payment):
+    from app.services.customer_pilot_direct_qr import active_presentation
+    if active_presentation(payment.gateway_response or {}) == 'direct_upi_qr':
+        return 'Please use the payment QR shared above. After paying, share the screenshot so our team can confirm receipt.'
     expiry = (payment.gateway_response or {}).get('hosted', {}).get('expires_at')
     if expiry and expiry <= datetime.now(timezone.utc).timestamp():
         return 'Your earlier payment link has expired. Our team will check its payment status before replacing it.'
@@ -250,11 +261,62 @@ def hosted_enabled(cfg):
 
 
 def payment_dispatch_enabled(cfg, payload):
-    setup = 'hosted_payment' if payload.get('_hosted_payment') else 'native_payment'
+    setup = 'direct_qr' if payload.get('_direct_qr') or payload.get('_qr_text') else 'hosted_payment' if payload.get('_hosted_payment') else 'native_payment'
     return bool(cfg.get('real_payments') and cfg.get(setup, {}).get('ready'))
 
 
-def review_payload(run, quote, address, *, native=False):
+def method_config(cfg, requested=None):
+    """QR is the configured default; alternatives are explicit model decisions."""
+    if requested and cfg.get('payment_mechanism') == 'direct_upi_qr':
+        return {**cfg, 'payment_mechanism': requested}
+    return cfg
+
+
+async def switch_qr_alternative(db, cfg, conv, session, run, payment, quote, prepared):
+    """Keep one order/advance when a QR customer explicitly asks for card/native.
+
+    A direct QR has no provider payable to cancel. Its immutable recipient stays
+    in the audit; a later QR receipt still uses the manual reconciliation path.
+    Never replace an attempted provider operation or reuse paid money.
+    """
+    order = await db.scalar(select(Order).where(Order.id == payment.order_id).with_for_update().execution_options(populate_existing=True))
+    payment = await db.scalar(select(Payment).where(Payment.id == payment.id).with_for_update().execution_options(populate_existing=True))
+    meta = payment.gateway_response or {}
+    if (payment.status != TransactionStatus.PENDING or payment.verified_at or meta.get('manual_receipt_recorded')
+        or order.total_paid or order.awaiting_payment_verification or order.flagged_for_review
+        or order.conversation_id != conv.id or order.customer_id != conv.customer_id or order.brand_id != conv.brand_id
+        or order.status != OrderStatus.PENDING or not same_quote_spec(meta.get('quote', {}).get('spec'), quote.spec)
+        or payment.amount != Decimal(quote.pay_now_paise) / 100 or order.amount != Decimal(quote.total_paise) / 100
+        or meta.get('direct_qr', {}).get('image_state') != 'sent'
+        or meta.get('direct_qr', {}).get('text_state') in {'attempting', 'unknown'}
+        or payment.payment_link_id or payment.razorpay_payment_id):
+        return None, 'The current order or payment needs review before changing payment methods.'
+    mechanism = prepared.get('mechanism')
+    if mechanism not in {'hosted_link', 'native'} or not payment_dispatch_enabled(cfg, {'_hosted_payment': mechanism == 'hosted_link'}):
+        return None, 'The requested payment option needs a setup check.'
+    hosted = mechanism == 'hosted_link'
+    if hosted:
+        payload = {'type': 'text', 'text': {'body': 'Preparing your payment link.', 'preview_url': False}, '_hosted_payment': True}
+    else:
+        from app.services.customer_pilot_payment_payload import build_payment_payload
+        native = cfg.get('native_payment') or {}
+        channel = await db.get(Channel, conv.channel_id)
+        customer = await db.get(Customer, conv.customer_id)
+        if not native.get('deferred_address_ready') or native.get('phone_number_id') != channel.phone_number_id or quote.spec.payment_plan == 'full':
+            return None, 'This WhatsApp payment option needs a setup check; our team can help with the payment link.'
+        payload = build_payment_payload(quote=quote, customer_phone=to_wa_send_number(customer.phone), address=None,
+            payment_configuration=native['configuration_name'], reference_id=payment.bank_reference,
+            order_number=order.order_number, expires_at=datetime.now(timezone.utc)+timedelta(hours=24),
+            now=datetime.now(timezone.utc), fulfilment_hold=False, allow_deferred_address=True, **native.get('product', {}))
+        for key in ['to', 'messaging_product', 'recipient_type']:
+            payload.pop(key, None)
+    payment.gateway_response = {**meta, 'mechanism': mechanism, 'active_presentation': mechanism, 'dispatch_state': 'prepared',
+        'method_changed_from': 'direct_upi_qr', 'whatsapp_message_id': None,
+        **({'hosted': {'creation_state': 'prepared', 'expires_at': int((datetime.now(timezone.utc)+timedelta(hours=24)).timestamp())}} if hosted else {})}
+    return {**payload, '_payment_id': str(payment.id)}, None
+
+
+def review_payload(run, quote, address, *, native=False, direct=False):
     spec = quote.spec
     service = 'Self-transfer' if spec.service == 'self' else 'Full service'
     design = product_name(spec) if spec.mx_variant else 'Your customised design' if spec.custom else 'Our design with your details'
@@ -267,7 +329,7 @@ def review_payload(run, quote, address, *, native=False):
         body += (f"\n\nDeliver to: {address.name}, {address.address_line1}, "
                  + (f"{address.address_line2}, " if address.address_line2 else "")
                  + f"{address.city}, {address.state} {address.postal_code}.")
-    body += ("\n\nShall I send the WhatsApp payment request?" if native else "\n\nShall I send the payment link?") if not address else "\n\nReply *Confirm payment* to receive a real payment request."
+    body += ("\n\nShall I send the payment QR?" if direct else "\n\nShall I send the WhatsApp payment request?" if native else "\n\nShall I send the payment link?") if not address else "\n\nReply *Confirm payment* to receive a real payment request."
     return {'type': 'text', '_payment_offer': str(run.id), 'text': {'body': body, 'preview_url': False}}
 
 
@@ -281,14 +343,18 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote):
         prior_spec = (previous.gateway_response or {}).get('quote', {}).get('spec')
         if quote and prior_spec and not same_quote_spec(prior_spec, quote.spec):
             return None, 'There is an earlier payment request for different order details. Our team will check it before changing the amount.'
+        if cfg.get('payment_mechanism') == 'direct_upi_qr':
+            from app.services.customer_pilot_direct_qr import prepare
+            from app.models.customer_pilot import PilotSession
+            return await prepare(db, cfg, conv, await db.get(PilotSession, run.session_id), run, previous, quote)
         return None, existing_request_notice(previous)
     if cfg.get('production_orders') and await active_existing_order(db, conv):
         return None, 'You already have an order with us. Our team will check it before creating another payment request.'
-    if not cfg.get('hosted_payment' if hosted_enabled(cfg) else 'native_payment', {}).get('ready'):
+    if not cfg.get('direct_qr' if cfg.get('payment_mechanism') == 'direct_upi_qr' else 'hosted_payment' if hosted_enabled(cfg) else 'native_payment', {}).get('ready'):
         return None, 'The payment request is not available yet; our team needs to complete its setup.'
     if not quote:
         return None, 'Please confirm the card and service you would like so I can show the correct advance.'
-    if not hosted_enabled(cfg) and not proposal.shipping_address and quote.spec.payment_plan == 'full':
+    if cfg.get('payment_mechanism', 'native') == 'native' and not proposal.shipping_address and quote.spec.payment_plan == 'full':
         from app.models.customer_pilot import PilotTask
         if not await db.scalar(select(PilotTask.id).where(PilotTask.session_id == run.session_id,
             PilotTask.kind == 'payment_review', PilotTask.status == 'open').limit(1)):
@@ -297,11 +363,11 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote):
             conv.needs_attention = True
         return None, (f"We can confirm your order with {_inr(quote.deposit_paise + quote.pickup_fee_paise)} advance first,"
             " with the remaining amount once your card is ready. Our team can help if you prefer full payment.")
-    if not hosted_enabled(cfg) and not proposal.shipping_address and not cfg.get('native_payment', {}).get('deferred_address_ready'):
+    if cfg.get('payment_mechanism', 'native') == 'native' and not proposal.shipping_address and not cfg.get('native_payment', {}).get('deferred_address_ready'):
         return None, 'The WhatsApp payment setup is being checked. No payment request has been sent.'
-    address = None if hosted_enabled(cfg) else proposal.shipping_address
-    payload = review_payload(run, quote, address, native=not hosted_enabled(cfg))
-    run.proposal = {**run.proposal, '_payment_offer': {'address': address.model_dump() if address else None, 'quote': quote.spec.model_dump(), 'mechanism': 'hosted_link' if hosted_enabled(cfg) else 'native'}}
+    address = None if cfg.get('payment_mechanism') in {'hosted_link', 'direct_upi_qr'} else proposal.shipping_address
+    payload = review_payload(run, quote, address, native=not hosted_enabled(cfg), direct=cfg.get('payment_mechanism') == 'direct_upi_qr')
+    run.proposal = {**run.proposal, '_payment_offer': {'address': address.model_dump() if address else None, 'quote': quote.spec.model_dump(), 'mechanism': cfg.get('payment_mechanism', 'native')}}
     return payload, None
 
 
@@ -393,6 +459,11 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
     await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
     previous = await prior_payment(db, conv)
     if previous:
+        if prepared.get('mechanism') == 'direct_upi_qr':
+            from app.services.customer_pilot_direct_qr import prepare
+            return await prepare(db, cfg, conv, session, run, previous, quote)
+        if (previous.gateway_response or {}).get('mechanism') == 'direct_upi_qr':
+            return await switch_qr_alternative(db, cfg, conv, session, run, previous, quote, prepared)
         return None, (verified_payment_notice(previous, await db.get(Order, previous.order_id))
             if previous.status == TransactionStatus.SUCCESS and previous.verified_at else existing_request_notice(previous))
     existing_order, conflict = await payment_order_disposition(db, conv, quote)
@@ -405,16 +476,23 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
         if conflict or not existing_order or existing_order.id != existing_id:
             return None, conflict or 'The existing order changed while preparing payment. Our team will review it.'
     quote = compute_quote(QuoteSpec.model_validate(prepared['quote']))
+    direct = prepared.get('mechanism') == 'direct_upi_qr'
     hosted = prepared.get('mechanism') == 'hosted_link'
-    if not payment_dispatch_enabled(cfg, {'_hosted_payment': hosted}):
+    if direct:
+        from app.services.customer_pilot_direct_qr import profile_for
+        try:
+            await profile_for(db, conv)
+        except ValueError:
+            return None, 'The receiving QR needs a setup check.'
+    if not payment_dispatch_enabled(cfg, {'_hosted_payment': hosted, '_direct_qr': direct}):
         return None, 'The payment connection needs a setup check.'
     deferred_native = not hosted and prepared.get('address') is None and cfg.get('native_payment', {}).get('deferred_address_ready') is True
-    if not hosted and prepared.get('address') is None and (not deferred_native or quote.spec.payment_plan == 'full'):
+    if not hosted and not direct and prepared.get('address') is None and (not deferred_native or quote.spec.payment_plan == 'full'):
         return None, 'Our team needs to check this payment setup. No new payment request has been sent.'
-    address = None if hosted or deferred_native else ShippingAddress.model_validate(prepared['address'])
+    address = None if hosted or direct or deferred_native else ShippingAddress.model_validate(prepared['address'])
     channel = await db.get(Channel, conv.channel_id)
     native = cfg.get('native_payment', {})
-    if not hosted and native.get('phone_number_id') != channel.phone_number_id:
+    if not hosted and not direct and native.get('phone_number_id') != channel.phone_number_id:
         return None, 'The payment sender needs a setup check. No payable request was created.'
     customer = await db.get(Customer, conv.customer_id)
     order_id, payment_id = existing_order.id if existing_order else uuid4(), uuid4()
@@ -430,7 +508,9 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
     reference = ('CCA' if production else 'CCP') + payment_id.hex
     from app.services.customer_pilot_payment_payload import build_payment_payload
     current = datetime.now(timezone.utc)
-    if hosted:
+    if direct:
+        payload = {}
+    elif hosted:
         payload = {'type': 'text', 'text': {'body': 'Preparing your payment link.', 'preview_url': False}, '_hosted_payment': True}
     else:
         payload = build_payment_payload(quote=quote, customer_phone=to_wa_send_number(customer.phone), address=address,
@@ -469,7 +549,7 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
             'channel_id':str(conv.channel_id), 'customer_id':str(conv.customer_id),
             'quote_run_id':str(offer.id), 'fulfilment_hold':not production, 'production_order':production},
             'quote': {**asdict(quote), 'spec':quote.spec.model_dump()}, 'dispatch_state':'prepared',
-            'mechanism': 'hosted_link' if hosted else 'native',
+            'mechanism': 'direct_upi_qr' if direct else 'hosted_link' if hosted else 'native',
             **({'hosted': {'creation_state': 'prepared', 'expires_at': int((current + timedelta(hours=24)).timestamp())}} if hosted else {})},
         notes='WhatsApp order advance; collect secure details after verified payment' if production else 'Founder pilot payment; hold fulfilment for review')
     if not existing_order:
@@ -477,6 +557,9 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
         await db.flush()
     db.add(payment)
     await db.flush()
+    if direct:
+        from app.services.customer_pilot_direct_qr import prepare
+        return await prepare(db, cfg, conv, session, run, payment, quote)
     # Destination is always re-bound by pilot.dispatch, never taken from a model.
     for key in ['to', 'messaging_product', 'recipient_type']:
         payload.pop(key, None)
@@ -515,11 +598,17 @@ async def payment_dispatch_blocker(db, conv, session, run, payload, *, expected_
         or order.status != OrderStatus.PENDING or order.payment_status != PaymentStatus.PENDING
         or order.awaiting_payment_verification):
         return 'payment_or_order_no_longer_unpaid'
-    if metadata.get('dispatch_state') != expected_state:
+    from app.services.customer_pilot_direct_qr import is_qr, blocker
+    qr = is_qr(payload)
+    if qr:
+        reason = await blocker(db, conv, session, payload, payment, order, expected_state)
+        if reason:
+            return reason
+    elif metadata.get('dispatch_state') != expected_state:
         return 'payment_dispatch_already_attempted'
     if (payment.currency != 'INR' or order.currency != 'INR' or order.market != 'IN'
         or order.shipping_country != 'IN'
-        or bool(payload.get('_hosted_payment')) != (metadata.get('mechanism') == 'hosted_link')):
+        or (not qr and bool(payload.get('_hosted_payment')) != (metadata.get('mechanism') == 'hosted_link'))):
         return 'payment_mechanism_changed'
     probe = binding.get('receipt_probe') is True
     if probe:
@@ -547,7 +636,7 @@ async def payment_dispatch_blocker(db, conv, session, run, payload, *, expected_
             or (quote.spec.mx_variant and binding.get('production_order') and order.card_design != product_name(quote.spec))
             or any(metadata['quote'].get(key) != getattr(quote, key) for key in ('total_paise', 'pay_now_paise', 'balance_paise'))):
             return 'payment_terms_changed'
-    if not payload.get('_hosted_payment'):
+    if not qr and not payload.get('_hosted_payment'):
         parameters = payload.get('interactive', {}).get('action', {}).get('parameters', {})
         if (parameters.get('reference_id') != payment.bank_reference
             or parameters.get('currency') != payment.currency
@@ -562,6 +651,9 @@ async def mark_dispatch(db, payload, state, provider_id=None):
         return
     payment = (await db.execute(select(Payment).where(Payment.id == UUID(payload['_payment_id'])).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
     if payment:
+        from app.services.customer_pilot_direct_qr import is_qr, mark
+        if is_qr(payload):
+            return await mark(db, payment, payload, state, provider_id)
         metadata = dict(payment.gateway_response or {})
         if payload.get('_hosted_payment') and state == 'attempting' and not payment.payment_link_id:
             metadata['hosted'] = {**metadata.get('hosted', {}), 'creation_state': 'attempting'}

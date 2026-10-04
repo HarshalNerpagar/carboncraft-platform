@@ -54,7 +54,7 @@ export interface MiraWaitingDesk {
     assigned_to: string | null; handling: MiraHandling; last_inbound_at: string | null; needs_attention: boolean }[];
 }
 const path = (id: string) => `/conversations/${id}/mira`;
-const reviewHeaders = { 'X-Mira-Review-Version': '3' };
+const reviewHeaders = { 'X-Mira-Review-Version': '4' };
 export const miraApi = {
   waiting: async (signal?: AbortSignal): Promise<MiraWaitingDesk> =>
     (await api.get('/customer-pilot/handback-waiting', { signal })).data,

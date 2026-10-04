@@ -2,7 +2,7 @@
 import hashlib
 import json
 
-VERSION = 3
+VERSION = 4
 UPDATE_MESSAGE = 'A dashboard update is available. Reload this page to review the complete task. Your saved request is unchanged.'
 
 

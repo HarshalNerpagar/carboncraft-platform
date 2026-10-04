@@ -320,7 +320,7 @@ async def _source_delivery(db, f):
 
 
 async def _payment_help_context(db, cfg, conv, session):
-    """Only a real unchanged unpaid native request supports payment assistance.
+    """Only a real unchanged unpaid payment request supports payment assistance.
 
     This never creates/retries a request or verifies money. Reuse the existing
     ledger/binding validator rather than maintaining looser payment assumptions.
@@ -335,7 +335,10 @@ async def _payment_help_context(db, cfg, conv, session):
     if not payment:
         return None
     meta = payment.gateway_response or {}
-    if (meta.get('mechanism') != 'native' or meta.get('dispatch_state') != 'sent'
+    from app.services.customer_pilot_direct_qr import active_presentation
+    method = active_presentation(meta)
+    qr = (meta.get('direct_qr') or {}) if method == 'direct_upi_qr' else {}
+    if (method not in {'native', 'direct_upi_qr'} or (qr.get('image_state') if qr else meta.get('dispatch_state')) != 'sent'
         or (meta.get('pilot') or {}).get('fulfilment_hold')
         or payment.status != TransactionStatus.PENDING or payment.verified_at):
         return None
@@ -350,7 +353,7 @@ async def _payment_help_context(db, cfg, conv, session):
     delivery = await request_delivery_context(db, conv)
     if not delivery.get('request_sent'):
         return None
-    outbound = await db.scalar(select(Outbound).where(Outbound.provider_id == meta.get('whatsapp_message_id'),
+    outbound = await db.scalar(select(Outbound).where(Outbound.provider_id == (qr.get('image_provider_id') if qr else meta.get('whatsapp_message_id')),
         Outbound.payload['_payment_id'].astext == str(payment.id), Outbound.status == 'sent').limit(1))
     if not outbound:
         return None

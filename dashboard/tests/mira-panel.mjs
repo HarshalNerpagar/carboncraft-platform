@@ -27,9 +27,9 @@ try{
    else if(p==='/conversations/counts')data={all:1,unassigned:1,ad_slugs:[]};else if(p==='/conversations')data={items:[conv],total:1,page:1,total_pages:1};else if(p==='/conversations/chat-test')data=conv;
    else if(p==='/customer-pilot/followups/followup-test/cancel'){state.followups[0].status='cancelled';state.followups[0].terminal_reason='staff_cancelled';data={status:'cancelled'};}
    else if(p==='/conversations/chat-test/mira'){
-    assert.equal(req.headers()['x-mira-review-version'],'3');
+    assert.equal(req.headers()['x-mira-review-version'],'4');
     for(const entry of state.entries)if(entry.result?.action_preview){entry.result.review_token ||= 'synthetic-review-'+entry.id;if(entry.id!=='auto-receipt-test'&&entry.result.receipt_evidence===undefined)entry.result.receipt_evidence={status:'not_found'};}
-    data={...state,review_contract:state.review_contract || {version:3,compatible:true}};
+    data={...state,review_contract:state.review_contract || {version:4,compatible:true}};
    }
    else if(p==='/conversations/chat-test/mira/handler')data={state:state.owner==='pilot'?'mira':'paused',label:state.owner==='pilot'?'Mira handling':'Mira paused',detail:'Current owner from the server',assigned_to:null,needs_attention:true,checked_at:time};
    else if(p.endsWith('/read-receipt')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.result.receipt_evidence={status:'matched',source_message_id:'receipt-image',reference:'619512345678',observed_amount_paise:199999,payment_state:'success'};entry.result.review_token='read-receipt-token';data={status:'queued'};}
@@ -39,7 +39,7 @@ try{
     const body=req.postDataJSON();
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
     else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
-   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){assert.equal(req.headers()['x-mira-review-version'],'3');assert(req.postDataJSON().review_token);const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
+   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){assert.equal(req.headers()['x-mira-review-version'],'4');assert(req.postDataJSON().review_token);const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
    else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
    else if(p.endsWith('/revoke')){state.guidance=[];data={status:'revoked'};}
    else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
@@ -137,10 +137,11 @@ try{
  await page.getByRole('button',{name:'Context & tasks'}).click();await button('Assign a task to Mira').click();await page.getByLabel('Task instruction to Mira').waitFor();await page.getByLabel('Mira request type').selectOption('draft');
 
  // A request to pay is an explicit reviewed action, never a receipt or a text-only draft.
- state.entries.unshift({id:'advance-test',kind:'draft',content:'Send the customer the advance request. They already asked for the QR.',status:'ready',author:actor.name,created_at:time,result:{answer:'Review the advance, total and remaining balance. Nothing was sent.',draft:'',action_preview:{kind:'send_advance_request',order_number:null,amount_inr:'1400',total_inr:'4899',pickup_fee_inr:'400',product:'Your customised metal card',service:'full',payment_plan:'advance',paid_before_inr:'0',paid_after_inr:'0',balance_after_inr:'3499',status_before:'not_created',status_after:'pending',method:'WhatsApp Review and Pay',send_details:false}}});
+ state.entries.unshift({id:'advance-test',kind:'draft',content:'Send the customer the advance request. They already asked for the QR.',status:'ready',author:actor.name,created_at:time,result:{answer:'Review the advance, total and remaining balance. Nothing was sent.',draft:'',action_preview:{kind:'send_advance_request',order_number:null,amount_inr:'1400',total_inr:'4899',pickup_fee_inr:'400',product:'Your customised metal card',service:'full',payment_plan:'advance',paid_before_inr:'0',paid_after_inr:'0',balance_after_inr:'3499',status_before:'not_created',status_after:'pending',method:'UPI QR',send_details:false}}});
  await button('Close Mira panel').click();await open();
  const advanceRegion=page.getByRole('region',{name:'Task review for new order'});
- await advanceRegion.getByRole('heading',{name:'Send WhatsApp advance request'}).waitFor();
+ await advanceRegion.getByRole('heading',{name:'Send UPI QR'}).waitFor();
+ await advanceRegion.getByText(/Sends the blue QR image alone, then the payment explanation as a separate message/).waitFor();
  await advanceRegion.getByText('New order created when you approve',{exact:true}).waitFor();
  for(const amount of ['₹1,400.00','₹4,899.00','₹400.00','₹3,499.00'])await advanceRegion.getByText(amount,{exact:true}).waitFor();
  assert.equal(await advanceRegion.getByRole('checkbox').count(),0);
@@ -253,11 +254,11 @@ try{
  assert.equal(await page.getByLabel('Bank transaction reference / UTR').inputValue(),'');
  assert.equal(writes.length,writesBeforeUnknown);
  // A future server contract gives a visible reload path and disables mutations.
- state.review_contract={version:4,compatible:false};
+ state.review_contract={version:5,compatible:false};
  await page.getByRole('alert').filter({hasText:'A dashboard update is available.'}).waitFor();
  assert(await button('Ask Mira').isDisabled());
  assert(await button('Create order, record receipt & send details').isDisabled());
- state.review_contract={version:3,compatible:true};state.entries=state.entries.filter(e=>e.id!==unknown.id);
+ state.review_contract={version:4,compatible:true};state.entries=state.entries.filter(e=>e.id!==unknown.id);
  operation.status='completed';
 
  // Existing ready tasks read once; extraction alone never records a payment or sends.

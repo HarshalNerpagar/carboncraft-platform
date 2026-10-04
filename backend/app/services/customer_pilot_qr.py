@@ -1,4 +1,4 @@
-"""Deterministic branded QR artwork for the founder trial; not a checkout route.
+"""Deterministic branded QR artwork for trials and order-bound checkout.
 
 Direct UPI embeds a suggested amount, not an enforced amount or receipt proof.
 Provider fixed-amount QRs require a separately activated provider integration.
@@ -56,7 +56,8 @@ def validate_fixed_qr(response: dict, request: dict) -> None:
 
 def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
                            reference: str, logo_path: Path, font_dir: Path,
-                           theme: str = "gold") -> bytes:
+                           theme: str = "gold", order_number: str | None = None,
+                           payment_label: str = "ADVANCE") -> bytes:
     """Render a legible PNG with an exact UPI QR. Explicitly a test, not an order."""
     uri = direct_upi_uri(upi_id=upi_id, recipient=recipient,
                          amount_paise=amount_paise, reference=reference)
@@ -113,7 +114,7 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
         amount_size -= 1
     d.text((972-d.textlength(amount, font=font(amount_size, True)), 271), amount,
            font=font(amount_size, True), fill=dark)
-    label = "TEST PAYMENT"
+    label = payment_label if order_number else "TEST PAYMENT"
     d.text((970-d.textlength(label, font=font(16, True)), 365), label,
            font=font(16, True), fill=muted)
     d.line((104, 427, 976, 427), fill=colors["divider"], width=1)
@@ -131,7 +132,7 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
     centered("On the same phone? Choose this image from your gallery.", 1290, 21, muted)
     centered("carboncraft.in", 1400, 26, "#F5F3EA", True)
     centered("Questions? WhatsApp +91 89990 10753", 1445, 20, colors["footer"])
-    centered("Test only · No card order", 1480, 16, colors["footer"])
+    centered(order_number or "Test only · No card order", 1480, 16, colors["footer"])
     out = BytesIO()
     frame.save(out, format="PNG", optimize=True)
     return out.getvalue()

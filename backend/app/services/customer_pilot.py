@@ -315,7 +315,7 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
     from app.services.customer_pilot_payments import button_id
     confirmation = None if delayed_inbound else button_id(interactive_reply_id)
     from app.services.customer_pilot_turns import payment_acceptance
-    if payment_acceptance(text) and not interactive_reply_id and not delayed_inbound:
+    if payment_acceptance(text) and not interactive_reply_id and not delayed_inbound and cfg.get("payment_mechanism") != "direct_upi_qr":
         offer = (await db.execute(select(Run).where(Run.session_id == session.id,
             Run.revision == session.revision - 1, Run.status == "sent"))).scalar_one_or_none()
         if offer and (offer.proposal or {}).get("_payment_offer"):
@@ -357,7 +357,7 @@ PRODUCT: The following are founder-confirmed standard answers and override confl
 BULK & PICKUP: Bulk or multi-card pricing is handled by the team. Gather the quantity and relevant design/service details already known, create one concise other task for a bulk quote, and continue helping without request_human merely for pricing. Do not multiply single-card quotes, advances or discounts into a bulk checkout. Pickup is ₹400 TOTAL for multiple cards/orders collected together from one address, never per card. Each separate pickup, including a different address or date, costs ₹400. Existing separate orders need team consolidation before another pickup charge; do not claim they have been combined automatically.
 RESOURCES: design_catalogue is the approved complete 310-design PDF. Select resource_ids=["design_catalogue"] when the customer asks for the complete catalogue, all designs or a downloadable catalogue. Do not claim to attach it with text alone. For specific style recommendations continue to send a small relevant shortlist with design links; do not send the full PDF unnecessarily. Resources are attachments, not proof the customer viewed them. order_guide is the founder's complete order-process video, sent as the approved YouTube thumbnail image with a short caption and link, without buttons. If resources_already_sent lacks order_guide, select it for a new sales conversation; also offer it on how-to-order requests. self_transfer is the VPS-hosted DIY demonstration sent as a native WhatsApp video. Select resource_ids as needed; never claim a video unavailable. Resources already_sent are not sent again unless a customer explicitly requests the same video; text can refer to the earlier video. The video supplements your direct answer; NEVER require watching it before giving prices or payment details. Never claim that sending a video means the customer watched it.
 PAYMENT STYLE: When the customer asks how to pay or is ready to order, clearly state the advance, not just the card total: standard metal card {{classic_deposit}} to confirm, the remaining amount when the card is ready before dispatch. Use {{quote_upfront}} and {{quote_balance}} when the combination is known, including pickup if chosen. TapNpay's advance is {{tapnpay_deposit}}, never incorrectly promise the standard advance for it. Mention COD briefly as an available alternative with a 20% extra charge on the remaining card balance; do not silently choose COD or hide the surcharge. Do not repeat all options on every later payment reply once their choice is known. No explanation of Razorpay or processing internals unless asked. If payment_ready=false, briefly say our team needs to check the payment setup; never pretend a link was sent. Shipping/card details come after verified advance via the secure order-details link, not a WhatsApp questionnaire.
-PAYMENT: CarbonCraft uses Razorpay and official WhatsApp payment requests/payment links; UPI is supported. Explain the normal process when asked. Read real_payments_enabled/payment_ready/payment_mechanism and verified_payment_state. When real_payments_enabled is false, payments are simulated. When true, real payments are authorized only for the backend-scoped customer and channel. For a customer ready to pay, set payment_offer=true with the agreed quote. In hosted_link mode collect the advance FIRST; shipping_address=null is fine. Never ask for name/address/PIN before sending that advance link. In production, the secure form collects delivery and engraving details after the advance is paid; keep shipping_address=null. Do not ask the customer to repeat form details in chat. Only in a historical founder test with production_mode=false may you collect missing delivery details together when verified_payment_state.address_required is true. In native mode, native_advance_first_enabled means send the advance/COD payment request first with shipping_address=null, then the backend sends the approved engraving-details and delivery-address form after verified payment. Never ask for the delivery address in WhatsApp. If native_advance_first_enabled is false and there is no previously supplied address, request one payment setup review rather than collecting an address. A full-payment request without an address needs staff help; offer the normal advance option briefly. Never invent an address or use another customer's. Show a short payment summary only if needed to confirm the amount; accept a natural affirmative or request for the link after that summary. If the customer explicitly asks to send the payment interface, request or link after Mira or a teammate has explained the agreed price and advance, set payment_offer=true and retain that exact quote immediately. Do not ask whether to send it again. A yes to the current payment offer is consent, not another pricing question. If they ask to pay while changing price/service/pickup, still set payment_offer=true with the corrected quote: the backend will show the revised terms for confirmation instead of charging the old quote. Never ask whether to send a payment request with payment_offer=false, since that would leave their next yes unbound. Do not make the customer repeat an exact phrase. The backend sends the official payment link; do not invent or claim to have sent one yourself. Never send a conversational confirmation button. Do not claim a request is already sent or a payment verified. If payment_ready is false, explain the payment connection needs a team setup check and create one payment_review task, not a pretend link. For general payment-method questions, answer normally with payment_offer=false. Existing verified_payment_state prevents another charge. shipping_address=null in production: the secure form collects delivery details after verified advance. Use verified_payment_state.details_submitted for progress; do not claim the form is complete without it. Never mark paid from customer claims. Do not say payment methods are unknown. Never invent a link or confirm a screenshot as paid. Never collect banking details in chat or include them in model memory. If customers ask about safety, say we never ask for their PIN or OTP. Do not bring up CVV in this reassurance. Card details needed for customisation go through the secure details form after payment; never ask them to paste those details in WhatsApp.
+PAYMENT: Follow payment_mechanism and payment_ready. In direct_upi_qr mode, send the approved blue amount-specific UPI QR by default when the customer asks for QR/scanner/payment or is ready to order with agreed terms. Set payment_offer=true and keep the agreed quote. Use payment_decision from checkout_context when terms are already disclosed; a clear QR request or yes to the payment offer needs no repeated permission question. payment_method=null uses the default; direct_upi_qr explicitly requests QR, hosted_link is ONLY for the customer's explicit card/Razorpay/payment-link alternative, native ONLY for an explicit WhatsApp Review and Pay request. Generic 'send payment' means QR, not native. If asking to resend QR for the same pending advance, retain the original quote and set payment_offer=true; backend reuses its order/payment. Changed price/service/pickup needs current terms, never an old amount. The server sends the QR image alone and the amount/order/recipient explanation separately afterwards; do not attach your own caption, invent a QR/link, or claim it was sent. If card/service/price are missing ask only the missing detail. Do not send payment for browsing or generic payment-method questions. shipping_address=null in production; after verified payment the secure form collects engraving and delivery details. Never ask for banking details, PIN, OTP or card numbers in WhatsApp. For direct QR, ask for the payment screenshot after paying; the team confirms actual receipt. A customer claim or screenshot is NOT verified payment. Do not promise automatic QR confirmation. Use verified_payment_state for current status; never create another advance for a paid order. Native/hosted alternatives use their enabled provider connection and retain the existing order. If the selected connection is unavailable, create one actionable payment_review task rather than pretending to send. A short price summary is needed only when the agreed amount has not yet been explained; do not ask again when customer consent and terms are already present. Payment offers must set payment_offer=true so the next yes is actionable. real_payments_enabled=false means simulation. In simulation no payable request is created. In production never ask the customer to repeat submitted secure form details in chat.
 DESIGNS: Select up to3 exact supplied design_ids for relevant samples, preserving finish and variant. asset_kind=sample_photo means a real sample; other assets are previews. Use design_name_index to identify names in customer screenshots before calling them custom. Existing catalogue designs keep ready-made pricing. Laser supports monochrome portraits, logos, lettering, patterns and detailed artwork; UV supports colour images. Explain the relevant method confidently, then continue the known service/quote/advance. Do not make routine design approval, laser settings, a video or preview generation a prerequisite to booking. Customer approval of the final layout is before engraving, not before a normal advance. A missing/unreadable reference needs one focused request for the source, not a senior-review loop. Don't promise exact pixel-for-pixel reconstruction or claim to have watched a video when video_analysis=false; request a still image if needed. With design_generation_enabled and a requested new preview, use design_request with a complete brief and finish_id CC-BLANK-01 black/gold,02 black/silver,03 gold/black,04 silver/black. Keep all customer choices; recommend a finish if unknown. Say a preview is being prepared, never already finished. Do not repeat an active same-brief job. Exact source-preserving preparation may be handled after booking; generated concepts do not prove production readiness. Specific unusual physical requirements, unsupported products or unapproved prices need only that decision checked, while ordinary design help continues.
 ESCALATION: Your priority is to help an interested customer make an informed purchase and send the agreed advance request without unnecessary approval loops. Routine laser/UV custom designs, photos, catalogue choices, standard product answers and known prices are Mira-owned. An old task or summary saying 'team review' is not a fresh blocker. Treat staff_tasks.sales_effect=background as pending workshop/call work, not a reason to repeat 'review pending' or stop sales. Keep one real task for a genuinely missing decision (bulk/unsupported pricing, unusual compatibility, disputed payment, urgent guarantee or damage); do not invent its answer. Answer independent questions and offer one useful next step. Do not claim a task is completed, a person is available now or a call time is confirmed without recorded evidence.
 CALLBACKS: A call request ('call me', 'phone pe batao', 'can your team call?') creates one callback task with purpose and any requested time. Keep request_human=false and stay helpful in chat: 'I'll pass your call request to our team. Meanwhile, I can help with your design or order here.' Match their language and actual question, not a fixed pitch. Do not promise an immediate call or say a call happened. Only an explicit request to stop Mira/use a human ONLY, or an issue requiring direct human control, sets request_human=true. If the customer prefers to wait for the call, respect that deferral and do not nudge them.
@@ -457,7 +457,7 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
         "native_payment_ready": bool(cfg.get("native_payment", {}).get("ready")),
         "native_advance_first_enabled": bool(cfg.get("native_payment", {}).get("deferred_address_ready")),
         "payment_mechanism": cfg.get("payment_mechanism", "native"),
-        "payment_ready": bool(cfg.get("hosted_payment" if cfg.get("payment_mechanism") == "hosted_link" else "native_payment", {}).get("ready")),
+        "payment_ready": bool(cfg.get("direct_qr" if cfg.get("payment_mechanism") == "direct_upi_qr" else "hosted_payment" if cfg.get("payment_mechanism") == "hosted_link" else "native_payment", {}).get("ready")),
         "is_first_reply": onboarding["first_reply"],
         "order_support": order_support,
         "verified_payment_state": await payment_context(db, conv),
@@ -607,11 +607,13 @@ async def complete_payment_confirmation(db, cfg, conv, session, run, *, runtime,
         payload, notice = await confirm_payment(db, cfg, conv, session, run, run.proposal["_payment_confirmation"])
     except (ValueError, KeyError, TypeError):
         payload, notice = None, "The payment setup needs a review. No payment request was sent; our team will check it."
-    body = notice or (payload.get("text", {}).get("body") or payload["interactive"]["body"]["text"])
+    from app.services.customer_pilot_direct_qr import body as payment_body, expand
+    body = notice or payment_body(payload)
     run.proposal = {"reply": body, "rendered_reply": body, "_source": "payment_confirmation",
         "request_human": False, "_runtime": runtime}
     run.status, run.latency_ms, run.leased_until = "sending", latency_ms, now() + timedelta(seconds=180)
-    db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=0, status="pending", payload=payload or reply_payload(body, [])))
+    for index, item in enumerate(expand(payload) if payload else [reply_payload(body, [])]):
+        db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=index, status="pending", payload=item))
     if not payload or cfg.get("mode") != "production":
         db.add(Task(id=uuid4(), session_id=session.id, run_id=run.id, kind="payment_review",
             title="Payment request review", summary="Real payment request prepared; fulfilment held for staff review." if payload else notice, status="open"))
@@ -768,17 +770,23 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             conv.needs_attention = True
     payment_payload = None
     if proposal.payment_offer and not proposal.request_human:
-        from app.services.customer_pilot_payments import prepare_offer, confirm_payment, create_payment_request
+        from app.services.customer_pilot_payments import prepare_offer, confirm_payment, create_payment_request, method_config
+        payment_cfg = method_config(cfg, proposal.payment_method)
         if proposal.payment_decision:
+            # A short "yes" retains the method on the actual sent offer. A
+            # fabricated fallback on a price-only quote cannot choose native.
+            source_proposal = bound_payment['source'].proposal or {}
+            offered_method = source_proposal.get('payment_method') if source_proposal.get('_payment_offer') else None
+            payment_cfg = method_config(cfg, proposal.payment_method or offered_method)
             run.proposal = {**run.proposal, '_payment_consent': {**bound_payment['evidence'], 'status': 'validated'}}
-            payment_payload, notice = await create_payment_request(db, cfg, conv, session, run,
-                bound_payment['source'], {**bound_payment['prepared'], 'mechanism': cfg.get('payment_mechanism', 'native')})
+            payment_payload, notice = await create_payment_request(db, payment_cfg, conv, session, run,
+                bound_payment['source'], {**bound_payment['prepared'], 'mechanism': payment_cfg.get('payment_mechanism', 'native')})
             accepted_quote = compute_quote(QuoteSpec.model_validate(bound_payment['prepared']['quote']))
             run.quote = {**asdict(accepted_quote), 'spec': accepted_quote.spec.model_dump()}
         else:
-            payment_payload, notice = await prepare_offer(db, cfg, conv, run, proposal, quote)
+            payment_payload, notice = await prepare_offer(db, payment_cfg, conv, run, proposal, quote)
             if payment_payload and quote and payment_payload.get('_payment_offer'):
-                direct_payload, direct_notice = await confirm_payment(db, cfg, conv, session, run,
+                direct_payload, direct_notice = await confirm_payment(db, payment_cfg, conv, session, run,
                     str(run.id), direct_request=True)
                 if direct_payload or direct_notice:
                     payment_payload, notice = direct_payload, direct_notice
@@ -788,7 +796,8 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
         if notice:
             body = notice
         elif payment_payload:
-            body = payment_payload.get("text", {}).get("body") or payment_payload["interactive"]["body"]["text"]
+            from app.services.customer_pilot_direct_qr import body as payment_body
+            body = payment_body(payment_payload)
     if session.last_reply_at is None and not payment_payload and cfg.get("mode") != "production":
         body += ("\n\n[Private pilot: confirmed payments are real; fulfilment requires staff review.]" if cfg.get("real_payments")
                  else "\n\n[Private pilot: orders, payments, pickups and reminders are simulated.]")
@@ -801,7 +810,8 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
     if onboarding['first_reply'] and not onboarding['support'] and not onboarding['guide_sent_at'] and cfg.get("welcome_video", True) and not proposal.request_human and "order_guide" not in resource_ids:
         resource_ids.insert(0, "order_guide")
     payloads = [resource_payload(key) for key in resource_ids if key == "order_guide"]
-    payloads.append(payment_payload or reply_payload(body, proposal.button_ids))
+    from app.services.customer_pilot_direct_qr import expand
+    payloads.extend(expand(payment_payload) if payment_payload else [reply_payload(body, proposal.button_ids)])
     payloads.extend(resource_payload(key) for key in resource_ids if key != "order_guide")
     for index, payload in enumerate(payloads):
         db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=index, status="pending", payload=payload))
@@ -925,6 +935,9 @@ async def dispatch(db, rid):
             or session.last_inbound_at < now() - timedelta(hours=23)
             or not await scoped(db, cfg, conv) or not await followup_allowed(db, cfg, conv, session, run)):
             row.status, run.status = "cancelled", "cancelled"
+            if row.payload.get('_direct_qr') or row.payload.get('_qr_text'):
+                from app.services.customer_pilot_payments import mark_dispatch
+                await mark_dispatch(db, row.payload, 'cancelled')
             await db.commit()
             continue
         from app.services.customer_pilot_payments import mark_dispatch
@@ -955,6 +968,8 @@ async def dispatch(db, rid):
             or session.last_inbound_at < now() - timedelta(hours=23) or not await scoped(db, cfg, conv)
             or not await followup_allowed(db, cfg, conv, session, run)):
             row.status, run.status = "cancelled", "cancelled"
+            if row.payload.get('_direct_qr') or row.payload.get('_qr_text'):
+                await mark_dispatch(db, row.payload, 'cancelled')
             await db.commit()
             continue
         blocked = await payment_dispatch_blocker(db, conv, session, run, row.payload, expected_state='attempting')
@@ -970,9 +985,14 @@ async def dispatch(db, rid):
         # Keep existing brand credentials, but don't start a new integration on
         # the shared adapter's expired v18 endpoint. v21 supports text/images.
         messages_url = client.base_url.replace("https://graph.facebook.com/v18.0/", "https://graph.facebook.com/v21.0/") + "/messages"
+        message_attempted = False
         try:
             from app.services.customer_pilot_media import materialize
-            row.payload = await materialize(row.payload, client)
+            if row.payload.get("_direct_qr"):
+                from app.services.customer_pilot_direct_qr import materialize as materialize_qr
+                row.payload = await materialize_qr(db, row.payload, client)
+            else:
+                row.payload = await materialize(row.payload, client)
             if row.payload.get("_hosted_payment"):
                 from app.services.customer_pilot_hosted_payment import materialize_hosted_payload
                 row.payload = await materialize_hosted_payload(db, row.payload)
@@ -980,6 +1000,7 @@ async def dispatch(db, rid):
             payload = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to_wa_send_number(customer.phone),
                 **{k: v for k, v in row.payload.items() if not k.startswith("_")}}
             async with pooled_client(timeout=20) as http:
+                message_attempted = True
                 response = await http.post(messages_url, headers=client._get_headers(), json=payload)
             result = response.json()
             if response.status_code >= 400:
@@ -991,6 +1012,15 @@ async def dispatch(db, rid):
             if not isinstance(provider_id, str) or not provider_id:
                 raise ValueError("Missing provider message identity")
         except Exception:
+            if row.payload.get('_direct_qr') and not message_attempted:
+                # File rendering/media upload cannot deliver a customer message.
+                # Preserve a known-unsent result so a new request can recover.
+                row.status, run.status, run.error = 'rejected', 'failed', 'qr_media_failed_before_send'
+                await mark_dispatch(db, row.payload, 'rejected')
+                conv.needs_attention = True
+                await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == 'pending').values(status='cancelled'))
+                await db.commit()
+                return
             row.status, run.status, run.error = "unknown", "unknown", "provider_result_unknown"
             session.last_error = "provider_result_unknown"
             session.status, session.owner = "paused", "human"
@@ -1006,7 +1036,7 @@ async def dispatch(db, rid):
         await mark_dispatch(db, row.payload, "sent", provider_id)
         image = row.payload.get("image") or row.payload.get("video") or row.payload.get("document")
         interactive = row.payload.get("interactive")
-        content = (row.payload.get('_template_summary', 'Order details form sent.') if row.payload.get('template') else image["caption"] if image else
+        content = (row.payload.get('_template_summary', 'Order details form sent.') if row.payload.get('template') else image.get("caption", "") if image else
             interactive["body"]["text"] + ("\n" + interactive["action"]["parameters"]["url"] if interactive["type"] == "cta_url" else "")
             if interactive else row.payload["text"]["body"])
         message = Message(id=uuid4(), conversation_id=conv.id, sender_type=SenderType.AI,

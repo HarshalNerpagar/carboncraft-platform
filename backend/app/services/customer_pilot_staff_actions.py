@@ -31,6 +31,7 @@ class StaffAction(BaseModel):
     order_number: str | None = Field(min_length=4, max_length=50)
     amount_paise: int | None = Field(ge=1, le=10000000)
     order_terms: OrderTerms | None = None
+    payment_method: Literal['direct_upi_qr', 'hosted_link', 'native'] | None = None
 
 
 async def order_for(db, conv, number, *, lock=False):
