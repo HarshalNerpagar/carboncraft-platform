@@ -17,6 +17,17 @@ from app.services.customer_pilot_catalogue_document import metadata
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason='Disposable database required')]
 
 
+async def test_followup_schema_is_strict_provider_compatible_and_legacy_text_still_valid():
+    from app.services.customer_pilot_followup_prompt import FollowupProposal
+    schema = FollowupProposal.model_json_schema()
+    assert set(schema['required']) == set(schema['properties'])
+    assert schema['additionalProperties'] is False
+    assert all('default' not in value for value in schema['properties'].values())
+    old = FollowupProposal.model_validate({'decision': 'send', 'reply': 'How can I help?',
+        'reason': 'useful_next_step', 'defer_minutes': None})
+    assert old.resource_id is None and old.design_ids == []
+
+
 def enable(pilot, monkeypatch):
     pilot.cfg.update(followups_v2_assets=True, followups_v2_accelerated=True)
     # Mock only media upload; the real dispatch state machine persists messages.
