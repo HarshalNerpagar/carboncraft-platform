@@ -1,3 +1,19 @@
+# Catalogue-led discovery and media follow-ups, 5 October 2026
+
+Deployed and verified **02:48 IST**. [Mechanism, capability audit and validation](CATALOGUE-OUTREACH-2026-10-05.md). Source commits `ba62c9e`, `0e8560c`, `d120426`; isolated pre-change checkpoint `e2ab767`. The existing blue QR-first checkout is preserved.
+
+Mira can send the approved catalogue during discovery and the first eligible silent-lead follow-up, use a relevant shortlist of up to three approved designs, or send the native self-transfer video for an unresolved process question. Chosen designs and payment assistance stay on their existing path. Shared history recognizes direct human/private/public sends and provider delivery across the same customer's channel; incoming customer files, other customers and unsent drafts do not suppress assets. Old catalogue editions, known failures, uncertain sends, manual intervention and explicit founder context resets remain distinct. PDF/video caption and attachment are one message. Image groups count as delivered only when every required message arrives. A known pre-send media failure no longer pauses Mira; uncertain transport is never replayed.
+
+Validation: **285 tests passed on the exact final backend image**, plus **seven actual subscription-model no-send trials**, with schema/available-asset validation. Initial real-model trials exposed a strict schema rejection, fixed before release; final trials selected the catalogue and relevant lion images, rejected unrelated samples, avoided repeat browsing/payment attachments and respected delayed replies. Database enum preflight passed without migration. Four existing Pydantic deprecation warnings remain.
+
+Release `carboncraft-catalogue-outreach-backend:20261005` (`sha256:b9e923ee07e63108701fcbbd6c2091637c0f54b920d415d0f7763706f6cbd143`) runs API, queue and scheduler. Six file hashes match all three healthy services; both host workers are active. Enabled only `followups_v2_assets=true`, preserving cadence, budgets and `payment_mechanism=direct_upi_qr`. No frontend/host-worker code or unrelated printer/courier/private-panel changes were deployed.
+
+The founder explicitly requested a catalogue test on the existing test number. One actual PDF plus the new discovery caption was sent through the reviewed private sender: delivered **02:39:45 IST**, read **02:43:02 IST**. Production shared history recognizes it as read. No order/payment or ownership change occurred. **Do not resend this canary on resume.** Read receipt does not establish that the PDF's contents were read.
+
+Rollback: disable `followups_v2_assets` (previously absent) to stop optional media selection/dispatch; full source rollback uses `carboncraft-before-catalogue-outreach-{backend,queue-worker,scheduler}:20261005` with saved compose and override. Preserve chat and ledger evidence. Private build manifests, test/model outputs, send journal and production verification are under ignored `output/customer-support-pilot/catalogue-outreach-2026-10-05/`. The model trials and test database used synthetic conversations and no customer dispatch.
+
+---
+
 # Blue QR-first production checkout, 5 October 2026
 
 Deployed and verified **02:29 IST**. [Mechanism, validation and rollback](QR-FIRST-2026-10-05.md). Implementation commits `eeaea65` and `91cd286`; pre-change checkpoint `40ec0aa`, tag `codex/before-qr-first-20261005`.

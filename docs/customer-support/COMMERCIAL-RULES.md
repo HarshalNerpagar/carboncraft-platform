@@ -2,6 +2,12 @@
 
 Initial rules recorded 29 September 2026 from the founder's direct answers and pricing follow-up, with dated updates below. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. Mira is now deployed in production; use [SESSION-STATE.md](SESSION-STATE.md) for implemented capabilities and the latest release. Historical proposed-work language below does not override later implementation records. This document alone does not change website pricing.
 
+## Catalogue-led discovery, 5 October 2026
+
+The founder approved sharing the design catalogue as a normal discovery step for eligible leads, including a useful follow-up that asks whether they prefer a premade design or something unique. When a customer has expressed a style, show relevant approved artwork; once they have selected a design or requested payment, continue that goal. Remember files already sent by Mira or the team. Do not restart browsing or claim that a delivered PDF was read. This extends prospective conversation/follow-up behavior rather than reopening all historical leads. Existing cadence, opt-outs, human holds and WhatsApp eligibility remain in force. See [mechanism and validation](CATALOGUE-OUTREACH-2026-10-05.md).
+
+The founder separately requested a catalogue test to the existing +91 8149804558 test chat. That one-shot PDF was delivered on 5 October; do not resend it on resume.
+
 ## Automatic handback direction, 4 October 2026
 
 Founder wants Mira to be the default customer handler and selected **15-minute handback plus 2-minute rescue** when a customer is waiting and the human shows no active work. Human control should be temporary for normal manual replies, while private coaching remains separate. The [architecture and implementation](AUTO-HANDBACK-2026-10-04.md) were deployed and enabled on 4 October 2026 at 02:14:45 IST after explicit production authorization. Timing approval does not authorize replaying old payments/actions or messaging all historical paused chats. Explicit customer opt-out/person-only requests and operational uncertainty remain distinct from ordinary inactivity.

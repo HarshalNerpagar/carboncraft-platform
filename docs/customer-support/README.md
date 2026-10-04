@@ -1,3 +1,5 @@
+Latest production release: [catalogue discovery and approved media follow-ups](CATALOGUE-OUTREACH-2026-10-05.md), deployed 5 October 2026 at 02:48 IST. Mira can share the catalogue or relevant approved samples during eligible discovery follow-ups, remembering manual and automatic sends. Exact-image regression tests, actual-model checks and founder PDF delivery/read receipts are recorded in [session state](SESSION-STATE.md).
+
 Latest production release: [blue QR-first checkout](QR-FIRST-2026-10-05.md), deployed 5 October 2026 at 02:29 IST. Mira sends the approved blue QR image without a caption, then a separate explanation. Explicit card/native alternatives remain available; direct-QR receipt verification stays manual.
 
 Latest payment direction: [direct QR-first collection and branded founder trial](QR-TRIAL-2026-10-05.md). The founder confirmed the ₹1 amount/recipient scan and selected existing receiving-account QR over Razorpay QR. A refined design preserves that tested payload. QR-first customer routing is now deployed; provider QR activation is not a prerequisite for the chosen direct-UPI path. This supersedes the earlier native-first preference.
