@@ -4,23 +4,37 @@ import type { MiraEntry } from '../../../../services/miraApi';
 const money = (value: string) => Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 const labels: Record<string, string> = { pending: 'Not attempted', sending: 'Attempt in progress; check before resending', sent: 'Sent', unknown: 'Delivery uncertain; check the chat', rejected: 'Provider rejected the message', blocked: 'Needs team review', already_requested: 'Form already requested; check delivery in the chat', already_completed: 'Details already submitted' };
 
-export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onExecute }: {
+export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onExecute, onRetry }: {
   entry: MiraEntry; disabled: boolean; canVerifyPayment: boolean;
+  onRetry: (id: string) => Promise<void>;
   onExecute: (id: string, confirmed: boolean, reference: string) => Promise<void>;
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [reference, setReference] = useState('');
   const action = entry.result?.action_preview;
   if (!action) return null;
-  const payment = action.kind === 'record_qr_advance';
+  const payment = ['record_qr_advance', 'create_paid_order'].includes(action.kind);
+  const terms = action.order_after;
+  const title = action.kind === 'create_paid_order' ? 'Create order, confirm payment & send details' : action.kind === 'create_order' ? 'Create unpaid order' : action.kind === 'update_order_terms' ? 'Update order terms' : null;
+  const recoverable = entry.status === 'action_review_needed' && !!entry.result?.notifications?.some(s => ['pending', 'blocked', 'rejected'].includes(s.status)) && !entry.result?.notifications?.some(s => ['unknown', 'sending'].includes(s.status));
   const pickup = action.kind === 'add_pickup';
   const advance = action.kind === 'send_advance_request';
   const ready = entry.status === 'ready';
-  const eligible = !disabled && (!payment || (canVerifyPayment && confirmed && /^[a-zA-Z0-9-]{6,64}$/.test(reference.trim())));
+  const eligible = !disabled && (!terms || canVerifyPayment) && (!payment || (canVerifyPayment && confirmed && /^[a-zA-Z0-9-]{6,64}$/.test(reference.trim())));
   return <section aria-label={`Task review for ${action.order_number || 'new order'}`} className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3">
-    <h3 className="text-sm font-semibold text-indigo-900">{advance ? 'Send WhatsApp advance request' : payment ? 'Record QR advance & confirm order' : pickup ? 'Add doorstep pickup' : 'Send card-details form'}</h3>
+    <h3 className="text-sm font-semibold text-indigo-900">{title || (advance ? 'Send WhatsApp advance request' : payment ? 'Record QR advance & confirm order' : pickup ? 'Add doorstep pickup' : 'Send card-details form')}</h3>
     <p className="text-sm font-medium text-slate-800">{action.order_number || entry.result?.order_number || (ready ? 'New order created when you approve' : 'Advance request recorded')}</p>
     {advance && <p className="text-xs text-slate-600">{action.product} · {action.service === 'full' ? 'Full service' : 'Self-transfer'}</p>}
+    {terms && entry.result?.preparation_note && <p className="text-xs leading-relaxed text-slate-600">{entry.result.preparation_note}</p>}
+    {terms && <div className="space-y-2 text-xs text-slate-700">
+      <p className="font-medium">{terms.design} · {terms.card_type === 'nfc' ? 'TapNpay metal card' : terms.card_type === 'american_express' ? 'AMEX design' : 'Metal card'}</p>
+      <p>{terms.service_type === 'full_service' ? 'Full service' : 'Self-transfer'} · Pickup {terms.pickup_requested ? 'included in total' : 'not included'}</p>
+      <p>Order total: {action.order_before && `${money(action.order_before.total_inr)} → `}<strong>{money(terms.total_inr)}</strong> · Agreed advance: {money(terms.advance_inr)}</p>
+      {action.order_before && <details><summary className="cursor-pointer">Previous order terms</summary><p className="mt-1">{action.order_before.design} · {action.order_before.service_type.replaceAll('_', ' ')} · {action.order_before.card_type.replaceAll('_', ' ')}</p></details>}
+      {Number(action.receipt_difference_inr || 0) !== 0 && <p role="alert" className="rounded-lg bg-amber-50 p-2 text-amber-900">Receipt differs from the agreed advance by {money(action.receipt_difference_inr!)}. Review the actual received amount. The balance uses that exact amount.</p>}
+      {!!action.evidence?.length && <details><summary className="cursor-pointer">Staff instructions used</summary>{action.evidence.map(source => <p key={source.entry_id} className="mt-2 whitespace-pre-wrap break-words">{source.approved_text || source.instruction}</p>)}</details>}
+      {ready && !canVerifyPayment && <p className="text-amber-800">An admin must approve these order terms.</p>}
+    </div>}
     <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
       {advance && <><dt className="text-slate-500">Advance requested now</dt><dd className="text-right font-semibold text-slate-800">{money(action.amount_inr!)}</dd><dt className="text-slate-500">Order total</dt><dd className="text-right text-slate-800">{money(action.total_inr!)}</dd>{Number(action.pickup_fee_inr) > 0 && <><dt className="text-slate-500">Pickup included in advance</dt><dd className="text-right text-slate-800">{money(action.pickup_fee_inr!)}</dd></>}</>}
       {payment && <><dt className="text-slate-500">Payment received</dt><dd className="text-right font-semibold text-slate-800">{money(action.amount_inr!)} · UPI QR</dd>
@@ -29,16 +43,18 @@ export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onEx
       {pickup && <><dt className="text-slate-500">Pickup fee</dt><dd className="text-right font-semibold text-slate-800">{money(action.pickup_fee_inr!)} added to balance</dd><dt className="text-slate-500">Order total</dt><dd className="text-right text-slate-800">{money(action.total_before_inr!)} → {money(action.total_after_inr!)}</dd></>}
       <dt className="text-slate-500">{advance ? 'Balance after this payment' : 'Remaining balance'}</dt><dd className="text-right font-semibold text-slate-800">{money(action.balance_after_inr)}</dd>
     </dl>
-    <p className="text-xs leading-relaxed text-slate-600">{advance ? `Sends a real Review and Pay request in WhatsApp. This does not mark payment received. The balance is due ${action.payment_plan === 'cod' ? 'on delivery, including the agreed COD charge' : 'when the card is ready, before dispatch'}.` : pickup ? (action.pickup_address_available ? 'Reuses the saved address and tells the customer our team will call to verify it. Collection is not booked yet.' : 'Sends the secure address form, then our team verifies the address before arranging collection.') : payment ? 'Sends a payment and order confirmation.' : ''} {!advance && !pickup && (action.send_details ? 'Sends the approved card and delivery details form if it has not already been requested.' : 'The customer has already submitted their details.')}</p>
+    <p className="text-xs leading-relaxed text-slate-600">{terms && !payment ? 'Saves the reviewed order terms. This does not record payment or send a customer message.' : advance ? `Sends a real Review and Pay request in WhatsApp. This does not mark payment received. The balance is due ${action.payment_plan === 'cod' ? 'on delivery, including the agreed COD charge' : 'when the card is ready, before dispatch'}.` : pickup ? (action.pickup_address_available ? 'Reuses the saved address and tells the customer our team will call to verify it. Collection is not booked yet.' : 'Sends the secure address form, then our team verifies the address before arranging collection.') : payment ? 'Sends a payment and order confirmation.' : ''} {(!terms || payment) && !advance && !pickup && (action.send_details ? 'Sends the approved card and delivery details form if it has not already been requested.' : 'The customer has already submitted their details.')}</p>
+    {entry.result?.order_saved && <p className="rounded-lg bg-emerald-50 p-2 text-xs font-medium text-emerald-800">Order saved · {action.order_number} · changes recorded in order history</p>}
     {entry.result?.pickup_saved && <p className="rounded-lg bg-emerald-50 p-2 text-xs font-medium text-emerald-800">Pickup added · existing payments preserved · address verification queued</p>}
     {entry.result?.ledger_saved && <p className="rounded-lg bg-emerald-50 p-2 text-xs font-medium text-emerald-800">Payment recorded and order confirmed · {entry.result.executed_at && new Date(entry.result.executed_at).toLocaleString('en-IN')}</p>}
     {entry.result?.notifications?.map(item => <p key={item.kind} className="text-xs text-slate-600">{item.kind === 'payment_request' ? 'Payment request' : item.kind === 'details' ? 'Details form' : item.kind === 'pickup' ? 'Pickup update' : 'Confirmation'}: {item.kind === 'payment_request' && item.status === 'sent' ? 'Accepted by WhatsApp · check the order for payment status' : labels[item.status] || item.status}</p>)}
+    {recoverable && <button disabled={disabled} onClick={() => onRetry(entry.id)} className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-indigo-700 disabled:opacity-40">Retry unsent notifications</button>}
     {ready && <>
       {payment && (canVerifyPayment ? <>
         <label className="block text-xs font-medium text-slate-700">Bank transaction reference / UTR<input aria-label="Bank transaction reference / UTR" value={reference} maxLength={64} onChange={event => setReference(event.target.value)} className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white p-2 text-sm" /></label>
         <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-700"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} className="mt-0.5" />I have checked that this payment was received.</label>
       </> : <p className="text-xs text-amber-800">An admin must review and confirm this payment.</p>)}
-      <button disabled={!eligible} onClick={() => onExecute(entry.id, confirmed, reference.trim())} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{advance ? 'Send advance payment request' : payment ? 'Confirm payment & send details' : pickup ? 'Add ₹400 pickup & notify customer' : 'Send details form'}</button>
+      <button disabled={!eligible} onClick={() => onExecute(entry.id, confirmed, reference.trim())} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{terms && !payment ? 'Save order terms' : action.kind === 'create_paid_order' ? 'Create order, record receipt & send details' : advance ? 'Send advance payment request' : payment ? 'Confirm payment & send details' : pickup ? 'Add ₹400 pickup & notify customer' : 'Send details form'}</button>
       <p className="text-[11px] text-slate-500">{advance ? 'Records the payment request. The current handler is unchanged.' : 'Records the action in the order audit. The current handler is unchanged.'}</p>
     </>}
   </section>;

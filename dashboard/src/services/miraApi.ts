@@ -11,18 +11,21 @@ export interface MiraHandling {
   enabled: boolean;
 }
 
+export interface MiraOrderTerms { design: string; card_type: string; service_type: string; total_inr: string; advance_inr: string; pickup_requested: boolean }
+
 export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
   result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string;
-    action_preview?: { kind: 'record_qr_advance' | 'send_order_details' | 'add_pickup' | 'send_advance_request'; order_number: string | null; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean; pickup_fee_inr?: string; total_before_inr?: string; total_after_inr?: string; pickup_address_available?: boolean; total_inr?: string; product?: string; service?: string; payment_plan?: string };
+    action_preview?: { kind: 'record_qr_advance' | 'send_order_details' | 'add_pickup' | 'send_advance_request' | 'create_order' | 'create_paid_order' | 'update_order_terms'; order_number: string | null; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean; pickup_fee_inr?: string; total_before_inr?: string; total_after_inr?: string; pickup_address_available?: boolean; total_inr?: string; product?: string; service?: string; payment_plan?: string; new_order?: boolean; order_before?: MiraOrderTerms | null; order_after?: MiraOrderTerms; receipt_difference_inr?: string; evidence?: { entry_id: string; instruction: string; approved_text: string }[] };
     payment_request_saved?: boolean; order_number?: string;
-    ledger_saved?: boolean; pickup_saved?: boolean; executed_at?: string;
+    preparation_note?: string; operation_issue?: { kind: string; summary: string }; order_saved?: boolean; ledger_saved?: boolean; pickup_saved?: boolean; executed_at?: string;
     notifications?: { kind: string; status: string; message_id?: string; provider_id?: string; accepted_at?: string }[];
     resource?: { id: 'self_transfer' | 'order_guide' | 'design_catalogue' | 'amex_centurion_sample' | 'amex_forest_sample' | 'amex_platinum_sample' | 'amex_satellite_sample' | 'amex_gold_sample' | 'amex_gold_video' | 'amex_platinum_video'; type: 'video' | 'image' | 'document'; url: string; title: string; preview_url?: string; filename?: string; bytes?: number; count?: number };
     has_preview?: boolean; design_request?: { brief: string; finish_id: string } } | null;
 }
 export interface MiraOverview {
+  capabilities?: Record<string, string>;
   handling?: MiraHandling;
   session_id: string; owner: string; status: string; summary: string; summary_at: string | null;
   last_inbound_at: string | null; can_edit: boolean; window_open: boolean; runtime_ready: boolean; last_error: string | null;
@@ -54,6 +57,8 @@ export const miraApi = {
     (await api.get('/customer-pilot/handback-waiting', { signal })).data,
   handler: async (id: string): Promise<MiraHandler> => (await api.get(`${path(id)}/handler`)).data,
   previewUrl: (id: string, entryId: string) => api.getUri({ url: `${path(id)}/entries/${entryId}/preview` }),
+  retryNotifications: async (id: string, entryId: string): Promise<{ status: string }> =>
+    (await api.post(`${path(id)}/entries/${entryId}/retry-notifications`)).data,
   review: async (id: string, entryId: string) => (await api.post(`${path(id)}/entries/${entryId}/review`)).data,
   overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id))).data,
   create: async (id: string, kind: 'draft' | 'guidance', text: string, key: string) =>

@@ -109,3 +109,9 @@ async def execute(conversation_id: UUID, entry_id: UUID, body: Execute, db=Depen
 async def review(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
     from app.services import customer_pilot_staff_designs as designs
     return await designs.review(db, conversation_id, actor, entry_id)
+
+
+@router.post('/entries/{entry_id}/retry-notifications')
+async def retry_notifications(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services.customer_pilot_staff_actions import retry_notifications as retry
+    return await retry(db, conversation_id, actor, entry_id)

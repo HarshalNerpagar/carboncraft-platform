@@ -80,7 +80,7 @@ async def test_invalid_pickup_never_has_executable_preview(pilot, changes):
     _, _, eid, oid = await prepare_pickup(pilot, **changes)
     async with async_session_maker() as db:
         row = await db.get(Entry, eid)
-        assert row.status == 'ready' and not row.result.get('action_preview')
+        assert row.status == 'needs_information' and not row.result.get('action_preview')
         assert row.result['answer']
     assert not pilot.sent
 

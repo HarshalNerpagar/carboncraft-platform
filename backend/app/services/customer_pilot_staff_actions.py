@@ -22,13 +22,15 @@ from app.models.order import Order, OrderStatus, PaymentStatus, ServiceType
 from app.models.payment import Payment, PaymentMethod, PaymentType, TransactionStatus
 from app.models.order_audit_log import OrderAuditAction
 from app.services import customer_pilot as pilot
+from app.services.customer_pilot_operations import OrderTerms, ORDER_OPERATIONS, RECEIPT_OPERATIONS
 
 
 class StaffAction(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    kind: Literal['record_qr_advance', 'send_order_details', 'add_pickup', 'send_advance_request']
+    kind: Literal['record_qr_advance', 'send_order_details', 'add_pickup', 'send_advance_request', 'create_order', 'create_paid_order', 'update_order_terms']
     order_number: str | None = Field(min_length=4, max_length=50)
     amount_paise: int | None = Field(ge=1, le=10000000)
+    order_terms: OrderTerms | None = None
 
 
 async def order_for(db, conv, number, *, lock=False):
@@ -45,18 +47,24 @@ async def order_for(db, conv, number, *, lock=False):
 async def snapshot(db, order):
     payments = (await db.scalars(select(Payment).where(Payment.order_id == order.id).order_by(Payment.id))).all()
     from app.services.order_pickup_workflow import address_digest
+    money = lambda value: format(Decimal(value or 0), '.2f')
     value = {'pickup': order.pickup_requested, 'address': address_digest(order),
         'service': order.service_type.value, 'country': order.shipping_country,
-        'subtotal': str(order.subtotal), 'discount': str(order.discount),
-        'tracking': order.tracking_number, 'shipped': str(order.shipped_at), 'order_id': str(order.id), 'status': order.status.value, 'amount': str(order.amount),
-        'advance_paid': str(order.advance_paid), 'balance_paid': str(order.balance_paid),
+        'subtotal': money(order.subtotal), 'discount': money(order.discount),
+        'tracking': order.tracking_number, 'shipped': str(order.shipped_at), 'order_id': str(order.id), 'status': order.status.value, 'amount': money(order.amount),
+        'advance_paid': money(order.advance_paid), 'balance_paid': money(order.balance_paid),
         'payment_status': order.payment_status.value, 'review': order.awaiting_payment_verification,
         'flagged': order.flagged_for_review, 'details': str(order.card_details_submitted_at),
-        'payments': [(str(p.id), str(p.amount), p.status.value, str(p.verified_at)) for p in payments]}
+        'payments': [(str(p.id), money(p.amount), p.status.value, str(p.verified_at)) for p in payments]}
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 async def preview(db, conv, action, *, payment_decision=None):
+    if action.kind in ORDER_OPERATIONS:
+        from app.services.customer_pilot_operations import prepare
+        return await prepare(db, conv, action)
+    if action.order_terms is not None:
+        raise HTTPException(409, 'Order terms belong on an order creation or update operation.')
     if action.kind == 'send_advance_request':
         from app.services.customer_pilot_staff_payments import preview as advance_preview
         return await advance_preview(db, conv, action, payment_decision=payment_decision)
@@ -131,22 +139,29 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
     if not row or not (row.result or {}).get('action_preview'):
         raise HTTPException(404, 'Reviewed task unavailable')
     action = StaffAction.model_validate(row.result['action_request'])
-    if action.kind == 'record_qr_advance' and actor.role != AgentRole.ADMIN:
-        raise HTTPException(403, 'Only an admin can confirm receipt of a QR payment.')
+    if action.kind in RECEIPT_OPERATIONS | ORDER_OPERATIONS and actor.role != AgentRole.ADMIN:
+        raise HTTPException(403, 'An admin must approve receipt verification and commercial order changes.')
     if row.status in {'executing', 'completed', 'action_review_needed'}:
         return {'status': row.status}  # At-most-once across retries and concurrent approvals.
     if row.status != 'ready' or not await staff.current(db, row, conv, session, cfg):
         raise HTTPException(409, 'The chat or order changed. Ask Mira for a fresh task review.')
-    if not staff.window_open(conv) or conv.status == ConversationStatus.CLOSED or session.status == 'stopped':
+    if action.kind not in ORDER_OPERATIONS and (not staff.window_open(conv) or conv.status == ConversationStatus.CLOSED or session.status == 'stopped'):
         raise HTTPException(409, 'Check the customer messaging window and chat status before executing this task.')
     if action.kind == 'send_advance_request':
         from app.services.customer_pilot_staff_payments import execute as advance_execute
         return await advance_execute(db, conv, session, cfg, row, actor, action)
-    order = await order_for(db, conv, action.order_number, lock=True)
+    # Serialize operational creation across two conversations for the same customer.
+    await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
+    order = await order_for(db, conv, action.order_number, lock=True) if action.order_number else None
     fresh = await preview(db, conv, action)
     if fresh != row.result['action_preview']:
         raise HTTPException(409, 'The order or payment ledger changed. Ask for a fresh task review.')
-    if action.kind == 'record_qr_advance':
+    if action.kind in ORDER_OPERATIONS:
+        from app.services.customer_pilot_operations import apply as apply_operation
+        order = await apply_operation(db, conv, row, actor, action, fresh)
+        fresh = {**fresh, 'order_number': order.order_number, 'order_id': str(order.id)}
+        row.result = {**row.result, 'action_preview': fresh, 'order_saved': True}
+    if action.kind in RECEIPT_OPERATIONS:
         if receipt_confirmed is not True:
             raise HTTPException(422, 'Confirm that you checked receipt of these funds before recording the payment.')
         reference = (reference or '').strip().upper()
@@ -211,12 +226,13 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
         conv.needs_attention = True
     from app.services.customer_pilot_staff_control import begin_action
     await begin_action(db, conv, session, row)
-    steps = (['confirmation'] if action.kind == 'record_qr_advance' else []) + (['details'] if fresh['send_details'] else [])
+    steps = (['confirmation'] if action.kind in RECEIPT_OPERATIONS else []) + (['details'] if fresh['send_details'] else [])
     if action.kind == 'add_pickup':
         steps = ['pickup']
     row.status = 'executing'
     row.result = {**row.result, 'executed_by': str(actor.id), 'executed_at': pilot.now().isoformat(),
-        'ledger_saved': action.kind == 'record_qr_advance', 'pickup_saved': action.kind == 'add_pickup',
+        'ledger_saved': action.kind in RECEIPT_OPERATIONS, 'pickup_saved': action.kind == 'add_pickup',
+        'executed_order_snapshot': await snapshot(db, order),
         'notifications': [{'kind': kind, 'status': 'pending'} for kind in steps]}
     row.leased_until = pilot.now() + timedelta(seconds=120)
     await db.commit()  # Atomic money + audit + durable action, before notifications.
@@ -230,8 +246,7 @@ async def notify(db, cid, actor, identifier):
     from app.integrations.http_pool import pooled_client
     from app.utils.phone import to_wa_send_number
     from app.services.order_message_templates import card_details_summary
-    # Only execute's first caller invokes this dispatcher. There is no public
-    # retry endpoint for partial/unknown results.
+    # execute/retry acquire the conversation lock and a durable execution lease.
     from app.services.customer_pilot_staff_control import control_current
     for index in range(2):
         details_claim = None
@@ -242,7 +257,7 @@ async def notify(db, cid, actor, identifier):
             break
         step = steps[index]
         if step['status'] != 'pending':
-            break
+            continue
         order = await order_for(db, conv, row.result['action_preview']['order_number'], lock=True)
         from app.services.customer_pilot_orders import details_allowed
         if not staff.window_open(conv) or not control_current(row, conv, session) or session.status == 'stopped' or conv.status == ConversationStatus.CLOSED or not details_allowed(order):
@@ -271,7 +286,7 @@ async def notify(db, cid, actor, identifier):
             from app.services.order_pickup_workflow import eligible, address_digest
             from app.services.customer_pilot_payments import details_link
             pickup_task = await db.scalar(select(OrderPickupTask).where(OrderPickupTask.order_id == order.id).with_for_update())
-            if not eligible(order) or not pickup_task or pickup_task.notice_state or pickup_task.status not in {'awaiting_address', 'verify_address'}:
+            if not eligible(order) or not pickup_task or pickup_task.notice_state not in {None, 'rejected', 'blocked'} or pickup_task.status not in {'awaiting_address', 'verify_address'}:
                 step['status'] = 'blocked'
                 row.result = {**row.result, 'notifications': steps}
                 await db.commit()
@@ -315,7 +330,9 @@ async def notify(db, cid, actor, identifier):
                     response = await http.post(url, headers=client._get_headers(), json={
                         'messaging_product': 'whatsapp', 'recipient_type': 'individual',
                         'to': to_wa_send_number(customer.phone), **payload})
-                if response.status_code >= 400:
+                if response.status_code >= 500:
+                    step['status'] = 'unknown'
+                elif response.status_code >= 400:
                     step['status'] = 'rejected'
                 else:
                     provider_id = response.json()['messages'][0]['id']
@@ -357,8 +374,45 @@ async def notify(db, cid, actor, identifier):
     row = await db.get(Entry, identifier, populate_existing=True)
     ok = all(s['status'] in {'sent', 'already_completed', 'already_requested'} for s in row.result['notifications'])
     row.status = 'completed' if ok else 'action_review_needed'
+    row.leased_until = None
     if not ok:
         conv.needs_attention = True
     row.result = {**row.result, 'answer': ('Task completed.' if ok else 'The saved order change remains in place. Review the notification results before resending anything.'), 'draft': ''}
     await db.commit()
     return {'status': row.status}
+
+
+async def retry_notifications(db, cid, actor, identifier):
+    """Explicit recovery resumes only proven unsent steps, never financial work."""
+    from app.services import customer_pilot_collaboration as staff
+    from app.services.customer_pilot_staff_control import begin_action
+    conv, session, cfg = await staff.access(db, cid, actor, write=True)
+    row = await db.scalar(select(Entry).where(Entry.id == identifier, Entry.session_id == session.id))
+    if not row or not (row.result or {}).get('action_preview'):
+        raise HTTPException(404, 'Task unavailable')
+    if row.status == 'completed':
+        return {'status': row.status}
+    if row.status == 'executing' and row.leased_until and row.leased_until > pilot.now():
+        return {'status': row.status}
+    if row.status not in {'action_review_needed', 'executing'}:
+        raise HTTPException(409, 'This task has no saved notification work to resume.')
+    steps = [dict(s) for s in row.result.get('notifications', [])]
+    if not steps or any(s['status'] in {'sending', 'unknown'} for s in steps):
+        raise HTTPException(409, 'Delivery is uncertain. Check the provider result before retrying this task.')
+    if any(s['kind'] not in {'confirmation', 'details', 'pickup'} for s in steps):
+        raise HTTPException(409, 'Use the payment request review to resolve this send.')
+    if not staff.window_open(conv) or session.status == 'stopped' or conv.status == ConversationStatus.CLOSED:
+        raise HTTPException(409, 'The customer messaging window or chat status does not permit this send.')
+    order = await order_for(db, conv, row.result['action_preview']['order_number'], lock=True)
+    if row.result.get('executed_order_snapshot') != await snapshot(db, order):
+        raise HTTPException(409, 'The order changed. Prepare a fresh customer update; saved receipts will not be repeated.')
+    for step in steps:
+        if step['status'] in {'pending', 'blocked', 'rejected'}:
+            step['previous_status'] = step['status']
+            step['status'] = 'pending'
+    await begin_action(db, conv, session, row)
+    row.result = {**row.result, 'notifications': steps, 'last_retry_by': str(actor.id),
+        'last_retry_at': pilot.now().isoformat(), 'retry_count': row.result.get('retry_count', 0) + 1}
+    row.status, row.leased_until = 'executing', pilot.now() + timedelta(seconds=120)
+    await db.commit()
+    return await notify(db, cid, actor, identifier)

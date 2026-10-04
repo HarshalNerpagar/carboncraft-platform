@@ -69,7 +69,7 @@ async def chat(pilot, monkeypatch, *, words='qr dalo', formal=False, trust_reply
     return cid, actor, source_id, mid
 
 
-async def prepare(pilot, cid, actor, *, kind='explicit_request', order_number=None, override=None):
+async def prepare(pilot, cid, actor, *, kind='explicit_request', order_number=None, override=None, expected_status="ready"):
     async with async_session_maker() as db:
         entry = await staff.create(db, cid, actor, 'draft', 'Send the customer the advance request. They already asked for the QR.', uuid4().hex)
         job = await staff.claim(db)
@@ -84,7 +84,7 @@ async def prepare(pilot, cid, actor, *, kind='explicit_request', order_number=No
             'payment_decision': decision}
         if override:
             override(reply)
-        assert await staff.complete(db, UUID(job['id']), job['lease_token'], reply) == {'status': 'ready'}
+        assert await staff.complete(db, UUID(job['id']), job['lease_token'], reply) == {'status': expected_status}
         return UUID(entry['id'])
 
 
@@ -160,7 +160,7 @@ async def test_invalid_evidence_cannot_prepare_or_create_commercial_records(pilo
         if guard == 'wrong_quote': reply['payment_decision']['quote_run_id'] = str(uuid4())
         if guard == 'missing_burst': reply['payment_decision']['message_ids'] = [str(uuid4())]
         if guard == 'amount': reply['action_request']['amount_paise'] = 100
-    eid = await prepare(pilot, cid, actor, kind='accept_offer' if guard == 'unbound_yes' else 'explicit_request',
+    eid = await prepare(pilot, cid, actor, expected_status='needs_information', kind='accept_offer' if guard == 'unbound_yes' else 'explicit_request',
         order_number='OTHER-001' if guard == 'named_order' else None, override=override)
     async with async_session_maker() as db:
         row = await db.get(Entry, eid)
