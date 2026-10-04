@@ -1,4 +1,6 @@
-Latest payment direction: [direct QR-first collection and branded founder trial](QR-TRIAL-2026-10-05.md). The founder confirmed the ₹1 amount/recipient scan and selected existing receiving-account QR over Razorpay QR. A refined design preserves that tested payload. Customer routing remains unchanged pending rollout; provider QR activation is not a prerequisite for the chosen direct-UPI path. This supersedes the earlier native-first preference.
+Latest production release: [blue QR-first checkout](QR-FIRST-2026-10-05.md), deployed 5 October 2026 at 02:29 IST. Mira sends the approved blue QR image without a caption, then a separate explanation. Explicit card/native alternatives remain available; direct-QR receipt verification stays manual.
+
+Latest payment direction: [direct QR-first collection and branded founder trial](QR-TRIAL-2026-10-05.md). The founder confirmed the ₹1 amount/recipient scan and selected existing receiving-account QR over Razorpay QR. A refined design preserves that tested payload. QR-first customer routing is now deployed; provider QR activation is not a prerequisite for the chosen direct-UPI path. This supersedes the earlier native-first preference.
 
 Latest production release: [Mira sales autonomy and purposeful follow-ups](REVIEW-AUTONOMY-2026-10-05.md), deployed 5 October 2026. Routine design and callback tasks no longer stop Mira from assisting or following up. Fresh lead episodes use contextual check-ins around hours 1, 4 and 20; exact validation and rollback are in [session state](SESSION-STATE.md).
 
@@ -47,7 +49,7 @@ The founder wants a commercially thoughtful assistant that understands CarbonCra
 
 Current founder answers are consolidated in [COMMERCIAL-RULES.md](COMMERCIAL-RULES.md). Read it before interpreting earlier pending questions or proposed discount restrictions. New priorities are [checkout recovery](CHECKOUT-RECOVERY-2026-09-29.md) and the [operations desk](OPERATIONS-DESK-2026-09-29.md), including staff tasks that do not automatically take over the customer's chat.
 
-The founder's latest payment preference is [QR first](QR-TRIAL-2026-10-05.md), with card/alternative payment on request. The deployed default remains native pending the founder trial. [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md) preserves the earlier mechanism audit; all methods remain tied to the accepted order and reconciled exactly once.
+The founder's latest payment preference is [QR first](QR-TRIAL-2026-10-05.md), with card/alternative payment on request. The deployed default is direct UPI QR, using the blue template; see [rollout](QR-FIRST-2026-10-05.md). [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md) preserves the earlier mechanism audit; all methods remain tied to the accepted order and reconciled exactly once.
 
 ## Start the founder pilot
 

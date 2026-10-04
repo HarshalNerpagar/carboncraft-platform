@@ -1,3 +1,21 @@
+# Blue QR-first production checkout, 5 October 2026
+
+Deployed and verified **02:29 IST**. [Mechanism, validation and rollback](QR-FIRST-2026-10-05.md). Implementation commits `eeaea65` and `91cd286`; pre-change checkpoint `40ec0aa`, tag `codex/before-qr-first-20261005`.
+
+Mira defaults to the approved blue amount-specific direct-UPI QR for an agreed India checkout. It sends the image **without a caption**, then a separate order/amount/recipient/receipt explanation. Explicit card/Razorpay-link and native WhatsApp requests use their enabled alternative. One accepted order/advance survives method switches and QR resends. Known upload failure can recover; uncertain message sends are not replayed. Private action review accurately identifies QR and preserves draft-first approval. Dashboard review contract is version 4; older open tabs should reload.
+
+The founder explicitly deferred automatic bank/SMS receipt verification. Do not request bank-alert examples or install a phone relay for the current task. A QR scan/payment claim never verifies money. Authorized staff receipt confirmation, duplicate-credit protection and the secure details form remain in place. No three-account rotation or historical customer payment replay was authorized or performed.
+
+Validation: 296 regression checks, then 67 focused final-image checks after the repeated-method-switch fix (overlap), 142 desktop/mobile panel checks with no browser errors, five actual model no-send outputs validated against release schemas, and 40 exact scan checks across resized/compressed graphics. Production schema preflight passed without migrations. Four pre-existing Pydantic warnings and the existing frontend bundle-size warning remain.
+
+Release: `carboncraft-qr-first-backend:20261005` (`sha256:a4ed0b358c49a0781252b367e84b7299d51b562b14d0db748e48f1a2b89213d4`) for API/queue/scheduler; `carboncraft-qr-first-dashboard:20261005` (`sha256:2dcfbe5c2f74f3c4936414dffcb00366a73c00163ad698a1f2558ef53f9c6f95`). All services healthy, both host workers active, dashboard HTTP 200; 16 scoped file hashes match each backend and all 22 dashboard files match. Enabled only `payment_mechanism=direct_upi_qr` and the ready/blue/manual direct-QR settings.
+
+A founder-only canary sent the already-tested ₹1 blue graphic with no caption and a separate explanatory text. Both were confirmed delivered at **02:29:32 IST**. No order/payment was created or credited and ownership stayed unchanged. Do not resend this canary on resume. This is delivery verification, not receipt of money.
+
+Rollback: use the four `carboncraft-before-qr-first-{backend,queue-worker,scheduler,dashboard}:20261005` images and restore only the prior payment settings from `config-activation.json`; preserve all ledger/chat history. The old dashboard image was missing from the image store, so its exact running filesystem/configuration was snapshotted first. Private build/rollback manifests, tests, code hashes and founder delivery evidence are in ignored `output/customer-support-pilot/qr-first-2026-10-05/`. Unrelated printing/courier/site edits were excluded.
+
+---
+
 # Branded QR founder trial, 5 October 2026
 
 **Newest comparison:** founder requested blue artwork and asked about receipt detection without bank APIs. The navy/blue version preserves the tested ₹1 QR and passed eight resized/compressed decode checks. Sent once; delivered/read at 01:20 IST. Private artifacts: `output/customer-support-pilot/branded-qr-blue-2026-10-05/`; rollback tag `codex/before-blue-qr-20261005` at `3d7e188`. Gold remains the renderer default; no production routing or receipt changes. Proposed Android receiving-alert relay, matching limits and primary sources are in [the trial record](QR-TRIAL-2026-10-05.md). Founder confirmed his and his mother's accounts are Union Bank and receive bank SMS on Android phones. A redacted incoming-credit SMS has been requested; actual alert fields remain pending. No notification service or automatic verification is implemented; actual receipt still unconfirmed. Do not resend the comparison on resume.
