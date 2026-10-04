@@ -1,4 +1,4 @@
-"""Small, action-free contract for an optional sales check-in.
+"""Small, approved-asset contract for an optional sales check-in.
 
 This does not run the sales/order tools or refresh a WhatsApp service window.
 Eligibility, recipient budget and transport remain the gateway's responsibility.
@@ -21,6 +21,9 @@ class FollowupProposal(BaseModel):
         'not_interested', 'awaiting_team', 'no_useful_next_step', 'automatic_reply', 'uncertain_context']
     defer_minutes: int | None = Field(ge=1, le=10080)
 
+    resource_id: Literal['design_catalogue', 'self_transfer'] | None = None
+    design_ids: list[str] = Field(default_factory=list, max_length=3)
+
     @field_validator('reply')
     @classmethod
     def text_only(cls, value):
@@ -32,6 +35,12 @@ class FollowupProposal(BaseModel):
 
     @model_validator(mode='after')
     def decision_contract(self):
+        if self.resource_id and self.design_ids:
+            raise ValueError('Choose one resource or a small design shortlist')
+        if len(set(self.design_ids)) != len(self.design_ids):
+            raise ValueError('Duplicate designs')
+        if self.decision != 'send' and (self.resource_id or self.design_ids):
+            raise ValueError('Skipped/deferred checks cannot send assets')
         if self.decision == 'send':
             if not self.reply.strip() or self.reason != 'useful_next_step' or self.defer_minutes is not None:
                 raise ValueError('Send requires one useful next step')
@@ -55,8 +64,17 @@ preference, urgency, stock, discount, warranty, deadline or action performed.
 For payment_help, the server has checked an existing delivered unpaid payment request (QR or native).
 Offer help with that request if useful. Never issue another request, restate an
 amount or link, claim payment was received, or imply a failed/undelivered request arrived.
-No prices, numbers, links, attachments, payments, orders or tool actions in this
-turn. Do not instruct staff. No apologies about automation/model failures.
+Use only available_assets IDs: one resource OR up to three relevant design_ids.
+For a silent hello with no design chosen, normally send the available design_catalogue
+with a short invitation to choose premade or unique. Do not ask permission to send it.
+For a stated style, show relevant approved designs. Do not invent preferences.
+Once a design is chosen or the customer wants payment, continue that goal; don't
+restart browsing. For an unresolved DIY question, self_transfer sends the actual video.
+Never resend an asset already sent/pending/unknown; failed is not received. Do not say
+someone opened/read the PDF's contents, watched a video or liked a sample without their reply.
+If resources/designs are empty, write text only or skip. An attachment supplies its
+own approved title/link; keep reply short with one useful question, no duplicated caption.
+No prices, numbers, links, payments, orders or other tool actions in this turn. Do not instruct staff. No apologies about automation/model failures.
 background_tasks are pending design preparation or a requested callback, not a completed action.
 You can offer independent useful design/process help while they remain open. Never claim
 a call or design is complete, repeat that team review is pending, or ask the customer
@@ -87,5 +105,6 @@ async def prompt_for(db, run):
 
 def as_reply(proposal, summary):
     return PilotProposal(reply=proposal.reply, memory_summary=summary or '', quote=None,
-        design_ids=[], design_request=None, lead=None, resource_ids=[], button_ids=[],
+        design_ids=proposal.design_ids, design_request=None, lead=None,
+        resource_ids=[proposal.resource_id] if proposal.resource_id else [], button_ids=[],
         tasks=[], request_human=False, payment_offer=False, shipping_address=None)

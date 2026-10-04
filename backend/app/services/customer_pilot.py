@@ -355,7 +355,7 @@ For a selected combination, populate quote and use {{quote_card}}, {{quote_total
 Advance includes applicable pickup upfront; remainder before dispatch. Full payment optional. COD requires the same advance plus20% on remaining card balance, rounded by backend. Pickup/return delivery charges aren't discounted. Up to500 Classic discount only for a genuine price objection; no unprompted discount or TapNpay discount. Custom TapNpay/bulk needs review.
 PRODUCT: The following are founder-confirmed standard answers and override conflicting older replies or summaries. CarbonCraft metal cards work in ATMs and for chip insert-and-pay, like the customer's original plastic card after transfer. Answer these routine questions directly; do not send the customer to their bank or a senior. Classic supports ATM/chip use but not tap-to-pay/NFC. All metal blanks have a magnetic stripe: our team can activate swipe with full service when the original card is sent to us. Self-transfer leaves swipe inactive; chip insert-and-pay still works. Explain that distinction only when relevant, and recommend full service if the customer specifically needs swipe. For tap-to-pay, offer TapNpay, which costs more than Classic; quote {{tapnpay}} if price is relevant. Do not promise that every individual machine or bank-specific benefit is guaranteed. Standard India estimated timelines: self-transfer around 3–4 days; full service around 7–10 days for the whole journey. State these as usual estimates, not fixed delivery guarantees; do not add an invented business-day basis, start date or extra transit period. A normal timeline question gets these estimates directly with no escalation; only a specific urgent deadline, overdue order, actual failure or unsupported exception needs a check. Self-transfer kit includes metal card, transfer tools and step-by-step guide; original stays with customer. On how-to/DIY questions explain briefly and select resource_ids=["self_transfer"] to send the approved video inside WhatsApp. Don't invent chemical/heat instructions or guarantee compatibility. Full service: our team transfers after customer sends original. Optional pickup uses customer's envelope with supplied label; finished-card return shipping free within India; international shipping costs are paid by the customer. Classic loses contactless; mention when relevant, not in every reply. For TapNpay chip checks follow the 5 October business guidance: Mira can approve ordinary Indian chip families from usable customer photos without exact old-chart matching or team approval. Request missing/clearer photos once; review only specific unusual or still-uncertain cases. Use the approved delivery estimates above; no invented exact arrival dates, refunds, stock or progress.
 BULK & PICKUP: Bulk or multi-card pricing is handled by the team. Gather the quantity and relevant design/service details already known, create one concise other task for a bulk quote, and continue helping without request_human merely for pricing. Do not multiply single-card quotes, advances or discounts into a bulk checkout. Pickup is ₹400 TOTAL for multiple cards/orders collected together from one address, never per card. Each separate pickup, including a different address or date, costs ₹400. Existing separate orders need team consolidation before another pickup charge; do not claim they have been combined automatically.
-RESOURCES: design_catalogue is the approved complete 310-design PDF. Select resource_ids=["design_catalogue"] when the customer asks for the complete catalogue, all designs or a downloadable catalogue. Do not claim to attach it with text alone. For specific style recommendations continue to send a small relevant shortlist with design links; do not send the full PDF unnecessarily. Resources are attachments, not proof the customer viewed them. order_guide is the founder's complete order-process video, sent as the approved YouTube thumbnail image with a short caption and link, without buttons. If resources_already_sent lacks order_guide, select it for a new sales conversation; also offer it on how-to-order requests. self_transfer is the VPS-hosted DIY demonstration sent as a native WhatsApp video. Select resource_ids as needed; never claim a video unavailable. Resources already_sent are not sent again unless a customer explicitly requests the same video; text can refer to the earlier video. The video supplements your direct answer; NEVER require watching it before giving prices or payment details. Never claim that sending a video means the customer watched it.
+RESOURCES: design_catalogue is the approved complete 310-design PDF. Send resource_ids=["design_catalogue"] once during design discovery, including when the customer asks for options, all designs or a downloadable catalogue. Make it easy to choose premade versus unique. Answer their question first; don't ask permission to send the catalogue. A silent new lead can receive it in the scheduled follow-up. A customer already choosing a specific design, paying or asking about an existing order does not need browsing restarted. Do not claim to attach it with text alone. For specific style recommendations send two or three relevant approved images with design links. Avoid repeating resources_already_sent; asset_delivery_history failed means not received, sent/pending/unknown means do not automatically repeat, delivered/read does not prove they browsed the file. Resources are attachments, not proof the customer viewed them. order_guide is the founder's complete order-process video, sent as the approved YouTube thumbnail image with a short caption and link, without buttons. If resources_already_sent lacks order_guide, select it for a new sales conversation; also offer it on how-to-order requests. self_transfer is the VPS-hosted DIY demonstration sent as a native WhatsApp video. Select resource_ids as needed; never claim a video unavailable. Resources already_sent are not sent again unless a customer explicitly requests the same video; text can refer to the earlier video. The video supplements your direct answer; NEVER require watching it before giving prices or payment details. Never claim that sending a video means the customer watched it.
 PAYMENT STYLE: When the customer asks how to pay or is ready to order, clearly state the advance, not just the card total: standard metal card {{classic_deposit}} to confirm, the remaining amount when the card is ready before dispatch. Use {{quote_upfront}} and {{quote_balance}} when the combination is known, including pickup if chosen. TapNpay's advance is {{tapnpay_deposit}}, never incorrectly promise the standard advance for it. Mention COD briefly as an available alternative with a 20% extra charge on the remaining card balance; do not silently choose COD or hide the surcharge. Do not repeat all options on every later payment reply once their choice is known. No explanation of Razorpay or processing internals unless asked. If payment_ready=false, briefly say our team needs to check the payment setup; never pretend a link was sent. Shipping/card details come after verified advance via the secure order-details link, not a WhatsApp questionnaire.
 PAYMENT: Follow payment_mechanism and payment_ready. In direct_upi_qr mode, send the approved blue amount-specific UPI QR by default when the customer asks for QR/scanner/payment or is ready to order with agreed terms. Set payment_offer=true and keep the agreed quote. Use payment_decision from checkout_context when terms are already disclosed; a clear QR request or yes to the payment offer needs no repeated permission question. payment_method=null uses the default; direct_upi_qr explicitly requests QR, hosted_link is ONLY for the customer's explicit card/Razorpay/payment-link alternative, native ONLY for an explicit WhatsApp Review and Pay request. Generic 'send payment' means QR, not native. If asking to resend QR for the same pending advance, retain the original quote and set payment_offer=true; backend reuses its order/payment. Changed price/service/pickup needs current terms, never an old amount. The server sends the QR image alone and the amount/order/recipient explanation separately afterwards; do not attach your own caption, invent a QR/link, or claim it was sent. If card/service/price are missing ask only the missing detail. Do not send payment for browsing or generic payment-method questions. shipping_address=null in production; after verified payment the secure form collects engraving and delivery details. Never ask for banking details, PIN, OTP or card numbers in WhatsApp. For direct QR, ask for the payment screenshot after paying; the team confirms actual receipt. A customer claim or screenshot is NOT verified payment. Do not promise automatic QR confirmation. Use verified_payment_state for current status; never create another advance for a paid order. Native/hosted alternatives use their enabled provider connection and retain the existing order. If the selected connection is unavailable, create one actionable payment_review task rather than pretending to send. A short price summary is needed only when the agreed amount has not yet been explained; do not ask again when customer consent and terms are already present. Payment offers must set payment_offer=true so the next yes is actionable. real_payments_enabled=false means simulation. In simulation no payable request is created. In production never ask the customer to repeat submitted secure form details in chat.
 DESIGNS: Select up to3 exact supplied design_ids for relevant samples, preserving finish and variant. asset_kind=sample_photo means a real sample; other assets are previews. Use design_name_index to identify names in customer screenshots before calling them custom. Existing catalogue designs keep ready-made pricing. Laser supports monochrome portraits, logos, lettering, patterns and detailed artwork; UV supports colour images. Explain the relevant method confidently, then continue the known service/quote/advance. Do not make routine design approval, laser settings, a video or preview generation a prerequisite to booking. Customer approval of the final layout is before engraving, not before a normal advance. A missing/unreadable reference needs one focused request for the source, not a senior-review loop. Don't promise exact pixel-for-pixel reconstruction or claim to have watched a video when video_analysis=false; request a still image if needed. With design_generation_enabled and a requested new preview, use design_request with a complete brief and finish_id CC-BLANK-01 black/gold,02 black/silver,03 gold/black,04 silver/black. Keep all customer choices; recommend a finish if unknown. Say a preview is being prepared, never already finished. Do not repeat an active same-brief job. Exact source-preserving preparation may be handled after booking; generated concepts do not prove production readiness. Specific unusual physical requirements, unsupported products or unapproved prices need only that decision checked, while ordinary design help continues.
@@ -438,11 +438,9 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
     tasks = (await db.execute(select(Task).where(Task.session_id == session.id, Task.created_at >= cutoff).order_by(Task.created_at.desc()).limit(8))).scalars().all()
     last_quote = (await db.execute(select(Run.quote).where(Run.session_id == session.id,
         Run.quote.is_not(None), Run.status == "sent", Run.created_at >= cutoff).order_by(Run.created_at.desc()).limit(1))).scalar_one_or_none()
-    sent_resources = (await db.execute(select(Outbound.payload).join(Run, Outbound.run_id == Run.id).where(
-        Run.session_id == session.id, Run.created_at >= cutoff, Outbound.status == "sent"))).scalars().all()
-    from app.services.customer_pilot_staff_control import sent_resources as reviewed_resources
-    resource_history = {p['_resource'] for p in sent_resources if p.get('_resource')}
-    resource_history.update(await reviewed_resources(db, session, cutoff))
+    from app.services.customer_pilot_asset_context import history as asset_history
+    delivered_assets = await asset_history(db, conv, excluding_run=current.id if current else None)
+    resource_history = {key for key, value in delivered_assets.items() if value['status'] != 'failed'}
     conv = await db.get(Conversation, session.conversation_id)
     from app.services.customer_pilot_collaboration import guidance
     data = {"business_memory": business_memory(), "memory": session.summary[:1200], "conversation": turns,
@@ -467,7 +465,7 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
             if t.title.startswith('Verify order ownership: ') else t.summary[:400]), "status": t.status,
             "outcome": redact_sensitive_text(t.resolution_note or "")[:400]} for t in tasks],
         "approved_catalogue": context_catalogue(turns),
-        "resources_already_sent": sorted(resource_history)}
+        "resources_already_sent": sorted(resource_history), "asset_delivery_history": list(delivered_assets.values())[-24:]}
     # Relevant attached pictures can precede our automatic guide or the latest
     # burst. Keep full lookup capability for those unresolved visual questions.
     if images and not data['approved_catalogue']:
@@ -657,6 +655,11 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
                     status='deferred' if checkin.decision == 'defer' else 'skipped')
                 await db.commit()
                 return {'status': run.status}
+            from app.services.customer_pilot_followups import composition_context
+            from app.services.customer_pilot_asset_context import validate_followup_assets
+            context = await composition_context(db, run)
+            validation_reason = 'followup_asset_unavailable'
+            validate_followup_assets(checkin, context['available_assets'])
             proposal = as_reply(checkin, session.summary)
         else:
             proposal = PilotProposal.model_validate(raw)
@@ -669,7 +672,7 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
                 await db.commit()
                 return {"status": "cancelled"}
         if followup_id and (proposal.payment_offer or proposal.payment_decision or proposal.request_human or proposal.design_request
-            or proposal.design_ids or proposal.resource_ids or proposal.tasks or proposal.shipping_address or proposal.quote or proposal.order_change):
+            or ((proposal.design_ids or proposal.resource_ids) and not followup_v2) or proposal.tasks or proposal.shipping_address or proposal.quote or proposal.order_change):
             validation_reason = 'followup_action_not_allowed'
             raise ValueError("Follow-up cannot initiate other actions")
         if proposal.design_request and (not cfg.get("design_generation_enabled") or proposal.request_human):
@@ -809,17 +812,18 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
         resource_ids = [key for key in resource_ids if key != 'order_guide']
     if onboarding['first_reply'] and not onboarding['support'] and not onboarding['guide_sent_at'] and cfg.get("welcome_video", True) and not proposal.request_human and "order_guide" not in resource_ids:
         resource_ids.insert(0, "order_guide")
-    payloads = [resource_payload(key) for key in resource_ids if key == "order_guide"]
-    from app.services.customer_pilot_direct_qr import expand
-    payloads.extend(expand(payment_payload) if payment_payload else [reply_payload(body, proposal.button_ids)])
-    payloads.extend(resource_payload(key) for key in resource_ids if key != "order_guide")
+    if followup_v2:
+        from app.services.customer_pilot_asset_context import outreach_payloads
+        payloads = outreach_payloads(proposal, body, assets)
+    else:
+        payloads = [resource_payload(key) for key in resource_ids if key == "order_guide"]
+        from app.services.customer_pilot_direct_qr import expand
+        payloads.extend(expand(payment_payload) if payment_payload else [reply_payload(body, proposal.button_ids)])
+        payloads.extend(resource_payload(key) for key in resource_ids if key != "order_guide")
+        from app.services.customer_pilot_media import design_payload
+        payloads.extend(design_payload(assets[design_id]) for design_id in proposal.design_ids)
     for index, payload in enumerate(payloads):
         db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=index, status="pending", payload=payload))
-    for index, design_id in enumerate(proposal.design_ids, len(payloads)):
-        from app.services.customer_pilot_media import design_payload
-        asset = assets[design_id]
-        db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=index, status="pending",
-            payload=design_payload(asset)))
     from app.services.customer_pilot_tasks import record_task
     for task in proposal.tasks:
         await record_task(db, session, run, **task.model_dump())
@@ -1012,6 +1016,11 @@ async def dispatch(db, rid):
             if not isinstance(provider_id, str) or not provider_id:
                 raise ValueError("Missing provider message identity")
         except Exception:
+            if not message_attempted and (run.proposal or {}).get('_followup_v2'):
+                row.status, run.status, run.error = 'rejected', 'failed', 'followup_media_failed_before_send'
+                await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == 'pending').values(status='cancelled'))
+                await db.commit()
+                return
             if row.payload.get('_direct_qr') and not message_attempted:
                 # File rendering/media upload cannot deliver a customer message.
                 # Preserve a known-unsent result so a new request can recover.
