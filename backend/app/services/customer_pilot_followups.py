@@ -67,6 +67,9 @@ async def dispatch_allowed(db, cfg, conv, session, run):
         reason = await eligibility_reason(db, cfg, conv, session, f)
         if reason:
             return False
+        from app.services.customer_pilot_asset_context import dispatch_assets_current
+        if not await dispatch_assets_current(db, cfg, conv, run):
+            return False
         return await reserve_budget(db, conv, f, cfg)
     if cfg.get('followups_v2_enabled') is True:
         return False  # Never let an already queued v1 job bypass v2 reservations.
@@ -695,8 +698,11 @@ async def _sync_delivery(db, f):
         f.accepted_at = f.accepted_at or min(m.created_at for m in messages)
         delivered = [m.delivered_at or m.read_at for m in messages if m.delivered_at or m.read_at]
         read = [m.read_at for m in messages if m.read_at]
-        f.delivered_at = min(delivered) if delivered else f.delivered_at
-        f.read_at = min(read) if read else f.read_at
+        # A follow-up may now contain several required assets. Text delivery
+        # alone must never mean the catalogue/shortlist reached the customer.
+        complete = bool(outbounds) and len(messages) == len(outbounds) and all(o.status == 'sent' for o in outbounds)
+        f.delivered_at = max(delivered) if complete and len(delivered) == len(outbounds) else None
+        f.read_at = max(read) if complete and len(read) == len(outbounds) else None
         if any(m.failed_at and not (m.delivered_at or m.read_at) for m in messages):
             f.terminal_reason = 'provider_delivery_failed'
     if run.status in {'sent', 'cancelled', 'failed', 'unknown', 'no_reply'}:
@@ -825,7 +831,9 @@ async def enqueue_due(db, cfg):
             continue
         ack = await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id).where(
             Message.conversation_id == conv.id, Outbound.run_id == f.source_run_id, Outbound.status == 'sent',
-            or_(Outbound.payload['type'].astext == 'text', and_(f.purpose == 'payment_help',
+            or_(Outbound.payload['type'].astext == 'text',
+                and_(f.step > 1, Outbound.payload['_resource'].astext.in_(['design_catalogue', 'self_transfer'])),
+                and_(f.purpose == 'payment_help',
                 Outbound.payload['_payment_id'].astext.is_not(None))), Message.sender_type == SenderType.AI,
             Message.id.not_in(select(Run.message_id))).order_by(Message.created_at.desc()).limit(1))
         if not ack:
@@ -849,7 +857,21 @@ async def composition_context(db, run):
     from app.services.customer_pilot_tasks import background_tasks
     tasks = await background_tasks(db, session.id, limit=3)
     lead = session.lead or {}
-    return {'purpose': f.purpose or 'consideration', 'step': f.step, 'reason': f.reason,
+    from app.services.customer_pilot_asset_context import followup_assets, delivery_status
+    conv = await db.get(Conversation, session.conversation_id)
+    quoted_ids = {m.reply_to_message_id for m in messages if m.reply_to_message_id}
+    quoted = {m.id: m for m in await db.scalars(select(Message).where(
+        Message.conversation_id == session.conversation_id, Message.id.in_(quoted_ids)))} if quoted_ids else {}
+    def message_context(m):
+        return {'id': str(m.id), 'speaker': m.sender_type.value, 'type': m.message_type.value,
+            'text': pilot.clean_context_text(m.content or '')[:1000],
+            'delivery_status': delivery_status(m) if m.sender_type != SenderType.CUSTOMER else None}
+    turns = [dict(message_context(m), **({'reply_to': message_context(quoted[m.reply_to_message_id])}
+        if m.reply_to_message_id in quoted else {})) for m in reversed(messages)]
+    source = await db.get(Run, f.source_run_id)
+    quote = (source.quote or {}).get('spec', {}) if source else {}
+    assets = await followup_assets(db, conv, run, turns, f.purpose, await pilot.config(db))
+    return {'available_assets': assets, 'purpose': f.purpose or 'consideration', 'step': f.step, 'reason': f.reason,
         'summary': pilot.redact_sensitive_text(session.summary or '')[:1200],
         'lead': {k: pilot.clean_context_text(str(lead[k]))[:350] for k in ('heat', 'intent', 'goal', 'next_action') if k in lead},
         'active_chat_guidance': [pilot.clean_context_text(n['guidance'])[:600] for n in notes[-4:]],
@@ -857,6 +879,6 @@ async def composition_context(db, run):
             'summary': pilot.clean_context_text(t.summary)[:350], 'status': t.status} for t in tasks],
         'payment_help': {'request_delivery_confirmed': True, 'payment_verified': False,
             'may_send_payment_request': False} if f.purpose == 'payment_help' else None,
-        'messages': [{'id': str(m.id), 'speaker': m.sender_type.value, 'type': m.message_type.value,
-            'text': pilot.clean_context_text(m.content or '')[:1000]} for m in reversed(messages)],
+        'messages': turns,
+        'current_offer': {k: quote[k] for k in ('design_id', 'design_name', 'custom', 'tier', 'service', 'mx_variant') if k in quote},
         'expires_at': _iso(f.expires_at), 'one_time': bool(f.authorization)}

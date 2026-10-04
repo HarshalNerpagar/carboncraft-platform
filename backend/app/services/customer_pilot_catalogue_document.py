@@ -13,7 +13,7 @@ def metadata():
 
 def payload():
     info = metadata()
-    return {"_resource": "design_catalogue", "type": "document", "document": {
+    return {"_resource": "design_catalogue", "_resource_version": info["sha256"], "type": "document", "document": {
         "link": info["url"], "filename": info["filename"],
         "caption": f'📖 *Our metal card designs*\n\nBrowse {info["count"]} designs. Send me the code or a screenshot of the one you like.'}}
 
