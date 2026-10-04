@@ -2,6 +2,9 @@
 from datetime import timedelta
 from uuid import UUID, uuid4
 import hashlib
+import importlib.util
+import sys
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -55,6 +58,16 @@ async def read(pilot, monkeypatch, tmp_path, *, reference=None, amount=199999, s
         assert await receipts.queue(db, cid, actor, eid) == {'status': 'queued'}
         job = await staff.claim(db)
         assert job['id'] == str(eid) and len(job['images']) == 1
+        # Exercise the actual bridge-to-worker attachment contract, without inference.
+        worker_path = Path(__file__).resolve().parents[2] / 'customer-pilot/worker.py'
+        monkeypatch.syspath_prepend(str(worker_path.parent))
+        spec = importlib.util.spec_from_file_location('receipt_worker_contract', worker_path)
+        worker = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = worker
+        spec.loader.exec_module(worker)
+        workspace = tmp_path / 'worker-images'
+        workspace.mkdir(exist_ok=True)
+        assert len(worker.prepare_images(job, workspace)) == 1
         assert len(job['developer_instructions']) < 2500  # No full sales context on re-read.
         reading = {'status': 'matched', 'source_message_id': str(mid), 'reference': reference,
             'observed_amount_paise': amount, 'payment_state': 'success'}
@@ -155,6 +168,7 @@ async def test_primary_private_turn_reads_attached_receipt(pilot, monkeypatch, t
         await db.commit()
         job = await staff.claim(db)
         assert str(mid) in [im['message_id'] for im in job['images']]
+        assert len(job['developer_instructions'].encode()) <= 60000
         assert await staff.complete(db, eid, job['lease_token'], {'answer': 'Receipt read.', 'draft': '', 'next_actions': [],
             'action_request': action, 'receipt_evidence': {'status': 'matched', 'source_message_id': str(mid),
                 'reference': None, 'observed_amount_paise': 199999, 'payment_state': 'success'}}) == {'status': 'ready'}

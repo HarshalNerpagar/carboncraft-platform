@@ -98,7 +98,7 @@ async def scan_job(db, row, conv, cfg):
             raw = await read_message_image(message)
         except IMAGE_ERRORS:
             continue
-        images.append({'message_id': str(message.id), 'label': f'receipt_image_{len(images)+1}',
+        images.append({'message_id': str(message.id), 'label': f'image_{len(images)+1}',
             'mime_type': 'image/jpeg', 'sha256': hashlib.sha256(raw).hexdigest(), 'base64': base64.b64encode(raw).decode()})
         if len(images) == 4:
             break
