@@ -1,4 +1,6 @@
-Latest: [automatic screenshot-backed receipt review, production verification and rollback](SESSION-STATE.md). Visible UTRs are read automatically; a hidden UTR does not block an admin-confirmed receipt with saved image evidence.
+Latest: [staff-approved quote arithmetic repair, production verification and rollback](SESSION-STATE.md). Mira can calculate totals from approved staff inputs; private failures preserve a useful explanation.
+
+Previous: [automatic screenshot-backed receipt review, production verification and rollback](SESSION-STATE.md). Visible UTRs are read automatically; a hidden UTR does not block an admin-confirmed receipt with saved image evidence.
 
 # WhatsApp sales and support project
 

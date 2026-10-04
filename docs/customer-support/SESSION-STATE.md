@@ -1,3 +1,19 @@
+# Staff-approved quote arithmetic repair, 5 October 2026
+
+Deployed shortly before midnight on 4 October, verified **00:01 IST on 5 October**. Implementation `31c883c`; rollback checkpoint `e5ddfd6`.
+
+Two private pricing requests failed after successful model inference because the backend required the calculated quote amount to appear literally in the staff instruction. A read-only replay reproduced Mira correctly calculating `3499 × 2 − 1000 = 5998` and the old validator rejecting it. The generic completion handler then discarded the explanation as `invalid_private_reply`. These were the two private invalid-reply failures found in the recent two-day audit.
+
+Private staff prices now optionally include explicit arithmetic and source-entry identities. The backend evaluates bounded decimal arithmetic against same-chat staff-approved operands, including written quantities, instead of requiring a literal final total. No eval, arbitrary code, inferred operands, foreign/revoked sources, nonpositive totals or fractional-paise results. Calculation and source-author evidence stay with the reviewed draft. Existing literal prices remain supported. Sentence punctuation, Indian digit grouping and duplicate rupee prefixes are also handled. Validation failures retain a stable code, stage and plain-language private explanation rather than an empty failed card. This adds no global bulk discount, automatic order change or customer-send permission.
+
+Validation: **139 checks passed on the exact release image**, covering arithmetic, total/per-card discounts, percentage/decimal calculations, input/source rejection, diagnostic preservation, reviewed-send idempotency, private design/pricing, collaboration, receipts, operations, payments and protocol. The real subscription-model no-send replay produced a valid ₹5,998 draft with calculation evidence. Private developer instructions remain within the worker's 60,000-byte limit. Read-only database schema compatibility preflight passed; no migration or worker/dashboard change.
+
+A guarded attempt to recover the latest failed private request aborted before any mutation because the conversation context had changed: a human had taken over and sent a newer ₹6,399 quote. The historical failed requests and current commercial conversation were deliberately left intact. No older quote was revived or sent. Authenticated live desktop/mobile browser verification confirmed unchanged entries, orders and ownership, zero page errors and no customer mutations. Both changed backend file hashes match the release manifest, the API is healthy, both Mira services are active and ordinary worker replies continue. Internal worker endpoints return 200; existing noisy JWT warnings on their non-JWT bearer credentials are not inference failures.
+
+Backend image `carboncraft-price-arithmetic-backend:20261004`, also tagged `carboncraft-backend`; rollback `carboncraft-before-price-arithmetic-backend:20261004`. The exact compose/image override, private incident evidence, replay and verification output are under ignored `output/customer-support-pilot/price-arithmetic-2026-10-04/`. Restore only the backend image for rollback. Unrelated printer/courier work is excluded.
+
+---
+
 # Automatic receipt reading — 4 October 2026
 
 Deployed and live-verified **23:23 IST**. Implementation `48c080c`, worker-contract correction `36d1d8c`; rollback checkpoint `d36acad`.
