@@ -55,7 +55,8 @@ def validate_fixed_qr(response: dict, request: dict) -> None:
 
 
 def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
-                           reference: str, logo_path: Path, font_dir: Path) -> bytes:
+                           reference: str, logo_path: Path, font_dir: Path,
+                           theme: str = "gold") -> bytes:
     """Render a legible PNG with an exact UPI QR. Explicitly a test, not an order."""
     uri = direct_upi_uri(upi_id=upi_id, recipient=recipient,
                          amount_paise=amount_paise, reference=reference)
@@ -65,9 +66,20 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
     # Integer module scaling avoids blurred or uneven QR modules.
     qr.box_size = 660 // (qr.modules_count + 8)
     qr_image = qr.make_image(fill_color="black", back_color="white").convert("RGB")
-    frame = Image.new("RGB", (1080, 1512), "#171C1C")
+    palettes = {
+        "gold": dict(background="#171C1C", ink="#202726", accent="#CCAE71",
+                     muted="#69716D", lines="#293231", rule="#5C5340",
+                     tint="#F4F2EC", divider="#DEDCCF", footer="#B6BDB6"),
+        "blue": dict(background="#102D51", ink="#153152", accent="#3E7CCA",
+                     muted="#62768B", lines="#1C4068", rule="#3C638F",
+                     tint="#EDF4FD", divider="#D2DFEF", footer="#B8CCE3"),
+    }
+    if theme not in palettes:
+        raise ValueError("Unknown payment artwork theme")
+    colors = palettes[theme]
+    frame = Image.new("RGB", (1080, 1512), colors["background"])
     d = ImageDraw.Draw(frame)
-    dark, gold, muted = "#202726", "#CCAE71", "#69716D"
+    dark, accent, muted = colors["ink"], colors["accent"], colors["muted"]
 
     def font(size, bold=False):
         return ImageFont.truetype(str(font_dir / ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf")), size)
@@ -81,18 +93,18 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
 
     # Restrained metal-inspired linework belongs outside the scannable area.
     for offset in range(0, 420, 48):
-        d.line((790+offset, 0, 1080, 290-offset), fill="#293231", width=1)
+        d.line((790+offset, 0, 1080, 290-offset), fill=colors["lines"], width=1)
     with Image.open(logo_path) as logo:
         logo = logo.convert("RGB").resize((98, 98), Image.Resampling.LANCZOS)
         frame.paste(logo, (72, 56))
     d.text((196, 56), "CarbonCraft", font=font(48, True), fill="#FAFAF6")
-    d.text((199, 121), "CUSTOM METAL CARDS", font=font(18), fill=gold)
-    d.line((72, 193, 1008, 193), fill="#5C5340", width=1)
+    d.text((199, 121), "CUSTOM METAL CARDS", font=font(18), fill="#C4D9F1" if theme == "blue" else accent)
+    d.line((72, 193, 1008, 193), fill=colors["rule"], width=1)
 
     # A single white payment sheet keeps the mobile reading order clear.
     d.rounded_rectangle((56, 235, 1024, 1357), radius=36, fill="#FCFDFB")
-    d.rounded_rectangle((56, 235, 1024, 440), radius=36, fill="#F4F2EC")
-    d.rectangle((56, 398, 1024, 440), fill="#F4F2EC")
+    d.rounded_rectangle((56, 235, 1024, 440), radius=36, fill=colors["tint"])
+    d.rectangle((56, 398, 1024, 440), fill=colors["tint"])
     d.text((104, 280), "Pay with UPI", font=font(38, True), fill=dark)
     d.text((106, 345), "Scan. Check the name. Pay.", font=font(24), fill=muted)
     amount = f"₹{amount_paise // 100:,}" + (f".{amount_paise % 100:02d}" if amount_paise % 100 else "")
@@ -104,7 +116,7 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
     label = "TEST PAYMENT"
     d.text((970-d.textlength(label, font=font(16, True)), 365), label,
            font=font(16, True), fill=muted)
-    d.line((104, 427, 976, 427), fill="#DEDCCF", width=1)
+    d.line((104, 427, 976, 427), fill=colors["divider"], width=1)
 
     # Name is adjacent to the QR so it can be compared with the UPI app.
     centered("PAYING TO", 478, 17, muted, True)
@@ -114,12 +126,12 @@ def render_direct_upi_test(*, upi_id: str, recipient: str, amount_paise: int,
     # Corner marks remain outside the QR's existing four-module quiet zone.
     x0, x1, y0, y1 = qr_x-12, qr_x+qr_image.width+12, qr_y-12, qr_y+qr_image.height+12
     for x, y, dx, dy in [(x0,y0,1,1),(x1,y0,-1,1),(x0,y1,1,-1),(x1,y1,-1,-1)]:
-        d.line((x+dx*25,y,x,y,x,y+dy*25),fill=gold,width=3)
+        d.line((x+dx*25,y,x,y,x,y+dy*25),fill=accent,width=3)
     centered("Open your UPI app to scan", 1242, 26, bold=True)
     centered("On the same phone? Choose this image from your gallery.", 1290, 21, muted)
     centered("carboncraft.in", 1400, 26, "#F5F3EA", True)
-    centered("Questions? WhatsApp +91 89990 10753", 1445, 20, "#B6BDB6")
-    centered("Test only · No card order", 1480, 16, "#9BA39D")
+    centered("Questions? WhatsApp +91 89990 10753", 1445, 20, colors["footer"])
+    centered("Test only · No card order", 1480, 16, colors["footer"])
     out = BytesIO()
     frame.save(out, format="PNG", optimize=True)
     return out.getvalue()
