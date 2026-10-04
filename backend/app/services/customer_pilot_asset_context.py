@@ -45,7 +45,7 @@ def delivery_status(message):
     return 'sent' if message.whatsapp_message_id else 'unknown'
 
 
-async def history(db, conv, *, excluding_run=None):
+async def history(db, conv, *, excluding_run=None, cutoff=None):
     assets, aliases, resources, sample_resource = registry()
     from app.services.customer_pilot_catalogue_document import metadata
     edition = metadata()
@@ -59,6 +59,8 @@ async def history(db, conv, *, excluding_run=None):
     # Includes direct human uploads that have no PilotRun / private entry.
     message_query = select(Message).where(Message.conversation_id.in_(conversations),
         Message.sender_type != SenderType.CUSTOMER, Message.media_url.in_(list(aliases)))
+    if cutoff:
+        message_query = message_query.where(Message.created_at >= cutoff)
     if excluding_run:
         own = select(Outbound.provider_id).where(Outbound.run_id == excluding_run, Outbound.provider_id.is_not(None))
         message_query = message_query.where(or_(Message.whatsapp_message_id.is_(None), Message.whatsapp_message_id.not_in(own)))
@@ -70,6 +72,8 @@ async def history(db, conv, *, excluding_run=None):
         Outbound.status.in_(['pending', 'attempting', 'unknown', 'sent', 'rejected']),
         or_(Outbound.payload['_resource'].astext.is_not(None), Outbound.payload['_sample_id'].astext.is_not(None),
             Outbound.payload['_design_id'].astext.is_not(None), Outbound.payload['type'].astext.in_(['image', 'video', 'document'])))
+    if cutoff:
+        query = query.where(Run.created_at >= cutoff)
     if excluding_run:
         query = query.where(Run.id != excluding_run)
     for row, m in await db.execute(query):
@@ -94,7 +98,7 @@ async def history(db, conv, *, excluding_run=None):
         Entry.result['resource_id'].astext.is_not(None)))
     for entry in entries:
         key = (entry.result or {}).get('resource_id')
-        if key in resources:
+        if key in resources and (not cutoff or entry.created_at >= cutoff):
             retain(key, 'unknown')
     return result
 
@@ -105,7 +109,10 @@ async def followup_assets(db, conv, run, turns, purpose, cfg):
     from app.services import customer_pilot as pilot
     from app.services.customer_pilot_catalogue_document import metadata
     _, _, _, sample_resource = registry()
-    previous = await history(db, conv, excluding_run=run.id)
+    from app.models.customer_pilot import PilotSession
+    session = await db.get(PilotSession, run.session_id)
+    cutoff = pilot.context_start(cfg, session) if str(session.id) in cfg.get('context_resets', {}) else None
+    previous = await history(db, conv, excluding_run=run.id, cutoff=cutoff)
     used = {k for k, v in previous.items() if v['status'] != 'failed'}
     # Retrieval uses customer text only; our own sales wording is not interest.
     choices = pilot.context_catalogue(turns)
@@ -147,5 +154,8 @@ async def dispatch_assets_current(db, cfg, conv, run):
     if not cfg.get('followups_v2_assets'):
         return False
     _, _, _, sample_resource = registry()
-    previous = await history(db, conv, excluding_run=run.id)
+    from app.services import customer_pilot as pilot
+    session = await db.get(Session, run.session_id)
+    cutoff = pilot.context_start(cfg, session) if str(session.id) in cfg.get('context_resets', {}) else None
+    previous = await history(db, conv, excluding_run=run.id, cutoff=cutoff)
     return all(previous.get(sample_resource.get(k, k), {}).get('status', 'failed') == 'failed' for k in keys)

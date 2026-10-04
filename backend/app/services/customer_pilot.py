@@ -439,7 +439,8 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
     last_quote = (await db.execute(select(Run.quote).where(Run.session_id == session.id,
         Run.quote.is_not(None), Run.status == "sent", Run.created_at >= cutoff).order_by(Run.created_at.desc()).limit(1))).scalar_one_or_none()
     from app.services.customer_pilot_asset_context import history as asset_history
-    delivered_assets = await asset_history(db, conv, excluding_run=current.id if current else None)
+    delivered_assets = await asset_history(db, conv, excluding_run=current.id if current else None,
+        cutoff=cutoff if str(session.id) in cfg.get('context_resets', {}) else None)
     resource_history = {key for key, value in delivered_assets.items() if value['status'] != 'failed'}
     conv = await db.get(Conversation, session.conversation_id)
     from app.services.customer_pilot_collaboration import guidance
