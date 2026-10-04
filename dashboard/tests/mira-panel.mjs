@@ -202,7 +202,14 @@ try{
  // Keyboard submission uses the private composer, and follows the new request.
  const previousRequests=writes.filter(w=>w.path.endsWith('/mira/entries')).length;
  await page.getByLabel('Private instruction to Mira').fill('Please draft a short pickup update.');
- await page.getByLabel('Private instruction to Mira').press('Control+Enter');
+ const privateComposer=page.getByLabel('Private instruction to Mira');
+ await privateComposer.press('End');
+ await privateComposer.press('Shift+Enter');
+ assert.equal(await privateComposer.inputValue(),'Please draft a short pickup update.\n');
+ assert.equal(writes.filter(w=>w.path.endsWith('/mira/entries')).length,previousRequests);
+ await privateComposer.dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true});
+ assert.equal(writes.filter(w=>w.path.endsWith('/mira/entries')).length,previousRequests);
+ await privateComposer.press('Enter');
  await page.getByRole('status').filter({hasText:'Private request saved.'}).waitFor();
  assert.equal(writes.filter(w=>w.path.endsWith('/mira/entries')).length,previousRequests+1);
  assert.equal(await page.getByLabel('Private instruction to Mira').inputValue(),'');
