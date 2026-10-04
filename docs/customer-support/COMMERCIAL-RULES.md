@@ -56,9 +56,11 @@ Unit costs and margin remain useful for evaluating profitability and offers. The
 
 ## Preferred payment collection
 
-Founder subsequently directed that the existing WhatsApp payment-request/link flow can replace the default manual-QR process. Prefer the supported official, order-bound native payment request or hosted payment link for the accepted quote. Keep provider-confirmed receipt reconciliation and payment-purpose tracking; customer screenshots/statements remain claims until verified.
+**5 October 2026 founder update:** QR should be the primary India payment option. Offer a Razorpay link or native WhatsApp payment when the customer requests card payment or another method. A direct QR request is permission to provide the agreed payment method; do not repeatedly ask whether to send a different method. This supersedes the 29 September preference for native payment requests.
 
-This direction permits designing around the existing mechanism; it does not mean a request has been sent or that old payment service paths are safe to expose unchanged. See [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md) for source findings and required fixes, including duplicate-event handling and mismatched amounts. Preserve/reconcile prior QR attempts during migration rather than generating a second charge.
+The founder requested testing a branded, amount-specific QR on his own WhatsApp before rollout. The first test is documented in [QR trial](QR-TRIAL-2026-10-05.md). General customer routing has **not yet changed**: provider QR access is unavailable. The founder confirmed the scan/prefilled amount and recipient; provider-enforced amount and automatic receipt confirmation are not yet tested. Direct UPI amount prefilling is not an enforced amount, single-use restriction, expiry or automatic receipt verification. Payment screenshots/statements remain claims until verified by the receiving account or trusted provider.
+
+The founder uses three receiving QR accounts. No account-rotation rule has been approved. The first isolated trial uses the already-enabled receiving profile. Preserve one accepted order/payment purpose across method changes, with immutable recipient attribution and duplicate-receipt handling. A pending native request alone must not prevent offering an alternative method. Earlier mechanism findings are preserved in [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md).
 
 ## Workshop work and updates
 

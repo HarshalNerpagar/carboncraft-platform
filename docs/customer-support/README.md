@@ -1,4 +1,6 @@
-Latest: [Mira sales autonomy and purposeful follow-ups](REVIEW-AUTONOMY-2026-10-05.md), deployed 5 October 2026. Routine design and callback tasks no longer stop Mira from assisting or following up. Fresh lead episodes use contextual check-ins around hours 1, 4 and 20; exact validation and rollback are in [session state](SESSION-STATE.md).
+Latest payment direction: [QR-first collection and branded founder trial](QR-TRIAL-2026-10-05.md). A branded ₹1 prefilled QR was sent and read on the founder's WhatsApp. Provider fixed-amount QR access is unavailable; customer rollout and real payment confirmation remain pending. This supersedes the earlier native-first preference.
+
+Latest production release: [Mira sales autonomy and purposeful follow-ups](REVIEW-AUTONOMY-2026-10-05.md), deployed 5 October 2026. Routine design and callback tasks no longer stop Mira from assisting or following up. Fresh lead episodes use contextual check-ins around hours 1, 4 and 20; exact validation and rollback are in [session state](SESSION-STATE.md).
 
 Latest: [Mira-owned routine chip compatibility](CHIP-COMPATIBILITY-2026-10-05.md), deployed 5 October 2026. New real-chip references replace exact old-chart matching; clear ordinary chips can proceed without team review.
 
@@ -45,7 +47,7 @@ The founder wants a commercially thoughtful assistant that understands CarbonCra
 
 Current founder answers are consolidated in [COMMERCIAL-RULES.md](COMMERCIAL-RULES.md). Read it before interpreting earlier pending questions or proposed discount restrictions. New priorities are [checkout recovery](CHECKOUT-RECOVERY-2026-09-29.md) and the [operations desk](OPERATIONS-DESK-2026-09-29.md), including staff tasks that do not automatically take over the customer's chat.
 
-The founder's latest payment preference and the existing mechanism's required corrections are in [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md): official payment requests/links through WhatsApp, tied to the accepted order and reconciled exactly once.
+The founder's latest payment preference is [QR first](QR-TRIAL-2026-10-05.md), with card/alternative payment on request. The deployed default remains native pending the founder trial. [PAYMENT-FLOW-2026-09-29.md](PAYMENT-FLOW-2026-09-29.md) preserves the earlier mechanism audit; all methods remain tied to the accepted order and reconciled exactly once.
 
 ## Start the founder pilot
 

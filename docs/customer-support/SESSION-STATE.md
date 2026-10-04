@@ -1,3 +1,11 @@
+# Branded QR founder trial, 5 October 2026
+
+Founder approved QR-first India collection and requested an own-number trial before rollout. [Trial, evidence and next mechanism](QR-TRIAL-2026-10-05.md). Checkpoint `ee5f2a1`. One branded ₹1 **prefilled direct UPI QR** was sent to his existing WhatsApp test conversation and confirmed delivered/read at 01:07 IST. It uses the already-enabled receiving profile, shows the actual recipient and is explicitly test-only. No order/payment was created or credited, no ownership changed, and no customer-default setting or production service was changed. Seventeen payment-payload checks and eight compressed/resized image decoding checks passed; artwork visually inspected.
+
+Razorpay QR GET and a single create attempt both returned HTTP 400 (`BAD_REQUEST_ERROR`, endpoint unavailable). No provider QR was created. Account-side feature activation/support is needed before testing provider-enforced amount and automatic confirmation; do not represent this direct UPI trial as that capability. Founder confirmed the scan opens ₹1 and the correct recipient. Actual money receipt is not yet confirmed. Broader QR routing/webhook integration is not implemented. Private artifacts and one-shot send journal: ignored `output/customer-support-pilot/branded-qr-2026-10-05/`. New pure helper and tests are source-only and need no runtime rollback. Do not resend the trial or replay old customer payment requests on resume.
+
+---
+
 # Sales autonomy and purposeful follow-ups, 5 October 2026
 
 Deployed and verified **00:42 IST**. Implementation `e73931a`; initial rollback checkpoint `7b2c7e3`. See [measured audit, mechanism and limits](REVIEW-AUTONOMY-2026-10-05.md). The release preserves the independently deployed chip guidance (`baaec0a`); exact rollback images therefore restore that newer baseline.
