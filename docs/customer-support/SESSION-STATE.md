@@ -1,3 +1,13 @@
+# Mira private composer keyboard — 5 October 2026
+
+Deployed dashboard-only at **03:09 IST**, implementation `eba822e`. Enter/Return submits private draft, task and guidance instructions; Shift+Enter inserts a newline. IME composition and existing empty/disabled/in-flight guards remain intact. The keyboard hint reflects both actions; customer reply review remains unchanged.
+
+Validation: TypeScript/production build and synthetic desktop/mobile panel browser suite passed with zero page errors, including Enter submission, Shift+Enter newline and no submission during IME composition. No customer messages were sent. All 22 production dashboard assets match the build, dashboard is healthy and public HTTP is 200. API/queue/scheduler containers were not restarted.
+
+Release: `carboncraft-mira-enter-dashboard:20261005` (`sha256:c400408705b58d553fe4674911c08f73cc9f9a86cf53ba1e2e763cf65d2d0c57`). Rollback: `carboncraft-before-mira-enter-dashboard:20261005`, source checkpoint `7e4b6a8`, tag `codex/before-mira-enter-20261005`. Private release/rollback manifests and browser evidence: `output/customer-support-pilot/mira-enter-2026-10-05/`. Unrelated printer/courier/site work remains excluded.
+
+---
+
 # Private-panel reliability and blocker audit — 5 October 2026
 
 Deployed and verified around **03:03 IST**. Implementation `d04e07c`; rollback checkpoint `fe850d8`, tag `codex/before-private-panel-reliability-20261005`. Read [root causes, removed checks and remaining capabilities](PRIVATE-PANEL-RELIABILITY-2026-10-05.md).
