@@ -464,6 +464,12 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
             return await prepare(db, cfg, conv, session, run, previous, quote)
         if (previous.gateway_response or {}).get('mechanism') == 'direct_upi_qr':
             return await switch_qr_alternative(db, cfg, conv, session, run, previous, quote, prepared)
+        meta = previous.gateway_response or {}
+        if (meta.get('direct_qr') and meta.get('mechanism') == prepared.get('mechanism')
+            and previous.status == TransactionStatus.PENDING and not previous.verified_at):
+            # Switching back to an existing provider option reuses its original
+            # link/request; a QR presentation must not hide that option.
+            previous.gateway_response = {**meta, 'active_presentation': meta['mechanism']}
         return None, (verified_payment_notice(previous, await db.get(Order, previous.order_id))
             if previous.status == TransactionStatus.SUCCESS and previous.verified_at else existing_request_notice(previous))
     existing_order, conflict = await payment_order_disposition(db, conv, quote)

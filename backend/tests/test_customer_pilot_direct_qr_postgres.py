@@ -199,6 +199,17 @@ async def test_explicit_card_alternative_creates_one_hosted_link_same_order(pilo
         assert (await payment_context(db, conv))['mechanism'] == 'hosted_link'
         message = await db.get(Message, UUID((await request_delivery_context(db, conv))['message_id']))
         assert 'https://rzp.io/i/qr-alternative' in message.content
+    await pilot.incoming(cid, 'Actually QR please')
+    job = await pilot.claim()
+    await pilot.complete(job, await draft(pilot, job))
+    assert pilot.sent[-2]['type'] == 'image'
+    await pilot.incoming(cid, 'I will use my credit card after all; send that link again')
+    job = await pilot.claim();value = await draft(pilot, job);value['payment_method'] = 'hosted_link'
+    await pilot.complete(job, value)
+    assert 'https://rzp.io/i/qr-alternative' in pilot.sent[-1]['text']['body']
+    assert len(calls) == 1
+    _, repeated = await ledger(cid)
+    assert len(repeated) == 1 and repeated[0].id == rows[0].id
 
 
 async def test_yes_preserves_explicit_card_method_on_sent_offer(pilot, monkeypatch):
