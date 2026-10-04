@@ -52,6 +52,15 @@ class DesignWorkerTests(unittest.TestCase):
             with self.assertRaises(worker.WorkerError):
                 design.generated_file(cfg, str(alias), time.time())
 
+    def test_generator_and_reviewer_share_authoritative_layout(self):
+        for layout, expected in [('front_back', 'front above horizontal back'), ('front_only', 'FRONT ONLY')]:
+            job = {'output_kind': 'mockup', 'mockup_layout': layout, 'brief': 'Contradictory incidental wording'}
+            self.assertIn(expected, design.deliverable_contract(job))
+            self.assertEqual(design.resolved_specification(job)['deliverable_contract'], design.deliverable_contract(job))
+        self.assertIn('front above horizontal back', design.deliverable_contract({}))
+        self.assertIn('No card mockup', design.deliverable_contract({'output_kind': 'engraving_artwork'}))
+        with self.assertRaises(worker.WorkerError): design.deliverable_contract({'mockup_layout': 'unknown'})
+
     def test_delivery_transport_failure_does_not_repeat_generation(self):
         from unittest.mock import Mock, patch
         bridge = Mock()

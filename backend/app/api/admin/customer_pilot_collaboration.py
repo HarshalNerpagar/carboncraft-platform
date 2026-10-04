@@ -135,10 +135,14 @@ async def receipt_image(conversation_id: UUID, entry_id: UUID, db=Depends(get_db
     return Response(await read_message_image(message), media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
 
 
+class Review(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    context_token: str = Field(min_length=64, max_length=64)
+
+
 @router.post('/entries/{entry_id}/review')
-async def review(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
-    from app.services import customer_pilot_staff_designs as designs
-    return await designs.review(db, conversation_id, actor, entry_id)
+async def review(conversation_id: UUID, entry_id: UUID, body: Review, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    return await collaboration.review(db, conversation_id, actor, entry_id, body.context_token)
 
 
 @router.post('/entries/{entry_id}/retry-notifications')

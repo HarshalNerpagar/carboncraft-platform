@@ -18,6 +18,7 @@ class PrivateDesignRequest(DesignRequest):
     brief: str = Field(min_length=8, max_length=4000)
     # Defaults preserve already queued jobs; new model schemas require all fields.
     output_kind: str = Field(default='mockup', pattern='^(mockup|engraving_artwork)$')
+    mockup_layout: str = Field(default='front_back', pattern='^(front_back|front_only)$')
     reference_message_ids: list[UUID] = Field(default_factory=list, max_length=3)
     reference_preview_ids: list[UUID] = Field(default_factory=list, max_length=2)
 
@@ -53,9 +54,14 @@ def encode_reference(raw):
         output = io.BytesIO()
         frame.save(output, format='PNG')
         data, mime = output.getvalue(), 'image/png'
-        if len(data) > 2_000_000:
+        # Large but valid photos need bounded transport, not a failed task.
+        # Keep the best resolution that fits; never distort the aspect ratio.
+        for edge, quality in [(4096, 95), (4096, 85), (3072, 85), (2048, 85), (1600, 85)]:
+            if len(data) <= 2_000_000:
+                break
+            frame.thumbnail((edge, edge))
             output = io.BytesIO()
-            frame.save(output, format='JPEG', quality=95)
+            frame.save(output, format='JPEG', quality=quality)
             data, mime = output.getvalue(), 'image/jpeg'
         if len(data) > 2_000_000:
             raise ValueError('design_reference_too_large')

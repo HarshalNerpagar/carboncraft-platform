@@ -68,6 +68,8 @@ async def test_staff_approved_custom_prices_create_sendable_draft(pilot):
     cid, actor = await prepare_chat(pilot)
     async with async_session_maker() as db:
         approved = await staff.create(db, cid, actor, 'draft', 'For this design: 3,999 self-transfer and 4,499 full service.', uuid4().hex)
+        first = await staff.claim(db)
+        await staff.complete(db, UUID(first['id']), first['lease_token'], {'answer': 'Prices noted.', 'draft': '', 'next_actions': []})
         current = await staff.create(db, cid, actor, 'draft', 'Draft those prices for the customer.', uuid4().hex)
         job = await staff.claim(db)
         assert approved['id'] in job['prompt']

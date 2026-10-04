@@ -16,7 +16,7 @@ export interface MiraOrderTerms { design: string; card_type: string; service_typ
 export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
-  result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string; review_token?: string;
+  result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string; review_token?: string; review_context_token?: string;
     receipt_evidence?: { status: string; source_message_id?: string; reference?: string | null; observed_amount_paise?: number | null; payment_state?: string } | null;
     action_preview?: { kind: 'record_qr_advance' | 'send_order_details' | 'add_pickup' | 'send_advance_request' | 'create_order' | 'create_paid_order' | 'update_order_terms'; order_number: string | null; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean; pickup_fee_inr?: string; total_before_inr?: string; total_after_inr?: string; pickup_address_available?: boolean; total_inr?: string; product?: string; service?: string; payment_plan?: string; new_order?: boolean; order_before?: MiraOrderTerms | null; order_after?: MiraOrderTerms; receipt_difference_inr?: string; evidence?: { entry_id: string; instruction: string; approved_text: string }[] };
     payment_request_saved?: boolean; order_number?: string;
@@ -64,7 +64,7 @@ export const miraApi = {
   readReceipt: async (id: string, entryId: string) => (await api.post(`${path(id)}/entries/${entryId}/read-receipt`)).data,
   retryNotifications: async (id: string, entryId: string): Promise<{ status: string }> =>
     (await api.post(`${path(id)}/entries/${entryId}/retry-notifications`)).data,
-  review: async (id: string, entryId: string) => (await api.post(`${path(id)}/entries/${entryId}/review`)).data,
+  review: async (id: string, entryId: string, contextToken: string) => (await api.post(`${path(id)}/entries/${entryId}/review`, { context_token: contextToken })).data,
   overview: async (id: string): Promise<MiraOverview> => (await api.get(path(id), { headers: reviewHeaders })).data,
   create: async (id: string, kind: 'draft' | 'guidance', text: string, key: string) =>
     (await api.post(`${path(id)}/entries`, { kind, text, request_key: key })).data,

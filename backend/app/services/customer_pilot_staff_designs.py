@@ -45,8 +45,7 @@ async def claim(db):
         if row.status != 'queued':
             continue
         actor = await db.get(Agent, row.actor_id)
-        if (not actor or not staff.can_edit(conv, actor) or not await pilot.scoped(db, cfg, conv)
-            or not await staff.current(db, row, conv, session, cfg)):
+        if not actor or not staff.can_edit(conv, actor) or not await pilot.scoped(db, cfg, conv):
             row.status = 'stale'
             await db.commit()
             continue
@@ -89,8 +88,6 @@ async def complete(db, identifier, token, encoded, *, visual_review=None):
         row.status, row.lease_token = 'stale', None
         await db.commit()
         return {'status': 'stale'}
-    if visual_review and visual_review.get('severity') == 'reject':
-        return await fail(db, identifier, token, 'design_visual_review_failed')
     # Preserve the original context digest: changes during generation require review.
     try:
         data = validated_png(encoded)
@@ -107,9 +104,14 @@ async def complete(db, identifier, token, encoded, *, visual_review=None):
         'answer': ('Your engraving artwork proof' if artwork else 'Your concept') + ' is ready below. Review & send delivers the image with its caption. The order design is unchanged.'}
     if visual_review and visual_review.get('issues'):
         row.result['answer'] += '\n\nVisual check: ' + ' '.join(pilot.redact_sensitive_text(str(issue))[:300] for issue in visual_review['issues'][:5])
-    row.status, row.lease_token = 'ready', None
+    rejected = visual_review and visual_review.get('severity') == 'reject'
+    if rejected:
+        row.result = {**row.result, 'draft': '', 'error': 'design_visual_review_failed',
+            'answer': 'The preview was generated, but needs corrections before sending. It is visible privately below.\n\n' +
+                '\n'.join(pilot.redact_sensitive_text(str(issue))[:300] for issue in visual_review['issues'][:5])}
+    row.status, row.lease_token = ('needs_changes' if rejected else 'ready'), None
     await db.commit()
-    return {'status': 'ready'}
+    return {'status': row.status}
 
 
 async def fail(db, identifier, token, code):

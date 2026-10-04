@@ -65,10 +65,9 @@ class QuotePolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 policy.render_reply(body, None)
 
-    def test_professional_address_enforced_and_no_arbitrary_resources(self):
+    def test_tone_does_not_block_but_resources_remain_trusted(self):
         for body in ["Bhai ye dekho", "Hey bro", "भाई देखो"]:
-            with self.assertRaises(ValueError):
-                policy.validate_reply_text(body)
+            self.assertEqual(policy.validate_reply_text(body), body)
         for fields in [{"resource_ids": ["arbitrary_video"]}, {"button_ids": ["pay_now"]}]:
             with self.assertRaises(ValidationError):
                 proposal(**fields)
@@ -195,3 +194,9 @@ class ProposalPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_conversational_address_is_style_guidance_not_execution_failure():
+    from app.services.customer_pilot_policy import validate_reply_text
+    for value in ['Ji bhai, aapki photo mil gayi.', 'The customer said bro; draft a polite reply.', 'भाई, अपनी चिप की फोटो भेजिए।']:
+        assert validate_reply_text(value) == value

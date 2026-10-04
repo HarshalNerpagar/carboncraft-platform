@@ -172,9 +172,11 @@ async def test_staff_usage_report_survives_stale_result(pilot):
         assert (await usage.attempt_active(db, identifier, token))['active']
     await pilot.incoming(cid, 'I have another question')
     async with async_session_maker() as db:
-        assert not (await usage.attempt_active(db, identifier, token))['active']
+        assert (await usage.attempt_active(db, identifier, token))['active']
         assert (await usage.record_attempt(db, identifier, token, 'completed', {'input_tokens': 10}))['status'] == 'recorded'
-        assert (await staff.complete(db, UUID(job['id']), job['lease_token'], {'answer': 'Obsolete', 'draft': 'Obsolete', 'next_actions': []}))['status'] == 'stale'
+        assert (await staff.complete(db, UUID(job['id']), job['lease_token'], {'answer': 'Saved privately', 'draft': 'Earlier reply', 'next_actions': []}))['status'] == 'ready'
+        entry = (await staff.overview(db, cid, actor))['entries'][0]
+        assert entry['status'] == 'stale' and entry['result']['draft'] == 'Earlier reply'
     assert not pilot.sent
 
 

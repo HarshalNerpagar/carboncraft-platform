@@ -80,8 +80,8 @@ def _validate_no_secrets(text: str) -> str:
 def validate_reply_text(text: str) -> str:
     """Reject unsafe literal output; semantic promises also require gateway review."""
     _validate_no_secrets(text)
-    if re.search(r"\b(?:bhai|bhaiya|bro|buddy|dost|yaar)\b|भाई", text, re.I):
-        raise ValueError("Use professional customer address")
+    # Tone is coached in the model policy, not an execution failure. A harmless
+    # form of address (or a quote of the customer's words) cannot abort a task.
     if _URL.search(text):
         raise ValueError("Links must be supplied by the trusted gateway")
     if _MONEY.search(text):

@@ -84,7 +84,7 @@ async def attempt_active(db, identifier, token):
             and entry.leased_until and entry.leased_until > pilot.now()
             and actor and collaboration.can_edit(conv, actor)
             and not pilot.runtime_blocked(cfg) and await pilot.scoped(db, cfg, conv)
-            and (entry.kind == 'design' or await collaboration.current(db, entry, conv, session, cfg)))
+            and (not (entry.result or {}).get('_receipt_scan') or await collaboration.current(db, entry, conv, session, cfg)))
         return {'active': bool(active)}
     run = await db.get(Design if attempt.design_job_id else Run, attempt.design_job_id or attempt.run_id)
     session = await db.get(Session, attempt.session_id)

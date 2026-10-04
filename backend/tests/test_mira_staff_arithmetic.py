@@ -40,3 +40,17 @@ def test_invalid_or_unsupported_math_has_no_result(expression, source):
 def test_numbers_keep_paise_and_sentence_punctuation_without_partial_matches():
     assert approved_numbers('Use ₹3,499.99, plus ₹400. Total ₹1,00,000.') == {Decimal('3499.99'), Decimal(400), Decimal(100000)}
     assert approved_numbers('Not a supported amount: 1.234 or accountABC5998.') == set()
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('addition Rs.1000 cost', '1000'), ('Rs1000', '1000'), ('rs. 1,000', '1000'),
+    ('INR1000', '1000'), ('inr 1,000.50', '1000.50'), ('₹1000', '1000'),
+    ('Rupees1000', '1000'), ('RS.1,00,000.25', '100000.25'),
+])
+def test_currency_prefixes_authorize_exact_staff_literal(text, expected):
+    assert approved_numbers(text) == {Decimal(expected)}
+
+
+@pytest.mark.parametrize('text', ['ARS1000', 'ORDERINR1000', 'priceRs.1000', 'Rs.1000abc', 'Rs.1.234'])
+def test_currency_normalization_does_not_accept_partial_identifiers(text):
+    assert approved_numbers(text) == set()

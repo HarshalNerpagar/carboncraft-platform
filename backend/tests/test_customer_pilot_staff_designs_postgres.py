@@ -170,7 +170,11 @@ async def test_fundamentally_wrong_design_does_not_become_sendable(pilot):
         await designs.complete(db, identifier, job['lease_token'], encoded(), visual_review={
             'severity': 'reject', 'issues': ['Wrong requested format.']})
         row = await db.get(Entry, identifier, populate_existing=True)
-        assert row.status == 'failed' and not row.result.get('has_preview')
+        assert row.status == 'needs_changes' and row.result.get('has_preview')
+        assert 'Wrong requested format.' in row.result['answer']
+        assert designs.preview_bytes(row)
+        with pytest.raises(HTTPException): await designs.review(db, cid, actor, identifier)
+        with pytest.raises(HTTPException): await staff.send(db, cid, actor, identifier, 'Wrong format')
     assert not pilot.sent
 
 

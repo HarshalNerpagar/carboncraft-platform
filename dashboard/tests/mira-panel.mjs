@@ -34,7 +34,7 @@ try{
    else if(p==='/conversations/chat-test/mira/handler')data={state:state.owner==='pilot'?'mira':'paused',label:state.owner==='pilot'?'Mira handling':'Mira paused',detail:'Current owner from the server',assigned_to:null,needs_attention:true,checked_at:time};
    else if(p.endsWith('/read-receipt')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.result.receipt_evidence={status:'matched',source_message_id:'receipt-image',reference:'619512345678',observed_amount_paise:199999,payment_state:'success'};entry.result.review_token='read-receipt-token';data={status:'queued'};}
    else if(p.endsWith('/preview')||p.endsWith('/receipt-image'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
-   else if(p.endsWith('/review')){state.entries[0].status='ready';data={status:'ready'};}
+   else if(p.endsWith('/review')){assert.equal(req.postDataJSON().context_token.length,64);state.entries.find(e=>p.includes('/'+e.id+'/')).status='ready';data={status:'ready'};}
    else if(p.endsWith('/mira/entries')){
     const body=req.postDataJSON();
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
@@ -95,10 +95,15 @@ try{
  state.owner='pilot';state.status='active';
  state.entries[0].status='stale';state.can_edit=false;await button('Close Mira panel').click();await open();await page.getByText('Context changed. Ask for a fresh draft.',{exact:true}).waitFor();assert(await button('Ask Mira').isDisabled());assert.equal(await button('Review & send').count(),0);
  state.can_edit=true;state.entries[0].status='ready';state.owner='human';state.status='paused';state.tasks[0].status='open';await button('Close Mira panel').click();await open();await button('Review & send').waitFor();
+ // A stale text draft can be kept after review, even outside the send window.
+ state.can_edit=true;state.window_open=false;state.entries[0].status='stale';state.entries[0].result.review_context_token='a'.repeat(64);
+ await button('Close Mira panel').click();await open();await button('Keep draft for current chat').click();
+ await button('Review & send').waitFor();assert(await button('Review & send').isDisabled());
+ state.window_open=true;
  // A private image remains a reviewable draft; refreshes and review do not send it.
  state.entries.unshift({id:'image-test',kind:'design',content:'Create a Ghost Rider card concept.',status:'queued',author:actor.name,created_at:time,result:{answer:'Preparing a private concept.',draft:'',design_request:{brief:'Flaming skull with motorcycle and chain.',finish_id:'CC-BLANK-01'}}});
  await button('Close Mira panel').click();await open();await page.getByText('Image queued',{exact:true}).waitFor();
- state.entries[0].status='stale';state.entries[0].result.has_preview=true;state.entries[0].result.draft='Here is an optional customised design preview.';
+ state.entries[0].status='stale';state.entries[0].result.review_context_token='a'.repeat(64);state.entries[0].result.has_preview=true;state.entries[0].result.draft='Here is an optional customised design preview.';
  await button('Close Mira panel').click();await open();await button('Keep preview for current chat').waitFor();
  assert.equal(await button('Review & send image').count(),0);const sendsBefore=writes.filter(x=>x.path.endsWith('/send')).length;
  await button('Keep preview for current chat').click();await button('Review & send image').waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore);
@@ -107,6 +112,14 @@ try{
  await button('Review & send image').click();await button('Confirm send').click();await page.getByText('Sent by your team',{exact:true}).last().waitFor();assert.equal(writes.filter(x=>x.path.endsWith('/send')).length,sendsBefore+1);
  state.entries[0].status='ready';await button('Close Mira panel').click();await open();await button('Review & send image').waitFor();
  // Approved resources use real video elements and never a text-only send affordance.
+ // Rejected images remain privately inspectable and refinable, never sendable.
+ state.entries.unshift({id:'rejected-preview',kind:'design',content:'Use the customer portrait.',status:'needs_changes',author:actor.name,created_at:time,result:{answer:'Requested lettering needs correction.',draft:'',has_preview:true,design_request:{brief:'Portrait with Sultan.',finish_id:'CC-BLANK-01'}}});
+ await button('Close Mira panel').click();await open();
+ const rejected=page.locator('[data-mira-entry="rejected-preview"]');
+ await rejected.getByRole('img').waitFor();assert.equal(await rejected.getByRole('button',{name:'Review & send image',exact:true}).count(),0);
+ await rejected.getByRole('button',{name:'Refine this preview',exact:true}).click();
+ assert((await page.getByLabel('Private instruction to Mira').inputValue()).includes('Requested lettering needs correction.'));
+ state.entries=state.entries.filter(e=>e.id!=='rejected-preview');
  state.entries.unshift({id:'video-test',kind:'draft',content:'Send the self-transfer video to the customer.',status:'ready',author:actor.name,created_at:time,result:{answer:'The approved video is ready for review. Nothing has been sent.',draft:'Here is the step-by-step self-transfer guide.',resource:{id:'self_transfer',type:'video',url:'https://media.invalid.test/approved-video.mp4',title:'DIY chip-transfer video'}}});
  failVideo=true;await button('Close Mira panel').click();await open();await page.getByText('Guide preview could not load. Refresh the panel before sending.',{exact:true}).waitFor();assert(await button('Review & send video').isDisabled());
  failVideo=false;await button('Close Mira panel').click();await open();await page.getByLabel('DIY chip-transfer video',{exact:true}).waitFor();

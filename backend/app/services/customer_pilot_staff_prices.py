@@ -35,6 +35,10 @@ _COUNT_WORDS.update(single=Decimal(1), pair=Decimal(2), दोनों=Decimal(
 
 
 def approved_numbers(content):
+    # Spoken/transcribed staff prices commonly arrive as Rs.1000 or INR1000.
+    # Separate currency prefixes before the numeric boundary check; do not
+    # loosen that check for arbitrary words, identifiers or partial decimals.
+    content = re.sub(r'(?i)(?<!\w)(?:rs\.?|inr|rupees)\s*(?=\d)', ' ', content)
     # Both Indian and international comma grouping; avoid partial decimal/ID matches.
     numbers = re.findall(r'(?<![\w.,])\d+(?:,\d+)*(?:\.\d{1,2})?(?!\w|[.,]\d)', content)
     values = {Decimal(n.replace(',', '')) for n in numbers}

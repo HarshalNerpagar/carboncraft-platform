@@ -75,3 +75,5 @@ The local evidence directory is `/opt/carboncraft/output/sales-agent-audit-2026-
 Snapshot: 28 September 2026, 18:37:53 UTC / 29 September, 00:07:53 IST. Source checkout: `94adc8e4f38468270c204f68d3195ae216c602d3`. The four core qualification/order/context service files inspected were also hash-matched against the running backend.
 
 For future work, update this memory with dated evidence and explicit decisions. Keep observations, proposals, approved policies, and measured results separate. Read the relevant app's instructions before implementation.
+
+- [Private-panel reliability and blocker audit (5 October)](PRIVATE-PANEL-RELIABILITY-2026-10-05.md) — preparation versus execution, format contract, reviewed recovery and remaining operation gaps.
