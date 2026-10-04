@@ -1,3 +1,11 @@
+# Manual image/text send database fix — 4 October 2026
+
+The manual-send reservation refreshes the conversation with `populate_existing`, invalidating the caller's eagerly loaded customer/channel relationships. The upload path then read `conv.customer.phone` after the reservation; text replies also read the channel then. Both could raise SQLAlchemy MissingGreenlet before dispatch. Recipient number and WhatsApp client are now resolved before reserving, preserving channel identity without implicit asynchronous SQL.
+
+The exact previous production image reproduced the failure for images, documents and text against a disposable PostgreSQL database with actual reservation/handback logic and synthetic providers. The corrected image passed all 35 scoped regression checks. No customer messages were sent or replayed. Scope is the conversations API only; no timer, ownership policy or provider retry policy changed. Source rollback checkpoint: `af65dea`; image rollback: `carboncraft-backend:before-media-send-fix-20261004`. Private release evidence is under `output/customer-support-pilot/media-send-fix-2026-10-04/`.
+
+---
+
 # Latest deployment: automatic handback to Mira
 
 4 October 2026, enabled **02:14:45 IST**. [Architecture, implementation and validation](AUTO-HANDBACK-2026-10-04.md). Implementation source `18d52c2`; rollback checkpoint `cac87fc`, tag `codex/before-mira-handback-20261004` and exact prior image tags documented there.

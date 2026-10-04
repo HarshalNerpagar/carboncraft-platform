@@ -1138,6 +1138,11 @@ async def send_message(
     whatsapp_message_id = None
     instagram_message_id = None
     channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
+    # Reservation refreshes the identity-map conversation with populate_existing.
+    # Resolve the loaded recipient/account first; relationship reads afterwards
+    # would trigger implicit async SQL (MissingGreenlet).
+    phone = to_wa_send_number(conv.customer.phone) if channel_type == "whatsapp" else None
+    wa_client = (whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client) if channel_type == "whatsapp" else None
     from app.services import customer_pilot_manual_send as manual_send
     manual_token = await manual_send.begin(db, conv_uuid, current_agent.id) if channel_type == "whatsapp" else None
     message_attempted = False
@@ -1156,8 +1161,6 @@ async def send_message(
             instagram_message_id = ig_response.get("message_id") or ig_response.get("mid")
         else:
             # WhatsApp: format phone with country code and send from the brand's number.
-            phone = to_wa_send_number(conv.customer.phone)
-            wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
             message_attempted = True
             wa_response = await manual_send.provider_call(wa_client, "send_text_message", reserved=bool(manual_token),
                 to=phone,
@@ -1566,7 +1569,7 @@ async def upload_and_send_file(
 
     # Outbound-identity lock: upload AND send must use the SAME number the customer
     # messaged (media is uploaded to a specific number's media store).
-    wa_client = whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client
+    # The client is resolved below, before reserving the manual send.
 
     # Validate file type
     content_type = file.content_type or "application/octet-stream"
@@ -1627,6 +1630,11 @@ async def upload_and_send_file(
     whatsapp_message_id = None
     instagram_message_id = None
     channel_type = conv.channel_account.channel_type.value if conv.channel_account else "whatsapp"
+    # Reservation refreshes the identity-map conversation with populate_existing.
+    # Resolve the loaded recipient/account first; relationship reads afterwards
+    # would trigger implicit async SQL (MissingGreenlet).
+    phone = to_wa_send_number(conv.customer.phone) if channel_type == "whatsapp" else None
+    wa_client = (whatsapp_client_for(conv.channel_account) if conv.channel_account else whatsapp_client) if channel_type == "whatsapp" else None
     from app.services import customer_pilot_manual_send as manual_send
     manual_token = await manual_send.begin(db, conv_uuid, current_agent.id) if channel_type == "whatsapp" else None
     message_attempted = False
@@ -1655,7 +1663,6 @@ async def upload_and_send_file(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Failed to upload file to WhatsApp",
                 )
-            phone = to_wa_send_number(conv.customer.phone)
             message_attempted = True
             wa_response = await manual_send.provider_call(wa_client, "send_media_by_id", reserved=bool(manual_token),
                 to=phone,
