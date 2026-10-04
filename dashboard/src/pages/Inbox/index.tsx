@@ -23,6 +23,7 @@ import { useSearchParams, useParams } from 'react-router-dom';
 import { Loader2, PanelRightOpen, PanelLeftOpen } from 'lucide-react';
 import { InboxProvider, useInbox, useBackDismiss } from './contexts/InboxContext';
 import TransferModal from '../../components/TransferModal';
+import { useTransferConversation } from '../../hooks/useApi';
 import ShortcutsHelp from '../../components/ShortcutsHelp';
 import BottomSheet from '../../components/ui/BottomSheet';
 import { useKeyboardShortcuts, ShortcutAction } from '../../hooks/useKeyboardShortcuts';
@@ -74,6 +75,7 @@ function InboxContent() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [showTransferModal, setShowTransferModal] = useState(false);
+  const transferMutation = useTransferConversation();
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   // Desktop-only panel visibility (mobile uses sheets). Default: closed; open on demand.
   const [showCustomerPanel, setShowCustomerPanel] = useState(false);
@@ -396,18 +398,20 @@ function InboxContent() {
       {/* ===== MODALS (Shared) ===== */}
 
       {/* Transfer Modal */}
-      <TransferModal
+      {showTransferModal && selectedConversationId && <TransferModal
+        key={selectedConversationId}
         isOpen={showTransferModal}
         onClose={() => setShowTransferModal(false)}
         onTransfer={async (toAgentId: string, note?: string) => {
-          // Transfer logic is handled inside the modal
-          // This is just for compatibility with existing modal
+          await transferMutation.mutateAsync({
+            conversationId: selectedConversationId, toAgentId, note,
+          });
         }}
         agents={agents}
         currentAgentId={selectedConversation?.assigned_to_id || null}
         conversationCustomerName={selectedConversation?.customer?.name || 'Unknown'}
-        isTransferring={false}
-      />
+        isTransferring={transferMutation.isPending}
+      />}
 
       {/* Keyboard Shortcuts Help Modal */}
       <ShortcutsHelp

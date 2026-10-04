@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, ArrowRightLeft, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
 import clsx from 'clsx';
+import { isAxiosError } from 'axios';
 
 interface Agent {
   id: string;
@@ -32,30 +33,50 @@ export default function TransferModal({
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const submitting = useRef(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(closeTimer.current);
+    };
+  }, []);
 
   // Filter out the current agent from the list
   const availableAgents = agents.filter((agent) => agent.id !== currentAgentId);
 
   const handleTransfer = async () => {
-    if (!selectedAgentId) {
+    if (submitting.current || isTransferring) return;
+    if (!selectedAgentId || !availableAgents.some(agent => agent.id === selectedAgentId)) {
       setError('Please select an agent to transfer to');
       return;
     }
 
     setError(null);
+    submitting.current = true;
     try {
       await onTransfer(selectedAgentId, note || undefined);
+      if (!mounted.current) return;
       setSuccess(true);
       // Auto-close after success
-      setTimeout(() => {
+      closeTimer.current = setTimeout(() => {
         handleClose();
       }, 1500);
     } catch (err) {
-      setError((err as Error).message || 'Failed to transfer conversation');
+      const detail = isAxiosError(err) ? err.response?.data?.detail : undefined;
+      if (mounted.current) setError(
+        typeof detail === 'string' ? detail : (err as Error).message || 'Failed to transfer conversation'
+      );
+    } finally {
+      submitting.current = false;
     }
   };
 
   const handleClose = () => {
+    if (submitting.current) return;
+    clearTimeout(closeTimer.current);
     setSelectedAgentId(null);
     setNote('');
     setError(null);
@@ -83,6 +104,8 @@ export default function TransferModal({
           </div>
           <button
             onClick={handleClose}
+            disabled={isTransferring}
+            aria-label="Close transfer"
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
           >
             <X className="w-5 h-5 text-gray-500" />
@@ -119,6 +142,7 @@ export default function TransferModal({
                     {availableAgents.map((agent) => (
                       <button
                         key={agent.id}
+                        disabled={isTransferring}
                         onClick={() => setSelectedAgentId(agent.id)}
                         className={clsx(
                           'w-full flex items-center gap-3 p-3 rounded-lg border transition-colors text-left',
@@ -149,6 +173,7 @@ export default function TransferModal({
                   Transfer Note (optional)
                 </label>
                 <textarea
+                  disabled={isTransferring}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Add context for the receiving agent..."
@@ -173,6 +198,7 @@ export default function TransferModal({
           <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-200 bg-gray-50">
             <button
               onClick={handleClose}
+              disabled={isTransferring}
               className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
             >
               Cancel

@@ -1,3 +1,13 @@
+# Conversation transfer fix — 4 October 2026
+
+Root cause: the modular Inbox passed an empty async callback to TransferModal, whose resolved promise triggered a false success state without any HTTP request. Connected the Inbox to the existing useTransferConversation mutation (including its list/detail/count cache invalidation). Pending state now disables repeat submissions and dismissal; errors remain visible for retry. Modal state is scoped to the selected conversation and pending close timers are cleaned up.
+
+Validation: TypeScript/production build and the browser regression in dashboard/tests/inbox-transfer.mjs passed against both source and the exact release image. Synthetic API tests cover request payload, pending state, failed request without success, retry, refreshed ownership and reload. No real customer transfers or messages were made. Backend transfer logic and protected human-only holds are unchanged.
+
+Rollback checkpoint: f1889a7. Dashboard release image: carboncraft-dashboard:transfer-20261004; previous image: carboncraft-dashboard:before-transfer-20261004. Only the dashboard needs redeployment; no migrations or worker changes.
+
+---
+
 # Catalogue inbox attachment fix — 4 October 2026
 
 Deployed and live-verified **13:00 IST**. Implementation `6fc79de`; rollback checkpoint `86881c1`. See [diagnosis and verification](CATALOGUE-INBOX-2026-10-04.md).
