@@ -1,3 +1,5 @@
+Latest: [Mira sales autonomy and purposeful follow-ups](REVIEW-AUTONOMY-2026-10-05.md), deployed 5 October 2026. Routine design and callback tasks no longer stop Mira from assisting or following up. Fresh lead episodes use contextual check-ins around hours 1, 4 and 20; exact validation and rollback are in [session state](SESSION-STATE.md).
+
 Latest: [Mira-owned routine chip compatibility](CHIP-COMPATIBILITY-2026-10-05.md), deployed 5 October 2026. New real-chip references replace exact old-chart matching; clear ordinary chips can proceed without team review.
 
 Latest: [staff-approved quote arithmetic repair, production verification and rollback](SESSION-STATE.md). Mira can calculate totals from approved staff inputs; private failures preserve a useful explanation.
