@@ -157,12 +157,13 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
         from app.services.customer_pilot_staff_payments import execute as advance_execute
         return await advance_execute(db, conv, session, cfg, row, actor, action)
     # Validate receipt input before any order insert/update or sequence allocation.
+    receipt_evidence = None
     if action.kind in RECEIPT_OPERATIONS:
         if receipt_confirmed is not True:
             raise HTTPException(422, 'Confirm that you checked receipt of these funds before recording the payment.')
-        reference = (reference or '').strip().upper()
-        if not re.fullmatch(r'[A-Z0-9-]{6,64}', reference):
-            raise HTTPException(422, 'Enter the bank transaction reference / UTR from the received payment.')
+        from app.services.customer_pilot_receipt_evidence import execution_evidence, reserve_receipt
+        reference, receipt_evidence = await execution_evidence(db, conv, row.result, reference)
+        await reserve_receipt(db, reference, receipt_evidence)
     # Serialize operational creation across two conversations for the same customer.
     await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
     order = await order_for(db, conv, action.order_number, lock=True) if action.order_number else None
@@ -175,19 +176,14 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
         fresh = {**fresh, 'order_number': order.order_number, 'order_id': str(order.id)}
         row.result = {**row.result, 'action_preview': fresh, 'order_saved': True}
     if action.kind in RECEIPT_OPERATIONS:
-        # Serialise the same receipt across different orders, not just this chat.
-        await db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))'),
-            {'key': 'mira-qr-receipt:' + reference})
-        existing = await db.scalar(select(Payment.id).where(
-            (Payment.bank_reference == reference) | (Payment.upi_id == reference) | (Payment.razorpay_payment_id == reference)).limit(1))
-        if existing:
-            raise HTTPException(409, 'This transaction reference is already recorded. Review the existing receipt.')
         payment = Payment(id=uuid4(), order_id=order.id, brand_id=order.brand_id,
             amount=Decimal(fresh['amount_inr']), currency='INR', payment_type=PaymentType.ADVANCE,
             method=PaymentMethod.UPI, status=TransactionStatus.SUCCESS, bank_reference=reference,
             verified_amount=Decimal(fresh['amount_inr']), verified_at=pilot.now(),
             notes='UPI via QR; receipt explicitly confirmed by an admin in Work with Mira.',
             gateway_response={'mechanism': 'manual_upi_qr', 'staff_entry_id': str(row.id),
+                'receipt_evidence': receipt_evidence,
+                'reference_source': ('screenshot' if receipt_evidence and reference == receipt_evidence.get('reference') else 'staff') if reference else 'screenshot_without_visible_reference',
                 'verified_by': str(actor.id), 'verification_source': 'admin_receipt_attestation'})
         db.add(payment)
         order.advance_paid = payment.amount

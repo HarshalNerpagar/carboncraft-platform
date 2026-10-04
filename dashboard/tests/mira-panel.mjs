@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-const root=fileURLToPath(new URL('../',import.meta.url)), base='http://127.0.0.1:5197';
-const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5197','--strictPort'],{cwd:root,env:{...process.env,VITE_API_URL:base+'/api/v1/admin'},stdio:'ignore'});
+const root=fileURLToPath(new URL('../',import.meta.url)), base=process.env.MIRA_TEST_BASE || 'http://127.0.0.1:5197';
+const server=process.env.MIRA_TEST_BASE ? null : spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5197','--strictPort'],{cwd:root,env:{...process.env,VITE_API_URL:base+'/api/v1/admin'},stdio:'ignore'});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));let browser;
 try{
  for(let i=0;i<100;i++){try{if((await fetch(base)).ok)break;}catch{}await delay(100);}
@@ -20,25 +20,26 @@ try{
   const req=route.request(),u=new URL(req.url());
   if(u.hostname==='pdf.invalid.test')return route.fulfill({status:failPdf?404:200,contentType:'application/pdf',body:''});
   if(u.hostname==='media.invalid.test'){if(failVideo)return route.fulfill({status:404});return route.fulfill({contentType:'video/mp4',body:await readFile(fileURLToPath(new URL('../../new-website/public/videos/self-transfer-v1.mp4',import.meta.url)))});}
-  if(u.pathname.startsWith('/api/v1/admin/')){
-   const p=u.pathname.slice('/api/v1/admin'.length);let data={};
+  if(u.pathname.startsWith('/api/v1/admin/') || u.pathname.startsWith('/admin/')){
+   const p=u.pathname.replace(/^\/(api\/v1\/)?admin/, '');let data={};
    if(req.method()==='POST'&&!p.endsWith('/auth/refresh'))writes.push({path:p,body:req.postDataJSON()});
    if(p==='/auth/refresh')data={agent:actor};else if(p==='/auth/agents')data={agents:[actor]};else if(p==='/brands')data={brands:[brand]};
    else if(p==='/conversations/counts')data={all:1,unassigned:1,ad_slugs:[]};else if(p==='/conversations')data={items:[conv],total:1,page:1,total_pages:1};else if(p==='/conversations/chat-test')data=conv;
    else if(p==='/customer-pilot/followups/followup-test/cancel'){state.followups[0].status='cancelled';state.followups[0].terminal_reason='staff_cancelled';data={status:'cancelled'};}
    else if(p==='/conversations/chat-test/mira'){
-    assert.equal(req.headers()['x-mira-review-version'],'2');
-    for(const entry of state.entries)if(entry.result?.action_preview)entry.result.review_token ||= 'synthetic-review-'+entry.id;
-    data={...state,review_contract:state.review_contract || {version:2,compatible:true}};
+    assert.equal(req.headers()['x-mira-review-version'],'3');
+    for(const entry of state.entries)if(entry.result?.action_preview){entry.result.review_token ||= 'synthetic-review-'+entry.id;if(entry.id!=='auto-receipt-test'&&entry.result.receipt_evidence===undefined)entry.result.receipt_evidence={status:'not_found'};}
+    data={...state,review_contract:state.review_contract || {version:3,compatible:true}};
    }
    else if(p==='/conversations/chat-test/mira/handler')data={state:state.owner==='pilot'?'mira':'paused',label:state.owner==='pilot'?'Mira handling':'Mira paused',detail:'Current owner from the server',assigned_to:null,needs_attention:true,checked_at:time};
-   else if(p.endsWith('/preview'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
+   else if(p.endsWith('/read-receipt')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.result.receipt_evidence={status:'matched',source_message_id:'receipt-image',reference:'619512345678',observed_amount_paise:199999,payment_state:'success'};entry.result.review_token='read-receipt-token';data={status:'queued'};}
+   else if(p.endsWith('/preview')||p.endsWith('/receipt-image'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
    else if(p.endsWith('/review')){state.entries[0].status='ready';data={status:'ready'};}
    else if(p.endsWith('/mira/entries')){
     const body=req.postDataJSON();
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
     else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
-   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){assert.equal(req.headers()['x-mira-review-version'],'2');assert(req.postDataJSON().review_token);const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
+   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){assert.equal(req.headers()['x-mira-review-version'],'3');assert(req.postDataJSON().review_token);const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
    else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
    else if(p.endsWith('/revoke')){state.guidance=[];data={status:'revoked'};}
    else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
@@ -252,15 +253,41 @@ try{
  assert.equal(await page.getByLabel('Bank transaction reference / UTR').inputValue(),'');
  assert.equal(writes.length,writesBeforeUnknown);
  // A future server contract gives a visible reload path and disables mutations.
- state.review_contract={version:3,compatible:false};
+ state.review_contract={version:4,compatible:false};
  await page.getByRole('alert').filter({hasText:'A dashboard update is available.'}).waitFor();
  assert(await button('Ask Mira').isDisabled());
  assert(await button('Create order, record receipt & send details').isDisabled());
- state.review_contract={version:2,compatible:true};state.entries=state.entries.filter(e=>e.id!==unknown.id);
+ state.review_contract={version:3,compatible:true};state.entries=state.entries.filter(e=>e.id!==unknown.id);
  operation.status='completed';
+
+ // Existing ready tasks read once; extraction alone never records a payment or sends.
+ const autoReceipt=structuredClone(operation);autoReceipt.id='auto-receipt-test';autoReceipt.status='ready';autoReceipt.result.receipt_evidence=undefined;autoReceipt.result.action_preview.amount_inr='2000';autoReceipt.result.review_token='before-scan-token';state.entries=[autoReceipt];
+ const executesBeforeRead=writes.filter(w=>w.path.endsWith('/execute')).length;
+ const autoReview=page.locator('[data-mira-entry="auto-receipt-test"]');
+ await autoReview.getByText('Payment screenshot attached',{exact:true}).waitFor();
+ assert.equal(writes.filter(w=>w.path.endsWith('/read-receipt')).length,1);
+ assert.equal(writes.filter(w=>w.path.endsWith('/execute')).length,executesBeforeRead);
+ await autoReview.getByText('Transaction reference read from screenshot: 619512345678',{exact:true}).waitFor();
+ await autoReview.getByText('This differs from the amount being recorded.',{exact:false}).waitFor();
+ assert(await button('Create order, record receipt & send details').isDisabled());
+ await autoReview.getByText('Edit transaction reference (optional)',{exact:true}).click();
+ assert.equal(await autoReview.getByLabel('Bank transaction reference / UTR').inputValue(),'619512345678');
+ await autoReview.getByText('View payment screenshot',{exact:true}).click();
+ await autoReview.getByRole('img',{name:'Payment screenshot used for this receipt'}).waitFor();
+ // Hidden UTR keeps an empty real bank reference, and still needs receipt attestation.
+ autoReceipt.result.receipt_evidence.reference=null;autoReceipt.result.review_token='hidden-reference-token';
+ await autoReview.getByText('UTR is not visible. The screenshot will be saved with your receipt confirmation.',{exact:true}).waitFor();
+ assert(await button('Create order, record receipt & send details').isDisabled());
+ await autoReview.getByLabel('I have checked that this payment was received.').check();
+ assert(!(await button('Create order, record receipt & send details').isDisabled()));
+ assert.equal(writes.filter(w=>w.path.endsWith('/execute')).length,executesBeforeRead);
+ if(process.env.MIRA_TEST_ARTIFACT_DIR)await page.screenshot({path:process.env.MIRA_TEST_ARTIFACT_DIR+'/screenshot-receipt-review.png'});
+ await button('Create order, record receipt & send details').click();await autoReview.getByRole('button',{name:'Task completed',exact:true}).waitFor();
+ assert.equal(writes.filter(w=>w.path.endsWith('/execute')).length,executesBeforeRead+1);
+ assert.equal(writes.at(-1).body.reference,null);assert.equal(writes.at(-1).body.receipt_confirmed,true);
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({checks:126,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
+ console.log(JSON.stringify({checks:142,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));
  if(process.env.MIRA_KEEP_OPEN==='1'){await page.setViewportSize({width:1512,height:982});await open();console.log('Browser ready for inspection on CDP 9223');await new Promise(resolve=>process.on('SIGTERM',resolve));}
-}finally{if(browser)await browser.close();server.kill();}
+}finally{if(browser)await browser.close();server?.kill();}

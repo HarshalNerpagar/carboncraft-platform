@@ -2,13 +2,13 @@
 import hashlib
 import json
 
-VERSION = 2
+VERSION = 3
 UPDATE_MESSAGE = 'A dashboard update is available. Reload this page to review the complete task. Your saved request is unchanged.'
 
 
 def review_token(entry_id, result):
     # Bind approval to the rendered operation and exact preview, not its prose.
-    payload = [str(entry_id), result.get('action_request'), result.get('action_preview')]
+    payload = [str(entry_id), result.get('action_request'), result.get('action_preview'), result.get('receipt_evidence')]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), default=str).encode()).hexdigest()
 
 

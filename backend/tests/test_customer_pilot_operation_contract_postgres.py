@@ -72,7 +72,7 @@ async def client_for(actor):
     return AsyncClient(transport=ASGITransport(app=app), base_url='http://isolated.test')
 
 
-@pytest.mark.parametrize('version', ['', '1', 'broken', '999'])
+@pytest.mark.parametrize('version', ['', '1', '2', 'broken', '999'])
 async def test_old_or_unknown_client_cannot_mislabel_or_execute(pilot, monkeypatch, version):
     cid, actor, eid, _ = await proposal(pilot, monkeypatch)
     async with await client_for(actor) as client:

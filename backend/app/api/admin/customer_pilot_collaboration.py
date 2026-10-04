@@ -114,6 +114,27 @@ async def execute(conversation_id: UUID, entry_id: UUID, body: Execute, db=Depen
         review_token=body.review_token or '')
 
 
+@router.post('/entries/{entry_id}/read-receipt')
+async def read_receipt(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services.customer_pilot_receipt_evidence import queue
+    return await queue(db, conversation_id, actor, entry_id)
+
+
+@router.get('/entries/{entry_id}/receipt-image')
+async def receipt_image(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.models import Message
+    from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
+    from app.services.customer_pilot_context import read_message_image
+    from app.services.customer_pilot_receipt_evidence import execution_evidence
+    conv, session, _ = await collaboration.access(db, conversation_id, actor)
+    row = await db.get(Entry, entry_id)
+    if not row or row.session_id != session.id or ((row.result or {}).get('receipt_evidence') or {}).get('status') != 'matched':
+        raise HTTPException(404, 'Receipt image unavailable')
+    _, evidence = await execution_evidence(db, conv, row.result, None)
+    message = await db.get(Message, UUID(evidence['source_message_id']))
+    return Response(await read_message_image(message), media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
+
+
 @router.post('/entries/{entry_id}/review')
 async def review(conversation_id: UUID, entry_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
     from app.services import customer_pilot_staff_designs as designs

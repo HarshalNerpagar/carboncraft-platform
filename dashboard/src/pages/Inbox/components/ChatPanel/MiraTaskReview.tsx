@@ -1,31 +1,43 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MiraEntry } from '../../../../services/miraApi';
+import { miraApi } from '../../../../services/miraApi';
 
 const money = (value: string) => Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 const supported = new Set(['record_qr_advance', 'send_order_details', 'add_pickup', 'send_advance_request', 'create_order', 'create_paid_order', 'update_order_terms']);
 const labels: Record<string, string> = { pending: 'Not attempted', sending: 'Attempt in progress; check before resending', sent: 'Sent', unknown: 'Delivery uncertain; check the chat', rejected: 'Provider rejected the message', blocked: 'Needs team review', already_requested: 'Form already requested; check delivery in the chat', already_completed: 'Details already submitted' };
 
-export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onExecute, onRetry }: {
+export default function MiraTaskReview({ entry, conversationId, disabled, canVerifyPayment, onExecute, onRetry, onReadReceipt }: {
+  conversationId: string; onReadReceipt: (id: string) => Promise<void>;
   entry: MiraEntry; disabled: boolean; canVerifyPayment: boolean;
   onRetry: (id: string) => Promise<void>;
   onExecute: (id: string, confirmed: boolean, reference: string, token: string) => Promise<void>;
 }) {
   const [confirmed, setConfirmed] = useState(false);
-  const [reference, setReference] = useState('');
+  const evidence = entry.result?.receipt_evidence;
+  const [reference, setReference] = useState(evidence?.reference || '');
+  const readingRequested = useRef(false);
   const action = entry.result?.action_preview;
+  const payment = !!action && ['record_qr_advance', 'create_paid_order'].includes(action.kind);
+  useEffect(() => {
+    if (payment && entry.status === 'ready' && evidence === undefined && !disabled && canVerifyPayment && !readingRequested.current) {
+      readingRequested.current = true;
+      void onReadReceipt(entry.id);
+    }
+  }, [payment, entry.status, entry.id, evidence, disabled, canVerifyPayment, onReadReceipt]);
   if (!action) return null;
   const requiresTerms = ['create_order', 'create_paid_order', 'update_order_terms'].includes(action.kind);
   if (!supported.has(action.kind) || (requiresTerms && !action.order_after) || !entry.result?.review_token) {
     return <section role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This task needs an updated review. Reload the page to show the complete action. Your saved request is unchanged.<button onClick={() => window.location.reload()} className="mt-2 block font-medium underline">Reload dashboard</button></section>;
   }
-  const payment = ['record_qr_advance', 'create_paid_order'].includes(action.kind);
   const terms = action.order_after;
   const title = action.kind === 'create_paid_order' ? 'Create order, confirm payment & send details' : action.kind === 'create_order' ? 'Create unpaid order' : action.kind === 'update_order_terms' ? 'Update order terms' : null;
   const recoverable = entry.status === 'action_review_needed' && !!entry.result?.notifications?.some(s => ['pending', 'blocked', 'rejected'].includes(s.status)) && !entry.result?.notifications?.some(s => ['unknown', 'sending'].includes(s.status));
   const pickup = action.kind === 'add_pickup';
   const advance = action.kind === 'send_advance_request';
   const ready = entry.status === 'ready';
-  const eligible = !disabled && (!terms || canVerifyPayment) && (!payment || (canVerifyPayment && confirmed && /^[a-zA-Z0-9-]{6,64}$/.test(reference.trim())));
+  const hasScreenshot = evidence?.status === 'matched';
+  const validReference = /^[a-zA-Z0-9-]{6,64}$/.test(reference.replace(/\s/g, ''));
+  const eligible = !disabled && (!terms || canVerifyPayment) && (!payment || (canVerifyPayment && confirmed && (validReference || (hasScreenshot && !reference.trim()))));
   return <section aria-label={`Task review for ${action.order_number || 'new order'}`} className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3">
     <h3 className="text-sm font-semibold text-indigo-900">{title || (advance ? 'Send WhatsApp advance request' : payment ? 'Record QR advance & confirm order' : pickup ? 'Add doorstep pickup' : 'Send card-details form')}</h3>
     <p className="text-sm font-medium text-slate-800">{action.order_number || entry.result?.order_number || (ready ? 'New order created when you approve' : 'Advance request recorded')}</p>
@@ -56,7 +68,15 @@ export default function MiraTaskReview({ entry, disabled, canVerifyPayment, onEx
     {recoverable && <button disabled={disabled} onClick={() => onRetry(entry.id)} className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-indigo-700 disabled:opacity-40">Retry unsent notifications</button>}
     {ready && <>
       {payment && (canVerifyPayment ? <>
-        <label className="block text-xs font-medium text-slate-700">Bank transaction reference / UTR<input aria-label="Bank transaction reference / UTR" value={reference} maxLength={64} onChange={event => setReference(event.target.value)} className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white p-2 text-sm" /></label>
+        {hasScreenshot ? <div className="space-y-2 rounded-lg bg-white p-3 text-xs text-slate-700">
+          <p className="font-medium">Payment screenshot attached</p>
+          <p>{evidence.reference ? `Transaction reference read from screenshot: ${evidence.reference}` : 'UTR is not visible. The screenshot will be saved with your receipt confirmation.'}</p>
+          {evidence.observed_amount_paise != null && <p>Screenshot amount: {money(String(evidence.observed_amount_paise / 100))}{evidence.observed_amount_paise !== Math.round(Number(action.amount_inr) * 100) && <span className="mt-1 block text-amber-800">This differs from the amount being recorded. Confirm the actual amount received; ask Mira to correct it if needed.</span>}</p>}
+          {evidence.payment_state && evidence.payment_state !== 'success' && <p className="text-amber-800">The screenshot does not show a successful payment. Check your bank receipt before confirming.</p>}
+          <details><summary className="cursor-pointer">View payment screenshot</summary><img src={miraApi.receiptUrl(conversationId, entry.id)} alt="Payment screenshot used for this receipt" className="mt-2 max-h-80 max-w-full rounded-lg object-contain" /></details>
+        </div> : <p className="text-xs text-slate-600">{evidence === undefined || evidence === null ? 'Reading the payment screenshot…' : evidence.status === 'ambiguous' ? 'Several receipts need clarification. Tell Mira which payment to use, or enter its reference.' : 'No readable payment receipt found. Add the screenshot to this chat, or enter the reference below.'}</p>}
+        {evidence?.status === 'unavailable' && <button disabled={disabled} onClick={() => onReadReceipt(entry.id)} className="text-xs text-indigo-700 underline">Retry reading screenshot</button>}
+        {hasScreenshot ? <details><summary className="cursor-pointer text-xs text-slate-600">Edit transaction reference (optional)</summary><label className="mt-2 block text-xs text-slate-700">Bank transaction reference / UTR<input aria-label="Bank transaction reference / UTR" value={reference} maxLength={64} onChange={event => setReference(event.target.value)} className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white p-2 text-sm" /></label></details> : <label className="block text-xs font-medium text-slate-700">Bank transaction reference / UTR<input aria-label="Bank transaction reference / UTR" value={reference} maxLength={64} onChange={event => setReference(event.target.value)} className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white p-2 text-sm" /></label>}
         <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-700"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} className="mt-0.5" />I have checked that this payment was received.</label>
       </> : <p className="text-xs text-amber-800">An admin must review and confirm this payment.</p>)}
       <button disabled={!eligible} onClick={() => onExecute(entry.id, confirmed, reference.trim(), entry.result!.review_token!)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{terms && !payment ? 'Save order terms' : action.kind === 'create_paid_order' ? 'Create order, record receipt & send details' : advance ? 'Send advance payment request' : payment ? 'Confirm payment & send details' : pickup ? 'Add ₹400 pickup & notify customer' : 'Send details form'}</button>
