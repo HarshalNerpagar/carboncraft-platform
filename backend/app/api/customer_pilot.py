@@ -233,7 +233,8 @@ async def fail_staff_design(job_id: UUID, body: Failure, db=Depends(worker_db)):
 @router.post("/designs/{job_id}/complete")
 async def complete_design(job_id: UUID, body: DesignCompletion, db=Depends(worker_db)):
     from app.services import customer_pilot_designs as designs
-    return await designs.complete(db, job_id, body.lease_token, body.image_base64)
+    return await designs.complete(db, job_id, body.lease_token, body.image_base64,
+        visual_review=body.visual_review.model_dump() if body.visual_review else None)
 
 
 @router.post("/designs/{job_id}/fail")

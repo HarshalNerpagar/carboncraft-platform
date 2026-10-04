@@ -67,7 +67,7 @@ async def dispatch_allowed(db, cfg, conv, session, run):
         reason = await eligibility_reason(db, cfg, conv, session, f)
         if reason:
             return False
-        return await reserve_budget(db, conv, f)
+        return await reserve_budget(db, conv, f, cfg)
     if cfg.get('followups_v2_enabled') is True:
         return False  # Never let an already queued v1 job bypass v2 reservations.
     return bool(f and f.session_id == session.id and f.delivered_run_id == run.id
@@ -319,6 +319,55 @@ async def _source_delivery(db, f):
     return None
 
 
+async def _payment_help_context(db, cfg, conv, session):
+    """Only a real unchanged unpaid native request supports payment assistance.
+
+    This never creates/retries a request or verifies money. Reuse the existing
+    ledger/binding validator rather than maintaining looser payment assumptions.
+    """
+    if cfg.get('followups_v2_accelerated') is not True or cfg.get('followups_v2_payment_help') is not True:
+        return None
+    from app.services.customer_pilot_payments import prior_payment, payment_dispatch_blocker, request_delivery_context
+    from app.services.customer_pilot_payment_intent import latest_sent_quote
+    from app.models.order import Order
+    from app.models.payment import Payment, TransactionStatus
+    payment = await prior_payment(db, conv)
+    if not payment:
+        return None
+    meta = payment.gateway_response or {}
+    if (meta.get('mechanism') != 'native' or meta.get('dispatch_state') != 'sent'
+        or (meta.get('pilot') or {}).get('fulfilment_hold')
+        or payment.status != TransactionStatus.PENDING or payment.verified_at):
+        return None
+    # Any actual/unreconciled success or separately prepared receipt requires
+    # resolution first; a pending native request cannot hide another payment.
+    if await db.scalar(select(Payment.id).where(Payment.order_id == payment.order_id,
+        Payment.id != payment.id, Payment.status != TransactionStatus.FAILED).limit(1)):
+        return None
+    current_order = await db.scalar(select(Order).where(Order.id == payment.order_id))
+    if not current_order or current_order.flagged_for_review:
+        return None
+    delivery = await request_delivery_context(db, conv)
+    if not delivery.get('request_sent'):
+        return None
+    outbound = await db.scalar(select(Outbound).where(Outbound.provider_id == meta.get('whatsapp_message_id'),
+        Outbound.payload['_payment_id'].astext == str(payment.id), Outbound.status == 'sent').limit(1))
+    if not outbound:
+        return None
+    source = await db.get(Run, outbound.run_id)
+    if not source or source.session_id != session.id:
+        return None
+    if await payment_dispatch_blocker(db, conv, session, source, outbound.payload, expected_state='sent'):
+        return None
+    latest = await latest_sent_quote(db, session)
+    quote = meta.get('quote') or {}
+    if (not latest or latest.get('failed') or not latest.get('disclosed') or not latest.get('current_prices')
+        or latest.get('spec') != quote.get('spec')
+        or any(latest.get(k) != quote.get(k) for k in ('total_paise', 'pay_now_paise', 'balance_paise'))):
+        return None
+    return {'delivery_confirmed': delivery['delivery_confirmed']}
+
+
 async def eligibility_reason(db, cfg, conv, session, f=None):
     """Pure current-state decision; a scheduling decision never authorizes delivery."""
     if not _enabled(cfg):
@@ -335,6 +384,9 @@ async def eligibility_reason(db, cfg, conv, session, f=None):
         return 'window_expired'
     if f and session.revision != f.source_revision:
         return 'conversation_changed'
+    if f and f.step > 1 and not await _accelerated_episode(db, cfg, f):
+        if f.step > 2 or cfg.get('followups_v2_second_step') is not True:
+            return 'cadence_disabled'
     grant = bool(f and f.authorization)
     if grant:
         if not await _grant_allowed(db, cfg, conv, session, f):
@@ -352,15 +404,24 @@ async def eligibility_reason(db, cfg, conv, session, f=None):
     latest = lead.get('model_suggestion') or lead
     if latest.get('intent') in {'not_interested', 'support'}:
         return 'not_sales_intent'
-    if await db.scalar(select(Task.id).where(Task.session_id == session.id,
-        Task.status.in_(['open', 'in_progress'])).limit(1)):
+    from app.services.customer_pilot_tasks import blocking_tasks
+    if await blocking_tasks(db, session.id):
         return 'team_owes_answer'
     if await db.scalar(select(Design.id).where(Design.session_id == session.id,
         Design.status.in_(['queued', 'running', 'ready', 'sending'])).limit(1)):
         return 'design_in_progress'
     from app.services.customer_pilot_payments import payment_context
-    if await payment_context(db, conv):
+    payment = await payment_context(db, conv)
+    if f and f.purpose == 'payment_help' and not payment:
         return 'payment_or_order_present'
+    if payment:
+        payment_help = await _payment_help_context(db, cfg, conv, session)
+        if not payment_help:
+            return 'payment_or_order_present'
+        if f and f.purpose != 'payment_help':
+            return 'payment_or_order_present'
+        if f and not payment_help['delivery_confirmed']:
+            return 'awaiting_source_delivery'
     # Even a receipt without a currently open order vetoes acquisition nudges.
     from app.models.order import Order
     from app.models.payment import Payment, TransactionStatus
@@ -415,24 +476,30 @@ async def plan_after_sent(db, cfg, conv, session, run):
         reason = 'conversation_changed'
     silent = not reason and await _silent_opening(db, session, run)
     lead = session.lead or {}
-    purpose = 'silent_welcome' if silent else 'consideration'
-    if not reason and not silent and (lead.get('heat') not in {'hot', 'warm'} or lead.get('intent') not in {'buying', 'browsing'}):
+    payment_help = await _payment_help_context(db, cfg, conv, session) if not reason else None
+    purpose = 'payment_help' if payment_help else 'silent_welcome' if silent else 'consideration'
+    if not reason and not silent and not payment_help and (lead.get('heat') not in {'hot', 'warm'} or lead.get('intent') not in {'buying', 'browsing'}):
         reason = 'no_contextual_sales_purpose'
     run.proposal = {**(run.proposal or {}), '_followup_plan_v2': reason or 'planned'}
     if reason:
         return None
+    # Bind the new cadence to this fresh episode. A flag change never revives or
+    # accelerates historical cancelled, skipped, or already-scheduled plans.
+    accelerated = cfg.get('followups_v2_accelerated') is True
+    run.proposal = {**run.proposal, '_followup_cadence_v2': 'accelerated' if accelerated else 'standard'}
     await cancel(db, session)
     await db.flush()
     source_time = await db.scalar(select(func.max(Message.created_at)).join(Outbound,
         Outbound.provider_id == Message.whatsapp_message_id).where(Outbound.run_id == run.id, Outbound.status == 'sent'))
     start = source_time or pilot.now()
-    delay = 2 if silent or lead.get('heat') == 'hot' else 6
+    delay = 1 if accelerated else 2 if silent or lead.get('heat') == 'hot' else 6
     expiry = session.last_inbound_at + timedelta(hours=WINDOW_HOURS)
     key, _, _ = await _identity(db, conv)
     f = Followup(id=uuid4(), session_id=session.id, source_run_id=run.id, policy_version=VERSION,
         purpose=purpose, episode_id=uuid4(), step=1, recipient_key=key, source_revision=session.revision,
         due_at=start + timedelta(hours=delay), expires_at=expiry, status='scheduled',
-        reason='Offer an easy next step after the introduction.' if silent else
+        reason='Offer help using the existing delivered payment request; never ask for another payment.' if payment_help else
+            'Offer an easy next step after the introduction.' if silent else
             pilot.redact_sensitive_text(lead.get('next_action') or 'Help with the last unresolved choice.')[:600])
     if f.due_at >= expiry:
         f.status, f.terminal_reason = 'expired', 'window_expired'
@@ -527,11 +594,19 @@ async def enroll_one_time(db, cfg, sid, source_run_id):
     return f
 
 
-async def reserve_budget(db, conv, f):
+async def _accelerated_episode(db, cfg, f):
+    if cfg.get('followups_v2_accelerated') is not True or f.authorization or not f.episode_id:
+        return False
+    origin = await db.scalar(select(Run.proposal).join(Followup, Followup.source_run_id == Run.id).where(
+        Followup.episode_id == f.episode_id, Followup.step == 1))
+    return bool(origin and origin.get('_followup_cadence_v2') == 'accelerated')
+
+
+async def _reserve_budget_result(db, conv, f, cfg):
     """Transaction-scoped recipient lock protects the cap across conversations."""
     key, phone, sender = await _identity(db, conv)
     if not key or key != f.recipient_key:
-        return False
+        return False, None
     await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': int(key[:15], 16)})
     cutoff = pilot.now() - timedelta(days=7)
     # Existing unversioned sends count too; never reset the budget at rollout.
@@ -546,11 +621,31 @@ async def reserve_budget(db, conv, f):
                 and_(Followup.reserved_at >= cutoff, Followup.status.in_(['queued', 'sent', 'unknown'])),
                 and_(Followup.policy_version.is_(None), or_(Followup.created_at >= cutoff, legacy_time),
                     Followup.status.in_(['queued', 'sent', 'unknown']))))))
-    if len(others) >= 2:
-        return False
+    accelerated = await _accelerated_episode(db, cfg, f)
+    if len(others) >= (6 if accelerated else 2):
+        return False, None
+    if accelerated:
+        # Count uncertain attempts and reservations as spent. Old sends retain
+        # their actual timestamp, including legacy sends without v2 metadata.
+        touches = []
+        for other in others:
+            at = other.attempted_at or other.reserved_at or other.accepted_at
+            if not at:
+                at = await db.scalar(select(func.max(Outbound.created_at)).where(
+                    Outbound.run_id == other.delivered_run_id)) or other.created_at
+            touches.append(at)
+        if sum(at >= pilot.now() - timedelta(hours=24) for at in touches) >= 3:
+            return False, None
+        if touches and max(touches) + timedelta(hours=1) > pilot.now():
+            return False, max(touches) + timedelta(hours=1)
     if f.reserved_at is None:
         f.reserved_at = pilot.now()
-    return True
+    return True, None
+
+
+async def reserve_budget(db, conv, f, cfg=None):
+    allowed, _ = await _reserve_budget_result(db, conv, f, cfg or await pilot.config(db))
+    return allowed
 
 
 async def finish_without_send(db, run, reason, status='skipped'):
@@ -608,24 +703,36 @@ async def _sync_delivery(db, f):
 
 
 async def _plan_second(db, cfg, conv, session, run):
-    if cfg.get('followups_v2_second_step') is not True:
-        return None
     first = await db.get(Followup, UUID(run.proposal['_followup_id']))
-    if not first or first.policy_version != VERSION or first.step != 1 or first.authorization:
+    if (not first or first.policy_version != VERSION or first.authorization
+        or first.source_revision != session.revision or run.revision != session.revision
+        or first.delivered_run_id != run.id):
+        return None
+    accelerated = await _accelerated_episode(db, cfg, first)
+    if not accelerated and cfg.get('followups_v2_second_step') is not True:
+        return None
+    if first.step >= (3 if accelerated else 2):
         return None
     await _sync_delivery(db, first)
     if first.status != 'sent' or not first.delivered_at or not first.accepted_at:
         return None
     if await db.scalar(select(Followup.id).where(Followup.source_run_id == run.id)):
         return None
+    if await db.scalar(select(Followup.id).where(Followup.session_id == session.id,
+        Followup.id != first.id, Followup.status.in_(ACTIVE)).limit(1)):
+        return None
     if await eligibility_reason(db, cfg, conv, session):
         return None
-    due = max(session.last_inbound_at + timedelta(hours=20), first.accepted_at + timedelta(hours=8))
+    if accelerated:
+        due = (first.accepted_at + timedelta(hours=3) if first.step == 1 else
+            max(session.last_inbound_at + timedelta(hours=20), first.accepted_at + timedelta(hours=6)))
+    else:
+        due = max(session.last_inbound_at + timedelta(hours=20), first.accepted_at + timedelta(hours=8))
     if due >= first.expires_at:
         return None
     await db.flush()
     db.add(Followup(id=uuid4(), session_id=session.id, source_run_id=run.id, policy_version=VERSION,
-        purpose=first.purpose, episode_id=first.episode_id, step=2, recipient_key=first.recipient_key,
+        purpose=first.purpose, episode_id=first.episode_id, step=first.step+1, recipient_key=first.recipient_key,
         source_revision=session.revision, due_at=due, expires_at=first.expires_at, status='scheduled',
         reason='Offer a different useful next step only if it adds value; otherwise skip.'))
 
@@ -652,7 +759,7 @@ async def reconcile(db, cfg):
         conv, session = await pilot.lock_session(db, sid)
         f = await db.get(Followup, fid, populate_existing=True)
         await _sync_delivery(db, f)
-        if f.status == 'sent' and cfg.get('followups_v2_second_step'):
+        if f.status == 'sent' and (cfg.get('followups_v2_second_step') or cfg.get('followups_v2_accelerated')):
             await _plan_second(db, cfg, conv, session, await db.get(Run, f.delivered_run_id))
     await db.commit()
     since = _time(cfg.get('followups_v2_since'))
@@ -706,12 +813,17 @@ async def enqueue_due(db, cfg):
             continue
         if await db.scalar(select(Run.id).where(Run.session_id == sid, Run.status.in_(['queued', 'running', 'sending'])).limit(1)):
             continue
-        if not await reserve_budget(db, conv, f):
+        reserved, wait_until = await _reserve_budget_result(db, conv, f, cfg)
+        if not reserved and wait_until and wait_until < f.expires_at:
+            f.due_at = wait_until
+            continue
+        if not reserved:
             f.status, f.terminal_reason = 'skipped', 'recipient_cap'
             continue
         ack = await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id).where(
             Message.conversation_id == conv.id, Outbound.run_id == f.source_run_id, Outbound.status == 'sent',
-            Outbound.payload['type'].astext == 'text', Message.sender_type == SenderType.AI,
+            or_(Outbound.payload['type'].astext == 'text', and_(f.purpose == 'payment_help',
+                Outbound.payload['_payment_id'].astext.is_not(None))), Message.sender_type == SenderType.AI,
             Message.id.not_in(select(Run.message_id))).order_by(Message.created_at.desc()).limit(1))
         if not ack:
             f.status, f.terminal_reason = 'skipped', 'source_trigger_unavailable'
@@ -731,11 +843,17 @@ async def composition_context(db, run):
         .order_by(func.coalesce(Message.provider_sent_at, Message.created_at).desc(), Message.created_at.desc()).limit(12)))
     from app.services.customer_pilot_collaboration import guidance
     notes = await guidance(db, session)
+    from app.services.customer_pilot_tasks import background_tasks
+    tasks = await background_tasks(db, session.id, limit=3)
     lead = session.lead or {}
     return {'purpose': f.purpose or 'consideration', 'step': f.step, 'reason': f.reason,
         'summary': pilot.redact_sensitive_text(session.summary or '')[:1200],
         'lead': {k: pilot.clean_context_text(str(lead[k]))[:350] for k in ('heat', 'intent', 'goal', 'next_action') if k in lead},
         'active_chat_guidance': [pilot.clean_context_text(n['guidance'])[:600] for n in notes[-4:]],
+        'background_tasks': [{'kind': t.kind, 'title': pilot.clean_context_text(t.title)[:120],
+            'summary': pilot.clean_context_text(t.summary)[:350], 'status': t.status} for t in tasks],
+        'payment_help': {'request_delivery_confirmed': True, 'payment_verified': False,
+            'may_send_payment_request': False} if f.purpose == 'payment_help' else None,
         'messages': [{'id': str(m.id), 'speaker': m.sender_type.value, 'type': m.message_type.value,
             'text': pilot.clean_context_text(m.content or '')[:1000]} for m in reversed(messages)],
         'expires_at': _iso(f.expires_at), 'one_time': bool(f.authorization)}

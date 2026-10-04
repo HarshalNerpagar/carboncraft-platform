@@ -381,7 +381,7 @@ async def claim(db):
                 return job
             continue
         prompt, images = await pilot.prompt_for(db, session, include_images=True, read_only=True)
-        from app.services.customer_pilot_prompt import CONTEXT_MARKER, inference_payload
+        from app.services.customer_pilot_prompt import CONTEXT_MARKER, inference_payload, private_base_policy
         policy, raw = prompt.split(CONTEXT_MARKER, 1)
         data = json.loads(raw)
         from app.services.customer_pilot_staff_payments import context as staff_payment_context
@@ -405,7 +405,7 @@ async def claim(db):
             '_receipt_sources': manifest(images),
             '_design_preview_ids': [str(r.id) for r in history if (r.result or {}).get('has_preview')]}
         row.status, row.lease_token, row.leased_until = 'running', uuid4().hex, pilot.now() + timedelta(seconds=150)
-        payload = inference_payload(policy + PRIVATE_POLICY + CONTEXT_MARKER + json.dumps(data, ensure_ascii=False),
+        payload = inference_payload(private_base_policy(policy) + PRIVATE_POLICY + CONTEXT_MARKER + json.dumps(data, ensure_ascii=False),
             images, PrivateReply.model_json_schema(), cfg['model'])
         await db.commit()
         return {'id': str(row.id), 'lease_token': row.lease_token, 'job_kind': 'staff', **payload}

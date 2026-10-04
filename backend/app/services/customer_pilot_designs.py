@@ -51,8 +51,12 @@ async def allowed(db, cfg, conv, session, job):
 async def fail_locked(db, conv, session, job, code):
     job.status, job.error, job.lease_token = "failed", code, None
     conv.needs_attention = True
-    db.add(Task(id=uuid4(), session_id=session.id, run_id=job.run_id, kind="design_review",
-        title="Custom preview needs designer help", summary="Preview could not be completed. Customer brief: " + job.brief, status="open"))
+    from app.services.customer_pilot_tasks import record_task
+    source = await db.get(Run, job.run_id)
+    await record_task(db, session, source, kind="design_review",
+        title="Recover requested design preview",
+        summary="Preview generation failed (" + code[:80] + "). This is not a finding that the design cannot be made. "
+        "Continue normal design/quote help; do not claim the requested preview is ready. Brief: " + job.brief)
 
 
 async def claim(db):
@@ -107,7 +111,7 @@ async def claim(db):
             await db.flush()
             db.add(Outbound(id=uuid4(), run_id=delivery.id, ordinal=0, status="pending",
                 payload={"_local_media": job.filename, "type": "image", "image": {
-                    "caption": "🎨 *Your customised design: preview*\n\nAn AI-generated concept. Our designer will check it before production."}}))
+                    "caption": "🎨 *Your customised design: preview*\n\nGenerated concept for your metal card. We prepare the final layout for your approval before engraving."}}))
             job.status, job.delivery_run_id = "sending", delivery.id
             await db.commit()
             await pilot.dispatch(db, delivery.id)
@@ -156,13 +160,20 @@ def validated_png(encoded):
         raise HTTPException(422, "Invalid preview image") from None
 
 
-async def complete(db, jid, token, encoded):
+async def complete(db, jid, token, encoded, *, visual_review=None):
     conv, session, job = await leased(db, jid, token)
     content = validated_png(encoded)
+    if visual_review and (visual_review.get('matches_request') is False or visual_review.get('severity') == 'reject'):
+        await fail_locked(db, conv, session, job, 'design_visual_review_failed')
+        await db.commit()
+        return {'status': 'failed'}
     UPLOADS.mkdir(exist_ok=True)
     filename = "pilot-preview-" + uuid4().hex + ".png"
     (UPLOADS / filename).write_bytes(content)
     job.status, job.filename, job.lease_token = "ready", filename, None
+    if visual_review:
+        source = await db.get(Run, job.run_id)
+        source.proposal = {**(source.proposal or {}), '_design_visual_review': visual_review}
     await db.commit()
     return {"status": "ready"}
 
