@@ -194,10 +194,17 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
     return {"status": "recorded"}
 
 
+class DesignVisualReview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    severity: str = Field(pattern='^(none|review|reject)$')
+    issues: list[Annotated[str, Field(max_length=300)]] = Field(max_length=5)
+
+
 class DesignCompletion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lease_token: str = Field(min_length=32, max_length=64)
     image_base64: str = Field(min_length=1, max_length=6_700_000)
+    visual_review: DesignVisualReview | None = None
 
 
 @router.post("/designs/claim")
@@ -213,7 +220,8 @@ async def claim_design(db=Depends(worker_db)):
 @router.post('/staff-designs/{job_id}/complete')
 async def complete_staff_design(job_id: UUID, body: DesignCompletion, db=Depends(worker_db)):
     from app.services import customer_pilot_staff_designs as designs
-    return await designs.complete(db, job_id, body.lease_token, body.image_base64)
+    return await designs.complete(db, job_id, body.lease_token, body.image_base64,
+        visual_review=body.visual_review.model_dump() if body.visual_review else None)
 
 
 @router.post('/staff-designs/{job_id}/fail')

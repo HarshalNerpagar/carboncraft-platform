@@ -32,7 +32,7 @@ def event_time(message):
     return message.provider_sent_at or message.created_at
 
 
-def image_bytes(reference):
+def image_bytes(reference, *, normalize=True):
     """Read a single local upload, reject traversal/symlinks, decode not extension.
 
     Documents sent as JPEG/PNG are accepted; PDFs/video/audio are not interpreted
@@ -51,7 +51,7 @@ def image_bytes(reference):
         raw = handle.read(MAX_SOURCE_BYTES + 1)
     if len(raw) > MAX_SOURCE_BYTES:
         raise ValueError('image_size_invalid')
-    return normalize_image(raw)
+    return normalize_image(raw) if normalize else raw
 
 
 def normalize_image(raw):

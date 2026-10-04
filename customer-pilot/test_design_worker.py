@@ -10,6 +10,20 @@ import worker
 
 
 class DesignWorkerTests(unittest.TestCase):
+    def test_reference_bytes_and_output_mode_are_required_and_verified(self):
+        import base64, hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            raw = b'\x89PNG\r\n\x1a\nsynthetic'
+            ref = {'base64': base64.b64encode(raw).decode(), 'mime_type': 'image/png', 'sha256': hashlib.sha256(raw).hexdigest()}
+            job = {'output_kind': 'engraving_artwork', 'references': [ref]}
+            paths = design.prepare_references(job, Path(directory))
+            self.assertEqual(paths[0].read_bytes(), raw)
+            with self.assertRaises(worker.WorkerError):
+                design.prepare_references({'output_kind': 'engraving_artwork'}, Path(directory))
+            ref['sha256'] = 'wrong'
+            with self.assertRaises(worker.WorkerError):
+                design.prepare_references(job, Path(directory))
+
     def test_private_design_uses_private_completion_and_failure_routes(self):
         from unittest.mock import Mock, patch
         for error in (None, worker.WorkerError('design_timeout')):

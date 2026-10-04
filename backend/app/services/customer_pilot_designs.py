@@ -113,7 +113,7 @@ async def claim(db):
             await pilot.dispatch(db, delivery.id)
             return None
         job.status, job.lease_token = "running", uuid4().hex
-        job.leased_until = pilot.now() + timedelta(seconds=330)
+        job.leased_until = pilot.now() + timedelta(seconds=480)
         await db.commit()
         return {"id": str(job.id), "lease_token": job.lease_token, "brief": job.brief,
             "finish_id": job.finish_id, "model": "gpt-6-astra"}

@@ -1,5 +1,12 @@
 # CarbonCraft Codex workers
 
+Private design workflow (4 October 2026): deploy `design_worker.py` together with
+`design-skill/SKILL.md` and `design-skill/references/{brand-memory,creative-direction,mockups,engraving}.md`
+copied from `skills/carboncraft-laser-design/`. The production sandbox cannot read the repository.
+Missing skill files fail explicitly. Jobs support actual scoped references, mockup/artwork modes,
+medium generation reasoning and a separate bounded visual review. See
+`docs/customer-support/DESIGN-WORKFLOW-2026-10-04.md` for protocol, scope and validation.
+
 This directory contains isolated Python standard-library workers for WhatsApp conversations and concept previews. Two chat threads can infer independently, with a separate single-flight image worker. They do not receive WhatsApp webhooks, decide recipient eligibility, send messages, create orders, charge money, or book couriers. The backend owns those decisions and must validate every returned proposal, including current ownership, conversation version, lease and recipient/channel binding.
 
 ## Runtime contract

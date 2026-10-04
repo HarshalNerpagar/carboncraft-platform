@@ -24,7 +24,7 @@ from runtime_health import Circuit, read_quota
 
 
 MAX_INPUT_BYTES = 1_000_000
-MAX_BRIDGE_BYTES = 3_500_000
+MAX_BRIDGE_BYTES = 9_000_000  # Three bounded high-resolution design references.
 MAX_IMAGE_BYTES = 400_000
 MAX_IMAGES = 4
 MAX_OUTPUT_BYTES = 64_000

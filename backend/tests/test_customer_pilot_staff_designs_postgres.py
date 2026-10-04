@@ -142,12 +142,39 @@ async def test_private_preview_scoped_and_revoked_actor_cannot_complete(pilot):
     assert not pilot.sent
 
 
-async def test_invalid_image_and_expired_lease_cannot_become_ready(pilot):
+async def test_invalid_image_cannot_become_ready(pilot):
     cid, actor, identifier = await requested(pilot)
     async with async_session_maker() as db:
         job = await designs.claim(db)
         assert (await designs.complete(db, identifier, job['lease_token'], 'not-image'))['status'] == 'failed'
         with pytest.raises(HTTPException): await designs.complete(db, identifier, job['lease_token'], encoded())
+
+
+async def test_visual_cleanup_warning_is_visible_and_does_not_send(pilot):
+    cid, actor, identifier = await requested(pilot)
+    async with async_session_maker() as db:
+        job = await designs.claim(db)
+        review = {'severity': 'review', 'issues': ['Check the outer border before engraving.']}
+        await designs.complete(db, identifier, job['lease_token'], encoded(), visual_review=review)
+        row = await db.get(Entry, identifier, populate_existing=True)
+        assert row.status == 'ready'
+        assert row.result['visual_review'] == review
+        assert 'Check the outer border' in row.result['answer']
+    assert not pilot.sent
+
+
+async def test_fundamentally_wrong_design_does_not_become_sendable(pilot):
+    cid, actor, identifier = await requested(pilot)
+    async with async_session_maker() as db:
+        job = await designs.claim(db)
+        await designs.complete(db, identifier, job['lease_token'], encoded(), visual_review={
+            'severity': 'reject', 'issues': ['Wrong requested format.']})
+        row = await db.get(Entry, identifier, populate_existing=True)
+        assert row.status == 'failed' and not row.result.get('has_preview')
+    assert not pilot.sent
+
+
+async def test_expired_design_lease_cannot_complete(pilot):
     cid, actor, identifier = await requested(pilot)
     async with async_session_maker() as db:
         job = await designs.claim(db)

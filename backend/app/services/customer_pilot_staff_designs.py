@@ -10,7 +10,7 @@ from app.models import Agent
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
 from app.services import customer_pilot as pilot, customer_pilot_collaboration as staff
 from app.services.customer_pilot_designs import validated_png
-from app.services.customer_pilot_policy import DesignRequest
+from app.services.customer_pilot_design_context import PrivateDesignRequest, resolve_references
 from app.services.message_media import CACHE_ROOT, atomic_write
 
 # This durable volume is not mounted by the public /uploads static handler.
@@ -50,11 +50,22 @@ async def claim(db):
             row.status = 'stale'
             await db.commit()
             continue
-        request = DesignRequest.model_validate(row.result['design_request'])
-        row.status, row.lease_token, row.leased_until = 'running', uuid4().hex, pilot.now() + timedelta(seconds=330)
+        try:
+            request = PrivateDesignRequest.model_validate(row.result['design_request'])
+            references = await resolve_references(db, conv, session, request)
+            pinned = row.result.get('reference_manifest')
+            if pinned is not None and [(r['source_id'], r['sha256']) for r in references] != [(r['source_id'], r['sha256']) for r in pinned]:
+                raise ValueError('design_reference_changed')
+        except (ValueError, OSError, HTTPException):
+            row.status = 'failed'
+            row.result = {**row.result, 'error': 'design_reference_unavailable', 'draft': '',
+                'answer': 'The selected reference image is unavailable. Select or upload the source again; no replacement design was generated.'}
+            await db.commit()
+            continue
+        row.status, row.lease_token, row.leased_until = 'running', uuid4().hex, pilot.now() + timedelta(seconds=480)
         await db.commit()
         return {'id': str(row.id), 'lease_token': row.lease_token, 'job_kind': 'staff_design',
-            'model': 'gpt-6-astra', **request.model_dump()}
+            'model': 'gpt-6-astra', **request.model_dump(mode='json'), 'references': references}
     await db.commit()
     return None
 
@@ -70,7 +81,7 @@ async def leased(db, identifier, token):
     return conv, session, row
 
 
-async def complete(db, identifier, token, encoded):
+async def complete(db, identifier, token, encoded, *, visual_review=None):
     conv, session, row = await leased(db, identifier, token)
     cfg = await pilot.config(db)
     actor = await db.get(Agent, row.actor_id)
@@ -78,6 +89,8 @@ async def complete(db, identifier, token, encoded):
         row.status, row.lease_token = 'stale', None
         await db.commit()
         return {'status': 'stale'}
+    if visual_review and visual_review.get('severity') == 'reject':
+        return await fail(db, identifier, token, 'design_visual_review_failed')
     # Preserve the original context digest: changes during generation require review.
     try:
         data = validated_png(encoded)
@@ -86,9 +99,14 @@ async def complete(db, identifier, token, encoded):
         preview_path(row).chmod(0o600)
     except (ValueError, OSError, HTTPException):
         return await fail(db, identifier, token, 'design_output_invalid')
+    artwork = row.result['design_request'].get('output_kind') == 'engraving_artwork'
     row.result = {**row.result, 'has_preview': True, 'image_sha256': hashlib.sha256(data).hexdigest(),
-        'reviewed_at': pilot.now().isoformat(), 'draft': CAPTION,
-        'answer': 'Your concept is ready for review. Nothing has been sent and the order design is unchanged.'}
+        'visual_review': visual_review,
+        'reviewed_at': pilot.now().isoformat(),
+        'draft': ('Here is the black-on-white artwork proof for your customised design. Our designer will check it before engraving.' if artwork else CAPTION),
+        'answer': ('Your engraving artwork proof' if artwork else 'Your concept') + ' is ready below. Review & send delivers the image with its caption. The order design is unchanged.'}
+    if visual_review and visual_review.get('issues'):
+        row.result['answer'] += '\n\nVisual check: ' + ' '.join(pilot.redact_sensitive_text(str(issue))[:300] for issue in visual_review['issues'][:5])
     row.status, row.lease_token = 'ready', None
     await db.commit()
     return {'status': 'ready'}
@@ -97,8 +115,10 @@ async def complete(db, identifier, token, encoded):
 async def fail(db, identifier, token, code):
     conv, session, row = await leased(db, identifier, token)
     row.status, row.lease_token = 'failed', None
-    row.result = {**row.result, 'error': code, 'draft': '',
-        'answer': 'The image could not be generated. Nothing was sent. You can ask Mira to try again.'}
+    explanation = ('The generated image did not pass the visual check against your request. Nothing was sent. Please revise the brief or ask for another version.'
+        if code == 'design_visual_review_failed' else
+        'The image could not be completed and checked. Nothing was sent. You can ask Mira to try again.')
+    row.result = {**row.result, 'error': code, 'draft': '', 'answer': explanation}
     await db.commit()
     return {'status': 'failed'}
 
