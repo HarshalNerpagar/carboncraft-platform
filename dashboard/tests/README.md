@@ -70,3 +70,14 @@ attention filtering, order deep links, lead reviews, task resolution, follow-up
 cancellation, ownership controls, audit details, search, and disabled controls
 when refreshed data is unavailable. Screenshots stay in the private pilot output
 directory. No actual messages, orders, payment requests, or customer data are used.
+
+## Document attachments
+
+Run `node tests/document-messages.mjs`. It exercises actual desktop/mobile inbox
+rendering with synthetic messages: catalogue attachment and caption, incoming
+filename, missing/captionless/malformed files, read/failed status, quoted-original
+navigation and opening via the authenticated message endpoint. It verifies that
+scrolling does not prefetch documents and no customer messages are sent. Set
+`DOCUMENT_TEST_URL=http://127.0.0.1:<port>` to test the built dashboard image.
+Backend catalogue media checks: `tests/test_catalogue_message_media.py` (no live
+DB or provider calls).

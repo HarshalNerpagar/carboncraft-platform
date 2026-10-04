@@ -15,6 +15,7 @@ import { MessageImage, MessageImageViewer } from './MessageImage';
 import { useBackDismiss } from '../../contexts/InboxContext';
 import MessageStatusTicks from './MessageStatusTicks';
 import MessageLinkStatus from './MessageLinkStatus';
+import MessageDocument from './MessageDocument';
 
 interface MessageListProps {
   messages: Message[];
@@ -245,7 +246,7 @@ interface MessageBubbleProps {
 
 const MessageBubble = memo(function MessageBubble({ message, onReply, messageIndex, highlighted, onOpenOriginal, onOpenImage }: MessageBubbleProps) {
   const isOutbound = message.direction === 'outbound';
-  const isMedia = ['image', 'video', 'audio'].includes(message.message_type);
+  const isMedia = ['image', 'video', 'audio', 'document'].includes(message.message_type);
   const isInbound = message.direction === 'inbound';
 
   // Find the quoted message from allMessages or use reply_to_message
@@ -337,6 +338,8 @@ const MessageBubble = memo(function MessageBubble({ message, onReply, messageInd
               Your browser does not support audio playback.
             </audio>
           </div>
+        ) : message.message_type === 'document' ? (
+          <MessageDocument message={message} />
         ) : (
           <p className="text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content || ''}</p>
         )}

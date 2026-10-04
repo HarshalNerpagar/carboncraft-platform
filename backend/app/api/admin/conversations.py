@@ -2109,6 +2109,26 @@ async def get_media(
     if variant == 'preview':
         raise HTTPException(status_code=400, detail='Preview is available for images only')
 
+    if msg.message_type == MessageType.DOCUMENT:
+        from app.services import customer_pilot_catalogue_document as catalogue_document
+        if media_url == catalogue_document.metadata()['url']:
+            # The approved catalogue already lives on this server. Read its
+            # verified bytes instead of sending a WhatsApp credential to our
+            # public URL and returning a PDF as an unnamed octet-stream.
+            import asyncio
+            from urllib.parse import quote
+            try:
+                filename, content = await asyncio.to_thread(
+                    catalogue_document.read_document, UPLOADS_DIR, media_url)
+            except (OSError, ValueError):
+                raise HTTPException(status_code=404, detail='Catalogue unavailable')
+            return Response(content, media_type='application/pdf', headers={
+                'Content-Disposition': "inline; filename*=UTF-8''" + quote(filename, safe=''),
+                'Cache-Control': 'private, max-age=300',
+                'Vary': 'Cookie, Authorization',
+                'X-Content-Type-Options': 'nosniff',
+            })
+
     # Now serve the media based on media_url
     if media_url.startswith("local:"):
         local_filename = media_url[6:]  # Remove "local:" prefix
