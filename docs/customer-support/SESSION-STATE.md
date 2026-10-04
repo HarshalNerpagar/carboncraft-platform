@@ -1,3 +1,17 @@
+# Operational task execution repair — 4 October 2026
+
+Deployed and verified **22:09 IST**. Code `0a3ccc2`; rollback checkpoint `3da079b`. Read [root cause, upgrade and review contract](OPERATIONS-REPAIR-2026-10-04.md).
+
+The production `cardtype` enum lacked `nfc` despite the Python model already exposing it. The new combined order workflow failed on INSERT. Migration `pilot_operations_nfc_001` is now applied and is the live Alembic head. The previous release's fresh-database tests missed this; the repair was tested on a schema-only clone of actual production before deployment. No customer data copied into the clone.
+
+Old dashboard bundles also fell through from the unknown combined workflow to “Send details form.” A versioned review contract now hides incompatible executable cards and asks for reload. Approval carries the exact saved review token. Unknown actions cannot use the details-form fallback; changed reviews clear receipt inputs. Receipt validation occurs before order mutation. A read-only enum compatibility check runs before release and at API startup; use `python3 scripts/check-release-schema.py IMAGE` for future deployments after migrations.
+
+Validation: **129 backend tests on the exact release against migrated production schema**, **126 desktop/mobile checks on the exact dashboard**, TypeScript/build, real Alembic upgrade, all nine card-type inserts. Live read-only browser verified the actual reported saved task, correct combined workflow, receipt fields and old-client reload response, unchanged order/ownership state, zero page errors. Six backend file hashes and 22 dashboard assets match; both containers healthy and both host Mira workers active. No post-deploy HTTP 500 or enum errors observed during verification. Customer providers mocked/blocked in tests. The failed real attempt saved no order/payment; it was **not automatically replayed**. The admin can reload and complete the saved review with the actual bank reference/receipt attestation; screenshot-versus-confirmed ₹0.01 difference remains in the preparation note.
+
+Only API and dashboard changed. Images `carboncraft-operations-repair-{backend,dashboard}:20261004`; rollback `carboncraft-before-operations-repair-{backend,dashboard}:20261004`. Keep the additive enum on rollback; previous model already understands NFC. Private schema dump, compose + image override, migration/preflight logs and screenshots are under ignored `output/customer-support-pilot/operations-repair-2026-10-04/`. Unrelated printer/courier edits excluded.
+
+---
+
 # Mira operational workflows — 4 October 2026
 
 Deployed **20:48 IST**. Implementation `b7c217d`; rollback checkpoint `7525c84`. See [operational mechanism and boundaries](OPERATIONS-WORKFLOWS-2026-10-04.md).

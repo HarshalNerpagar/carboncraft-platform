@@ -1,5 +1,7 @@
 # WhatsApp sales and support project
 
+Latest repair: [operational task execution and release compatibility](OPERATIONS-REPAIR-2026-10-04.md), deployed 4 October 2026 at 22:09 IST. Fixes the missing TapNpay database enum migration and older panels mislabelling new actions. Real production schema upgrade and exact-image tests completed.
+
 Current operational extension: [Mira order workflows and notification recovery](OPERATIONS-WORKFLOWS-2026-10-04.md), deployed 4 October 2026. See SESSION-STATE for release and verification.
 
 Latest deployment: [catalogue document visibility and opening](CATALOGUE-INBOX-2026-10-04.md), 4 October 2026. The inbox now shows PDF attachments instead of caption-only messages, with authenticated access to the verified catalogue. Existing real delivery/read receipts and live desktop/mobile rendering were checked.
