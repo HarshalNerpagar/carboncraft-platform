@@ -407,12 +407,12 @@ test("five-Reel Sales restart retains distinct assistance markers and first-touc
 
 test('portfolio entrants retain first identity and replace repeated new/old WhatsApp markers', () => {
  const a=loader()('lib/acquisition.ts');
- for(const key of ['name-crown-p27','scrooge-p27']) {
+ for(const key of ['name-crown-p27','scrooge-p27','portrait-p05','monopoly-p05']) {
    const q=query.replaceAll('D01','D02').replaceAll('d01','d02').replace('ace-control',key);
    const s=storage(), first=a.captureAcquisition(s,q,'/designs');
    assert.equal(first.utm_content,key);
    assert.deepEqual(a.captureAcquisition(s,query,'/designs'),first);
-   for(const old of ['company-hv23','name-crown-p27','scrooge-p27']) {
+   for(const old of ['company-hv23','name-crown-p27','scrooge-p27','portrait-p05','monopoly-p05']) {
      const input='https://wa.me/918999010753?text='+encodeURIComponent(`Help [ad:web-d02-prospecting-${old}]`);
      const decorated=a.attributedWhatsAppUrl(input,first);
      assert.equal(new URL(decorated).searchParams.get('text'),`Help [ad:web-d02-prospecting-${key}]`);
@@ -452,4 +452,24 @@ test('UAE funded cells retain AE01 identity through catalogue navigation', () =>
   const first=m.captureAcquisition(s,q,'/ae');
   assert.equal(first.experiment,'AE01'); assert.equal(first.arm,'prospecting');
   assert.deepEqual(m.captureAcquisition(s,'','/ae/designs'),first);
+});
+
+
+test('October replacement creatives preserve raw ad IDs through gateway and finalization validation', () => {
+ const load=loader(), a=load('lib/acquisition.ts'), v=load('lib/checkout/validation.ts');
+ for(const creative of ['portrait-p05','monopoly-p05']) {
+  const q='?campaign=cc-web-d02&arm=prospecting&utm_source=meta&utm_medium=paid_social&utm_campaign=cc-web-d02&utm_content='+creative+'&campaign_id=120250620846170429&adset_id=120000000000002&ad_id=120000000000003';
+  const acquisition=a.acquisitionFromUrl(q,'/designs');
+  assert.equal(acquisition.experiment,'D02');
+  assert.equal(acquisition.utm_content,creative);
+  assert.equal(acquisition.campaign_id,'120250620846170429');
+  assert.equal(acquisition.adset_id,'120000000000002');
+  assert.equal(acquisition.ad_id,'120000000000003');
+  const order={service:'diy',paymentOption:'advance',tier:'classic',method:'self',product:{name:'Catalogue selection',price:2999},paymentDetails:{price:2999,total:2999,payNow:1000},acquisition};
+  const stash=v.validateCreateRazorpayOrder({amount:100000,order});
+  const final=v.validateOrderCreate({...order,razorpayPaymentId:'pay_test',razorpayOrderId:'order_test',razorpaySignature:'mock'});
+  assert.equal(stash.ok,true);assert.equal(final.ok,true);
+  assert.deepEqual(stash.data.order.acquisition,acquisition);
+  assert.deepEqual(final.data.acquisition,acquisition);
+ }
 });

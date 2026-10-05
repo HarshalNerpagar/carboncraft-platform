@@ -1,3 +1,11 @@
+# Durable checkout image repair — 5 October 2026, 19:07 IST
+
+API, queue worker and scheduler now run `carboncraft-journey-repair:20261005` (`sha256:72c2dee707bb5a94b5d3f239ea212f421732acff5a2536687ecd623cc277f124`). This is a scoped immutable overlay on the logo-preview image below: all current Mira/logo service hashes are preserved, host workers are active, and no customer actions were replayed. It restores previously deployed durable website checkout and journey ingestion code that was lost when a container-only patch was omitted from a later image lineage. The database migration was already applied.
+
+55 backend tests passed (one existing opt-in skip); immutable-image schema and checkout contracts pass; all three services healthy and intended hashes verified. Production browsing is storing valid journey context again. First natural durable checkout/payment remains the outcome checkpoint. The founder retains the fast zero-field website flow; no new contact fields or WhatsApp recovery sends were added. Website attribution keys for the newly authorized portrait/Monopoly tests deployed independently at 19:13 IST on `carboncraft-website-p05:20261005`; raw IDs and WhatsApp markers passed public mobile/desktop intercepted smoke. Read [repair, evidence and rollback](../implementation/journey-checkout-repair-2026-10-05.md). Run the host-owned checkout and schema preflights before every future scoped backend release; do not rely on a patched container's old image identity.
+
+---
+
 # Multiple-logo previews and recovery — 5 October 2026
 
 Deployed **15:09 IST**, implementation `6896601`, rollback checkpoint `cc4b285`. Read [diagnosis and correction mechanism](DESIGN-CONCEPT-RECOVERY-2026-10-05.md).

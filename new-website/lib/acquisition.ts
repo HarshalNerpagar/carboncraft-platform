@@ -32,7 +32,7 @@ const D02_CREATIVES = new Set([
   "ace-control", "trader-challenger", "lucky-number",
   "ace-discovery", "crown-discovery", "zodiac-cancer",
   "ace-hv23", "crown-hv23", "millionaires-hv23", "bitcoin-hv23", "company-hv23",
-  "name-crown-p27", "scrooge-p27",
+  "name-crown-p27", "scrooge-p27", "portrait-p05", "monopoly-p05",
 ]);
 const T01_CREATIVES = new Set(["ace", "trader", "crown", "cancer"]);
 const P03_CREATIVES = new Set(["ace-control", "trader-reference", "lucky-number"]);
@@ -190,7 +190,7 @@ export function attributedWhatsAppUrl(href: string, acquisition: Acquisition | u
     const creatives = experiment === "D02" ? D02_CREATIVES : experiment === "P03" ? P03_CREATIVES : experiment === "T01" ? T01_CREATIVES : undefined;
     const creative = creatives?.has(acquisition.utm_content ?? "") ? `-${acquisition.utm_content}` : "";
     const marker = `[ad:web-${experiment.toLowerCase()}-${acquisition.arm}${creative}]`;
-    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-(?:d01-(?:prospecting|retargeting)|d02-prospecting(?:-(?:ace-control|trader-challenger|lucky-number|ace-discovery|crown-discovery|zodiac-cancer|ace-hv23|crown-hv23|millionaires-hv23|bitcoin-hv23|company-hv23|name-crown-p27|scrooge-p27))?|p03-prospecting(?:-(?:ace-control|trader-reference|lucky-number))?|t01-prospecting(?:-(?:ace|trader|crown|cancer))?)\]/g, "");
+    const context = (url.searchParams.get("text") ?? "").replace(/\s*\[ad:web-(?:d01-(?:prospecting|retargeting)|d02-prospecting(?:-(?:ace-control|trader-challenger|lucky-number|ace-discovery|crown-discovery|zodiac-cancer|ace-hv23|crown-hv23|millionaires-hv23|bitcoin-hv23|company-hv23|name-crown-p27|scrooge-p27|portrait-p05|monopoly-p05))?|p03-prospecting(?:-(?:ace-control|trader-reference|lucky-number))?|t01-prospecting(?:-(?:ace|trader|crown|cancer))?)\]/g, "");
     url.searchParams.set("text", `${context.trim()} ${marker}`.trim());
     return url.toString();
   } catch { return href; }
