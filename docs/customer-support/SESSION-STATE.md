@@ -1,3 +1,19 @@
+# Multiple-logo previews and recovery — 5 October 2026
+
+Deployed **15:09 IST**, implementation `6896601`, rollback checkpoint `cc4b285`. Read [diagnosis and correction mechanism](DESIGN-CONCEPT-RECOVERY-2026-10-05.md).
+
+The reported two-logo request was understood by the conversation model, but the image worker required exactly one concept/pair and forced engraving colours. Actual generated outputs merged or omitted a logo and lost the requested ivory UV palette. Generation and review now share a contract that treats concept count, faces per concept, and decoration independently. Corrections receive their own rejected image, verified against the original job/reference manifest and content hash. Missing archives fall back to source images and findings. Public briefs now use the existing 4,000-character worker/private limit. Mira sees actual unresolved visual findings, not only a generic failure code; recovered findings remain in history but disappear from active correction context.
+
+Verification: **71 backend checks and 52 worker checks passed**. The exact two-logo/source-image replay produced a useful comparison, caught a missing circular frame, and corrected it on the normal second attempt. Independent review then passed with no issues; provenance proves use of the prior failed pixels. An additional comparison against the longer private brief found only missing optional Option A/B labels. The existing private design entry was restored as a reviewable comparison, retaining that minor finding and original rejected result/artifact. Authenticated desktop/mobile checks confirm the real preview loads, with no page errors or customer mutations. No customer messages, orders or handler changes were made by recovery. The team had already sent one preview manually; normal handback later returned Mira to active ownership independently.
+
+A separate engineering task in this chat had expired twice without a diagnosis. Setup exceptions previously fell outside job reporting and all outer exceptions were labelled bridge failures. Setup/execution now share terminal reporting, with stage/error categories, resilient diagnostic writes and new-job state reset. Injected directory/thread/snapshot failures now report immediately. **The original transient engineering exception remains unconfirmed** because its old logs omitted the cause; a controlled exact-claim/setup probe succeeded with build work disabled and its database state restored. No autonomous coding success is claimed for that historical task.
+
+Backend/queue/scheduler: `carboncraft-logo-preview-backend:20261005` (`sha256:f765e1be279728a24450841c88ebaece90ca5a5f58972bd9c5337e37c0b68ae1`). Three scoped source hashes match all three healthy containers. Installed design and engineering workers match their release hashes; all three host services are active. Dashboard/site/payment configuration is unchanged. Saved compose configuration was checked against actual service environment values before deployment; unrelated printer/courier/site work remains excluded.
+
+Rollback: the three `carboncraft-before-logo-preview-{backend,queue-worker,scheduler}:20261005` images plus saved design/engineering worker files in `output/customer-support-pilot/logo-preview-2026-10-05/`. Preserve chat, delivery and private recovery history. Private source images, test results, generated artifacts, release manifest, recovery record and live browser evidence are in that ignored directory. Automatic preview recovery remains one generation plus one correction; this does not guarantee every image or engineering issue can resolve autonomously.
+
+---
+
 # Mira official website replies and recovery — 5 October 2026
 
 Deployed and verified around **14:03 IST**, implementation `0a28b1a`. Rollback checkpoint `e21e39a`, tag `codex/before-mira-website-reply-20261005`.

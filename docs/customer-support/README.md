@@ -1,3 +1,5 @@
+Latest production repair: [multiple-logo previews and correction recovery](DESIGN-CONCEPT-RECOVERY-2026-10-05.md), deployed 5 October at 15:09 IST. The worker now respects distinct concepts and UV palettes and edits its failed image on correction. The reported comparison was recovered privately and verified in the live panel; see [session state](SESSION-STATE.md).
+
 Latest production repair: [official website replies and safe continuation](SESSION-STATE.md), deployed 5 October around 14:03 IST. Approved public links work in both customer and private replies; harmless pre-send validation failures no longer disable future customer turns, and historical technical pauses can be recovered without replaying messages. The reported chat is restored with no duplicate send.
 
 Latest production extension: [Mira engineering and original-task recovery](MIRA-ENGINEERING-2026-10-05.md), enabled 5 October 2026. Missing capabilities from administrator instructions can now commission isolated backend coding, tests and independent review, with routine release or exact critical-change review. See [session state](SESSION-STATE.md) for verified capabilities, limits and rollback.
