@@ -107,7 +107,8 @@ def release(engine, package):
         # Atomic git-index application refuses unexpected paths or changed source.
         run('git', '-C', str(repo), 'apply', '--check', '--index', str(directory/'change.patch'))
         run('git', '-C', str(repo), 'apply', '--index', str(directory/'change.patch'))
-        run('git', '-C', str(repo), 'commit', '-m', 'Mira engineering: '+package['package_id'][:16])
+        identity = ['-c', 'user.name=Mira engineering', '-c', 'user.email=mira-engineering@carboncraft.in']
+        run('git', '-C', str(repo), *identity, 'commit', '-m', 'Mira engineering: '+package['package_id'][:16])
         commit = run('git', '-C', str(repo), 'rev-parse', 'HEAD')
         journal['commit'] = commit
         save('committed')
@@ -150,7 +151,7 @@ def release(engine, package):
             if (run('git', '-C', str(repo), 'rev-parse', 'HEAD') == commit
                 and not run('git', '-C', str(repo), 'diff', '--cached', '--name-only')
                 and not run('git', '-C', str(repo), 'status', '--porcelain', '--', *package['changed_files'])):
-                run('git', '-C', str(repo), 'revert', '--no-edit', commit)
+                run('git', '-C', str(repo), *identity, 'revert', '--no-edit', commit)
                 journal['rollback_commit'] = run('git', '-C', str(repo), 'rev-parse', 'HEAD')
                 save(journal['phase'])
             raise
