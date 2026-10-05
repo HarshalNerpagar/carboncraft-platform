@@ -1,4 +1,6 @@
-Latest production release: [catalogue discovery and approved media follow-ups](CATALOGUE-OUTREACH-2026-10-05.md), deployed 5 October 2026 at 02:48 IST. Mira can share the catalogue or relevant approved samples during eligible discovery follow-ups, remembering manual and automatic sends. Exact-image regression tests, actual-model checks and founder PDF delivery/read receipts are recorded in [session state](SESSION-STATE.md).
+Latest production release: [public preview references and recovery](PUBLIC-PREVIEW-RECOVERY-2026-10-05.md), deployed 5 October 2026 at 07:37 IST. Customer preview jobs now receive their actual reference photos, have one bounded correction retry and report unresolved failure instead of silently stopping. The reported preview was recovered and confirmed delivered; do not replay it.
+
+Previous production release: [catalogue discovery and approved media follow-ups](CATALOGUE-OUTREACH-2026-10-05.md), deployed 5 October 2026 at 02:48 IST. Mira can share the catalogue or relevant approved samples during eligible discovery follow-ups, remembering manual and automatic sends. Exact-image regression tests, actual-model checks and founder PDF delivery/read receipts are recorded in [session state](SESSION-STATE.md).
 
 Latest production release: [blue QR-first checkout](QR-FIRST-2026-10-05.md), deployed 5 October 2026 at 02:29 IST. Mira sends the approved blue QR image without a caption, then a separate explanation. Explicit card/native alternatives remain available; direct-QR receipt verification stays manual.
 

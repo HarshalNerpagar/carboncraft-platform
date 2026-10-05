@@ -1,3 +1,17 @@
+# Public preview references and recovery — 5 October 2026
+
+Deployed **07:37 IST**, implementation `3ac77c3` and `33400ed`. Read [root cause, mechanism, verification and rollback](PUBLIC-PREVIEW-RECOVERY-2026-10-05.md). Checkpoint `dc7e033`, tag `codex/before-public-preview-repair-20261005`.
+
+The reported public preview job contained a reference-aware brief, but the public backend handed no reference pixels to the image worker. Visual review rejected the unverifiable portrait. A terminal failed job had no correction retry/customer outcome, and the design-request flag separately caused an unnecessary acknowledgement reply. Public requests now bind exact same-chat references and layout, transport actual source images, preserve provenance, retry known generation/review failures once and use the durable outbox for a final failure update. Uncertain sends are never replayed. Acknowledging preparation no longer implies design approval. This supersedes the earlier documented public-reference limitation.
+
+Validation: **220 backend checks and 50 worker checks passed**, plus 22 focused checks rerun on the final image after error-state cleanup. Actual planner inference selected both correct references and passed schema validation. Actual reference-guided image generation passed visual review and manual inspection. No migration/config/dashboard change.
+
+The reported seated-photo Sultan preview was recovered individually after current-context, ownership, window, source-hash and duplicate checks. WhatsApp confirmed delivery **07:38:40 IST**. Only its failed-preview task was resolved with evidence; other questions/orders/payments/ownership were preserved. **Do not resend this recovery on resume.** Private delivery and repair records: `output/customer-support-pilot/public-preview-2026-10-05/`.
+
+All three services are healthy on `carboncraft-public-preview-backend:20261005`, digest `sha256:5fc003ced2509a535e6a33ab05a599a125b571d74702266ef272599743aef5bd`; four scoped hashes match in each service, and the host design-worker hash matches. Both Mira services are active and ordinary customer work continued. Exact rollback images `carboncraft-before-public-preview-{backend,queue-worker,scheduler}:20261005` and saved worker/compose overrides are in the private evidence directory. Restore code only, preserving customer/delivery history. Unrelated printer/courier/site changes remain excluded.
+
+---
+
 # Mira private composer keyboard — 5 October 2026
 
 Deployed dashboard-only at **03:09 IST**, implementation `eba822e`. Enter/Return submits private draft, task and guidance instructions; Shift+Enter inserts a newline. IME composition and existing empty/disabled/in-flight guards remain intact. The keyboard hint reflects both actions; customer reply review remains unchanged.
