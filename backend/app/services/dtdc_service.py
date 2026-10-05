@@ -160,13 +160,15 @@ class DtdcService:
         return intent
 
     async def allocate(self, intent):
-        awb = (await self.db.execute(select(DtdcAwb).where(DtdcAwb.state == 'available',
+        if intent.config['service_code'] != 'B2C PRIORITY':
+            raise HTTPException(409, 'Carbon Craft requires DTDC 7X air service (B2C PRIORITY).')
+        awb = (await self.db.execute(select(DtdcAwb).where(DtdcAwb.state == 'available', DtdcAwb.awb.like('7X%'),
             DtdcAwb.customer_code == intent.config['customer_code'],
             DtdcAwb.service_code == intent.config['service_code']).order_by(DtdcAwb.awb)
             .with_for_update(skip_locked=True).limit(1))).scalar_one_or_none()
         if not awb:
             intent.state = 'awaiting_stock'
-            intent.error = 'No available DTDC dockets. Address saved; replenish inventory or review provider.'
+            intent.error = 'No available DTDC 7X air dockets. Address saved; replenish inventory or review provider.'
             intent.next_run_at = None
             return
         awb.state = 'reserved'
@@ -213,7 +215,8 @@ class DtdcService:
 
     async def inventory(self):
         rows = (await self.db.execute(select(DtdcAwb.state, func.count()).where(
-            DtdcAwb.customer_code == settings.dtdc_customer_code).group_by(DtdcAwb.state))).all()
+            DtdcAwb.customer_code == settings.dtdc_customer_code,
+            DtdcAwb.awb.like('7X%'), DtdcAwb.service_code == 'B2C PRIORITY').group_by(DtdcAwb.state))).all()
         return dict(rows)
 
 
@@ -240,6 +243,12 @@ async def process_due(db):
     awb = await db.get(DtdcAwb, intent.awb)
     try:
         if previous == 'queued':
+            if not intent.awb.startswith('7X') or intent.payload.get('service_type_id') != 'B2C PRIORITY':
+                intent.state = 'review'
+                intent.error = 'Non-air docket or service blocked for Carbon Craft. Reservation retained.'
+                intent.next_run_at = None
+                await db.commit()
+                return True
             # Eligibility may have changed while queued. Never book a cancelled order.
             order = await db.get(Order, intent.order_id)
             if order.status in (OrderStatus.CANCELLED, OrderStatus.REFUNDED, OrderStatus.SHIPPED, OrderStatus.DELIVERED) or order.shipment_id != shipment.id:

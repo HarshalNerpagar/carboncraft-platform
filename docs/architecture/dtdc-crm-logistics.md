@@ -119,3 +119,12 @@ Operational signals: AWBs available/reserved/uncertain, booking errors, sync/lab
 - Match the successful live test to a CRM order before importing it. Do not infer the link solely from a similar customer name.
 
 The first deliverable should be DTDC outward booking plus labels/tracking in the existing CRM, with infrastructure for both legs. Fully automatic reverse pickup and route fallback remain gated on carrier capability evidence.
+
+
+### Shared pool series routing — 2026-10-05
+
+Owner-supplied account PO4362 ranges: 25 surface dockets 7D142829548–7D142829572 and 100 air dockets 7X123398774–7X123398873. Both brands use the same `dtdc_awbs` inventory. Remora allocates only 7D / B2C SMART EXPRESS; Carbon Craft allocates only 7X / B2C PRIORITY. The stock counts follow the same filters and neither brand falls back across series when stock is exhausted. Historical reservations remain unchanged and existing booked shipments continue tracking.
+
+The CSV importer validates assigned 7D/7X numbers, selects the corresponding service, and does not overwrite existing rows. Remora also blocks non-surface service snapshots and AWBs before first submission. Five Remora parcels that were waiting for empty stock with no docket or submission were returned to PREPARED for the owner to book manually after replenishment.
+
+Deployment: targeted backend image `carboncraft-dtdc-series:20261005`, derived from the running `carboncraft-public-preview-backend:20261005`, changes only the DTDC service and importer. The active public-preview compose image override points backend, queue-worker and scheduler to this image. The source changes must be included in subsequent builds. Both databases/configuration and old pool functions are backed up under `/opt/remora/backups/20261005-dtdc-series/` (private). No real shipment was created during verification. Account-specific acceptance of the new surface service awaits the owner's first booking; the service mapping is supported by a DTDC-issued 7D label with B2C Smart Express and Mode SF.

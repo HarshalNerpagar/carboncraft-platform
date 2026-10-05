@@ -1,5 +1,6 @@
 """Import an explicitly assigned CSV (awb,state) without resetting existing allocations.
 Usage: python scripts/import_dtdc_awbs.py /path/to/assigned.csv
+7D is B2C SMART EXPRESS (surface); 7X is B2C PRIORITY (air).
 Only available/used states are accepted; no range expansion is performed.
 """
 import asyncio
@@ -21,10 +22,10 @@ async def main(filename):
     values = []
     for row in rows:
         awb, state = row.get('awb', '').strip(), row.get('state', '').strip()
-        if not re.fullmatch(r'[A-Z0-9]{8,30}', awb) or state not in ('available', 'used') or awb in seen:
+        if not re.fullmatch(r'7[DX][0-9]{9}', awb) or state not in ('available', 'used') or awb in seen:
             raise ValueError('Invalid or duplicate AWB/state in CSV; nothing imported')
         seen.add(awb)
-        values.append(dict(awb=awb, state=state, customer_code=settings.dtdc_customer_code, service_code='B2C PRIORITY'))
+        values.append(dict(awb=awb, state=state, customer_code=settings.dtdc_customer_code, service_code='B2C SMART EXPRESS' if awb.startswith('7D') else 'B2C PRIORITY'))
     if not values:
         raise ValueError('No dockets in CSV')
     async with async_session_maker() as db:

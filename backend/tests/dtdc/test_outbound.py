@@ -259,3 +259,24 @@ async def test_existing_cod_order_cannot_silently_become_prepaid(seeded):
         order = await db.get(Order, seeded[1][0]); order.payment_status = PaymentStatus.COD; await db.commit()
         with pytest.raises(HTTPException):
             await DtdcService(db).prepare(order.id, PARCEL, seeded[0])
+
+
+@pytest.mark.asyncio
+async def test_surface_pool_is_excluded_even_if_service_is_mislabelled(seeded):
+    from sqlalchemy import update
+    async with async_session_maker() as db:
+        db.add_all([
+            DtdcAwb(awb='7D142829548', customer_code='PO4362', state='available', service_code='B2C SMART EXPRESS'),
+            DtdcAwb(awb='7D142829549', customer_code='PO4362', state='available', service_code='B2C PRIORITY'),
+        ])
+        await db.commit()
+        assert (await DtdcService(db).inventory())['available'] == 29
+        await db.execute(update(DtdcAwb).where(DtdcAwb.awb.like('7X%')).values(state='used'))
+        await db.commit()
+    i, _ = await prepare(seeded)
+    assert await submit(i) is None
+    async with async_session_maker() as db:
+        assert (await db.get(DtdcIntent, i)).state == 'awaiting_stock'
+        assert (await db.get(DtdcAwb, '7D142829548')).state == 'available'
+        assert (await db.get(DtdcAwb, '7D142829549')).state == 'available'
+        assert (await DtdcService(db).inventory()).get('available', 0) == 0
