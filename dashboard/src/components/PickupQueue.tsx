@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getPickupTasks, updatePickupTask } from '../services/agentPilotApi';
 import type { PickupTask } from '../services/agentPilotApi';
 
-const labels: Record<string, string> = { awaiting_address: 'Waiting for address', verify_address: 'Call to verify address', ready_for_booking: 'Ready for pickup booking', on_hold: 'Payment / order review' };
+const labels: Record<string, string> = { awaiting_address: 'Waiting for address', verify_address: 'Call to verify address', ready_for_booking: 'Ready for pickup booking', on_hold: 'Payment / order review', dtdc_trial: 'DTDC trial · carrier review' };
 
 function PickupRow({ task }: { task: PickupTask }) {
   const [note, setNote] = useState('');
@@ -19,7 +19,7 @@ function PickupRow({ task }: { task: PickupTask }) {
       <div><Link to={`/orders?order=${task.order_id}`} className="font-semibold text-primary-600">{task.order_number}</Link><p className="mt-1 text-sm text-gray-600">{task.customer_name || 'Customer'} · {task.phone || 'No phone saved'}</p></div>
       <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">{labels[task.status] || task.status}</span>
     </div>
-    <p className="mt-3 text-sm text-gray-600">{task.status === 'awaiting_address' ? 'The secure order-details form collects the address. Do not book collection yet.' : task.status === 'verify_address' ? 'Open the order, call the customer and verify that the saved address is also the pickup address.' : task.status === 'ready_for_booking' ? 'Address verified. Arrange customer-to-workshop collection and record the courier reference below.' : 'Review payment and order eligibility before proceeding.'}</p>
+    <p className="mt-3 text-sm text-gray-600">{task.status === 'awaiting_address' ? 'The secure order-details form collects the address. Do not book collection yet.' : task.status === 'verify_address' ? 'Open the order, call the customer and verify that the saved address is also the pickup address.' : task.status === 'ready_for_booking' ? 'Address verified. Arrange customer-to-workshop collection and record the courier reference below.' : task.status === 'dtdc_trial' ? 'Review the DTDC trial result below. Booking acceptance and doorstep collection are separate; resolve this trial before arranging another courier.' : 'Review payment and order eligibility before proceeding.'}</p>
     {task.notice_state === 'unknown' && <p className="mt-2 text-sm text-red-700">Pickup message delivery is uncertain. Check the chat before resending.</p>}
     {task.note && <p className="mt-2 text-sm text-gray-500">Last update: {task.note}</p>}
     {canAct && <form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={e => { e.preventDefault(); mutation.mutate(task.status === 'verify_address' ? 'verify_address' : 'complete'); }}>
