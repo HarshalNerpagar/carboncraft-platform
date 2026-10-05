@@ -24,6 +24,43 @@ async def worker_db(db=Depends(get_db), authorization: Annotated[str | None, Hea
     return db
 
 
+async def engineering_db(db=Depends(get_db), authorization: Annotated[str | None, Header()] = None):
+    cfg = await pilot.config(db)
+    expected = cfg.get('engineering_token_sha256', '')
+    token = authorization[7:] if authorization and authorization.startswith('Bearer ') and len(authorization) < 200 else ''
+    if not token or not expected or not hmac.compare_digest(expected, hashlib.sha256(token.encode()).hexdigest()):
+        raise HTTPException(401, 'Invalid engineering worker credential')
+    return db
+
+
+class EngineeringProgress(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    lease_token: str = Field(min_length=32, max_length=64)
+    phase: Literal['investigating', 'building', 'testing', 'reviewing', 'deploying', 'release_review', 'deployed', 'failed', 'needs_information', 'no_change']
+    summary: str = Field(max_length=1800)
+    changed_files: list[str] = Field(default_factory=list, max_length=20)
+    tests: str = Field(default='', max_length=2400)
+    risk: str = Field(default='', max_length=200)
+    review_reason: str = Field(default='', max_length=1000)
+    package_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    base_commit: str | None = Field(default=None, pattern=r'^[a-f0-9]{40}$')
+    release_commit: str | None = Field(default=None, pattern=r'^[a-f0-9]{40}$')
+    auto_release: bool = False
+    patch: str | None = Field(default=None, max_length=120000)
+
+
+@router.post('/engineering/claim')
+async def engineering_claim(db=Depends(engineering_db)):
+    from app.services.customer_pilot_engineering import claim
+    return {'job': await claim(db)}
+
+
+@router.post('/engineering/{job_id}/progress')
+async def engineering_progress(job_id: UUID, body: EngineeringProgress, db=Depends(engineering_db)):
+    from app.services.customer_pilot_engineering import progress
+    return await progress(db, job_id, body.lease_token, body.model_dump(exclude_unset=True, exclude={'lease_token'}))
+
+
 class Completion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lease_token: str = Field(min_length=32, max_length=64)

@@ -32,6 +32,7 @@ try{
     data={...state,review_contract:state.review_contract || {version:4,compatible:true}};
    }
    else if(p==='/conversations/chat-test/mira/handler')data={state:state.owner==='pilot'?'mira':'paused',label:state.owner==='pilot'?'Mira handling':'Mira paused',detail:'Current owner from the server',assigned_to:null,needs_attention:true,checked_at:time};
+   else if(p.endsWith('/engineering')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status=req.postDataJSON().action==='release'?'eng_release':'eng_cancelled';data={status:entry.status};}
    else if(p.endsWith('/read-receipt')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.result.receipt_evidence={status:'matched',source_message_id:'receipt-image',reference:'619512345678',observed_amount_paise:199999,payment_state:'success'};entry.result.review_token='read-receipt-token';data={status:'queued'};}
    else if(p.endsWith('/preview')||p.endsWith('/receipt-image'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII=','base64')});
    else if(p.endsWith('/review')){assert.equal(req.postDataJSON().context_token.length,64);state.entries.find(e=>p.includes('/'+e.id+'/')).status='ready';data={status:'ready'};}
@@ -326,6 +327,20 @@ try{
  assert.equal(writes.filter(w=>w.path.endsWith('/execute')).length,executesBeforeRead+1);
  assert.equal(writes.at(-1).body.reference,null);assert.equal(writes.at(-1).body.receipt_confirmed,true);
  const folder=process.env.MIRA_TEST_ARTIFACT_DIR;if(folder){await mkdir(folder,{recursive:true});await page.screenshot({path:folder+'/mira-desktop.png'});}
+ // Engineering review binds one visible patch; no customer send or order execution.
+ const beforeEngineering=writes.filter(w=>w.path.endsWith('/send')||w.path.endsWith('/execute')).length;
+ state.entries=[{id:'engineering-test',kind:'draft',content:'Build a missing support operation.',status:'eng_review',author:actor.name,created_at:time,result:{engineering:{phase:'release_review',summary:'The helper is implemented and tests passed.',package_id:'e'.repeat(64),changed_files:['backend/app/services/customer_pilot_example.py'],tests:'12 passed',review_reason:'This changes an order operation.'},engineering_patch:'--- old\n+++ new\n+ tested helper'}}];
+ await button('Close Mira panel').click();await open();
+ await page.getByRole('region',{name:'Mira engineering progress'}).waitFor();
+ assert(await button('Release reviewed fix').isDisabled());
+ await page.getByLabel('I reviewed this change and its effect on the live system.').check();
+ assert(!(await button('Release reviewed fix').isDisabled()));await button('Release reviewed fix').click();
+ assert.equal(writes.at(-1).body.package_id,'e'.repeat(64));assert.equal(writes.at(-1).body.action,'release');
+ assert.equal(writes.filter(w=>w.path.endsWith('/send')||w.path.endsWith('/execute')).length,beforeEngineering);
+ state.entries[0].status='eng_working';state.entries[0].result.engineering.phase='testing';
+ await button('Close Mira panel').click();await open();await page.getByText('Testing with disposable data',{exact:true}).waitFor();
+ assert.equal(await button('Release reviewed fix').count(),0);
+ await button('Cancel engineering work').click();assert.equal(writes.at(-1).body.action,'cancel');
  await page.setViewportSize({width:390,height:844});await delay(200);if(!await page.getByRole('dialog').count())await open();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));assert(await page.getByLabel('Private instruction to Mira').isVisible());await page.getByRole('button',{name:'Context & tasks'}).click();if(folder)await page.screenshot({path:folder+'/mira-mobile.png'});
  await page.keyboard.press('Escape');await button('Work with Mira').waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);
  console.log(JSON.stringify({checks:142,errors:0,external_requests:'blocked',customer_messages:'synthetic only',desktop:true,mobile:true}));

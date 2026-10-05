@@ -1,0 +1,28 @@
+[Unit]
+Description=Mira isolated engineering supervisor
+After=network-online.target docker.service carboncraft-pilot.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/lib/carboncraft-engineering
+ExecStart=/usr/bin/python3 /usr/local/lib/carboncraft-engineering/engineering_worker.py
+Restart=on-failure
+RestartSec=20
+UMask=0077
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+ReadWritePaths=/opt/carboncraft /var/lib/carboncraft-engineering /var/lib/carboncraft-pilot /run
+TimeoutStopSec=140
+KillMode=control-group
+MemoryMax=2G
+TasksMax=128
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

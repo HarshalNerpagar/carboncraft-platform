@@ -42,6 +42,18 @@ class Execute(BaseModel):
     review_token: str | None = Field(default=None, max_length=64)
 
 
+class EngineeringDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    action: Literal['release', 'cancel']
+    package_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+
+
+@router.post('/entries/{entry_id}/engineering')
+async def engineering_decision(conversation_id: UUID, entry_id: UUID, body: EngineeringDecision, db=Depends(get_db), actor=Depends(require_agent_or_admin)):
+    from app.services.customer_pilot_engineering import decision
+    return await decision(db, conversation_id, actor, entry_id, body.action, body.package_id)
+
+
 @router.get('')
 async def overview(conversation_id: UUID, db=Depends(get_db), actor=Depends(require_agent_or_admin),
                    x_mira_review_version: str = Header(default='')):

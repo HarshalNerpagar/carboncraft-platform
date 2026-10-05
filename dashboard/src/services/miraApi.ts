@@ -17,6 +17,8 @@ export interface MiraEntry {
   id: string; kind: string; content: string; status: string; author: string; created_at: string;
   sent_message_id?: string | null;
   result: { answer?: string; draft?: string; next_actions?: string[]; error?: string; approved_text?: string; review_token?: string; review_context_token?: string;
+    engineering?: { phase: string; summary: string; changed_files?: string[]; tests?: string; risk?: string; package_id?: string; base_commit?: string; release_commit?: string; review_reason?: string; auto_release?: boolean };
+    engineering_patch?: string;
     receipt_evidence?: { status: string; source_message_id?: string; reference?: string | null; observed_amount_paise?: number | null; payment_state?: string } | null;
     action_preview?: { kind: 'record_qr_advance' | 'send_order_details' | 'add_pickup' | 'send_advance_request' | 'create_order' | 'create_paid_order' | 'update_order_terms' | 'link_order'; order_number: string | null; amount_inr: string | null; paid_before_inr: string; paid_after_inr: string; balance_after_inr: string; status_before: string; status_after: string; method: string | null; send_details: boolean; pickup_fee_inr?: string; total_before_inr?: string; total_after_inr?: string; pickup_address_available?: boolean; total_inr?: string; product?: string; service?: string; payment_plan?: string; new_order?: boolean; order_before?: MiraOrderTerms | null; order_after?: MiraOrderTerms; receipt_difference_inr?: string; customer_before?: { customer_id: string; name: string | null; phone: string | null }; customer_after?: { customer_id: string; name: string | null; phone: string | null }; already_linked?: boolean; evidence?: { entry_id: string; instruction: string; approved_text: string }[] };
     payment_request_saved?: boolean; order_number?: string;
@@ -56,6 +58,8 @@ export interface MiraWaitingDesk {
 const path = (id: string) => `/conversations/${id}/mira`;
 const reviewHeaders = { 'X-Mira-Review-Version': '4' };
 export const miraApi = {
+  engineering: async (id: string, entryId: string, action: 'release' | 'cancel', packageId?: string): Promise<{ status: string }> =>
+    (await api.post(`${path(id)}/entries/${entryId}/engineering`, { action, package_id: packageId || null })).data,
   waiting: async (signal?: AbortSignal): Promise<MiraWaitingDesk> =>
     (await api.get('/customer-pilot/handback-waiting', { signal })).data,
   handler: async (id: string): Promise<MiraHandler> => (await api.get(`${path(id)}/handler`)).data,
