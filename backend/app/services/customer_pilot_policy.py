@@ -168,6 +168,26 @@ class TaskProposal(_StrictModel):
 class DesignRequest(_StrictModel):
     brief: str = Field(min_length=8, max_length=900)
     finish_id: Literal["CC-BLANK-01", "CC-BLANK-02", "CC-BLANK-03", "CC-BLANK-04"]
+    reference_message_ids: list[str] = Field(default_factory=list, max_length=3)
+    mockup_layout: Literal['front_back', 'front_only'] = 'front_back'
+
+    @staticmethod
+    def _schema(schema):
+        schema['required'] = list(schema['properties'])
+        for value in schema['properties'].values():
+            value.pop('default', None)
+
+    model_config = ConfigDict(json_schema_extra=_schema)
+
+    @field_validator('reference_message_ids', mode='before')
+    @classmethod
+    def reference_ids(cls, value):
+        from uuid import UUID
+        if not isinstance(value, list) or len({str(x) for x in value}) != len(value):
+            raise ValueError('Choose distinct reference message IDs')
+        for item in value:
+            UUID(str(item))
+        return value
 
     @field_validator("brief")
     @classmethod

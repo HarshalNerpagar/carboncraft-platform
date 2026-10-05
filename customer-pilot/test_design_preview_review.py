@@ -85,10 +85,10 @@ class DesignPreviewReviewTests(unittest.TestCase):
             for private in (False, True):
                 with self.subTest(issue=issue, private=private):
                     review = {'severity': 'reject', 'issues': [issue]}
-                    _, provenance, stored, _ = self.exercise_generation(review, private=private,
-                        expected_error='design_visual_review_failed')
+                    job, provenance, stored, _ = self.exercise_generation(review, private=private)
                     self.assertEqual(provenance['status'], 'rejected_visual_review')
                     self.assertEqual(stored, review)
+                    self.assertEqual(job['_visual_review'], review)
 
     def test_invalid_or_inconsistent_review_never_becomes_ready(self):
         for review in ({'severity': 'none', 'issues': ['Unknown identity.']},

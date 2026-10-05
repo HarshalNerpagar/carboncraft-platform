@@ -140,7 +140,9 @@ async def completion_context(db, session, run):
     question_or_offer = bool('?' in (latest.content or '') or proposal.get('_payment_offer') or payload.get('_payment_offer'))
     pending_approval = bool(question_or_offer or latest.message_type != MessageType.TEXT
         or (direct_human and semantic_action_required(latest.content or ''))
-        or proposal.get('design_request') or proposal.get('design_ids')
+        # A queued preview is work we owe, not a finished design awaiting approval.
+        # Acknowledging its preparation must not force another status reply.
+        or proposal.get('design_ids')
         or proposal.get('_source') == 'design_preview'
         or payload.get('_payment_id')
         or (staff_entry and staff_entry.kind == 'design')
