@@ -95,6 +95,10 @@ async def test_visual_reject_retries_once_with_feedback_and_late_callback_cannot
         assert retry['repair_feedback']==review['issues']
         with pytest.raises(HTTPException):await designs.complete(db,UUID(first['id']),first['lease_token'],png())
         await designs.complete(db,UUID(retry['id']),retry['lease_token'],png(),visual_review={'severity':'none','issues':[]})
+        recovered = await db.get(Job, UUID(first['id']), populate_existing=True)
+        assert recovered.error is None
+        source = await db.get(Run, recovered.run_id)
+        assert designs.execution(source)['failures'][-1]['review'] == review
         await designs.claim(db);await designs.claim(db)
         assert (await db.get(Job,UUID(first['id']),populate_existing=True)).status=='sent'
     assert len([x for x in pilot.sent if x['type']=='image'])==1

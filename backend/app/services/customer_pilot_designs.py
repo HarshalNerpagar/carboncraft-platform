@@ -1,4 +1,4 @@
-"""Asynchronous concept previews, scoped to the same founder session as chat."""
+"""Asynchronous concept previews with same-chat references and durable delivery."""
 import base64
 import hmac
 import re
@@ -256,6 +256,7 @@ async def complete(db, jid, token, encoded, *, visual_review=None):
     filename = "pilot-preview-" + uuid4().hex + ".png"
     (UPLOADS / filename).write_bytes(content)
     job.status, job.filename, job.lease_token = "ready", filename, None
+    job.error = None  # Previous failures remain in the run's execution history.
     if visual_review:
         source = await db.get(Run, job.run_id)
         source.proposal = {**(source.proposal or {}), '_design_visual_review': visual_review}
