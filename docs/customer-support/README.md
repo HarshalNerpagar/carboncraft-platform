@@ -1,3 +1,5 @@
+Latest production repair: [reviewed order contact linking](ORDER-CONTACT-LINK-2026-10-05.md), deployed 5 October 2026. Mira can prepare and execute an admin-reviewed correction when a website order and WhatsApp chat use different customer records. See [session state](SESSION-STATE.md) for verification and the reported request restored for review.
+
 Latest production release: [public preview references and recovery](PUBLIC-PREVIEW-RECOVERY-2026-10-05.md), deployed 5 October 2026 at 07:37 IST. Customer preview jobs now receive their actual reference photos, have one bounded correction retry and report unresolved failure instead of silently stopping. The reported preview was recovered and confirmed delivered; do not replay it.
 
 Previous production release: [catalogue discovery and approved media follow-ups](CATALOGUE-OUTREACH-2026-10-05.md), deployed 5 October 2026 at 02:48 IST. Mira can share the catalogue or relevant approved samples during eligible discovery follow-ups, remembering manual and automatic sends. Exact-image regression tests, actual-model checks and founder PDF delivery/read receipts are recorded in [session state](SESSION-STATE.md).

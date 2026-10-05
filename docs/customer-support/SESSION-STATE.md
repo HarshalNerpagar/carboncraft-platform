@@ -1,3 +1,17 @@
+# Mira order-contact linking — 5 October 2026
+
+Deployed and verified around **12:24 IST**, implementation `0e80030`; checkpoint `0a072ab`, tag `codex/before-mira-order-link-20261005`. Read [cause, workflow and limits](ORDER-CONTACT-LINK-2026-10-05.md).
+
+The reported website order was saved against another customer record and had no conversation link. Mira's seven staff operations had no reassociation handler; prompt/blocker changes alone could not perform it. `link_order` now provides exact same-brand private context and an admin-reviewed before/after contact action. It updates only the selected order's customer/conversation IDs, preserves receipts, amounts, shipping/card details and other orders, writes the actor/ownership attestation to the audit, resolves the exact ownership task, and refreshes pending context without changing the handler or sending a message. Closed customer windows do not block this private operation. Public lookup stays customer-scoped. The operation/schema inventory has a regression assertion.
+
+Validation: **121 backend cases covered successfully across the regression run and focused rerun** (119 passed initially; two test-fixture phone collisions were fixed, then all 14 contact-link cases passed on the final image). TypeScript/build and synthetic desktop/mobile browser suite passed. Actual subscription-model replay selected the correct `link_order` with no capability issue. Cross-brand references, changed contacts/order facts, unauthorized/stale approvals, repeated and concurrent approvals, uncertain previous actions, closed windows, unchanged money and public non-disclosure were exercised. No real customer sends occurred during tests.
+
+Recovered the reported private entry for **CC-2610-0021** as **ready for ownership review**, preserving its old failure result. **The order has not been reassociated; no new payment or customer message was created.** The founder can refresh the panel and approve “Verify ownership & link order” once after checking the displayed contacts. Authenticated production desktop/mobile verification loaded the actual review and enabled action, with zero page errors, customer writes blocked and unchanged orders/ownership. Do not automatically execute this recovered action on resume.
+
+API/queue/scheduler are healthy on `carboncraft-order-link-backend:20261005` (`sha256:3ef99ef5287d1093db756f54d75136ebb440ef992250c0090cef2243b6c7385f`); dashboard is healthy on `carboncraft-order-link-dashboard:20261005` (`sha256:8e380552cccca49297fc247a9d9ad87574ca43910540bed49e3629b315e40ae4`). Four scoped source hashes match each backend service and all 22 dashboard assets match. Both host Mira workers are active. No schema, payment config or host-worker code changes; Enter submission remains supported. Unrelated printing/courier/site work was excluded from the overlay. Rollback images `carboncraft-before-order-link-{backend,queue-worker,scheduler,dashboard}:20261005`, compose, tests, read-only case/model evidence and production verification are under ignored `output/customer-support-pilot/order-link-2026-10-05/`. Preserve customer/audit history when rolling back code.
+
+---
+
 # Public preview references and recovery — 5 October 2026
 
 Deployed **07:37 IST**, implementation `3ac77c3` and `33400ed`. Read [root cause, mechanism, verification and rollback](PUBLIC-PREVIEW-RECOVERY-2026-10-05.md). Checkpoint `dc7e033`, tag `codex/before-public-preview-repair-20261005`.
