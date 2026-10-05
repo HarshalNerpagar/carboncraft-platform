@@ -196,7 +196,7 @@ class TaskProposal(_StrictModel):
 
 
 class DesignRequest(_StrictModel):
-    brief: str = Field(min_length=8, max_length=900)
+    brief: str = Field(min_length=8, max_length=4000)
     finish_id: Literal["CC-BLANK-01", "CC-BLANK-02", "CC-BLANK-03", "CC-BLANK-04"]
     reference_message_ids: list[str] = Field(default_factory=list, max_length=3)
     mockup_layout: Literal['front_back', 'front_only'] = 'front_back'

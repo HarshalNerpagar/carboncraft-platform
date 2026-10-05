@@ -31,6 +31,13 @@ async def test_reference_contract_is_strict_but_old_briefs_still_parse():
     assert set(schema['required'])==set(schema['properties'])
     assert DesignRequest.model_validate(REQUEST).reference_message_ids==[]
 
+async def test_multiconcept_brief_can_retain_complete_requirements():
+    from app.services.customer_pilot_policy import DesignRequest
+    brief = ('Option A: preserve the hammer/saw logo and its corrected text. '
+        'Option B: preserve the ivory UV printed logo separately. ' * 10) + 'Both options need their own approved back.'
+    parsed = DesignRequest.model_validate({**REQUEST, 'brief': brief})
+    assert parsed.brief == brief and len(brief) > 900
+
 async def test_actual_selected_photo_and_same_chat_style_reach_worker(pilot,tmp_path,monkeypatch):
     pilot.cfg['design_generation_enabled']=True
     cid=await pilot.conversation()
@@ -93,10 +100,16 @@ async def test_visual_reject_retries_once_with_feedback_and_late_callback_cannot
         retry=await designs.claim(db)
         assert retry['id']==first['id'] and retry['lease_token']!=first['lease_token']
         assert retry['repair_feedback']==review['issues']
+        session = await db.get(Session,
+            (await db.get(Job, UUID(first['id']))).session_id)
+        visible = await designs.context(db, session, pilot.cfg)
+        assert visible[0]['correction_issues'] == review['issues']
+        assert visible[0]['attempts'] == 2
         with pytest.raises(HTTPException):await designs.complete(db,UUID(first['id']),first['lease_token'],png())
         await designs.complete(db,UUID(retry['id']),retry['lease_token'],png(),visual_review={'severity':'none','issues':[]})
         recovered = await db.get(Job, UUID(first['id']), populate_existing=True)
         assert recovered.error is None
+        assert (await designs.context(db, session, pilot.cfg))[0]['correction_issues'] == []
         source = await db.get(Run, recovered.run_id)
         assert designs.execution(source)['failures'][-1]['review'] == review
         await designs.claim(db);await designs.claim(db)

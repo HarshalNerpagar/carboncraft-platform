@@ -12,7 +12,7 @@ import worker
 
 
 class DesignPreviewReviewTests(unittest.TestCase):
-    def exercise_generation(self, review, *, private=False, expected_error=None):
+    def exercise_generation(self, review, *, private=False, expected_error=None, correction=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             generated = root / 'codex' / 'generated_images' / 'concept.png'
@@ -25,8 +25,12 @@ class DesignPreviewReviewTests(unittest.TestCase):
             if private:
                 job['job_kind'] = 'staff_design'
             instructions = []
+            attachments = []
+            previous = root / 'previous.png'
+            previous.write_bytes(image)
 
             def command(config, incoming, workspace, schema, result, image_paths):
+                attachments.append((result.name, list(image_paths)))
                 return ['codex', '--disable', 'image_generation', '--output-last-message', str(result), '-']
 
             def process(command, **kwargs):
@@ -43,12 +47,18 @@ class DesignPreviewReviewTests(unittest.TestCase):
                  patch.object(worker, 'check_subscription_auth'), \
                  patch.object(worker, 'model_command', side_effect=command), \
                  patch.object(worker, 'read_metrics', return_value={}), \
+                 patch.object(design, 'previous_rejected_image', return_value=previous if correction else None), \
                  patch.object(design.subprocess, 'Popen', side_effect=process):
                 if expected_error:
                     with self.assertRaisesRegex(worker.WorkerError, '^' + expected_error + '$'):
                         design.generate(cfg, job)
                 else:
                     self.assertEqual(base64.b64decode(design.generate(cfg, job)), image)
+            if correction:
+                self.assertEqual(attachments[0][1][-1], previous)
+                self.assertNotIn(previous, attachments[1][1])
+                self.assertIn('REJECTED PREVIOUS OUTPUT', instructions[0])
+                self.assertNotIn('REJECTED PREVIOUS OUTPUT', instructions[1])
 
             archive = cfg.home / 'design-previews' / job['id']
             provenance = json.loads((archive / 'provenance.json').read_text())
@@ -66,6 +76,10 @@ class DesignPreviewReviewTests(unittest.TestCase):
     def test_clean_public_preview_is_not_claimed_to_require_staff_review(self):
         _, provenance, _, _ = self.exercise_generation({'severity': 'none', 'issues': []})
         self.assertEqual(provenance['status'], 'concept_ready')
+
+    def test_correction_edits_failed_pixels_but_review_uses_original_sources(self):
+        _, provenance, _, _ = self.exercise_generation({'severity': 'none', 'issues': []}, correction=True)
+        self.assertIsNotNone(provenance['correction_source_sha256'])
 
     def test_private_preview_still_waits_for_explicit_staff_send(self):
         for review in ({'severity': 'none', 'issues': []},

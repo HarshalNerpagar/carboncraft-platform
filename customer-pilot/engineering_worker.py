@@ -250,7 +250,7 @@ class Engine:
 
     def terminal(self, phase, summary, **details):
         self.stop.set()
-        if getattr(self, 'heartbeat_thread', None):
+        if getattr(self, 'heartbeat_thread', None) and self.heartbeat_thread.ident is not None:
             self.heartbeat_thread.join(timeout=16)
         self.progress(phase, summary, **details)
 
@@ -267,14 +267,18 @@ class Engine:
         self.deadline = time.monotonic() + self.cfg.get('max_seconds', 2400)
         UUID(job['id'])
         self.directory = self.state/job['id']
-        self.directory.mkdir(mode=0o700, exist_ok=True)
-        if job['mode'] == 'build' and (self.directory/'source').exists():
-            self.directory = self.directory/str(int(time.time()))
-            self.directory.mkdir(mode=0o700)
         self.lost, self.stop = False, threading.Event()
-        self.heartbeat_thread = threading.Thread(target=self.heartbeat, daemon=True)
-        self.heartbeat_thread.start()
+        self.heartbeat_thread = None
+        self.phase, self.summary = 'investigating', 'Preparing the isolated engineering workspace.'
+        stage = 'setup'
         try:
+            self.directory.mkdir(mode=0o700, exist_ok=True)
+            if job['mode'] == 'build' and (self.directory/'source').exists():
+                self.directory = self.directory/str(time.time_ns())
+                self.directory.mkdir(mode=0o700)
+            self.heartbeat_thread = threading.Thread(target=self.heartbeat, daemon=True)
+            self.heartbeat_thread.start()
+            stage = 'release' if job['mode'] == 'release' else 'build'
             if job['mode'] == 'release':
                 packages = sorted((self.state/job['id']).rglob('package.json'))
                 selected = [json.loads(p.read_text()) for p in packages if json.loads(p.read_text())['package_id'] == job['package_id']]
@@ -288,15 +292,20 @@ class Engine:
             # Private diagnostics retain fixed categories, not arbitrary exception
             # messages that might contain credentials or provider payloads.
             code = str(error) if isinstance(error, (RuntimeError, ValueError)) and re.fullmatch('[a-z_]{1,80}', str(error)) else type(error).__name__
-            (self.directory/'failure.json').write_text(json.dumps({'error': code, 'sandbox_output': getattr(error, 'output', '')}))
+            print(json.dumps({'event': 'engineering_job_failed', 'job_id': job['id'], 'stage': stage, 'error': code}), flush=True)
+            try:
+                (self.directory/'failure.json').write_text(json.dumps({'error': code, 'stage': stage, 'sandbox_output': getattr(error, 'output', '')}))
+            except OSError:
+                pass  # A failed local journal must not prevent reporting the job outcome.
             if not self.lost:
                 try:
-                    self.terminal('failed', 'Engineering could not complete this repair ('+code+'). The original request and diagnostic artifacts are saved; no customer action was replayed.')
+                    self.terminal('failed', 'Engineering could not complete this repair ('+stage+': '+code+'). The original request and error category are retained; no customer action was replayed.')
                 except Exception:
-                    pass
+                    print(json.dumps({'event': 'engineering_failure_report_unavailable', 'job_id': job['id']}), flush=True)
         finally:
             self.stop.set()
-            self.heartbeat_thread.join(timeout=16)
+            if self.heartbeat_thread and self.heartbeat_thread.ident is not None:
+                self.heartbeat_thread.join(timeout=16)
 
 
 def main():
@@ -315,8 +324,8 @@ def main():
             job = engine.api('claim', {})['job']
             if job:
                 engine.process(job)
-        except Exception:
-            print('Mira engineering bridge unavailable; retrying.', flush=True)
+        except Exception as error:
+            print(json.dumps({'event': 'engineering_poll_failed', 'error': type(error).__name__}), flush=True)
         if args.once:
             return
         time.sleep(20)

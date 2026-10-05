@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from engineering_policy import readable, writable, release_risk
 from engineering_worker import Engine
@@ -12,6 +12,37 @@ from engineering_sandbox import archive, Sandbox
 
 
 class EngineeringTests(unittest.TestCase):
+    def test_job_setup_failure_reports_outcome_without_waiting_for_lease_expiry(self):
+        from uuid import uuid4
+        for failing in ('thread', 'directory', 'build'):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as tmp:
+                engine = Engine({'repository': tmp, 'state_dir': tmp, 'sandbox_image': 'unused'})
+                engine.api = Mock()
+                engine.build = Mock(side_effect=ValueError('snapshot_failed') if failing == 'build' else None)
+                job = {'id': str(uuid4()), 'mode': 'build', 'lease_token': 'synthetic'}
+                target = 'engineering_worker.threading.Thread.start' if failing == 'thread' else 'engineering_worker.Path.mkdir'
+                if failing in ('thread', 'directory'):
+                    with patch(target, side_effect=OSError('synthetic setup failure')):
+                        engine.process(job)
+                    engine.build.assert_not_called()
+                else:
+                    engine.process(job)
+                report = engine.api.call_args.args[1]
+                self.assertEqual(report['phase'], 'failed')
+                self.assertIn('build: snapshot_failed' if failing == 'build' else 'setup: OSError', report['summary'])
+                self.assertTrue(engine.stop.is_set())
+
+    def test_new_job_does_not_inherit_failed_heartbeat_or_phase(self):
+        from uuid import uuid4
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = Engine({'repository': tmp, 'state_dir': tmp, 'sandbox_image': 'unused'})
+            engine.lost, engine.phase = True, 'deploying'
+            engine.build = Mock();engine.api = Mock()
+            engine.process({'id': str(uuid4()), 'mode': 'build', 'lease_token': 'synthetic'})
+            engine.build.assert_called_once()
+            self.assertFalse(engine.lost)
+            self.assertEqual(engine.phase, 'investigating')
+
     def test_no_secret_or_path_escape_access(self):
         for path in ('/etc/passwd', 'backend/app/../../.env', 'backend/.env', 'backend/app/.env', 'output/case.json', 'backend/app/x\\..\\secret.py'):
             self.assertFalse(readable(path), path)

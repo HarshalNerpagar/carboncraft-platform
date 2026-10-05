@@ -79,9 +79,17 @@ async def enqueue(db, session, run, request):
 async def context(db, session, cfg):
     jobs = (await db.scalars(select(Job).where(Job.session_id == session.id,
         Job.created_at >= pilot.context_start(cfg, session)).order_by(Job.created_at.desc()).limit(2))).all()
-    return [{"brief": j.brief, "finish_id": j.finish_id,
-        "status": 'failed' if j.status == 'failure_notice_pending' else j.status,
-        "error": j.error, "job_id": str(j.id)} for j in jobs]
+    result = []
+    for job in jobs:
+        source = await db.get(Run, job.run_id)
+        state = execution(source)
+        failures = state.get('failures') or []
+        result.append({"brief": job.brief, "finish_id": job.finish_id,
+            "status": 'failed' if job.status == 'failure_notice_pending' else job.status,
+            "error": job.error, "job_id": str(job.id),
+            "attempts": state.get('attempts', 0),
+            "correction_issues": (failures[-1].get('review') or {}).get('issues', []) if failures and job.error else []})
+    return result
 
 
 async def allowed(db, cfg, conv, session, job):

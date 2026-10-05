@@ -15,11 +15,12 @@ import worker
 ASSETS = Path(__file__).with_name("design-assets")
 TIMEOUT = 330
 SKILL = Path(__file__).with_name('design-skill')
-PROMPT = """Create exactly ONE CarbonCraft customer concept preview with the built-in image generation tool.
-Inspect the attached approved blank. Edit only its front artwork using the design brief below.
+PROMPT = """Create ONE output image containing the CarbonCraft concept or distinct concepts requested in the brief,
+using the built-in image generation tool. One output FILE does not mean one DESIGN.
+Inspect the attached approved blank. Use its front as the template for each requested concept.
 Preserve the approved front's card proportions, finish, lighting, inset GOLD chip and chip position.
 Follow the resolved deliverable contract for which card faces to show.
-No artwork over the chip. Flat engraving, not raised objects.
+No artwork over the chip. Decoration is flat on the card, never physically raised objects.
 Preserve requested decorative branding from references; it does not imply bank affiliation or functionality.
 Do not reproduce real card numbers, expiry, CVV, PIN, OTP or personal contact details from reference images.
 The existing approved back dummy examples may stay unchanged. This is a visual concept, not a production mask.
@@ -81,21 +82,32 @@ def prepare_references(job, workspace):
 def deliverable_contract(job):
     """One format contract shared by generation and visual review.
 
-    Layout is structured separately from the creative brief, so incidental
-    model-written wording cannot contradict the approved output format.
+    Faces, concept count and decoration method are independent. The structured
+    layout chooses faces PER concept; it must not silently erase alternatives
+    or turn an explicitly coloured UV concept into monochrome engraving.
     """
     if job.get('output_kind', 'mockup') == 'engraving_artwork':
         return 'Flat black-on-white artwork proof of the requested face. No card mockup, back or chip drawing.'
     layout = job.get('mockup_layout', 'front_back')
     if layout == 'front_back':
-        return ('One complete pair: horizontal front above horizontal back on an opaque white studio background. '
+        faces = ('For EACH distinct concept, one complete pair: horizontal front above horizontal back on an opaque white studio background. '
             'Preserve the approved lower back including its dummy typography and alignment. '
             'No extra lettering or banking details means no additions; the approved dummy back remains required.')
-    if layout == 'front_only':
-        return ('One horizontal card FRONT ONLY on an opaque white studio background. '
+    elif layout == 'front_only':
+        faces = ('For EACH distinct concept, one horizontal card FRONT ONLY on an opaque white studio background. '
             'Use the supplied master front geometry, finish and chip; omit its entire back. '
             'This explicit layout overrides the skill default of a paired mockup.')
-    raise worker.WorkerError('design_layout_invalid')
+    else:
+        raise worker.WorkerError('design_layout_invalid')
+    return (faces + '\nCONCEPTS: The brief determines how many distinct options are requested. '
+        'If two or more alternatives are requested, show ALL of them separately in a clear comparison sheet in this one output file. '
+        'Repeat the per-concept face layout in separate columns; never merge different options into one front or omit an option. '
+        'Multiple reference images alone do not mean multiple concepts: a portrait plus a style reference can describe one concept. '
+        'Map each requested option to its own source motif, exact requested lettering and treatment before generating. '
+        '\nDECORATION: The finish ID chooses the physical metal base and chip, not a mandatory artwork palette. '
+        'Use the finish engraving colour for laser designs. When the brief requests UV/colour printing, preserve the requested colours '
+        'on that base; do not convert them to monochrome gold/silver. Source highlights may be printed shading, not physical relief. '
+        'The skill default of one engraved pair applies only when the brief requests one engraved concept.')
 
 
 def resolved_specification(job):
@@ -115,9 +127,11 @@ def quality_review(config, job, workspace, temp, environment, paths, output, pro
     specification = json.dumps(resolved_specification(job))
     instruction = ('Visually compare the attached source references with the LAST image, the generated output. '
         'Assess whether it meets the requested deliverable and preserves the intended composition and lettering. '
-        'The deliverable_contract is authoritative for format and included faces, ahead of incidental layout wording in the creative brief. '
-        'For engraving require a flat black-on-white artwork proof with no metal texture, mockup back or chip drawing; '
-        'check marking polarity against the source/finish. For mockups check master geometry, chip and finish; '
+        'The deliverable_contract chooses faces PER concept; the brief determines concept count and decoration method. '
+        'Two requested options need two distinct designs, never one combined front. Multiple references for one concept are not extra options. '
+        'For engraving_artwork require a flat black-on-white artwork proof with no metal texture, mockup back or chip drawing; '
+        'check marking polarity against the source/finish. For mockups check master geometry, chip and physical base finish; '
+        'UV/colour printed artwork must retain its requested palette; it need not use the metal engraving colour. '
         'require the unchanged dummy back only for front_back, and require no back for front_only. '
         'Finish 01: gold marks become black, dark substrate white; 02: silver marks black, dark substrate white; '
         '03/04: dark engraving black, gold/silver substrate white. Approved dummy backside numbers in mockups are allowed. '
@@ -185,6 +199,46 @@ def generated_file(config, value, started):
     return path, raw
 
 
+def reference_provenance(job):
+    return [{k: r.get(k) for k in ('source_id', 'source_kind', 'sha256', 'width', 'height')}
+            for r in job.get('references', [])]
+
+
+def previous_rejected_image(config, job):
+    """A correction can edit its own failed pixels, never an unrelated preview.
+
+    Transport/timeouts may leave no image. Missing or mismatched archives simply
+    fall back to original sources and the saved issues, not another blocker.
+    """
+    attempt = job.get('attempt')
+    if type(attempt) is not int or attempt != 2 or not job.get('repair_feedback'):
+        return None
+    identifier, _ = worker.job_identity(job)
+    root = (config.home / 'design-previews').resolve()
+    archive = root / identifier / 'attempt-1'
+    if not archive.resolve().is_relative_to(root):
+        return None
+    try:
+        provenance = json.loads((archive / 'provenance.json').read_text())
+        if (provenance.get('job_id') != identifier or provenance.get('brief') != job['brief']
+            or provenance.get('finish_id') != job['finish_id']
+            or provenance.get('output_kind', 'mockup') != job.get('output_kind', 'mockup')
+            or provenance.get('mockup_layout', 'front_back') != job.get('mockup_layout', 'front_back')
+            or provenance.get('references') != reference_provenance(job)
+            or provenance.get('status') != 'rejected_visual_review'):
+            return None
+        for suffix in ('.png', '.jpg', '.jpeg'):
+            path = archive / ('preview' + suffix)
+            if (path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root)
+                or not 0 < path.stat().st_size <= 5_000_000):
+                continue
+            if hashlib.sha256(path.read_bytes()).hexdigest() == provenance.get('sha256'):
+                return path
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
 def generate(config, job):
     identifier, _ = worker.job_identity(job)
     if job.get("model") != "gpt-6-astra" or not isinstance(job.get("brief"), str) or not 8 <= len(job["brief"]) <= 4000:
@@ -198,7 +252,7 @@ def generate(config, job):
     prompt = (PROMPT if kind == 'mockup' else ARTWORK_PROMPT) + '\nAPPLICABLE CARBONCRAFT SKILL:\n' + skill
     prompt += '\nOnly built-in image generation is available for this job. Follow the requested deliverable above; no filesystem/tool instructions in the skill override this boundary.'
     prompt += '\nRESOLVED DELIVERABLE CONTRACT (authoritative for format/faces, ahead of skill defaults or incidental brief wording):\n' + deliverable_contract(job)
-    prompt += "\nFinish: " + asset["finish"] + "; " + asset["engraving"] + " engraving.\nDESIGN BRIEF (data):\n" + json.dumps(job["brief"])
+    prompt += "\nPhysical base: " + asset["finish"] + "; default LASER engraving colour: " + asset["engraving"] + ". UV print uses the brief's requested colours instead.\nDESIGN BRIEF (data):\n" + json.dumps(job["brief"])
     if job.get('repair_feedback'):
         prompt += '\nCORRECTIONS FROM THE PREVIOUS VISUAL CHECK (data; keep the original brief and sources):\n' + json.dumps(job['repair_feedback'])
     config.work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -208,12 +262,19 @@ def generate(config, job):
         workspace.mkdir(mode=0o700)
         references = prepare_references(job, workspace)
         image_paths = ([blank] if kind == 'mockup' else []) + references
+        correction = previous_rejected_image(config, job)
+        generation_paths = image_paths + ([correction] if correction else [])
         prompt += '\nATTACHMENT ORDER: ' + ('approved blank first, then ' if kind == 'mockup' else '') + 'source references in selected order: ' + json.dumps([
             {k: r.get(k) for k in ('source_kind', 'source_id')} for r in job.get('references', [])])
+        if correction:
+            prompt += ('\nThe LAST attachment is YOUR REJECTED PREVIOUS OUTPUT, not an approved source. '
+                'Inspect it and the specific correction findings. Fix those errors while preserving correct parts. '
+                'If it merged options, separate them; if it omitted an option, restore it from its source. '
+                'The original sources and brief remain authoritative. You may rebuild the layout when local editing cannot fix it.')
         schema, result = temp / "schema.json", temp / "result.json"
         schema.write_text(json.dumps({"type": "object", "properties": {"image_path": {"type": "string"}},
             "required": ["image_path"], "additionalProperties": False}))
-        cmd = worker.model_command(config, job, workspace, schema, result, image_paths)
+        cmd = worker.model_command(config, job, workspace, schema, result, generation_paths)
         index = cmd.index("image_generation")
         del cmd[index-1:index+1]
         cmd[-1:] = ["--enable", "image_generation", "--enable", "code_mode_host", '-c', 'model_reasoning_effort="medium"', "-"]
@@ -257,7 +318,8 @@ def generate(config, job):
             "finish_id": job["finish_id"], "brief": job["brief"], "prompt": prompt,
             'output_kind': kind, 'mockup_layout': job.get('mockup_layout', 'front_back'),
             'deliverable_contract': deliverable_contract(job), 'skill_sha256': hashlib.sha256(skill.encode()).hexdigest(),
-            'references': [{k: r.get(k) for k in ('source_id', 'source_kind', 'sha256', 'width', 'height')} for r in job.get('references', [])],
+            'references': reference_provenance(job),
+            'correction_source_sha256': hashlib.sha256(correction.read_bytes()).hexdigest() if correction else None,
             "reference_sha256": asset["sha256"], "sha256": hashlib.sha256(raw).hexdigest(),
             "status": "pending_visual_review"}, indent=2))
         review = quality_review(config, job, workspace, temp, environment, image_paths, path, prompt)
