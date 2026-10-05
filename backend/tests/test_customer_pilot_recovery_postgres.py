@@ -173,7 +173,8 @@ async def test_old_queued_turn_has_one_retry_for_its_fresh_inference_attempt(pil
     assert pilot.sent==[] and await pilot.claim() is None
     async with async_session_maker() as db:
         session=await db.scalar(select(Session).where(Session.conversation_id==cid))
-        assert (session.owner,session.status)==('human','paused')
+        expected = ('pilot', 'active') if error == 'invalid_proposal' else ('human', 'paused')
+        assert (session.owner,session.status)==expected
         assert await db.scalar(select(func.count()).select_from(Task).where(Task.session_id==session.id))==1
 
 

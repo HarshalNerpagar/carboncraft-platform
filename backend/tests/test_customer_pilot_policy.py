@@ -169,10 +169,29 @@ class ProposalPolicyTests(unittest.TestCase):
                 proposal(**values)
 
     def test_no_model_links_or_money_literals(self):
-        for reply in ["Pay https://evil.test", "Visit carboncraft.in", "Cost ₹2999", "Rs. 2999",
+        for reply in ["Pay https://evil.test", "Cost ₹2999", "Rs. 2999",
                       "INR 2,999", "Send 2999 rupees", "www.example.xyz", "Pay example.xyz"]:
             with self.subTest(reply=reply), self.assertRaises(ValidationError):
                 proposal(reply=reply)
+
+    def test_exact_approved_links_render_without_a_format_failure(self):
+        for url in ['carboncraft.in', 'https://carboncraft.in', 'http://carboncraft.in/',
+                    'www.carboncraft.in', 'https://CARBONCRAFT.IN/', '{{website}}']:
+            self.assertEqual(policy.render_reply('Website: ' + url, None), 'Website: https://carboncraft.in')
+        for key, url in policy.LINK_SLOTS.items():
+            self.assertEqual(policy.render_reply(url, None), url)
+            self.assertEqual(policy.render_reply('{{' + key + '}}', None), url)
+        self.assertEqual(policy.render_reply('Visit *carboncraft.in*.', None), 'Visit *https://carboncraft.in*.')
+
+    def test_public_link_matching_does_not_trust_domain_prefixes(self):
+        for url in ['https://carboncraft.in.evil.test', 'carboncraft.in@evil.test',
+                    'https://carboncraft.in/checkout?amount=1', 'https://carboncraft.in?next=evil.test',
+                    'https://carboncraft.in/#evil', 'https://carboncraft.in:9000',
+                    'https://evil.test/carboncraft.in', 'https://carboncraft.in\\@evil.test',
+                    'https://carboncraft.in/%2f%2fevil.test', 'https://carboncraft.in/unknown',
+                    'https://carboncraft.in@evil.test', 'https://carboncraft.in:invalid']:
+            with self.subTest(url=url), self.assertRaises(ValidationError):
+                proposal(reply='Visit ' + url)
 
     def test_sensitive_content_rejected_in_every_free_text_destination(self):
         for secret in ["4111 1111 1111 1111", "4111-1111-1111-1111", "cvv: 123", "PIN 1234", "OTP is 123456", "password: hello-secret"]:

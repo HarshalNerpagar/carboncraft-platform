@@ -49,3 +49,15 @@ def test_schema_compaction_preserves_property_named_title_and_constraints():
     assert new['additionalProperties'] is False
     assert len(json.dumps(new)) < len(json.dumps(raw))
     assert 'title' in raw  # No mutation of Pydantic's authoritative schema.
+
+
+def test_real_public_and_private_instructions_fit_the_worker_contract():
+    """Prevent a prompt-only change from making the real worker reject a turn."""
+    from app.services.customer_pilot_collaboration import PRIVATE_POLICY, PrivateReply
+    from app.services.customer_pilot_prompt import private_base_policy
+    for policy, schema in [(SYSTEM_PROMPT, PilotProposal.model_json_schema()),
+                           (private_base_policy(SYSTEM_PROMPT) + PRIVATE_POLICY, PrivateReply.model_json_schema())]:
+        job = inference_payload(policy + CONTEXT_MARKER + json.dumps({'business_memory': business_memory()}),
+            [], schema, 'gpt-6-astra')
+        assert len(job['developer_instructions'].encode('utf-8')) <= 60_000
+        assert '"website":"https://carboncraft.in"' in job['developer_instructions']

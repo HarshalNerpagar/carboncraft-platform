@@ -9,8 +9,10 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 from app.services.customer_pilot_payment_payload import ShippingAddress
 from app.services.customer_pilot_amex_resources import ApprovedResource
 
@@ -48,13 +50,40 @@ PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_
     "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
     "quote_balance", "quote_discount", "quote_cod_fee", "mx_standard_self", "mx_standard_full",
     "mx_premium_self", "mx_premium_full"})
-LINK_SLOTS = {"order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
+LINK_SLOTS = {"website": "https://carboncraft.in", "order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
               "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
 LINK_SLOTS.update({key + '_link': 'https://metalexpress.in/?design=' + variant for key, variant in (
     ('mx_gold', 'amex-gold'), ('mx_silver', 'amex-platinum'), ('mx_centurion', 'black-centurion'),
     ('mx_satellite', 'amex-satellite'), ('mx_forest', 'black-centurion-forest'))})
 CONTACT_SLOTS = {'support_phone': '+91 8999010753'}
 DYNAMIC_LINK_SLOTS = frozenset({'order_details'})
+
+
+def normalize_trusted_links(text: str) -> str:
+    """Accept exact approved public destinations, never just a safe prefix.
+
+    A whole domain is not trusted: arbitrary paths and payment/form URLs still
+    require the appropriate scoped executor.
+    """
+    def destination(value):
+        url = urlsplit(value if '://' in value else 'https://' + value)
+        host = (url.hostname or '').lower()
+        if url.scheme not in {'https', 'http'} or url.username or url.password or url.port or url.fragment:
+            return None
+        if host in {'www.carboncraft.in', 'www.metalexpress.in'}:
+            host = host[4:]
+        return host, url.path or '/', url.query
+
+    approved = {destination(url): key for key, url in LINK_SLOTS.items()}
+    tokens = re.compile(_URL.pattern + r'[^\s<>"{}]*', re.IGNORECASE)
+    def replace(match):
+        token = match.group().rstrip('.,!?;:)*]')
+        try:
+            key = approved.get(destination(token))
+        except ValueError:
+            key = None
+        return '{{' + key + '}}' + match.group()[len(token):] if key else match.group()
+    return tokens.sub(replace, text)
 
 
 def redact_sensitive_text(text: str) -> str:
@@ -82,10 +111,11 @@ def validate_reply_text(text: str) -> str:
     _validate_no_secrets(text)
     # Tone is coached in the model policy, not an execution failure. A harmless
     # form of address (or a quote of the customer's words) cannot abort a task.
+    text = normalize_trusted_links(text)
     if _URL.search(text):
-        raise ValueError("Links must be supplied by the trusted gateway")
+        raise PydanticCustomError("unapproved_reply_link", "Use an approved public link or scoped placeholder")
     if _MONEY.search(text):
-        raise ValueError("Money amounts must come from the calculated quote")
+        raise PydanticCustomError("unbound_reply_amount", "Use an approved price or calculated quote placeholder")
     slots = _SLOT.findall(text)
     if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS and slot not in DYNAMIC_LINK_SLOTS and slot not in CONTACT_SLOTS for slot in slots):
         raise ValueError("Unknown trusted reply value")
@@ -364,7 +394,7 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
     Static values come from the same calculator as checkout-style quotes. A
     quote-specific slot always requires a validated QuoteSpec; no model arithmetic.
     """
-    validate_reply_text(reply)
+    reply = validate_reply_text(reply)
     # Founder copy requirements apply even if the model reuses old wording.
     reply = reply.replace("—", ". ")
     reply = re.sub(r"\b(?:MX|AMEX)\b", "AMEX", reply, flags=re.I)

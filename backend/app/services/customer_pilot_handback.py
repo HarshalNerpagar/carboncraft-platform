@@ -433,6 +433,10 @@ async def _queue_pending(db, conv, session, current, at):
             and all(row.status == 'cancelled' and not row.provider_id for row in outputs)
             and not await db.scalar(select(Task.id).where(Task.run_id == run.id).limit(1))
             and not await db.scalar(select(DesignJob.id).where(DesignJob.run_id == run.id).limit(1)))
+        from app.services.customer_pilot_recovery import clean_failed_reply, resolve_reply_incidents
+        if await clean_failed_reply(db, run):
+            safe = True
+            await resolve_reply_incidents(db, session, 'Staff continued Mira; unsent reply preparation retried with fresh context.')
         if not safe:
             return 'pending_effect_review'
         await db.execute(delete(Outbound).where(Outbound.run_id == run.id, Outbound.status == 'cancelled'))
@@ -461,6 +465,9 @@ async def resume(db, conv, session, cfg, *, actor_id=None, reason='staff_continu
     if outcome not in {'quiet', 'queued'}:
         await block(db, conv, session, cfg, reason=outcome, now_at=at)
         return False
+    if outcome == 'quiet':
+        from app.services.customer_pilot_recovery import resolve_reply_incidents
+        await resolve_reply_incidents(db, session, 'Staff continued Mira; the question was already handled or its reply window ended. No old reply replayed.')
     current.update(human_until=None, rescue_due_at=None, activity_until=None,
         hold_until=None, resumed_at=at.isoformat(), skip_onboarding=True,
         last_pending_outcome=outcome)

@@ -93,6 +93,12 @@ try{
  assert.equal(await button('Take over').isDisabled(),false);assert(await button('Review & send').isDisabled());assert.equal(await page.getByLabel('Private instruction to Mira').isDisabled(),false);
  state.owner='human';state.status='paused';await button('Close Mira panel').click();await open();assert(await button('Continue').isDisabled());
  state.operation_pending=false;state.operation_blocked_reason=null;await button('Close Mira panel').click();await open();assert.equal(await button('Continue').isDisabled(),false);
+ // Only a server-verified unsent reply failure enables Continue from a blocked state.
+ state.handling={enabled:true,mode:'blocked',reason:'invalid_proposal'};state.reply_recovery_available=false;
+ await button('Close Mira panel').click();await open();assert(await button('Continue').isDisabled());
+ state.reply_recovery_available=true;await button('Close Mira panel').click();await open();assert.equal(await button('Continue').isDisabled(),false);
+ state.operation_pending=true;await button('Close Mira panel').click();await open();assert(await button('Continue').isDisabled());
+ state.operation_pending=false;delete state.handling;delete state.reply_recovery_available;
  state.owner='pilot';state.status='active';
  state.entries[0].status='stale';state.can_edit=false;await button('Close Mira panel').click();await open();await page.getByText('Context changed. Ask for a fresh draft.',{exact:true}).waitFor();assert(await button('Ask Mira').isDisabled());assert.equal(await button('Review & send').count(),0);
  state.can_edit=true;state.entries[0].status='ready';state.owner='human';state.status='paused';state.tasks[0].status='open';await button('Close Mira panel').click();await open();await button('Review & send').waitFor();
