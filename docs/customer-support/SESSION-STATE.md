@@ -1,3 +1,25 @@
+# Mira official website replies and recovery — 5 October 2026
+
+Deployed and verified around **14:03 IST**, implementation `0a28b1a`. Rollback checkpoint `e21e39a`, tag `codex/before-mira-website-reply-20261005`.
+
+The reported customer asked for the official website at 13:14. Three inference completions were rejected at `reply` validation, including the bounded retry; no customer response was sent. The reply contract rejected every literal URL and had approved design/AMEX links but **no CarbonCraft homepage slot**. The whole session was then paused as `invalid_proposal`, and the frontend disabled Continue for all blocked states. Private instructions produced advice or a request for the already-known approved website, with no sendable draft. The human's 13:28 answer subsequently made those advice-only entries appear as stale drafts. The engineering loop was activated later, at 13:30; these earlier `needs_information`/advice results had not commissioned engineering.
+
+The shared approved-link registry now includes `website=https://carboncraft.in` and is injected into both public and private instruction envelopes. Exact approved public URLs, including bare/www homepage forms, normalize through the same renderer instead of failing for syntax. No domain-wide allowance was added: lookalike hosts, credentials, ports, arbitrary paths, query redirects and unbound payment/form URLs remain rejected. Link/amount validation failures now report specific safe error codes to the repair attempt. Private continuation instructions prepare the actual customer reply; old AI advice cannot make an approved fact unavailable. Advice-only entries no longer acquire a meaningless stale-draft review.
+
+A clean, exhausted `invalid_proposal` preparation failure retains its visible attention task without disabling future customer turns. Other uncertain/runtime failure handling is unchanged. For historical pauses, the server enables Continue only when it can identify the failed pre-effect reply and exclude sends, payments, designs, business tasks, opt-out and human holds. Continue can re-prepare that unsent turn or resume quietly when the human already answered. It never replays an uncertain effect. Only the technical reply incident is resolved; unrelated business tasks are preserved.
+
+Private/public instruction duplication was also reduced: public-only turn, handback, lead, task and image-execution contracts are omitted from the private schema's policy. An actual-worker trial caught a size-limit failure before release. A regression now checks both full real instruction envelopes against the worker's 60,000-byte contract. No worker limit was raised.
+
+Validation: **191 backend checks passed**, followed by **73 focused checks on the final image**, including the additional real-policy size regression (overlapping coverage). TypeScript/production build and synthetic desktop/mobile browser checks passed with zero page errors. Actual subscription-model public and private replays both answered the homepage question, passed schema/render validation, and did not request handoff or more information. One additional live model trial had a transient generic model failure; a subsequent bounded replay passed. No test customer messages or business actions were executed.
+
+The reported chat was narrowly recovered after verifying its latest customer message was already answered by the human: **Mira active, no technical error, attention cleared, zero customer messages added**. The obsolete private request for a website link was corrected with previous result preserved in recovery metadata. Do not resend the website or replay its failed historical turn. Authenticated production desktop/mobile checks confirmed Mira handling, no stale-draft button on advice, unchanged orders/messages, zero browser errors and all customer mutations blocked during verification.
+
+API/queue/scheduler are healthy on `carboncraft-website-reply-backend:20261005` (`sha256:9476ef63de0f5c0b8024e6a9678481db48c922f46a972517b8a18d31b8ebd4a8`); dashboard is healthy on `carboncraft-website-reply-dashboard:20261005` (`sha256:3a39702cf59e9568342566d708c6b764b6cacf6e2aa1b9ed6555f4959eebc498`). All five scoped backend hashes across three services and all dashboard assets match. Conversation, design and engineering host services are active. No schema, payment configuration or worker change. Unrelated printing/courier/site work was excluded.
+
+Private case, source/image manifests, model replays, tests, browser evidence and recovery audit: `output/customer-support-pilot/website-reply-2026-10-05/`. Exact prior images use `carboncraft-before-website-reply-{backend,queue-worker,scheduler,dashboard}:20261005` and the saved compose/rollback override. Preserve customer/audit records when rolling back code.
+
+---
+
 # Mira engineering loop — 5 October 2026
 
 Deployed and enabled at **13:30 IST**. Implementation `0dc12e7`, service-identity follow-up `e606a3e`; rollback checkpoint `79069a0`, tag `codex/before-mira-engineering-20261005`. Read [architecture, autonomy and exact limits](MIRA-ENGINEERING-2026-10-05.md).

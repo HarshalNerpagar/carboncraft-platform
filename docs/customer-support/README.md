@@ -1,3 +1,5 @@
+Latest production repair: [official website replies and safe continuation](SESSION-STATE.md), deployed 5 October around 14:03 IST. Approved public links work in both customer and private replies; harmless pre-send validation failures no longer disable future customer turns, and historical technical pauses can be recovered without replaying messages. The reported chat is restored with no duplicate send.
+
 Latest production extension: [Mira engineering and original-task recovery](MIRA-ENGINEERING-2026-10-05.md), enabled 5 October 2026. Missing capabilities from administrator instructions can now commission isolated backend coding, tests and independent review, with routine release or exact critical-change review. See [session state](SESSION-STATE.md) for verified capabilities, limits and rollback.
 
 Latest production repair: [reviewed order contact linking](ORDER-CONTACT-LINK-2026-10-05.md), deployed 5 October 2026. Mira can prepare and execute an admin-reviewed correction when a website order and WhatsApp chat use different customer records. See [session state](SESSION-STATE.md) for verification and the reported request restored for review.
