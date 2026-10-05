@@ -47,6 +47,45 @@ class DtdcClient:
             raise DtdcError("Booking acknowledgement needs reconciliation", uncertain=True)
         return data
 
+    async def pickup_origin_hub(self, origin_pin, destination_pin):
+        """Resolve the actual origin branch; never substitute the account's workshop hub."""
+        try:
+            async with pooled_client(timeout=30.0) as client:
+                response = await client.request("POST",
+                    "https://smarttrack-ctbsplus.dtdc.com/ratecalapi/PincodeApiCall",
+                    json={"orgPincode": origin_pin, "desPincode": destination_pin}, timeout=30.0)
+                response.raise_for_status()
+                data = response.json()
+        except (httpx.HTTPError, ValueError):
+            raise DtdcError("Could not verify the DTDC pickup origin branch") from None
+        route = (data.get("ZIPCODE_RESP") or [{}])[0]
+        services = {r.get("NAME") for r in data.get("SERV_LIST_DTLS", [])}
+        branches = data.get("SERV_ORG_BR") or []
+        if (route.get("ORGPIN") != origin_pin or route.get("DESTPIN") != destination_pin
+                or route.get("SERVFLAG") != "Y" or "B2C PRIORITY" not in services
+                or len(branches) != 1 or not branches[0].get("CODE")):
+            raise DtdcError("DTDC did not confirm this air route and a unique pickup origin branch")
+        return branches[0]["CODE"]
+
+    async def book_pickup(self, payload):
+        """Verified customer-origin forward booking through the bulk API, one docket only.
+
+        Reverse consignments are disabled on this account. This method does not
+        claim collection: use tracking and operational confirmation after acceptance.
+        """
+        data = await self.request("POST", "/softdata", payload={"consignments": [payload]})
+        entries = data.get("data")
+        if not isinstance(entries, list) or len(entries) != 1:
+            raise DtdcError("Inbound booking acknowledgement needs reconciliation", uncertain=True)
+        entry = entries[0]
+        if entry.get("reference_number") != payload["reference_number"]:
+            raise DtdcError("Inbound booking reference needs reconciliation", uncertain=True)
+        if entry.get("success") is False:
+            raise DtdcError(str(entry.get("message") or entry.get("reason") or "DTDC rejected inbound booking"))
+        if entry.get("success") is not True:
+            raise DtdcError("Inbound booking acknowledgement needs reconciliation", uncertain=True)
+        return entry
+
     async def track(self, awb):
         return await self.request("GET", "/track", awb=awb)
 

@@ -26,16 +26,18 @@ def customer_origin(order):
         pincode=a.pincode, city=a.city, state=a.state, country='India')
 
 
-def make_payload(order, awb, attempt_id, parcel):
+def make_payload(order, awb, attempt_id, parcel, origin_hub):
     if parcel.cod_amount:
         raise HTTPException(422, 'Inbound trials cannot collect COD or the finished-card balance')
-    return dict(action_type='single_pickup', consignment_type='forward', movement_type='forward',
+    customer = customer_origin(order)
+    customer['address_hub_code'] = origin_hub
+    return dict(consignment_type='Forward', hub_code=origin_hub,
         load_type='NON-DOCUMENT', description='Plastic card for workshop service',
         customer_code=settings.dtdc_customer_code, reference_number=awb, service_type_id='B2C PRIORITY',
         dimension_unit='cm', length=str(parcel.length_cm), width=str(parcel.width_cm), height=str(parcel.height_cm),
-        weight_unit='kg', weight=str(parcel.weight_kg), cod_amount='0', declared_value=str(parcel.declared_value),
+        weight_unit='kg', weight=str(parcel.weight_kg), declared_value=str(parcel.declared_value),
         num_pieces=1, customer_reference_number='CC-IN-' + str(attempt_id),
-        origin_details=customer_origin(order), destination_details=origin())
+        origin_details=customer, destination_details=origin())
 
 
 async def prepare(db, order_number, parcel, approval_note):
@@ -54,7 +56,9 @@ async def prepare(db, order_number, parcel, approval_note):
         raise HTTPException(409, 'Existing pickup may already be booked or requires review')
     attempt_id = uuid4()
     # Validate before touching inventory. Shared Remora/CarbonCraft pool, same row locks.
-    payload = make_payload(order, '', attempt_id, parcel)
+    customer = customer_origin(order)
+    origin_hub = await dtdc_client.pickup_origin_hub(customer['pincode'], origin()['pincode'])
+    payload = make_payload(order, '', attempt_id, parcel, origin_hub)
     awb = await db.scalar(select(DtdcAwb).where(DtdcAwb.state == 'available',
         DtdcAwb.customer_code == settings.dtdc_customer_code,
         DtdcAwb.service_code == 'B2C PRIORITY', DtdcAwb.awb.like('7X%'))
@@ -83,7 +87,7 @@ async def submit(db, attempt_id):
         .with_for_update().execution_options(populate_existing=True))
     if attempt.state != 'prepared':
         return attempt  # never replay mutations, including after process interruption
-    if not eligible(order) or customer_origin(order) != attempt.payload['origin_details']:
+    if not eligible(order) or customer_origin(order) != {k:v for k,v in attempt.payload['origin_details'].items() if k != 'address_hub_code'}:
         raise HTTPException(409, 'Order or pickup address changed; review the reserved trial')
     task = await db.scalar(select(OrderPickupTask).where(OrderPickupTask.order_id == order.id).with_for_update())
     if not task or task.status != 'dtdc_trial':
@@ -91,7 +95,7 @@ async def submit(db, attempt_id):
     attempt.state = 'submitting'
     await db.commit()
     try:
-        attempt.response = await dtdc_client.book(attempt.payload)
+        attempt.response = await dtdc_client.book_pickup(attempt.payload)
         attempt.state = 'accepted'
         (await db.get(DtdcAwb, attempt.awb)).state = 'pickup_used'
         attempt.error = None
@@ -113,7 +117,7 @@ async def refresh(db, attempt_id):
         return attempt
     try:
         tracking = await dtdc_client.track(attempt.awb)
-        if tracking.get('reference_number') != attempt.awb or tracking.get('customer_reference_number') != attempt.payload['customer_reference_number']:
+        if tracking.get('reference_number') != attempt.awb or str(tracking.get('customer_reference_number') or '').upper() != attempt.payload['customer_reference_number'].upper():
             raise DtdcError('Tracking does not match the inbound trial reference; manual review required', uncertain=True)
         attempt.tracking = tracking
         attempt.state = 'accepted'
@@ -124,5 +128,11 @@ async def refresh(db, attempt_id):
     except DtdcError as e:
         attempt.error = str(e)
     # Tracking is evidence only: never set the outbound order shipped/delivered.
+    task = await db.scalar(select(OrderPickupTask).where(OrderPickupTask.order_id == attempt.order_id))
+    if task and task.status == 'dtdc_trial':
+        native = (attempt.tracking or {}).get('status', 'awaiting sync')
+        task.resolution_note = (f'DTDC inbound {attempt.awb}: {attempt.state}; carrier status: {native}. '
+            + (f'{attempt.error}. ' if attempt.error else '')
+            + 'Review physical collection and workshop receipt separately from finished-card delivery.')
     await db.commit()
     return attempt
