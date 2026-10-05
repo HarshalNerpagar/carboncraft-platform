@@ -1,3 +1,5 @@
+Latest production extension: [Mira engineering and original-task recovery](MIRA-ENGINEERING-2026-10-05.md), enabled 5 October 2026. Missing capabilities from administrator instructions can now commission isolated backend coding, tests and independent review, with routine release or exact critical-change review. See [session state](SESSION-STATE.md) for verified capabilities, limits and rollback.
+
 Latest production repair: [reviewed order contact linking](ORDER-CONTACT-LINK-2026-10-05.md), deployed 5 October 2026. Mira can prepare and execute an admin-reviewed correction when a website order and WhatsApp chat use different customer records. See [session state](SESSION-STATE.md) for verification and the reported request restored for review.
 
 Latest production release: [public preview references and recovery](PUBLIC-PREVIEW-RECOVERY-2026-10-05.md), deployed 5 October 2026 at 07:37 IST. Customer preview jobs now receive their actual reference photos, have one bounded correction retry and report unresolved failure instead of silently stopping. The reported preview was recovered and confirmed delivered; do not replay it.
