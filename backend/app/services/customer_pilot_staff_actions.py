@@ -27,7 +27,7 @@ from app.services.customer_pilot_operations import OrderTerms, ORDER_OPERATIONS,
 
 class StaffAction(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    kind: Literal['record_qr_advance', 'send_order_details', 'add_pickup', 'send_advance_request', 'create_order', 'create_paid_order', 'update_order_terms']
+    kind: Literal['record_qr_advance', 'send_order_details', 'add_pickup', 'send_advance_request', 'create_order', 'create_paid_order', 'update_order_terms', 'link_order']
     order_number: str | None = Field(min_length=4, max_length=50)
     amount_paise: int | None = Field(ge=1, le=10000000)
     order_terms: OrderTerms | None = None
@@ -49,7 +49,7 @@ async def snapshot(db, order):
     payments = (await db.scalars(select(Payment).where(Payment.order_id == order.id).order_by(Payment.id))).all()
     from app.services.order_pickup_workflow import address_digest
     money = lambda value: format(Decimal(value or 0), '.2f')
-    value = {'pickup': order.pickup_requested, 'address': address_digest(order),
+    value = {'customer_id': str(order.customer_id), 'conversation_id': str(order.conversation_id), 'pickup': order.pickup_requested, 'address': address_digest(order),
         'service': order.service_type.value, 'country': order.shipping_country,
         'subtotal': money(order.subtotal), 'discount': money(order.discount),
         'tracking': order.tracking_number, 'shipped': str(order.shipped_at), 'order_id': str(order.id), 'status': order.status.value, 'amount': money(order.amount),
@@ -61,6 +61,9 @@ async def snapshot(db, order):
 
 
 async def preview(db, conv, action, *, payment_decision=None):
+    if action.kind == 'link_order':
+        from app.services.customer_pilot_order_link import prepare
+        return await prepare(db, conv, action)
     if action.kind in ORDER_OPERATIONS:
         from app.services.customer_pilot_operations import prepare
         return await prepare(db, conv, action)
@@ -140,8 +143,8 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
     if not row or not (row.result or {}).get('action_preview'):
         raise HTTPException(404, 'Reviewed task unavailable')
     action = StaffAction.model_validate(row.result['action_request'])
-    if action.kind in RECEIPT_OPERATIONS | ORDER_OPERATIONS and actor.role != AgentRole.ADMIN:
-        raise HTTPException(403, 'An admin must approve receipt verification and commercial order changes.')
+    if action.kind in RECEIPT_OPERATIONS | ORDER_OPERATIONS | {'link_order'} and actor.role != AgentRole.ADMIN:
+        raise HTTPException(403, 'An admin must approve receipt verification, order changes and customer linking.')
     if row.status in {'executing', 'completed', 'action_review_needed'}:
         return {'status': row.status}  # At-most-once across retries and concurrent approvals.
     # HTTP callers always supply a token (empty if an older client omitted it).
@@ -152,6 +155,9 @@ async def execute(db, cid, actor, identifier, *, receipt_confirmed=False, refere
             raise HTTPException(409, 'This task review changed. Reload the panel and review the complete action before executing.')
     if row.status != 'ready' or not await staff.current(db, row, conv, session, cfg):
         raise HTTPException(409, 'The chat or order changed. Ask Mira for a fresh task review.')
+    if action.kind == 'link_order':
+        from app.services.customer_pilot_order_link import execute as link_execute
+        return await link_execute(db, conv, session, row, actor, action)
     if action.kind not in ORDER_OPERATIONS and (not staff.window_open(conv) or conv.status == ConversationStatus.CLOSED or session.status == 'stopped'):
         raise HTTPException(409, 'Check the customer messaging window and chat status before executing this task.')
     if action.kind == 'send_advance_request':

@@ -39,7 +39,7 @@ try{
     const body=req.postDataJSON();
     if(body.kind==='draft')state.entries.unshift({id:'draft-'+state.entries.length,kind:'draft',content:body.text,status:'ready',author:actor.name,created_at:new Date().toISOString(),result:{answer:'The advance is verified. The next step is a call to confirm the pickup address. The courier has not been booked yet.',draft:'Your advance is received 🙏\n\nOur team will call to confirm your pickup address before arranging collection.',next_actions:['Call the customer to verify their pickup address.']}});
     else state.guidance.push({id:'note-test',guidance:body.text,author_id:actor.id,recorded_at:time});data={status:'saved'};
-   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){assert.equal(req.headers()['x-mira-review-version'],'4');assert(req.postDataJSON().review_token);const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
+   }else if(p.endsWith('/retry-notifications')){const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.notifications.forEach(n=>{if(['blocked','rejected','pending'].includes(n.status))n.status='sent';});data={status:'completed'};}else if(p.endsWith('/execute')){assert.equal(req.headers()['x-mira-review-version'],'4');assert(req.postDataJSON().review_token);const entry=state.entries.find(e=>p.includes('/'+e.id+'/'));entry.status='completed';entry.result.executed_at=time;if(entry.result.action_preview.kind==='send_advance_request'){entry.result.payment_request_saved=true;entry.result.notifications=[{kind:'payment_request',status:'sent',provider_id:'synthetic-accepted'}];}else if(entry.result.action_preview.kind==='link_order'){entry.result.order_linked=true;entry.result.notifications=[];}else{entry.result.ledger_saved=true;entry.result.notifications=[{kind:'confirmation',status:'sent'},{kind:'details',status:'sent'}];};data={status:'completed'};}else if(p.endsWith('/send')){const target=state.entries.find(e=>p.includes('/'+e.id+'/'));target.status='sent';target.result.approved_text=req.postDataJSON().text;data={status:'sent'};}
    else if(p.endsWith('/mira/control')){state.owner=req.postDataJSON().action==='continue'?'pilot':'human';state.status=state.owner==='pilot'?'active':'paused';data={status:state.status};}
    else if(p.endsWith('/revoke')){state.guidance=[];data={status:'revoked'};}
    else if(p.endsWith('/resolve')){state.tasks[0].status='resolved';data={status:'resolved'};}
@@ -222,6 +222,25 @@ try{
  state.entries.unshift({id:'timeout-test',kind:'draft',content:'An internal test that timed out.',status:'failed',author:actor.name,created_at:new Date(clock+2).toISOString(),result:{error:'model_timeout'}});
  await page.locator('[data-mira-entry="timeout-test"]').waitFor({state:'attached'});
  await page.getByText('Preparation timed out. No action was executed.',{exact:true}).waitFor();
+ // Contact linking is a private admin operation and works outside the send window.
+ state.entries.unshift({id:'link-order-review',kind:'draft',content:'Connect the existing order with this WhatsApp number.',status:'ready',author:actor.name,created_at:new Date(clock+2).toISOString(),result:{answer:'Review the old and new contacts.',draft:'',action_preview:{kind:'link_order',order_number:'DEMO-LINK',amount_inr:null,paid_before_inr:'1000',paid_after_inr:'1000',balance_after_inr:'2999',status_before:'confirmed',status_after:'confirmed',method:null,send_details:false,customer_before:{customer_id:'old-test',name:'Checkout customer',phone:'+919000000001'},customer_after:{customer_id:'customer-test',name:'Demo customer',phone:'+919000000002'}}}});
+ state.window_open=false;
+ await button('Close Mira panel').click();await open();
+ const linkCard=page.locator('[data-mira-entry="link-order-review"]');
+ await linkCard.getByRole('heading',{name:'Link order to this WhatsApp customer'}).waitFor();
+ assert.equal(await button('Verify ownership & link order').isDisabled(),false);
+ await linkCard.getByText('Checkout customer · +919000000001',{exact:false}).waitFor();
+ await linkCard.getByText('Demo customer · +919000000002',{exact:false}).waitFor();
+ assert.equal(await linkCard.getByLabel('Bank transaction reference / UTR').count(),0);
+ state.can_verify_payment=false;await button('Close Mira panel').click();await open();
+ assert(await button('Verify ownership & link order').isDisabled());
+ state.can_verify_payment=true;await button('Close Mira panel').click();await open();
+ const sendsBeforeLink=writes.filter(w=>w.path.endsWith('/send')||w.path.endsWith('/messages')).length;
+ await button('Verify ownership & link order').click();
+ await linkCard.getByRole('button',{name:'Task completed'}).click();
+ await linkCard.getByText('Order linked · change recorded in order history',{exact:true}).waitFor();
+ assert.equal(writes.filter(w=>w.path.endsWith('/send')||w.path.endsWith('/messages')).length,sendsBeforeLink);
+ state.window_open=true;await button('Close Mira panel').click();await open();
  // A pickup task presents the fixed fee and real saved-address behavior.
  state.entries.unshift({id:'pickup-review-test',kind:'draft',content:'Add doorstep pickup to the order and notify the customer.',status:'ready',author:actor.name,created_at:new Date(clock+3).toISOString(),result:{answer:'Review this change before executing.',draft:'',action_preview:{kind:'add_pickup',order_number:'DEMO-001',amount_inr:null,paid_before_inr:'1000',paid_after_inr:'1000',balance_after_inr:'3899',status_before:'confirmed',status_after:'confirmed',method:null,send_details:false,pickup_fee_inr:'400',total_before_inr:'4499',total_after_inr:'4899',pickup_address_available:true}}});
  await button('Add ₹400 pickup & notify customer').waitFor();

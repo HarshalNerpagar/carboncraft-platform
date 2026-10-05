@@ -19,6 +19,7 @@ from app.models.payment import Payment, TransactionStatus
 
 
 CAPABILITIES = {
+    'link_order': 'Link one existing same-brand order to this WhatsApp customer after admin ownership review. Preserves payments, addresses and all other orders; sends no message.',
     'send_advance_request': 'Prepare and send the agreed advance using the configured method: QR image then separate text by default, provider alternatives on explicit request.',
     'record_qr_advance': 'Record an admin-verified first QR advance on an existing order, confirm it and send its details form.',
     'send_order_details': 'Send the secure card and address form for a verified order.',
