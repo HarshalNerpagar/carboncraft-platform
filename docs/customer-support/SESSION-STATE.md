@@ -8,11 +8,21 @@ API/queue/scheduler, website and dashboard are healthy on scoped immutable overl
 The private seller-session broker is active with encrypted credentials and preserved
 verified device state. Schema/checkout/pickup preflights passed before and after
 cutover under the shared release lock; 20 backend hashes match in all three services.
-Existing Mira conversation/design/engineering units are active.
+Existing Mira conversation/design/engineering units are active. The mobile form
+redesign is deployed with explicit progress/waiting guidance, PIN-based read-only
+city/state, and a future packing commitment. Current website image is
+`sha256:e6bbbc5eac8008f43e7f0116f2a0745201becd9d67e01f3d339a8e6135ee7e6c`;
+backend image is `sha256:6f4b818b93785eb7ab2b8728fc95a951e56eda4ae79bf6edbc55b2f06c70aa6d`.
+Private form responses block the hosting-layer Google tag injection while
+preserving Next hydration and screenshot previews; public analytics are preserved.
 
 `SR_FORWARD_PICKUP_ENABLED=false`; `SR_FORWARD_PICKUP_TRIAL_ENABLED=true`.
-One founder invitation is created, awaiting confirmation: no address, provider
-order, AWB or provider step yet. Its signed URL is kept privately under
+The founder completed the real invitation: courier-phone verification passed,
+with one existing forward shipment/AWB and downloadable label. Exact provider
+readback confirms pickup scheduled for 7 October, with a nullable token.
+[Verification/scheduling repair](../implementation/shiprocket-forward-pickup-repair-2026-10-06.md)
+is deployed; three backend services are healthy, checkout/journey remain preserved.
+Physical collection and stress review are still pending. Its signed URL is kept privately under
 `output/shiprocket-forward-pickup-release-20261006/trial.private.json` and shared
 with the founder in chat. Never automatically enrol historical manual or DTDC
 requests. The founder fills the live form; normal customer enrolment stays off

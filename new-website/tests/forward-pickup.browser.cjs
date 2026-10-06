@@ -16,6 +16,10 @@ const token = `${'synthetic'.repeat(4)}.${'a'.repeat(64)}`;
       await page.route('**/*', async route => {
         const request = route.request(); const url = request.url();
         if (url.includes('/api/track') || /google-analytics|googletagmanager|connect\.facebook/.test(url)) analyticsRequests += 1;
+        if (url.includes('/api/shipping/pincode/')) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+          return route.fulfill({ json: { success: true, city: 'Nashik', state: 'Maharashtra' } });
+        }
         if (url.includes('/api/orders/card-link/synthetic-details')) return route.fulfill({ json: {
           success: true, order_number: 'SYNTHETIC-PICKUP', already_submitted: true, pickup_token: token,
         } });
@@ -44,10 +48,16 @@ const token = `${'synthetic'.repeat(4)}.${'a'.repeat(64)}`;
       await page.getByRole('button', { name: 'Review collection address' }).waitFor();
       assert.equal(confirmations + sends + verifications, 0, 'Opening the link is read-only');
       assert.equal(analyticsRequests, 0, 'Private invitation stays out of analytics');
-      const fields = { 'Full name': 'Test Customer', 'Mobile number': '9999999999', 'Email address': 'synthetic@example.test', 'Flat / house, building and street': '10 Synthetic Building, Test Street', 'PIN code': '422003', 'City': 'Nashik', 'State': 'Maharashtra' };
+      const fields = { 'Full name': 'Test Customer', 'Mobile number': '9999999999', 'Email address': 'synthetic@example.test', 'Flat / house, building and street': '10 Synthetic Building, Test Street', 'PIN code': '422003' };
       for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value);
+      await page.getByText('City and state verified from your PIN code').waitFor();
+      assert.equal(await page.getByLabel('City', { exact: true }).inputValue(), 'Nashik');
+      assert.equal(await page.getByLabel('State', { exact: true }).inputValue(), 'Maharashtra');
+      assert.equal(await page.getByLabel('City', { exact: true }).getAttribute('readonly'), '');
+      assert.equal(await page.getByLabel('State', { exact: true }).getAttribute('readonly'), '');
       await page.getByRole('button', { name: 'Review collection address' }).click();
       assert.equal(await page.getByRole('button', { name: 'Confirm collection address' }).isDisabled(), true);
+      assert.equal(await page.getByText('This is the correct collection address. I’ll pack my card before the courier arrives.').count(), 1);
       await page.getByRole('checkbox').check();
       await page.getByRole('button', { name: 'Confirm collection address' }).dblclick();
       await page.getByLabel('Six-digit courier code').waitFor();
@@ -60,11 +70,15 @@ const token = `${'synthetic'.repeat(4)}.${'a'.repeat(64)}`;
       await page.getByLabel('Six-digit courier code').fill('222222');
       await page.getByRole('button', { name: 'Verify courier code' }).click();
       await page.getByRole('heading', { name: 'Arranging your courier' }).waitFor();
+      assert.equal(await page.locator('[class*=animate-spin]').count() > 0, true, 'Booking visibly processes');
+      assert.equal(await page.getByText('Please wait for the next step').count() > 0, true);
       assert.equal(await page.getByLabel('Six-digit courier code').count(), 0);
       view = { state: 'pickup_scheduled', awb: 'SYNTHETIC-AWB', courier: 'Synthetic forward courier', label_ready: true, pickup_date: '2026-10-07' };
       await page.reload();
       await page.getByRole('heading', { name: 'Your pickup is scheduled' }).waitFor();
       assert.equal(await page.getByRole('link', { name: 'Download collection label' }).count(), 1);
+      assert.equal(await page.getByRole('heading', { name: 'Before the courier arrives', exact: true }).count(), 1);
+      assert.equal(await page.getByText(/Wed, 7 Oct(?:,)? 2026/).count(), 1);
       assert.equal(await page.getByRole('button', { name: 'Confirm collection address' }).count(), 0);
       assert.equal(confirmations, 1); assert.equal(sends, 0); assert.equal(verifications, 2);
       view = { state: 'login_required', message: 'We are reconnecting the courier account. Your address is saved.', can_request_otp: true, can_verify_otp: false };

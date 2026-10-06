@@ -180,7 +180,7 @@ async def confirm(db, intent, address, ready, expected_digest=None):
     intent = await locked(db, intent)
     await permitted(db, intent)
     if not ready:
-        raise HTTPException(422, 'Confirm that your parcel is packed and ready for collection.')
+        raise HTTPException(422, 'Confirm this collection address and that you will prepare your card before the courier arrives.')
     cleaned = clean_address(address)
     new_digest = digest(cleaned)
     if expected_digest is not None and expected_digest != intent.address_digest:
@@ -199,7 +199,8 @@ async def confirm(db, intent, address, ready, expected_digest=None):
         order = await db.get(Order, intent.order_id)
         intent.order_address_digest = order_digest(order)
     intent.confirmed_at, intent.state, intent.error = now(), 'queued', None
-    # The reviewed ready-address confirmation authorises one courier code.
+    # Address confirmation and the commitment to prepare before collection
+    # authorise one courier code; this is not evidence of an already packed card.
     # Resends still require the customer's explicit action.
     intent.otp_requested, intent.otp_expires_at, intent.otp_next_send_at = True, None, None
     intent.next_run_at = now()
@@ -229,6 +230,7 @@ def view(intent):
             else 'Request a Shiprocket courier verification code for your collection phone.')
     return dict(id=str(intent.id), order_id=str(intent.order_id) if intent.order_id else None,
         purpose=intent.purpose, state=intent.state, address=intent.address, address_digest=intent.address_digest,
+        phone_verified=bool(intent.phone_verified),
         can_confirm=intent.state == 'awaiting_confirmation', confirmed=bool(intent.confirmed_at),
         can_request_otp=not intent.phone_verified and bool(intent.location_id) and intent.state in {'awaiting_otp', 'verification_queue', 'verification_rejected', 'login_required'} and retry_after == 0
             and not (intent.lease_until and intent.lease_until > now()),
@@ -426,12 +428,23 @@ async def step(db, intent, name, mutation, recover=None):
     if row and row.state == 'succeeded':
         return row.result
     if row and row.state != 'not_sent':
-        if row.state == 'rejected':
+        if row.state == 'rejected' and name != 'pickup':
             raise PickupProviderError('rejected')
         result = await recover() if recover else None
         if result is None:
-            raise PickupProviderError('unknown')
+            raise PickupProviderError('rejected' if row.state == 'rejected' else 'unknown')
     else:
+        # Some couriers schedule at AWB assignment. Read before the first
+        # scheduling mutation and adopt only exact, affirmative provider proof.
+        result = await recover() if name == 'pickup' and recover else None
+        if result is not None:
+            if row is None:
+                row = Step(intent_id=intent.id, step=name, state='succeeded', result=result)
+                db.add(row)
+            else:
+                row.state, row.result = 'succeeded', result
+            await db.commit()
+            return result
         if row is not None:
             row.state = 'unknown'
         else:
@@ -534,6 +547,8 @@ async def recover_order(intent):
 
 async def checked_shipment(intent):
     data = await pickup_client.shipment(intent.provider_shipment_id)
+    if not data.get('id') or not data.get('order_id'):
+        raise PickupProviderError('unknown')
     if str(data.get('id')) != str(intent.provider_shipment_id) or str(data.get('order_id')) != str(intent.provider_order_id):
         raise PickupProviderError('mismatch')
     courier_id = data.get('sr_courier_id')
@@ -542,6 +557,72 @@ async def checked_shipment(intent):
     if intent.awb and data.get('awb') and str(data['awb']) != intent.awb:
         raise PickupProviderError('mismatch')
     return data
+
+
+def confirmed_pickup_date(value):
+    """Validate an actual scheduled date, never the request-generation time."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 64:
+        return None
+    value = value.strip()
+    for pattern in ('%d-%b-%Y', '%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%d/%m/%Y'):
+        try:
+            datetime.strptime(value, pattern)
+            return value
+        except ValueError:
+            continue
+    try:
+        datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return value
+    except ValueError:
+        return None
+
+
+async def recover_pickup_schedule(intent):
+    """Read-only scheduling proof with exact order/reference/shipment/AWB binding.
+
+    Shipment status 3 and order status_code 4 are different namespaces. Use the
+    explicit order/nested shipment labels and real scheduled date; courier tokens
+    are optional provider data. Generated-at is not the collection date.
+    """
+    shipment = await checked_shipment(intent)
+    if not intent.awb or not shipment.get('awb'):
+        raise PickupProviderError('unknown')
+    if str(shipment['awb']) != intent.awb:
+        raise PickupProviderError('mismatch')
+    order = await pickup_client.order(intent.provider_order_id)
+    if not order.get('id') or not order.get('channel_order_id'):
+        raise PickupProviderError('unknown')
+    if str(order.get('id')) != str(intent.provider_order_id) or str(order.get('channel_order_id')) != intent.provider_reference:
+        raise PickupProviderError('mismatch')
+    nested = order.get('shipments')
+    if isinstance(nested, list):
+        matches = [row for row in nested if str(row.get('id')) == str(intent.provider_shipment_id)]
+        if nested and not matches:
+            if any(row.get('id') for row in nested):
+                raise PickupProviderError('mismatch')
+        nested = matches[0] if len(matches) == 1 else None
+    if not isinstance(nested, dict) or not nested.get('id') or not nested.get('order_id') or not nested.get('awb'):
+        raise PickupProviderError('unknown')
+    if str(nested['id']) != str(intent.provider_shipment_id) or str(nested['order_id']) != str(intent.provider_order_id) or str(nested['awb']) != intent.awb:
+        raise PickupProviderError('mismatch')
+    if nested.get('courier_id') and str(nested['courier_id']) != str(intent.courier_id):
+        raise PickupProviderError('mismatch')
+    shipment_status = str(shipment.get('status'))
+    order_status = str(order.get('status') or '').strip().upper()
+    nested_status = str(nested.get('status') or '').strip().upper()
+    date = confirmed_pickup_date(nested.get('pickup_scheduled_date') or order.get('pickup_scheduled_date'))
+    if shipment_status == '3' and order_status == 'PICKUP SCHEDULED' and nested_status in {'PICKUP GENERATED', 'PICKUP SCHEDULED'} and date:
+        token = shipment.get('pickup_token_number')
+        return dict(pickup_token=str(token) if token else None, pickup_date=date,
+            evidence=dict(source='provider_order_and_shipment', shipment_status=3, order_status=order_status,
+                nested_status=nested_status, provider_order_id=int(intent.provider_order_id),
+                provider_shipment_id=int(intent.provider_shipment_id), awb=intent.awb,
+                provider_reference=intent.provider_reference))
+    # A queued/generated pickup must never cause another scheduling POST simply
+    # because its date/token is not yet populated. Reconciliation stays read-only.
+    if shipment_status not in {'1', '2'} or shipment.get('pickup_generated_date') or order_status in {'PICKUP SCHEDULED', 'PICKUP QUEUED'} or nested_status in {'PICKUP GENERATED', 'PICKUP SCHEDULED', 'PICKUP QUEUED'}:
+        raise PickupProviderError('unknown')
+    return None
 
 
 async def process_one(db, intent, *, auto_verify=True):
@@ -606,21 +687,17 @@ async def process_one(db, intent, *, auto_verify=True):
         intent.label_url = label['label_url']
         await db.commit()
     await permitted(db, intent)
-    if not intent.pickup_token:
-        async def recover_pickup():
-            data = await checked_shipment(intent)
-            date = data.get('pickup_scheduled_date') or data.get('pickup_generated_date')
-            if isinstance(date, dict):
-                date = date.get('date')
-            if data.get('pickup_token_number') and date:
-                return dict(pickup_token=str(data['pickup_token_number']), pickup_date=str(date))
+    if not intent.pickup_date:
         async def schedule():
             data = await pickup_client.pickup(intent.provider_shipment_id)
             fields = data.get('response') or {}
-            if data.get('pickup_status') != 1 or not fields.get('pickup_token_number') or not fields.get('pickup_scheduled_date'):
+            date = confirmed_pickup_date(fields.get('pickup_scheduled_date'))
+            if data.get('pickup_status') != 1 or not date:
                 raise PickupProviderError('unknown')
-            return dict(pickup_token=str(fields['pickup_token_number']), pickup_date=str(fields['pickup_scheduled_date']))
-        pickup = await step(db, intent, 'pickup', schedule, recover_pickup)
+            token = fields.get('pickup_token_number')
+            return dict(pickup_token=str(token) if token else None, pickup_date=date,
+                evidence={'source': 'pickup_generation_response', 'pickup_status': 1})
+        pickup = await step(db, intent, 'pickup', schedule, lambda: recover_pickup_schedule(intent))
         intent.pickup_token, intent.pickup_date = pickup['pickup_token'], pickup['pickup_date']
     intent.state, intent.error, intent.lease_until, intent.next_run_at = 'pickup_scheduled', None, None, now() + timedelta(minutes=10)
     if intent.order_id:

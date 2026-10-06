@@ -38,6 +38,22 @@ The Docker bridge gateway must still be 172.18.0.1. No Caddy/public route exists
 Block port 8756 from interfaces other than the CarbonCraft Docker bridge; bearer
 authentication is additionally required on every operation, including health.
 
+Before allowing a live trial, run
+`python3 scripts/check-shiprocket-broker-network.py --configure-firewall` from
+the repository root. This adds only a rule from the CarbonCraft Docker bridge
+subnet/interface to its gateway on 8756 and verifies authenticated health from
+API, queue and scheduler containers. It also verifies rejection of invalid bearer
+tokens. Run the check without the flag after each recreation; a healthy host
+service alone does not prove Docker-to-host reachability.
+
+Shiprocket's dashboard opens code entry on a successful send HTTP response,
+including when `verified` is omitted. That response means only that the customer
+may enter a code; it never supplies phone-verification proof. Activation still
+requires a genuine successful code confirmation and exact location readback.
+Send contract diagnostics record only HTTP/application status and boolean flags,
+never response bodies, echoed codes or contact data. Transport failures and server
+errors retain the uncertain account slot and cannot silently send again.
+
 Renewal uses the normal seller email/password browser UI and real CAPTCHA, with
 legitimately verified device cookies. It runs only after authentication rejection
 before a mutation, when there is no pending customer challenge, and at most once

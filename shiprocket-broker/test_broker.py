@@ -93,11 +93,49 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.broker.release({"challenge_id": self.payload["challenge_id"]})["state"], "unknown")
         self.assertEqual(self.mutation_count("settings/update/shipping-phone"), 1)
 
-    def test_unknown_send_is_not_success(self):
-        self.transport.send = (200, {})
+    def test_http_send_success_opens_code_entry_without_verifying_location(self):
+        for data in ({}, {"success": True}, {"verified": 0}, {"verified": False}):
+            with self.subTest(data=data):
+                self.transport.send = (200, data)
+                payload = self.challenge()
+                result = self.broker.request(payload)
+                self.assertEqual(result["state"], "awaiting_code")
+                self.assertFalse(result["verified"])
+                self.assertEqual(self.transport.location["phone_verified"], 0)
+                self.assertEqual(self.mutation_count("settings/confirm/otp"), 0)
+                self.assertEqual(self.mutation_count("settings/company/editpickupcode"), 0)
+                self.now += 601
+
+    def test_application_error_does_not_open_code_entry(self):
+        self.transport.send = (200, {"status_code": 500})
         self.assertEqual(self.broker.request(self.payload)["state"], "unknown")
         self.assertEqual(self.verify()["state"], "unknown")
         self.assertEqual(self.mutation_count("settings/confirm/otp"), 0)
+        self.assertFalse(positive(200, {"verified": True, "status_code": 500}))
+        self.assertFalse(confirmed(200, {"success": True, "status_code": 500}))
+        self.assertFalse(confirmed(200, {"success": True, "status_code": "500"}))
+        self.assertFalse(confirmed(200, {"success": True, "verified": 0}))
+        self.assertFalse(confirmed(200, {"success": True, "verified": "true"}))
+
+    def test_send_receipt_drops_provider_echo_and_records_only_contract_fields(self):
+        self.transport.send = (200, {"success": True, "status_code": 123456, "otp": "123456", "phone": "synthetic-private", "message": "123456"})
+        self.broker.request(self.payload)
+        stored = (self.directory / "broker-journal.json").read_text()
+        self.assertNotIn("123456", stored)
+        self.assertNotIn("synthetic-private", stored)
+        receipt = self.broker.load()["records"][self.payload["challenge_id"]]["send_receipt"]
+        self.assertEqual(receipt["http_status"], 200)
+        self.assertTrue(receipt["success"])
+        self.assertIsNone(receipt['application_status'])
+
+    def test_resend_success_without_verified_flag_retains_genuine_code_gate(self):
+        self.broker.request(self.payload)
+        self.now += 60
+        self.transport.send = (200, {"success": True})
+        response = self.broker.resend({"challenge_id": self.payload["challenge_id"], "resend_id": str(uuid.uuid4())})
+        self.assertEqual(response["state"], "awaiting_code")
+        self.assertFalse(response["verified"])
+        self.assertEqual(self.mutation_count("settings/company/editpickupcode"), 0)
 
     def test_location_identity_and_account_mismatch_prevent_sends(self):
         self.transport.location["phone"] = "9123456789"

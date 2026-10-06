@@ -56,24 +56,57 @@ def provider_request(session, method, path, payload=None):
     return status, data if isinstance(data, dict) else {}
 
 
+def application_status(data):
+    code = data.get("status_code", data.get("status"))
+    if isinstance(code, str) and code.isascii() and code.isdigit() and len(code) <= 3:
+        return int(code)
+    return code if type(code) is int else None
+
+
 def positive(status, data):
     """Only the observed literal boolean confirmation permits activation."""
-    return status == 200 and data.get("verified") is True and not rejected(status, data)
+    code = application_status(data)
+    return status == 200 and data.get("verified") is True and not rejected(status, data) \
+        and not (type(code) is int and code >= 400)
 
 
 def confirmed(status, data):
     # The actual dashboard handleVerifyOtp explicitly branches on res.success.
     # Its literal success:true is accepted only for the confirm/otp operation.
-    return status == 200 and data.get("verified") is not False and not rejected(status, data) \
+    code = application_status(data)
+    return status == 200 and ("verified" not in data or data["verified"] is True) and not rejected(status, data) \
+        and not (type(code) is int and code >= 400) \
         and (data.get("verified") is True or data.get("success") is True)
 
 
 def rejected(status, data):
-    code = data.get("status_code", data.get("status"))
+    code = application_status(data)
     return 400 <= status < 500 or bool(data.get("error") or data.get("errors")) \
         or data.get("success") is False or data.get("status") is False \
         or (type(code) is int and 400 <= code < 500) \
         or data.get("status") in ("error", "failed")
+
+
+def code_requested(status, data):
+    """The dashboard opens OTP entry on HTTP success, not verified:false.
+
+    This permits code entry only. It provides no phone ownership proof and
+    cannot activate a location; confirmation plus exact readback still does.
+    """
+    code = application_status(data)
+    return status == 200 and not rejected(status, data) and not positive(status, data) \
+        and not (type(code) is int and code >= 400)
+
+
+def send_receipt(status, data):
+    """Persist contract diagnostics only; never provider bodies or OTPs."""
+    code = application_status(data)
+    diagnostic_code = code if code in (0, 1) or code is not None and 100 <= code <= 599 else None
+    return {"http_status": status, "application_status": diagnostic_code,
+        "has_verified_flag": "verified" in data,
+        "verified": data.get("verified") if type(data.get("verified")) is bool else None,
+        "success": data.get("success") if type(data.get("success")) is bool else None,
+        "has_error": bool(data.get("error") or data.get("errors"))}
 
 
 class Broker:
@@ -246,11 +279,12 @@ class Broker:
                 record["state"] = "unknown"
                 self.save(journal)
                 return self.answer(record)
+            record["send_receipt"] = send_receipt(status, data)
             if status >= 500:
                 record["state"] = "unknown"
             elif rejected(status, data):
                 record["state"] = "login_required" if status in (401, 403) else "rejected"
-            elif status == 200 and data.get("verified") is False:
+            elif code_requested(status, data):
                 record["state"] = "awaiting_code"
             elif positive(status, data):
                 # Existing phone proof must still be applied to the exact location.
@@ -306,6 +340,7 @@ class Broker:
                 record["state"] = record["resends"][nonce] = "unknown"
                 self.save(journal)
                 return self.answer(record)
+            record["send_receipt"] = send_receipt(status, data)
             if positive(status, data):
                 record["state"] = "phone_confirmed"
                 self.save(journal)
@@ -313,7 +348,7 @@ class Broker:
                 record["resends"][nonce] = record["state"]
                 self.save(journal)
                 return result
-            if status >= 500 or not rejected(status, data) and not (status == 200 and data.get("verified") is False):
+            if status >= 500 or not rejected(status, data) and not code_requested(status, data):
                 record["state"] = record["resends"][nonce] = "unknown"
             elif rejected(status, data):
                 # A known rejected resend does not invalidate the original code.

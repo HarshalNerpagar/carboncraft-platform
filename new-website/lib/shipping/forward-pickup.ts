@@ -10,6 +10,7 @@ export type ForwardPickupStatus = {
   retry_after?: number; awb?: string | null; courier?: string | null;
   pickup_date?: string | null; label_ready?: boolean;
   tracking_status?: string | null; purpose?: string;
+  phone_verified?: boolean;
 };
 
 export const EMPTY_PICKUP_ADDRESS: PickupAddress = {
@@ -30,4 +31,19 @@ export const PICKUP_STAGE_LABELS: Record<string, string> = {
 
 export function pickupError(data: { detail?: unknown }): string {
   return typeof data.detail === 'string' ? data.detail : 'We could not complete this step. Please check the pickup status before trying again.';
+}
+
+/** Courier calendar dates must keep their day when shown in another timezone. */
+export function pickupDateLabel(value?: string | null): string | null {
+  if (!value) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(value);
+  const named = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(value);
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const year = iso ? Number(iso[1]) : named ? Number(named[3]) : 0;
+  const month = iso ? Number(iso[2]) - 1 : named ? months.indexOf(named[2].toLowerCase()) : -1;
+  const day = iso ? Number(iso[3]) : named ? Number(named[1]) : 0;
+  if (!year || month < 0 || month > 11 || day < 1 || day > 31) return value;
+  const date = new Date(Date.UTC(year, month, day));
+  if (date.getUTCMonth() !== month || date.getUTCDate() !== day) return value;
+  return new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
 }

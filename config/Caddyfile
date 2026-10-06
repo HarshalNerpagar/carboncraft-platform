@@ -310,6 +310,20 @@
         -Server
     }
 
+    # Private customer forms must not load the zone-wide Google tag gateway.
+    # Keep Next.js hydration/chunks and Cloudflare's script loader available;
+    # unrelated public-page analytics retain their existing policy.
+    @private_customer_form {
+        host carboncraft.in www.carboncraft.in shiprocket.carboncraft.in
+        path /pickup/forward/* /card-details/* /delivery/address/*
+    }
+    header @private_customer_form {
+        defer
+        Content-Security-Policy "script-src 'unsafe-inline' https://{host}/_next/ https://{host}/cdn-cgi/scripts/; connect-src https://{host}/api/ https://{host}/_next/; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+        Referrer-Policy "no-referrer"
+        Cache-Control "private, no-store, no-transform"
+    }
+
     # Health check endpoint for Docker health checks (localhost only)
     @health {
         host localhost 127.0.0.1

@@ -9,5 +9,5 @@ export const dynamic = 'force-dynamic';
 
 export default async function Page({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  return <main className="mx-auto w-full max-w-xl px-5 py-12"><ForwardPickupForm token={token} /></main>;
+  return <main className="mx-auto w-full max-w-[560px] px-4 py-6 sm:py-10"><ForwardPickupForm token={token} /></main>;
 }

@@ -26,7 +26,10 @@ class Provider:
         self.rows, self.calls, self.orders = [], [], []
         self.send_state, self.verify_state = 'awaiting_code', 'verified'
         self.unknown_step = None
-        self.shipment_fields = dict(id=654, order_id=321, sr_courier_id=7)
+        self.auto_pickup = False
+        self.auto_pickup_date = '07-Oct-2026'
+        self.pickup_no_token = False
+        self.shipment_fields = dict(id=654, order_id=321, sr_courier_id=7, status=2)
 
     async def locations(self):
         return self.rows
@@ -62,9 +65,18 @@ class Provider:
     async def shipment(self, *args):
         return self.shipment_fields
 
+    async def order(self, *args):
+        return self.orders[0] | {'status': 'PICKUP SCHEDULED' if self.shipment_fields.get('status') == 3 else 'AWB ASSIGNED',
+            'shipments': dict(id=654, order_id=321, awb=self.shipment_fields.get('awb'), courier_id=7,
+                status='PICKUP GENERATED' if self.shipment_fields.get('status') == 3 else 'AWB ASSIGNED',
+                pickup_scheduled_date=self.shipment_fields.get('pickup_scheduled_date'))}
+
     async def assign_awb(self, *args):
         self.calls.append('awb')
         self.shipment_fields['awb'] = 'SYNTHETIC-AWB'
+        if self.auto_pickup:
+            self.shipment_fields.update(status=3, pickup_token_number=None,
+                pickup_generated_date='2026-10-06 23:12:28', pickup_scheduled_date=self.auto_pickup_date)
         if self.unknown_step == 'awb':
             raise PickupProviderError('unknown')
         return {'awb_assign_status': 1, 'response': {'data': {'awb_code': 'SYNTHETIC-AWB'}}}
@@ -76,7 +88,9 @@ class Provider:
 
     async def pickup(self, *args):
         self.calls.append('pickup')
-        self.shipment_fields.update(pickup_token_number='synthetic-confirmed', pickup_scheduled_date='2026-10-08 12:00:00')
+        self.shipment_fields.update(status=3, pickup_token_number='synthetic-confirmed', pickup_scheduled_date='2026-10-08 12:00:00')
+        if self.pickup_no_token:
+            self.shipment_fields['pickup_token_number'] = None
         if self.unknown_step == 'pickup':
             raise PickupProviderError('unknown')
         return {'pickup_status': 1, 'response': self.shipment_fields}
@@ -445,3 +459,109 @@ async def test_verify_auth_expiry_preserves_challenge_without_replaying_code(set
     await flow.process_due()
     assert setup.provider.calls.count('otp_verify') == 1
     assert setup.provider.calls.count('otp_request') == 1
+
+
+async def test_auto_scheduled_pickup_without_token_is_adopted_before_post(setup):
+    await ready(setup, verified=True)
+    setup.provider.auto_pickup = True
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        await flow.process_one(db, intent)
+        assert intent.state == 'pickup_scheduled' and intent.pickup_date == '07-Oct-2026'
+        assert intent.pickup_token is None
+        row = await db.scalar(select(Step).where(Step.intent_id == intent.id, Step.step == 'pickup'))
+        assert row.state == 'succeeded' and row.result['evidence']['source'] == 'provider_order_and_shipment'
+        assert setup.provider.calls.count('pickup') == 0
+        await flow.process_one(db, intent)
+        assert setup.provider.calls.count('pickup') == 0
+
+
+async def test_rejected_pickup_step_recovers_only_from_readonly_schedule_proof(setup):
+    await ready(setup, verified=True)
+    setup.provider.auto_pickup = True
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        await flow.process_one(db, intent)
+        row = await db.scalar(select(Step).where(Step.intent_id == intent.id, Step.step == 'pickup'))
+        row.state, row.result = 'rejected', None
+        intent.state, intent.pickup_date = 'review_required', None
+        await db.commit()
+        await flow.process_one(db, intent)
+        assert row.state == 'succeeded' and intent.state == 'pickup_scheduled'
+        assert intent.pickup_token is None and setup.provider.calls.count('pickup') == 0
+
+
+async def test_positive_pickup_response_can_legitimately_omit_token(setup):
+    await ready(setup, verified=True)
+    setup.provider.pickup_no_token = True
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        await flow.process_one(db, intent)
+        assert intent.state == 'pickup_scheduled' and intent.pickup_token is None and intent.pickup_date
+        await flow.process_one(db, intent)
+    assert setup.provider.calls.count('pickup') == 1
+
+
+@pytest.mark.parametrize('status', [3, 4])
+async def test_generated_or_queued_pickup_without_date_never_reposts(setup, status):
+    await ready(setup, verified=True)
+    setup.provider.auto_pickup, setup.provider.auto_pickup_date = True, None
+    original = setup.provider.assign_awb
+    async def assign(*args):
+        result = await original(*args)
+        setup.provider.shipment_fields['status'] = status
+        return result
+    setup.provider.assign_awb = assign
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        for _ in range(2):
+            with pytest.raises(PickupProviderError) as error:
+                await flow.process_one(db, intent)
+            assert error.value.state == 'unknown'
+        assert intent.pickup_date is None and intent.pickup_token is None
+    assert setup.provider.calls.count('pickup') == 0
+
+
+@pytest.mark.parametrize('field', ['order_id', 'reference', 'shipment_id', 'shipment_order_id', 'awb', 'courier', 'status', 'date'])
+async def test_pickup_readonly_proof_requires_identity_and_confirmed_schedule(setup, field):
+    await ready(setup, verified=True)
+    setup.provider.auto_pickup = True
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        await flow.process_one(db, intent)
+        original = setup.provider.order
+        async def order(*args):
+            row = await original(*args)
+            if field == 'order_id': row['id'] = 999
+            elif field == 'reference': row['channel_order_id'] = 'another-booking'
+            elif field == 'shipment_id': row['shipments']['id'] = 999
+            elif field == 'shipment_order_id': row['shipments']['order_id'] = 999
+            elif field == 'awb': row['shipments']['awb'] = 'another-awb'
+            elif field == 'courier': row['shipments']['courier_id'] = 999
+            elif field == 'status': row['status'] = 'AWB ASSIGNED'
+            elif field == 'date': row['shipments']['pickup_scheduled_date'] = 'not-a-date'
+            return row
+        setup.provider.order = order
+        with pytest.raises(PickupProviderError):
+            await flow.recover_pickup_schedule(intent)
+    assert setup.provider.calls.count('pickup') == 0
+
+
+@pytest.mark.parametrize('missing', ['awb', 'nested_shipment'])
+async def test_pickup_readback_lag_is_unknown_without_new_mutation(setup, missing):
+    await ready(setup, verified=True)
+    setup.provider.auto_pickup = True
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        await flow.process_one(db, intent)
+        if missing == 'awb':
+            setup.provider.shipment_fields['awb'] = None
+        else:
+            original = setup.provider.order
+            async def order(*args):
+                return (await original(*args)) | {'shipments': None}
+            setup.provider.order = order
+        with pytest.raises(PickupProviderError) as error:
+            await flow.recover_pickup_schedule(intent)
+        assert error.value.state == 'unknown'
+    assert setup.provider.calls.count('pickup') == 0

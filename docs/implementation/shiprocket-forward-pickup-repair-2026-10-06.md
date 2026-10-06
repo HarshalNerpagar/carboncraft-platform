@@ -1,0 +1,149 @@
+# Forward pickup trial: verification and scheduling repair
+
+6 October 2026. Continue the [invited implementation](shiprocket-forward-pickup-build-2026-10-06.md).
+The founder filled the real form, received a courier SMS and entered its genuine
+code. The existing address is now verified, with one forward shipment, an AWB,
+a PDF label and an affirmative provider pickup date of 7 October. Scheduled is
+not proof of physical collection. Normal production enrolment remains disabled.
+
+## Broken boundaries and corrections
+
+The host seller-session broker was healthy, but the backend's Docker-to-host TCP
+connection timed out. UFW allowed no traffic to its private gateway port. The
+broker had no challenge journal: the original OTP POST never reached it. Access
+now allows only the CarbonCraft Docker bridge interface and subnet to its gateway
+on TCP 8756. The broker binds only that gateway and still requires a bearer token.
+
+Run `python3 scripts/check-shiprocket-broker-network.py --configure-firewall`
+after broker installation, before allowing a trial. It checks the real API,
+queue and scheduler network path plus rejection of invalid bearer tokens without
+sending a code or creating a courier request. Run without the flag after every
+recreation. Host systemd health alone is insufficient.
+
+The initial blocked challenge was resumed against the same location/phone after
+proving there had been no broker/provider send. Once the SMS arrived, the overly
+strict send-response classifier still prevented code entry: it required literal
+`verified:false`. The [actual dashboard source](https://app.shiprocket.in/app/js/app-2-2-30-103.js)
+opens OTP entry on successful send HTTP responses even when this flag is missing.
+The broker now distinguishes code entry from ownership proof. Send success never
+activates a location. A genuine successful code confirmation, exact location
+activation and independently verified readback remain mandatory. Contradictory
+verification flags and HTTP/application errors cannot establish phone ownership.
+Only bounded status/boolean diagnostics are retained, never provider bodies or codes.
+The founder's acknowledged SMS receipt reconciled this single existing send
+challenge without another SMS. The actual code then verified the exact location.
+
+The provider had already scheduled collection before our scheduling POST, which
+returned an error; a documented retry on the same shipment reported a duplicate
+request. Readback showed explicit `PICKUP SCHEDULED`, the exact booking reference,
+shipment/AWB/courier and actual scheduled date, despite a null pickup-token field.
+The previous implementation incorrectly treated a non-null token as mandatory.
+
+Scheduling now reads the exact shipment and order before attempting a POST.
+Affirmative matching status and a valid scheduled date establish an existing
+schedule, with the token left null when absent. Generated-at is never substituted
+for the scheduled date. Queued or incomplete provider data remains uncertain and
+cannot cause another scheduling POST. A previously rejected pickup step may
+recover through those reads; other rejected mutations retain their existing rule.
+The original trial was reconciled with provider GETs only. No new AWB or fabricated
+token was introduced.
+
+The [official shipment status map](https://www.postman.com/shiprocketdev/appstore/folder/d7yo3ci/shipments)
+labels shipment status 3 as Pickup Scheduled/Generated. Order status codes use a
+different namespace; the repair validates explicit order/nested shipment labels.
+[Shiprocket's auto-pickup update](https://www.shiprocket.in/blog/product-updates-may-2025/)
+describes an Auto Pickup Scheduled label. Automatic scheduling at AWB assignment
+in this trial is inferred from the provider generation timestamp preceding our
+first scheduling POST; nullable tokens are an observed account response, not a
+universal documented promise.
+
+## Verified release
+
+API, queue and scheduler use the scoped immutable overlay
+`sha256:6f4b818b93785eb7ab2b8728fc95a951e56eda4ae79bf6edbc55b2f06c70aa6d`
+on the previous invited release. All three are healthy and the changed service
+hash matches. Schema, durable checkout and pickup preflights passed before and
+after recreation under the shared release lock; Mira workers resumed. No migration
+or payment configuration change was required. The broker's installed source hash
+matches its reviewed source and encrypted seller/device/challenge state was retained.
+
+44 pickup PostgreSQL/API tests passed against the final immutable candidate,
+including nullable-token scheduling, read-only rejected-step recovery, queued data,
+reference/AWB mismatches and lagging provider reads. 28 broker/renewal tests passed,
+including send responses without a verification flag, genuine-code gating,
+contradictory confirmation, unknown transport effects and diagnostic redaction.
+Real authenticated health passed from all three containers with unauthorized
+requests rejected. Private mobile opening showed genuine OTP entry without
+horizontal overflow or browser errors before the founder completed verification.
+
+`SR_FORWARD_PICKUP_ENABLED=false`, `SR_FORWARD_PICKUP_TRIAL_ENABLED=true`.
+Private recovery/evidence/configuration files are under
+`output/shiprocket-forward-pickup-repair-20261006/`; they must remain outside Git.
+Never replay this trial's provider mutations. Physical collection, broader stress
+review and later CRM WhatsApp label delivery are separate follow-ups.
+
+## Customer form redesign and PIN lookup
+
+The founder's mobile trial exposed unclear waiting states and an inappropriate
+claim that a newly ordering customer had already packed their card. The form now
+uses compact CarbonCraft styling, an Address → Verify mobile → Pickup booked
+tracker, actual waiting indicators, clear next actions, delayed-response guidance,
+and a dedicated OTP step. Success shows the actual courier date, AWB, label
+and packing instructions. There are no invented percentages or claims that
+scheduled means collected. Motion reduction is respected.
+
+The checkbox now confirms the collection address and a future preparation
+commitment: “This is the correct collection address. I’ll pack my card before
+the courier arrives.” The existing `ready` request field is retained for API
+compatibility; it records that consent, not evidence of an already packed card.
+
+PIN lookup uses the existing server API. City/state are read-only, populated
+only by a successful lookup for the current PIN. Changing PIN immediately clears
+old values; aborts and request generations prevent stale responses from replacing
+the new location. Failed/expired lookup offers an explicit retry and blocks
+review/confirmation. Seeded unconfirmed addresses also require the lookup.
+
+Status/PIN reads have 15-second browser deadlines; mutations have 30-second
+deadlines. Polls are serialized so a slow response can still be adopted. A lost
+submission response causes a fresh status GET before mutations are unlocked;
+there is no automatic POST replay. Codes clear after every submission and are
+not retained on unmount.
+
+Website release:
+`sha256:e6bbbc5eac8008f43e7f0116f2a0745201becd9d67e01f3d339a8e6135ee7e6c`.
+It overlays the previous immutable website, preserving public analytics IDs and
+public assets. The service is healthy and all 51 built asset hashes match.
+Production build, TypeScript, targeted lint and mobile/desktop browser checks
+passed against that exact candidate. Checks include PIN failure/retry, stale
+lookups, 10.5-second status responses, long-wait guidance, reduced motion, bounded
+PIN timeout, interrupted-submission recovery, duplicate clicks and OTP clearing.
+Every test mutation is intercepted; no additional courier/OTP was generated.
+
+The real public mobile page confirmed its scheduled date, downloaded the actual
+PDF and successfully read the PIN API without overflow or browser errors.
+
+## Hosting-layer private-form protection
+
+The actual public browser additionally exposed a zone-wide Cloudflare Google Tag
+Gateway injection at `/0i9f/`, which loaded Google despite the valid application
+private-route guard. Origin-only tests did not reproduce this hosting injection.
+[Cloudflare documents](https://developers.cloudflare.com/google-tag-gateway/)
+that this feature is zone-wide and cannot be controlled per hostname with
+Configuration Rules.
+
+The Caddy policy for fresh private pickup, card-details and delivery-address
+documents permits Next chunks and Cloudflare's script loader, while excluding
+injected measurement SDKs. Connections are restricted to the application's API
+and Next paths, with no-referrer and private/no-store/no-transform headers.
+Local/data/blob images preserve payment-screenshot previews. Public-page
+analytics retain their previous policy and identifiers. The policy preserves
+Rocket Loader: the edge can rewrite Next scripts into inert types that require
+that loader to hydrate. Caddy configuration was validated/reloaded under the
+shared release lock and the mounted source hash checked.
+
+After the policy, the real mobile pickup page made zero analytics requests and
+zero API mutations, while hydration, status, PIN lookup and PDF download passed.
+Standalone and embedded flows were also exercised through the actual public host
+with intercepted API mutations. This evidence covers fresh private documents;
+existing public-document SPA transitions require their own rollout review rather
+than assuming a new response policy applies to the old document.

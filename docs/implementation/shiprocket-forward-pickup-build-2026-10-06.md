@@ -10,11 +10,11 @@ records tested account/session facts and the untested customer-OTP branch.
 One signed invitation identifies one inbound collection intent. A production
 intent belongs uniquely to a paid eligible full-service order; a founder trial
 has no fabricated commercial order or payment. The customer reviews the collection
-address and confirms parcel readiness. Registration, courier-phone verification,
+address and agrees to prepare the card before the courier arrives. Registration, courier-phone verification,
 forward order, AWB, label and pickup request are separate durable steps. Carrier
 tracking belongs to this inbound leg and never marks the finished-card order shipped.
 
-Confirmation authorises one automatic courier-code request when the registered
+Address/preparation confirmation authorises one automatic courier-code request when the registered
 phone is unverified. Explicit resends preserve the challenge, expiry and guess
 budget. A genuine broker verification proof survives external-API read delays;
 only readback is retried until the exact address reports verified. Uncertain sends
@@ -128,3 +128,5 @@ workflow after the founder confirms the ready collection address. Subsequent str
 and fresh-phone/provider/physical collection evidence determine broad activation.
 Rollback configs use the preceding immutable images and exact original environments;
 retain the additive schema and any later provider/audit records.
+
+The founder completed the actual trial. See the [verification, scheduling and mobile form repair](shiprocket-forward-pickup-repair-2026-10-06.md) for current images, confirmed provider evidence, corrected future-packing consent and hosting-layer private-form protection.
