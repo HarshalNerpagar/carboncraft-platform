@@ -1,3 +1,19 @@
+# Dashboard login restored — 7 October 2026
+
+[Login API configuration repair](../implementation/dashboard-login-repair-2026-10-07.md).
+The prior frontend artifact pointed to the retired api.carboncraft.in/api/admin
+address. Correct rebuilt endpoint is api-dashboard.carboncraft.in/admin; the
+account/password/role and backend were intact. Dashboard image
+`sha256:fba52e8267a05d85130c8b11e384d3cacec6e17cee3ba752997f643c8a34f490`
+is healthy, with 23 built file hashes verified. Real browser login, protected
+admin identity and cookie refresh after reload pass on candidate and public site.
+Run `python3 scripts/check-release-dashboard.py IMAGE` for dashboard releases;
+it checks the compiled API metadata against deployment configuration and live
+routing/CORS, so a reused misconfigured build cannot silently pass health.
+18 build-configuration checks and a negative retired-API artifact check passed.
+Backend/queue/scheduler retain the air-only pickup image; Mira units remain active.
+Private probes/configurations are under output/dashboard-login-repair-20261007/.
+
 Latest model deployment: Sol 6.1 is enabled in production; low conversation/business reasoning, medium image preparation, high engineering implementation/review. See [migration evidence and rollback](SOL-6-1-MIGRATION-2026-10-06.md).
 
 # Invited forward pickup trial — 6 October 2026

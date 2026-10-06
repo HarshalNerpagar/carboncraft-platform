@@ -23,7 +23,15 @@ export default defineConfig(({ command, mode }) => {
     }
   }
   return {
-    plugins: [react()],
+    plugins: [react(), {
+      name: 'dashboard-build-configuration',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'build-config.json', source: JSON.stringify({
+          api_url: env.VITE_API_URL,
+          environment: env.VITE_ENVIRONMENT || mode,
+        }) })
+      },
+    }],
     build: { rollupOptions: { input: { dashboard: "index.html", checkout: "checkout.html" } } },
   }
 })
