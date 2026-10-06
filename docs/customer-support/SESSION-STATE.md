@@ -1,3 +1,21 @@
+# Explicit handback after quota fallback — 6 October 2026, 15:06 IST
+
+Deployed `0d84eb7`; checkpoint `62465ec`. Read [cause and corrected continuation contract](CONTINUE-HANDBACK-2026-10-06.md).
+
+The reported Pankaj chat entered quota fallback, then the customer selected its human-help option. The return path retained a stale quota error and automatic policy while switching to human/paused. The panel interpreted that as a permanent block and displayed “automatic” as its cause. The runtime was already freshly ready. A private reviewed send correctly preserved ownership, but the separate explicit Continue control could not return it to Mira.
+
+Overview and execution now share one current-state continuation decision. An authorised teammate can explicitly delegate a recovered fallback/human handoff back to Mira in the panel. Current opt-out, closed-chat, runtime and uncertain-effect blockers display their actual reason. The executor rechecks under the chat lock, retires pending legacy replies and selects the newest unanswered customer message. Source-bound delivered fallback FAQs prevent replay; welcomes/media do not falsely answer a question. Clean quota-interrupted inference can be prepared again without replaying effects. No bulk or automatic takeover of customer-requested human handoffs was added.
+
+The same final immutable image passed 99 existing handback/fallback/private/link regression cases and all 25 new continuation cases after test-fixture corrections. Mocked desktop/mobile handback, TypeScript, targeted lint and production build passed. Schema and durable checkout preflights passed before cutover, with post-release checkout verification. All three changed backend hashes match the three healthy services; dashboard assets match; all three host workers are active. Shared release lock and zero-active-job checks used; no migration, host-worker or payment configuration change.
+
+Backend/queue/scheduler: `carboncraft-continue-recovery-backend:20261006` (`sha256:d568760a9c5ba22221f2d8955101514fa82ad1f74bfe9e2b572a74248bdbd204`). Dashboard: `carboncraft-continue-recovery-dashboard:20261006` (`sha256:1fa43f9dd070bcf356ef348028badfb88fc9f2d470c09bc107271a7638007e30`). This is a scoped overlay on the prior operational-recovery release below, preserving durable checkout/journey ingestion and all previous fixes.
+
+**Reported-chat outcome:** before the new release, a direct team reply had already triggered the existing unanswered-customer rescue. Mira replied at 14:56 IST about the requested gold-finish design. Post-release authenticated live checks confirm Mira active, no last error, working current controls and no page errors on desktop/mobile. We preserved this natural recovery; no control mutation, duplicate message, order change or private-send replay was performed. Do not claim this release sent that reply or restore this chat again. The fixed Continue path is covered by isolated integration and mocked browser tests; the live read-only check verifies its current active state.
+
+Evidence, scoped manifests, saved compose, immutable rollback override and browser screenshots: `output/customer-support-pilot/continue-recovery-2026-10-06/`. Roll back code using the exact saved image override while retaining chat/audit history. Unrelated printing/courier/site work remains excluded.
+
+---
+
 # Mira operational recovery — 6 October 2026, 14:04 IST
 
 Deployed implementation `7982fef`; checkpoint before edits `f73b4ca`. Read [diagnosis, architecture and validation](MIRA-OPERATIONAL-RECOVERY-2026-10-06.md). The founder requested a broad audit of recurring backend blockers and routine operational autonomy, while preserving review of customer effects.
