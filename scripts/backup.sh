@@ -18,9 +18,9 @@
 # Retention Policy (see RETENTION / INCLUDE_UPLOADS below):
 #   - hourly:  12 backups, DB+redis+config only  (~270 MB each)
 #   - daily:    7 backups, DB+redis+config only  (~270 MB each)
-#   - weekly:   3 backups, FULL incl. uploads    (~3.3 GB each)
-#   - monthly:  2 backups, FULL incl. uploads    (~3.3 GB each)
-#   - manual:   3 backups, FULL incl. uploads
+#   - weekly:   2 backups, FULL incl. uploads    (~3.3 GB each)
+#   - monthly:  1 backup,  FULL incl. uploads    (~3.3 GB each)
+#   - manual:   1 backup,  FULL incl. uploads
 #
 # Why hourly/daily skip uploads: the uploads volume is ~3.8 GB and only ~100 of
 # its 16,800 files change per day, so re-tarring it every hour produced 33
@@ -60,9 +60,9 @@ DB_NAME="carboncraft_db"
 declare -A RETENTION=(
     ["hourly"]=12
     ["daily"]=7
-    ["weekly"]=3
-    ["monthly"]=2
-    ["manual"]=3
+    ["weekly"]=2
+    ["monthly"]=1
+    ["manual"]=1
 )
 
 # Which tiers include the ~3.8 GB uploads volume. Frequent tiers skip it so the
@@ -77,7 +77,7 @@ declare -A INCLUDE_UPLOADS=(
 )
 
 # Hard ceiling for the whole backup root. Enforced after every run.
-MAX_TOTAL_GB=30
+MAX_TOTAL_GB=20
 
 # ===========================================
 # Functions

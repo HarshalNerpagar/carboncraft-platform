@@ -31,6 +31,7 @@ from app.schemas.print_job import (
     PrintJobResponse,
 )
 from app.services.print_job_service import PrintJobError, PrintJobService
+from app.services import remora_print_bridge
 
 logger = structlog.get_logger(__name__)
 
@@ -59,7 +60,12 @@ async def poll(
         return _UNAUTH
     service = PrintJobService(db)
     await service.record_heartbeat(bridge_id=bridge_id or None)
+    await remora_print_bridge.heartbeat(bridge_id)
     job = await service.claim_next_job(bridge_id or None)
+    if not job:
+        external = await remora_print_bridge.poll(bridge_id)
+        if external is not None:
+            return external
     return BridgePollResponse(job=PrintJobResponse.model_validate(job) if job else None)
 
 
@@ -69,6 +75,8 @@ async def get_label_pdf(job_id: str, request: Request, db: AsyncSession = Depend
     job is marked FAILED and a 502 is returned (the bridge then gives up)."""
     if not _authorized(request):
         return _UNAUTH
+    if job_id.startswith("remora-"):
+        return await remora_print_bridge.forward(job_id, "label.pdf")
     service = PrintJobService(db)
     from uuid import UUID
 
@@ -99,6 +107,8 @@ async def ack(job_id: str, data: BridgeAckRequest, request: Request, db: AsyncSe
     """Bridge reports the outcome: printing -> printed | failed."""
     if not _authorized(request):
         return _UNAUTH
+    if job_id.startswith("remora-"):
+        return await remora_print_bridge.forward(job_id, "ack", data.model_dump())
     from uuid import UUID
 
     try:
@@ -122,4 +132,5 @@ async def heartbeat(data: BridgeHeartbeatRequest, request: Request, db: AsyncSes
     if not _authorized(request):
         return _UNAUTH
     await PrintJobService(db).record_heartbeat(printer_name=data.printer_name, bridge_id=data.bridge_id)
+    await remora_print_bridge.heartbeat(data.bridge_id, data.printer_name)
     return {"ok": True}

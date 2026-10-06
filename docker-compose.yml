@@ -107,6 +107,7 @@ services:
         condition: service_healthy
     environment:
       DTDC_ENABLED: ${DTDC_ENABLED:-false}
+      REMORA_PRINT_BRIDGE_URL: ${REMORA_PRINT_BRIDGE_URL-http://172.18.0.1:3010/api/internal/office-print}
       DTDC_API_KEY: ${DTDC_API_KEY:-}
       DTDC_CUSTOMER_CODE: ${DTDC_CUSTOMER_CODE:-PO4362}
       DTDC_PUBLIC_URL: ${DTDC_PUBLIC_URL:-https://carboncraft.in}

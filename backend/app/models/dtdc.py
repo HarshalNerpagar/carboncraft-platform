@@ -37,3 +37,15 @@ class DtdcIntent(Base):
     submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DtdcExternalAllocation(Base):
+    """Shared-pool audit installed by Remora's shared-dtdc-pool.sql.
+
+    Register the externally managed table so future autogeneration preserves it.
+    Allocation happens through the shared SQL function, never a second pool.
+    """
+    __tablename__ = "dtdc_external_allocations"
+    reference: Mapped[str] = mapped_column(Text, primary_key=True)
+    awb: Mapped[str] = mapped_column(String(30), ForeignKey("dtdc_awbs.awb"), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
