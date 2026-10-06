@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text, func, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -108,6 +108,7 @@ class Order(Base):
     __tablename__ = "orders"
 
     __table_args__ = (
+        CheckConstraint('card_quantity IS NULL OR card_quantity > 0', name='ck_order_card_quantity'),
         # At most ONE order per Razorpay order — the hard DB backstop that makes the
         # website success-callback and the Razorpay webhook converge onto a single order
         # instead of duplicating it. Partial so the many non-website orders (NULL
@@ -348,6 +349,9 @@ class Order(Base):
         nullable=False,
         comment="Balance payment received",
     )
+
+    # Exact quantity captured on creation; legacy records stay unknown.
+    card_quantity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Shipping Details
     shipping_name: Mapped[Optional[str]] = mapped_column(

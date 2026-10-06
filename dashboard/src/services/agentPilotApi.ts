@@ -121,6 +121,16 @@ export interface PickupTask {
 }
 export interface ForwardPickupIntent {
   id: string; state: string; order_number?: string | null; message?: string | null;
+  order_id?: string | null; customer_name?: string | null; customer_phone?: string | null;
+  address?: { name?: string; phone?: string; city?: string; state?: string; pincode?: string; address?: string } | null;
+  card_count?: number | null; created_at?: string | null; tracking_at?: string | null;
+  pickup_token?: string | null; workshop_received_at?: string | null;
+  can_record_receipt?: boolean;
+  receipt_count_mismatch?: boolean;
+  workshop_receipt?: { received_at: string; agent_id: string; card_count: number; note?: string | null } | null;
+  steps?: { step: string; state: string; updated_at?: string | null }[];
+  tracking_events?: { status: string; provider_at?: string | null; recorded_at: string; source: string }[];
+  notifications?: { kind: string; state: string; reason?: string | null; delivery_status?: string | null; updated_at?: string | null }[];
   awb?: string | null; courier?: string | null; pickup_date?: string | null;
   label_ready?: boolean; trial_url?: string | null; customer_url?: string | null;
   failed_step?: string | null; is_trial?: boolean;
@@ -128,12 +138,20 @@ export interface ForwardPickupIntent {
 }
 export interface ForwardPickupOverview {
   enabled: boolean; mode?: string; seller_session?: { state: string }; intents: ForwardPickupIntent[];
+  total?: number; truncated?: boolean;
+  counts?: { awaiting: number; scheduled: number; travelling: number; carrier_delivered: number; received: number; attention: number; cards_travelling: number; cards_travelling_unknown?: number };
 }
-export async function getForwardPickups(): Promise<ForwardPickupOverview> {
-  return (await api.get('/forward-pickups')).data;
+export async function getForwardPickups(orderId?: string): Promise<ForwardPickupOverview> {
+  return (await api.get('/forward-pickups', { params: orderId ? { order_id: orderId } : undefined })).data;
+}
+export async function getForwardPickupDesk(params: { offset: number; bucket: string; search: string; show_trials: boolean }): Promise<ForwardPickupOverview> {
+  return (await api.get('/forward-pickups', { params: { ...params, limit: 50 } })).data;
 }
 export async function createForwardPickupTrial(): Promise<{ url: string; intent: ForwardPickupIntent }> {
   return (await api.post('/forward-pickups/trials', {})).data;
+}
+export async function recordForwardPickupReceipt(id: string, body: { physically_received: boolean; card_count: number; note?: string }) {
+  return (await api.post(`/forward-pickups/${encodeURIComponent(id)}/receipt`, body)).data;
 }
 export async function downloadForwardPickupLabel(id: string): Promise<void> {
   const response = await api.get(`/forward-pickups/${encodeURIComponent(id)}/label`, { responseType: 'blob' });

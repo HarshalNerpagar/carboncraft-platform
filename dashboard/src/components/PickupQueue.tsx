@@ -7,7 +7,7 @@ import ForwardPickupPilot, { ForwardPickupSummary } from './ForwardPickupPilot';
 
 const labels: Record<string, string> = { awaiting_address: 'Waiting for address', verify_address: 'Call to verify address', ready_for_booking: 'Ready for pickup booking', on_hold: 'Payment / order review', dtdc_trial: 'DTDC trial · carrier review' };
 
-function PickupRow({ task }: { task: PickupTask }) {
+export function PickupRow({ task }: { task: PickupTask }) {
   const [note, setNote] = useState('');
   const client = useQueryClient();
   const mutation = useMutation({

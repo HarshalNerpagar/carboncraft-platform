@@ -8,7 +8,8 @@ import { EMPTY_PICKUP_ADDRESS, PICKUP_STAGE_LABELS, pickupDateLabel, pickupError
 const primary = 'inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-paper transition-colors hover:bg-black disabled:cursor-not-allowed disabled:bg-steel-light disabled:text-text-muted';
 const secondary = 'inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-steel-light bg-white px-4 py-3 text-sm font-semibold text-ink hover:bg-paper disabled:opacity-50';
 const card = 'rounded-[24px] border border-steel-light bg-surface p-5 shadow-feather sm:p-6';
-const pollingStates = new Set(['queued', 'processing', 'booking', 'awaiting_code', 'session_required', 'awaiting_otp', 'verification_queue', 'verification_unknown', 'login_required', 'review_unknown']);
+const trackingStates = new Set(['pickup_scheduled', 'collected', 'in_transit', 'pickup_exception']);
+const pollingStates = new Set(['queued', 'processing', 'booking', 'awaiting_code', 'session_required', 'awaiting_otp', 'verification_queue', 'verification_unknown', 'login_required', 'review_unknown', ...trackingStates]);
 const waitingStates = new Set(['queued', 'processing', 'booking', 'verification_queue', 'verification_unknown', 'review_unknown']);
 const completedStates = new Set(['pickup_scheduled', 'collected', 'in_transit', 'workshop_delivered', 'completed']);
 
@@ -72,6 +73,7 @@ function stateGuidance(state: string, phoneVerified: boolean) {
   if (state === 'review_unknown') return 'The courier response needs checking. Your request is saved; please do not start another booking.';
   if (state === 'login_required' || state === 'session_required') return 'Courier verification is paused while our team reconnects the account. Your collection address is saved.';
   if (state === 'review_required' || state === 'needs_review') return 'Your request is saved, but our team needs to check it before collection can be arranged.';
+  if (state === 'pickup_exception') return 'The courier reported a collection or delivery issue. Your booking is saved and our team needs to check the latest update.';
   if (state === 'cancelled') return 'This collection request is closed. A pickup cannot be arranged through this form.';
   return 'Your request is saved. You can return to this page to check its status.';
 }
@@ -149,7 +151,7 @@ export default function ForwardPickupForm({ token }: { token: string }) {
   useEffect(() => {
     if (!currentState || !pollingStates.has(currentState)) return;
     const controller = new AbortController();
-    const timer = setInterval(() => { if (!running.current && !statusController.current) void refresh(controller.signal); }, 5000);
+    const timer = setInterval(() => { if (!running.current && !statusController.current) void refresh(controller.signal); }, trackingStates.has(currentState) ? 30000 : 5000);
     return () => { clearInterval(timer); controller.abort(); };
   }, [currentState, refresh]);
   useEffect(() => {

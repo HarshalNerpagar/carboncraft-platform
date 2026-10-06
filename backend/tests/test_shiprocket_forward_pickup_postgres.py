@@ -110,7 +110,7 @@ async def setup(monkeypatch):
     monkeypatch.setenv('SR_FORWARD_PICKUP_ENABLED', 'false')
     async with engine.begin() as conn:
         await conn.execute(text('CREATE EXTENSION IF NOT EXISTS vector'))
-        await conn.execute(text('DROP TABLE IF EXISTS shiprocket_pickup_steps, shiprocket_pickup_otp_reservations, shiprocket_pickup_intents CASCADE'))
+        await conn.execute(text('DROP TABLE IF EXISTS shiprocket_pickup_tracking_events, shiprocket_pickup_receipts, shiprocket_pickup_steps, shiprocket_pickup_otp_reservations, shiprocket_pickup_intents CASCADE'))
         await conn.run_sync(Base.metadata.create_all)
     provider = Provider()
     monkeypatch.setattr(flow, 'pickup_client', provider)

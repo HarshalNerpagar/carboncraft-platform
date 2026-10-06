@@ -219,6 +219,7 @@ class OrderService:
             advance_paid=advance_paid,
             product_id=data.product_id,
             card_type=data.card_type,
+            card_quantity=None if data.source == "website" and data.card_design == "Details pending" else data.quantity,
             card_design=data.card_design,
             design_description=data.design_description,
             customization_notes=data.customization_notes or data.special_instructions,

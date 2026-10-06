@@ -526,7 +526,7 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
     # Payload is ready and validated before writing commercial records. No shared
     # create_order hooks, SMS, reminders, production or courier calls run here.
     money = lambda p: Decimal(p) / 100
-    order = existing_order or Order(id=order_id, order_number=order_number, customer_id=conv.customer_id,
+    order = existing_order or Order(id=order_id, order_number=order_number, customer_id=conv.customer_id, card_quantity=1,
         brand_id=conv.brand_id, conversation_id=conv.id, source=OrderSource.WHATSAPP,
         created_by_type=OrderCreatedByType.SYSTEM,
         pickup_requested=bool(quote.pickup_fee_paise),

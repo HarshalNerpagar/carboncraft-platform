@@ -76,7 +76,7 @@ def _status_datetime(status: WhatsAppStatusUpdate) -> datetime:
         return datetime.now(timezone.utc)
 
 
-async def process_message_statuses(statuses: List[WhatsAppStatusUpdate]) -> None:
+async def process_message_statuses(statuses: List[WhatsAppStatusUpdate], phone_number_id: Optional[str] = None) -> None:
     """
     Apply a batch of WhatsApp status updates to their Message rows.
 
@@ -95,8 +95,17 @@ async def process_message_statuses(statuses: List[WhatsAppStatusUpdate]) -> None
     payments have their own handler (process_payment_status_update).
     """
     async with async_session_maker() as db:
+        channel_id = None
+        if phone_number_id:
+            from app.models.channel import Channel
+            channels = list(await db.scalars(select(Channel.id).where(Channel.phone_number_id == phone_number_id)))
+            if len(channels) == 1:
+                channel_id = channels[0]
         for status in statuses:
             try:
+                from app.services.shiprocket_pickup_notifications import record_receipt as pickup_receipt
+                await pickup_receipt(db, status.id, status.status,
+                    opaque=status.biz_opaque_callback_data, channel_id=channel_id)
                 # Correlate before looking up the inbox row: Meta may deliver a
                 # callback before the sender has finished saving that row.
                 await record_confirmation_receipt(status.id, status.status)

@@ -1,6 +1,6 @@
 // components/home/GalleryPreview.tsx — Block 6. A uniform grid of 8 identically-sized
 // tiles (2-col mobile, 4-col desktop): card image + name only, no per-tile price. First
-// tile leads with Millionaires Society. Price appears ONCE, in the sub. Server component
+// tile leads with Sovereign, the founder-confirmed best seller. Price appears ONCE, in the sub. Server component
 // (FadeImage is a tiny client leaf for the plan/07 shimmer + fade). No priority tile:
 // this block sits below the fold, and a preload here would compete with the hero LCP.
 import { type Market, marketPath, formatAED, UAE_PRICE } from "@/lib/market";
@@ -50,7 +50,10 @@ export function GalleryPreview({ market = "IN" }: { market?: Market } = {}) {
                 <div className="absolute inset-0 skeleton" aria-hidden />
               )}
             </div>
-            <p className="mt-1.5 truncate text-[13px] font-semibold leading-tight text-ink">{d.name}</p>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-semibold leading-tight text-ink">
+              <span className="truncate">{d.name}</span>
+              {d.bestseller && <span className="text-[11px] text-laser-ink">Best seller</span>}
+            </p>
           </Link>
         ))}
       </div>

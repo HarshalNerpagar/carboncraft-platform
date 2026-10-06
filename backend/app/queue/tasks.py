@@ -45,7 +45,11 @@ async def process_whatsapp_webhook_task(ctx, body: dict) -> None:
     if statuses:
         # Delivery receipts (delivered/read/failed) -> ticks on stored messages.
         # Idempotent (first receipt wins), so arq's at-least-once delivery is safe.
-        await process_message_statuses(statuses)
+        grouped = {}
+        for receipt, phone_id in payload.get_statuses_with_phone_number_id():
+            grouped.setdefault(phone_id, []).append(receipt)
+        for phone_id, receipts in grouped.items():
+            await process_message_statuses(receipts, phone_number_id=phone_id)
 
     for s, payment_phone_id in payload.get_statuses_with_phone_number_id():
         if getattr(s, "payment", None):
