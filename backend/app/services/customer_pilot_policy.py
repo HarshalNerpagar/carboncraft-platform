@@ -95,7 +95,15 @@ def redact_sensitive_text(text: str) -> str:
     """
     text = _ZERO_WIDTH.sub("", text)
     text = _CARD_NUMBER.sub("[REDACTED_CARD_NUMBER]", text)
-    return _LABELLED_SECRET.sub("[REDACTED_SECRET]", text)
+    def secret(match):
+        # India's six-digit postal PIN is an ordinary delivery fact. Require
+        # explicit postal context; a bare/card PIN, CVV or OTP stays protected.
+        postal = re.fullmatch(r'pin(?:\s+(?:code|number))?\s*[:=\-]?\s*[1-9][0-9]{5}', match.group(), re.I)
+        prefix = text[max(0, match.start()-24):match.start()]
+        if postal and re.search(r'\b(?:delivery|shipping|postal|courier)\s+(?:address\s+)?$', prefix, re.I):
+            return match.group()
+        return '[REDACTED_SECRET]'
+    return _LABELLED_SECRET.sub(secret, text)
 
 
 def _validate_no_secrets(text: str) -> str:
@@ -192,7 +200,7 @@ class TaskProposal(_StrictModel):
     def safe_text(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("Task text cannot be blank")
-        return _validate_no_secrets(value)
+        return redact_sensitive_text(value)
 
 
 class DesignRequest(_StrictModel):
@@ -238,7 +246,7 @@ class LeadAssessment(_StrictModel):
     @field_validator("goal", "reason", "next_action")
     @classmethod
     def safe_text(cls, value):
-        return _validate_no_secrets(value)
+        return redact_sensitive_text(value)
 
 
 class OrderChange(_StrictModel):
@@ -259,6 +267,16 @@ class PaymentDecision(_StrictModel):
     quote_run_id: str = Field(pattern=r'^[0-9a-f-]{36}$')
     message_ids: list[str] = Field(min_length=1, max_length=30,
         description='Every ID in checkout_context.customer_messages; never omit a changed term or question')
+
+    payment_question_message_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$',
+        description='For accept_offer, the actual seller payment-send question accepted by the customer, including a staff-sent question in review_messages. Null for explicit_request.')
+
+    @staticmethod
+    def _schema(schema):
+        schema['required'] = list(schema['properties'])
+        schema['properties']['payment_question_message_id'].pop('default', None)
+
+    model_config = ConfigDict(json_schema_extra=_schema)
 
 
 class PilotProposal(_StrictModel):
@@ -314,7 +332,7 @@ class PilotProposal(_StrictModel):
     @field_validator("memory_summary")
     @classmethod
     def safe_memory(cls, value: str) -> str:
-        return _validate_no_secrets(value)
+        return redact_sensitive_text(value)
 
     @field_validator("design_ids")
     @classmethod

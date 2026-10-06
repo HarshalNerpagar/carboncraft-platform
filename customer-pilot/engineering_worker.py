@@ -95,14 +95,14 @@ class Engine:
         return reply['result']
 
     def snapshot(self):
-        base = run('git', '-C', str(self.repo), 'rev-parse', 'HEAD')
+        base = run('git', '-c', 'safe.directory='+str(self.repo.resolve()), '-C', str(self.repo), 'rev-parse', 'HEAD')
         baseline = self.directory/'baseline'
         baseline.mkdir()
-        names = run('git', '-C', str(self.repo), 'ls-tree', '-r', '--name-only', base).splitlines()
+        names = run('git', '-c', 'safe.directory='+str(self.repo.resolve()), '-C', str(self.repo), 'ls-tree', '-r', '--name-only', base).splitlines()
         for name in names:
             if not readable(name):
                 continue
-            data = subprocess.check_output(['git', '-C', str(self.repo), 'show', base+':'+name])
+            data = subprocess.check_output(['git', '-c', 'safe.directory='+str(self.repo.resolve()), '-C', str(self.repo), 'show', base+':'+name])
             if len(data) > 400000:
                 continue
             target = baseline/name
@@ -249,10 +249,34 @@ class Engine:
                 ('package_id', 'base_commit', 'changed_files', 'risk', 'tests', 'review_reason')})
 
     def terminal(self, phase, summary, **details):
+        # Retain the actual outcome before reporting it. In particular a
+        # transport failure after deployment must never be rewritten as a
+        # failed build by process()'s exception handler.
+        report = {'phase': phase, 'summary': summary, **details}
+        try:
+            (self.directory/'terminal.json').write_text(json.dumps(report))
+        except OSError:
+            pass
         self.stop.set()
         if getattr(self, 'heartbeat_thread', None) and self.heartbeat_thread.ident is not None:
             self.heartbeat_thread.join(timeout=16)
-        self.progress(phase, summary, **details)
+        for attempt in range(3):
+            try:
+                self.progress(phase, summary, **details)
+                return True
+            except Exception as error:
+                if isinstance(error, urllib.error.HTTPError):
+                    retryable = error.code == 429 or error.code >= 500
+                    if error.code in {401, 409}:
+                        self.lost = True
+                else:
+                    retryable = isinstance(error, (urllib.error.URLError, TimeoutError, OSError))
+                if not retryable or attempt == 2:
+                    print(json.dumps({'event': 'engineering_terminal_report_unavailable',
+                        'job_id': self.job['id'], 'phase': phase,
+                        'error': type(error).__name__}), flush=True)
+                    return False
+                time.sleep(attempt + 1)
 
     def release(self, package):
         from engineering_release import release
@@ -273,7 +297,7 @@ class Engine:
         stage = 'setup'
         try:
             self.directory.mkdir(mode=0o700, exist_ok=True)
-            if job['mode'] == 'build' and (self.directory/'source').exists():
+            if job['mode'] == 'build' and any(self.directory.iterdir()):
                 self.directory = self.directory/str(time.time_ns())
                 self.directory.mkdir(mode=0o700)
             self.heartbeat_thread = threading.Thread(target=self.heartbeat, daemon=True)
@@ -294,8 +318,8 @@ class Engine:
             code = str(error) if isinstance(error, (RuntimeError, ValueError)) and re.fullmatch('[a-z_]{1,80}', str(error)) else type(error).__name__
             print(json.dumps({'event': 'engineering_job_failed', 'job_id': job['id'], 'stage': stage, 'error': code}), flush=True)
             try:
-                (self.directory/'failure.json').write_text(json.dumps({'error': code, 'stage': stage, 'sandbox_output': getattr(error, 'output', '')}))
-            except OSError:
+                (self.directory/'failure.json').write_text(json.dumps({'error': code, 'stage': stage, 'returncode': getattr(error, 'returncode', None)}))
+            except (OSError, TypeError, ValueError):
                 pass  # A failed local journal must not prevent reporting the job outcome.
             if not self.lost:
                 try:

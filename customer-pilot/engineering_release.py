@@ -25,6 +25,8 @@ asyncio.run(main())
 
 
 def run(*args, data=None, timeout=180):
+    if args[:2] == ('git', '-C'):
+        args = ('git', '-c', 'safe.directory='+str(Path(args[2]).resolve()), *args[1:])
     return subprocess.run(args, input=data, check=True, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, timeout=timeout).stdout.decode().strip()
 
@@ -77,10 +79,13 @@ def release(engine, package):
         tag = 'carboncraft-mira-engineered:'+package['package_id'][:16]
         run('docker', 'build', '-t', tag, str(context), timeout=240)
         image = run('docker', 'image', 'inspect', '--format', '{{.Id}}', tag)
+        # Host-owned contracts preserve features outside this scoped patch.
+        for check in ('check-release-schema.py', 'check-release-checkout.py'):
+            run('python3', str(repo/'scripts'/check), image, timeout=180)
         override = directory/'deploy.json'
         rollback = directory/'rollback.json'
-        override.write_text(json.dumps({'services': {s: {'image': tag} for s in SERVICES}}))
-        rollback.write_text(json.dumps({'services': {s: {'image': rollback_tags[s]} for s in SERVICES}}))
+        override.write_text(json.dumps({'services': {s: {'image': image} for s in SERVICES}}))
+        rollback.write_text(json.dumps({'services': {s: {'image': package['images'][s]} for s in SERVICES}}))
         compose = ['docker', 'compose', '--project-directory', str(repo), '-p', 'carboncraft', '-f', engine.cfg['compose_file']]
         rendered = json.loads(run(*compose, 'config', '--format', 'json'))
         for s in SERVICES:

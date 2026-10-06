@@ -193,13 +193,16 @@ class ProposalPolicyTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValidationError):
                 proposal(reply='Visit ' + url)
 
-    def test_sensitive_content_rejected_in_every_free_text_destination(self):
+    def test_sensitive_reply_rejected_but_internal_metadata_minimised(self):
         for secret in ["4111 1111 1111 1111", "4111-1111-1111-1111", "cvv: 123", "PIN 1234", "OTP is 123456", "password: hello-secret"]:
-            for field in ["reply", "memory_summary"]:
-                with self.subTest(secret=secret, field=field), self.assertRaises(ValidationError):
-                    proposal(**{field: secret})
-            with self.assertRaises(ValidationError):
-                proposal(tasks=[dict(kind="other", title="Review", summary=secret)])
+            with self.subTest(secret=secret):
+                with self.assertRaises(ValidationError):
+                    proposal(reply=secret)
+                value = proposal(memory_summary=secret, tasks=[dict(kind="other", title="Review", summary=secret)],
+                    lead=dict(heat="hot", intent="buying", goal=secret, reason=secret, next_action=secret))
+                for text in [value.memory_summary, value.tasks[0].summary, value.lead.goal, value.lead.reason, value.lead.next_action]:
+                    self.assertNotEqual(text, secret)
+                    self.assertIn("[REDACTED", text)
 
     def test_input_redaction_without_interpreting_payment_as_verified(self):
         text = policy.redact_sensitive_text("Paid 2999; card 4111\u200b1111\u200b1111\u200b1111 and PIN: 1234")
@@ -219,3 +222,11 @@ def test_conversational_address_is_style_guidance_not_execution_failure():
     from app.services.customer_pilot_policy import validate_reply_text
     for value in ['Ji bhai, aapki photo mil gayi.', 'The customer said bro; draft a polite reply.', 'भाई, अपनी चिप की फोटो भेजिए।']:
         assert validate_reply_text(value) == value
+
+
+def test_explicit_postal_pin_does_not_block_a_reply_but_bank_pin_stays_private():
+    for text in ['Delivery PIN code: 522237', 'shipping PIN 522237', 'Postal PIN: 110001', 'courier address PIN code 400001']:
+        assert proposal(reply=text, memory_summary=text).reply == text
+    for text in ['PIN 522237', 'Card PIN code 522237', 'OTP 522237', 'Delivery PIN 1234', 'Delivery PIN code 522237; CVV 123']:
+        with __import__('pytest').raises(ValidationError):
+            proposal(reply=text)

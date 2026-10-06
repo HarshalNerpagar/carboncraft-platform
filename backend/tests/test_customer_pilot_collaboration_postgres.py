@@ -221,8 +221,11 @@ async def test_private_reply_cannot_submit_commercial_actions(pilot):
     async with async_session_maker() as db:
         await staff.create(db, cid, actor, 'draft', 'Please collect payment', uuid4().hex)
         job = await staff.claim(db)
-        assert (await staff.complete(db, UUID(job['id']), job['lease_token'], {
-            'answer': 'Done', 'draft': 'Payment collected', 'next_actions': [], 'payment_offer': True}))['status'] == 'failed'
+        invalid = {'answer': 'Done', 'draft': 'Payment collected', 'next_actions': [], 'payment_offer': True}
+        assert (await staff.complete(db, UUID(job['id']), job['lease_token'], invalid))['status'] == 'queued'
+        retry = await staff.claim(db)
+        assert retry['id'] == job['id'] and 'extra_forbidden' in retry['prompt']
+        assert (await staff.complete(db, UUID(retry['id']), retry['lease_token'], invalid))['status'] == 'failed'
         assert await db.scalar(select(func.count()).select_from(Message).where(Message.conversation_id == cid)) == 1
     assert not pilot.sent
 
@@ -260,3 +263,20 @@ async def test_private_draft_uses_verified_order_amounts(pilot):
         assert row.result['draft'] == 'Your order total is ₹3,899. Received: ₹1,400. Remaining: ₹2,499.'
         assert (await staff.send(db, cid, actor, row.id, row.result['draft']))['status'] == 'sent'
     assert len(pilot.sent) == 1
+
+
+async def test_private_schema_repair_finishes_original_request_without_customer_effects(pilot):
+    cid, actor = await prepare_chat(pilot)
+    async with async_session_maker() as db:
+        entry = await staff.create(db, cid, actor, 'draft', 'Draft the official website address.', uuid4().hex)
+        job = await staff.claim(db)
+        assert (await staff.complete(db, UUID(job['id']), job['lease_token'], {'answer': 'Website'}))['status'] == 'queued'
+        retry = await staff.claim(db)
+        assert retry['id'] == entry['id'] and 'reply_schema' in retry['prompt']
+        assert (await staff.complete(db, UUID(retry['id']), retry['lease_token'], {
+            'answer': 'Ready for review.', 'draft': 'Visit {{website}}.', 'next_actions': []}))['status'] == 'ready'
+        row = await db.get(Entry, UUID(entry['id']))
+        assert row.result['draft'] == 'Visit https://carboncraft.in.'
+        assert len(row.result['_preparation_recovery']) == 1
+        assert (await staff.overview(db, cid, actor))['owner'] == 'pilot'
+    assert not pilot.sent

@@ -25,6 +25,21 @@ def reject(message):
     raise HTTPException(409, message)
 
 
+class PaymentEvidenceError(HTTPException):
+    def __init__(self, reason):
+        self.reason = reason
+        messages = {
+            'affirmative_not_bound_to_payment_question': 'Mira could not connect the customer’s acceptance to the payment question in the chat. Retry preparation to review that question; another customer confirmation is not required.',
+            'incomplete_customer_burst': 'The customer’s messages changed or were not all included. Retry preparation so Mira reviews the complete latest request.',
+            'quote_superseded_or_wrong': 'The saved proposal refers to an older price. Retry preparation using the latest quoted total and advance.',
+            'quote_terms_changed': 'The proposed card or service differs from the quoted terms. Review which terms the customer accepted.',
+            'unsupported_or_delayed_customer_message': 'The payment decision includes a media or delayed message that needs review. Ask Mira to review the latest chat before preparing payment.',
+            'unresolved_reply_target': 'The message the customer replied to could not be loaded. Its payment context needs to be recovered.',
+            'customer_quoted_other_offer': 'The customer replied to a different price or service. Establish which offer they want before sending payment.',
+        }
+        super().__init__(409, messages.get(reason, 'The current quoted total and advance could not be verified. Ask Mira to review the latest terms.'))
+
+
 async def context(db, conv, session):
     """The latest customer burst, even when Mira already replied unnecessarily.
 
@@ -57,7 +72,7 @@ async def binding(db, conv, session, decision):
     decision = PaymentDecision.model_validate(decision)
     validated, reason = await validate_payment_decision(db, conv, session, None, decision, None, context=evidence)
     if not validated:
-        reject('The agreed terms and complete customer request need review. Nothing was sent.')
+        raise PaymentEvidenceError(reason)
     return evidence['quote'], validated['evidence']
 
 

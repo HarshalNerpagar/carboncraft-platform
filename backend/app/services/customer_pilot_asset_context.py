@@ -95,10 +95,14 @@ async def history(db, conv, *, excluding_run=None, cutoff=None):
     from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
     entries = await db.scalars(select(Entry).join(Session, Session.id == Entry.session_id).where(
         Session.conversation_id.in_(conversations), Entry.status.in_(['sending', 'unknown']),
-        Entry.result['resource_id'].astext.is_not(None)))
+        or_(Entry.result['resource_id'].astext.is_not(None),
+            Entry.result['attachment']['kind'].astext == 'gallery')))
     for entry in entries:
-        key = (entry.result or {}).get('resource_id')
-        if key in resources and (not cutoff or entry.created_at >= cutoff):
+        value = entry.result or {}
+        attachment = value.get('attachment') or {}
+        key = value.get('resource_id') or (attachment.get('source_id') if attachment.get('kind') == 'gallery' else None)
+        key = sample_resource.get(key, key)
+        if (key in resources or key in assets) and (not cutoff or entry.created_at >= cutoff):
             retain(key, 'unknown')
     return result
 

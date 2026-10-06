@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:inbox-scroll": "node tests/inbox-scroll.mjs",
+    "test:mira-recovery": "node tests/mira-recovery.mjs",
     "test:build-config": "node tests/build-config.mjs",
     "test:lead-desk": "node tests/lead-desk.mjs"
   },

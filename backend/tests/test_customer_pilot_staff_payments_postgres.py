@@ -84,7 +84,12 @@ async def prepare(pilot, cid, actor, *, kind='explicit_request', order_number=No
             'payment_decision': decision}
         if override:
             override(reply)
-        assert await staff.complete(db, UUID(job['id']), job['lease_token'], reply) == {'status': expected_status}
+        outcome = await staff.complete(db, UUID(job['id']), job['lease_token'], reply)
+        if outcome['status'] == 'queued' and expected_status == 'needs_information':
+            retry = await staff.claim(db)
+            assert retry['id'] == job['id'] and 'preparation_recovery' in retry['prompt']
+            outcome = await staff.complete(db, UUID(retry['id']), retry['lease_token'], reply)
+        assert outcome == {'status': expected_status}
         return UUID(entry['id'])
 
 
@@ -293,3 +298,64 @@ async def test_private_review_native_payment_and_verified_receipt_form_end_to_en
         assert (await db.get(Conversation, cid)).assigned_to_id == author.id
         assert await db.scalar(select(func.count()).select_from(Order).where(Order.conversation_id == cid)) == 1
     assert len(pilot.sent) == 3
+
+
+@pytest.mark.parametrize('guard', [None, 'customer', 'other_chat', 'future', 'failed', 'not_latest', 'omitted_question', 'missing_burst'])
+async def test_staff_payment_question_binds_full_acceptance_burst(pilot, monkeypatch, guard):
+    cid, actor, source, mid = await chat(pilot, monkeypatch, words='How long does it take?', formal=True, pickup=True)
+    async with async_session_maker() as db:
+        question = Message(id=uuid4(), conversation_id=cid, sender_type=SenderType.AGENT,
+            agent_id=actor.id, message_type=MessageType.TEXT, created_at=live.now(),
+            content='We estimate 7–10 days. If that works, shall I send the advance QR?')
+        db.add(question); await db.commit(); qid = question.id
+    await pilot.incoming(cid, 'Yeah')
+    await pilot.incoming(cid, "But don't disappoint me with the output")
+    await pilot.incoming(cid, 'If it is good I will refer my family')
+    async with async_session_maker() as db:
+        q = await db.get(Message, qid)
+        if guard == 'customer': q.sender_type = SenderType.CUSTOMER
+        if guard == 'other_chat':
+            other, _ = await prepare_chat(pilot)
+            q.conversation_id = other
+        if guard == 'future': q.created_at = live.now() + timedelta(seconds=5)
+        if guard == 'failed': q.failed_at = live.now()
+        if guard == 'not_latest':
+            db.add(Message(id=uuid4(), conversation_id=cid, sender_type=SenderType.AGENT,
+                agent_id=actor.id, message_type=MessageType.TEXT, created_at=q.created_at+timedelta(microseconds=1),
+                content='Is the design correct?'))
+        await db.commit()
+    def override(reply):
+        reply['payment_decision']['payment_question_message_id'] = None if guard == 'omitted_question' else str(qid)
+        if guard == 'missing_burst': reply['payment_decision']['message_ids'].pop()
+    eid = await prepare(pilot, cid, actor, kind='accept_offer', override=override,
+        expected_status='needs_information' if guard else 'ready')
+    async with async_session_maker() as db:
+        row = await db.get(Entry, eid)
+        if not guard:
+            assert row.result['action_preview']['amount_inr'] == '1400'
+            assert row.result['action_preview']['total_inr'] == '4899'
+            assert row.result['action_preview']['evidence']['payment_question_message_id'] == str(qid)
+        elif guard in {'omitted_question', 'not_latest', 'failed', 'missing_burst'}:
+            assert row.result['preparation_failure']['stage'] == 'payment_evidence'
+            assert 'agreed terms and complete' not in row.result['answer']
+        assert await db.scalar(select(func.count()).select_from(Payment).join(Order).where(Order.conversation_id == cid)) == 0
+
+
+async def test_private_binding_repair_reuses_request_and_never_sends(pilot, monkeypatch):
+    cid, actor, source, mid = await chat(pilot, monkeypatch, words='Yeah', formal=True)
+    async with async_session_maker() as db:
+        entry = await staff.create(db, cid, actor, 'draft', 'Send the payment QR', uuid4().hex)
+        job = await staff.claim(db)
+        value = {'answer': 'Prepare QR', 'draft': '', 'next_actions': [],
+            'action_request': {'kind': 'send_advance_request', 'order_number': None, 'amount_paise': None},
+            'payment_decision': {'kind': 'accept_offer', 'quote_run_id': str(uuid4()), 'message_ids': [str(mid)]}}
+        assert await staff.complete(db, UUID(job['id']), job['lease_token'], value) == {'status': 'queued'}
+        retry = await staff.claim(db)
+        assert retry['id'] == entry['id']
+        assert 'quote_superseded_or_wrong' in retry['prompt']
+        value['payment_decision']['quote_run_id'] = str(source)
+        assert await staff.complete(db, UUID(retry['id']), retry['lease_token'], value) == {'status': 'ready'}
+        row = await db.get(Entry, UUID(entry['id']))
+        assert len(row.result['_preparation_recovery']) == 1
+        assert row.result['action_preview']['amount_inr'] == '1000'
+    assert not pilot.sent

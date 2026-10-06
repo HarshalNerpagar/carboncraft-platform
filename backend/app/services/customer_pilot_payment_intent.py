@@ -170,6 +170,21 @@ async def validate_payment_decision(db, conv, session, run, decision, proposed_q
     from app.services.customer_pilot_turns import closing_ack
     affirmative_only = all(closing_ack(m['text']) for m in context['customer_messages'])
     source_sent = datetime.fromisoformat(quoted['sent_at'])
+    # The commercial quote and the actual payment question are different facts.
+    # Staff may rephrase the question without creating another structured quote.
+    # Mira interprets meaning; the gateway checks speaker, identity and chronology.
+    question_id = decision.payment_question_message_id or quoted['quote_message_id']
+    question = None
+    if decision.kind == 'accept_offer' or affirmative_only:
+        question = await db.get(Message, UUID(question_id))
+        if (not question or question.conversation_id != conv.id
+            or question.sender_type not in {SenderType.AI, SenderType.AGENT}
+            or question.message_type != MessageType.TEXT or not (question.content or '').strip()
+            or question.created_at < source_sent
+            or question_id not in {m['id'] for m in context['review_messages']}
+            or (question.failed_at and not (question.delivered_at or question.read_at))
+            or (not decision.payment_question_message_id and not quoted['payment_question'])):
+            return None, 'affirmative_not_bound_to_payment_question'
     for item in context['customer_messages']:
         m = await db.get(Message, UUID(item['id']))
         if (m.message_type != MessageType.TEXT or not (m.content or '').strip()
@@ -189,14 +204,15 @@ async def validate_payment_decision(db, conv, session, run, decision, proposed_q
             if target_run and not same_quote_spec(target_run.quote.get('spec'), QuoteSpec.model_validate(quoted['spec'])):
                 return None, 'customer_quoted_other_offer'
         if decision.kind == 'accept_offer' or affirmative_only:
-            targets_offer = bool(target and str(target.id) == quoted['quote_message_id'])
-            if not quoted['payment_question'] or not (targets_offer or (
-                not target and context['latest_seller_message_id'] == quoted['quote_message_id'])):
+            targets_offer = bool(target and str(target.id) == question_id)
+            if question.created_at >= m.created_at or not (targets_offer or (
+                not target and context['latest_seller_message_id'] == question_id)):
                 return None, 'affirmative_not_bound_to_payment_question'
     source = await db.get(Run, UUID(quoted['quote_run_id']))
     prepared = (source.proposal or {}).get('_payment_offer') or {'quote': quoted['spec'], 'address': None, 'mechanism': 'native'}
     return {'source': source, 'prepared': prepared,
         'evidence': {'kind': decision.kind, 'quote_run_id': quoted['quote_run_id'],
+            'payment_question_message_id': question_id if question else None,
             'quote_message_id': quoted['quote_message_id'], 'customer_message_ids': actual,
             'review_message_ids': [m['id'] for m in context['review_messages']],
             'authorization_expires_at': context['authorization_expires_at'],
