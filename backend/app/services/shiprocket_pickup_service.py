@@ -499,6 +499,17 @@ def courier_priority(name):
         if normalized.startswith(family)), len(PREFERRED_COURIERS))
 
 
+def is_air_courier(row):
+    # Request Air upstream and independently validate the returned mode. A
+    # fast ETA or brand name alone is not evidence of air service.
+    mode = str(row.get('mode', '')).strip().casefold()
+    surface = row.get('is_surface')
+    non_surface = surface is None or surface is False or type(surface) is int and surface == 0 \
+        or isinstance(surface, str) and surface.strip().casefold() in {'0', 'false'}
+    name = str(row.get('courier_name') or '').casefold()
+    return mode in {'1', 'air'} and non_surface and 'surface' not in name
+
+
 def choose_courier(response, max_rate):
     data = response.get('data') or {}
     rows = data.get('available_courier_companies')
@@ -508,6 +519,8 @@ def choose_courier(response, max_rate):
     preferred_over_budget = False
     for row in rows:
         try:
+            if not is_air_courier(row):
+                continue
             rate = Decimal(str(row.get('rate')))
             eta = float(row.get('estimated_delivery_days') or row.get('etd_hours', 0) / 24)
             courier_id = int(row['courier_company_id'])
@@ -535,7 +548,7 @@ def choose_courier(response, max_rate):
         # bypass the founder's carrier preference or the configured price cap.
         raise PickupProviderError('preferred_rate_limit')
     if not options:
-        raise PickupProviderError('no_courier')
+        raise PickupProviderError('no_air_courier')
     _, _, _, courier_id, name = min(options)
     return dict(courier_id=courier_id, courier=name)
 
@@ -789,7 +802,8 @@ async def process_due(limit=20):
                 intent.state = 'review_unknown' if state == 'unknown' else 'login_required' if state == 'login_required' else 'review_required'
                 intent.error = {'unknown': 'Courier response is uncertain; reconciliation is required.',
                     'login_required': 'Courier account reconnection is required.', 'no_courier': 'No suitable forward courier was available within the pickup rate limit.',
-                    'preferred_rate_limit': 'Preferred couriers are serviceable but exceed the pickup rate limit. Team review is required.'}.get(state, 'Courier data needs team review.')
+                    'preferred_rate_limit': 'Preferred air couriers are serviceable but exceed the pickup rate limit. Team review is required.',
+                    'no_air_courier': 'No eligible air courier is available within the pickup rate limit. Team review is required.'}.get(state, 'Courier data needs team review.')
                 intent.lease_until = None
                 intent.next_run_at = now() + timedelta(minutes=2) if state == 'unknown' else None
                 await db.commit()

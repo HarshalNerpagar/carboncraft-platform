@@ -203,3 +203,31 @@ all are healthy and Mira's host workers resumed. No migration or provider mutati
 was needed. Production enrolment remains disabled pending the broader pilot review.
 Private deployment/rollback evidence is under
 `output/shiprocket-courier-priority-20261007/` and stays outside Git.
+
+## Air-only selection
+
+Founder follow-up: select air, never surface, for new forward pickup courier
+selection. The existing DTDC → Delhivery → Blue Dart preference now applies only
+to eligible air services; fallback couriers must also be air. When no eligible
+air service remains, the request pauses for review instead of using surface.
+The current rate cap and preference-over-budget review are preserved.
+
+The external serviceability GET now sends `mode=Air`, documented in
+[Shiprocket's official serviceability request](https://www.postman.com/shiprocketdev/shiprocket-dev-s-public-workspace/request/430dqxn/check-courier-serviceability).
+The selector independently requires returned mode `1` or `Air`, rejects any
+surface declaration/name and rejects unknown or conflicting transport metadata.
+A fast ETA, low price or brand name alone cannot establish air service. Actual
+account responses confirm air rows have mode 1 and is_surface=false, while
+surface rows have mode 0 and is_surface=true. No existing courier is cancelled
+or reassigned by this selection change.
+
+Immutable overlay:
+`sha256:42f5f1a33d6557e34f79537adc8fc86c92cddca119f8e9cee30b1ebc0195ba72`.
+68 exact-image pickup PostgreSQL/API checks passed, including air-query forwarding,
+surface/unknown/conflicting metadata, surface-only review and another-air fallback.
+A real read-only 422003 → 422003 check selected DTDC Air 500gm, mode 1,
+is_surface=false, without creating a shipment. Schema/checkout/pickup checks
+passed before/after the shared-lock release; both changed source hashes match
+API/queue/scheduler, all three are healthy and Mira workers resumed. No migration
+or fulfilment mutation was required. Private release evidence is under
+`output/shiprocket-air-only-20261007/` and remains outside Git.

@@ -18,6 +18,15 @@ preserving Next hydration and screenshot previews; public analytics are preserve
 
 `SR_FORWARD_PICKUP_ENABLED=false`; `SR_FORWARD_PICKUP_TRIAL_ENABLED=true`.
 
+Latest founder direction is **air only**: DTDC Air → Delhivery Air → Blue Dart Air,
+then other eligible air services. Surface/unknown/conflicting modes are excluded;
+no eligible air option pauses for review. Serviceability requests send mode=Air.
+Current API/queue/scheduler image:
+`sha256:42f5f1a33d6557e34f79537adc8fc86c92cddca119f8e9cee30b1ebc0195ba72`.
+68 exact-image checks and real read-only DTDC Air 500gm selection passed;
+release checks and both deployed source hashes are verified. No rebooking occurred.
+
+
 Courier preference is now DTDC → Delhivery → Blue Dart, then other eligible
 forward couriers only when the preferred brands are not serviceable. ETA and price
 break ties within a brand; serviceable preferred brands over the rate cap require

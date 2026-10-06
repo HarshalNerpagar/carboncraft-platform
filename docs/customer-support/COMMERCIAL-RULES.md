@@ -31,8 +31,10 @@ Founder selected **“Any time while the WhatsApp window is open”** for unsoli
 ## Forward pickup courier preference
 
 Founder-directed preference for Shiprocket customer-to-workshop collection:
-**DTDC → Delhivery → Blue Dart**. Other eligible forward couriers are fallback
-choices when these preferred brands are not serviceable for the route. This is
+**DTDC Air → Delhivery Air → Blue Dart Air**. Only air services may be
+selected; surface is not an automatic fallback. Other eligible air couriers are
+fallback choices when these preferred air services are not serviceable for the
+route. If no eligible air service is available, pause for team review. This is
 an operational preference, not a promise of arrival or a new customer fee.
 The [pickup implementation record](../implementation/shiprocket-forward-pickup-repair-2026-10-06.md)
 separately documents ETA/price tie-breaking and existing rate-limit controls.

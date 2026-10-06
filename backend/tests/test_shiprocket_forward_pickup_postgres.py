@@ -49,7 +49,7 @@ class Provider:
             'verified': action == 'verify' and self.verify_state == 'verified'}
 
     async def couriers(self, *args):
-        return {'data': {'available_courier_companies': [dict(courier_company_id=7, courier_name='Synthetic Fast',
+        return {'data': {'available_courier_companies': [dict(courier_company_id=7, courier_name='Synthetic Fast', mode=1,
             rate=120, estimated_delivery_days='3', pickup_availability='1')]}}
 
     async def create_order(self, payload):
@@ -324,10 +324,10 @@ async def test_http_success_application_error_is_rejected():
 
 
 async def test_courier_policy_prefers_speed_under_cap():
-    rows = [dict(courier_company_id=1, courier_name='Slow', rate=99, estimated_delivery_days='5'),
-        dict(courier_company_id=2, courier_name='Fast', rate=150, estimated_delivery_days='2'),
-        dict(courier_company_id=3, courier_name='India Post', rate=70, estimated_delivery_days='1'),
-        dict(courier_company_id=4, courier_name='Costly', rate=450, estimated_delivery_days='1')]
+    rows = [dict(courier_company_id=1, courier_name='Slow', mode=1, rate=99, estimated_delivery_days='5'),
+        dict(courier_company_id=2, courier_name='Fast', mode=1, rate=150, estimated_delivery_days='2'),
+        dict(courier_company_id=3, courier_name='India Post', mode=1, rate=70, estimated_delivery_days='1'),
+        dict(courier_company_id=4, courier_name='Costly', mode=1, rate=450, estimated_delivery_days='1')]
     assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 2
     for row in rows:
         row['pickup_availability'] = '0'
@@ -336,11 +336,11 @@ async def test_courier_policy_prefers_speed_under_cap():
 
 def preferred_courier_options():
     return [
-        dict(courier_company_id=1, courier_name='DTDC Surface', rate=120, estimated_delivery_days='5', rating=1),
-        dict(courier_company_id=2, courier_name='DTDC Air 500gm', rate=180, estimated_delivery_days='3', rating=1),
-        dict(courier_company_id=3, courier_name='Delhivery Air', rate=110, estimated_delivery_days='2', rating=4),
-        dict(courier_company_id=4, courier_name='Blue Dart Air', rate=240, estimated_delivery_days='1', rating=5),
-        dict(courier_company_id=5, courier_name='Other Fast Courier', rate=80, estimated_delivery_days='1', rating=5),
+        dict(courier_company_id=1, courier_name='DTDC Surface', mode=0, is_surface=True, rate=120, estimated_delivery_days='5', rating=1),
+        dict(courier_company_id=2, courier_name='DTDC Air 500gm', mode=1, is_surface=False, rate=180, estimated_delivery_days='3', rating=1),
+        dict(courier_company_id=3, courier_name='Delhivery Air', mode=1, is_surface=False, rate=110, estimated_delivery_days='2', rating=4),
+        dict(courier_company_id=4, courier_name='Blue Dart Air', mode=1, is_surface=False, rate=240, estimated_delivery_days='1', rating=5),
+        dict(courier_company_id=5, courier_name='Other Fast Courier', mode=1, rate=80, estimated_delivery_days='1', rating=5),
     ]
 
 
@@ -371,14 +371,51 @@ async def test_preferred_couriers_over_budget_pause_instead_of_using_other_carri
 
 async def test_speed_ties_within_dtdc_choose_lower_rate():
     rows = preferred_courier_options()
-    rows[0]['estimated_delivery_days'] = '3'
+    rows[0].update(courier_name='DTDC Air 1kg', mode=1, is_surface=False, estimated_delivery_days='3')
     assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 1
 
 
-@pytest.mark.parametrize('name', ['Blue Dart Surface', 'BLUEDART Air', 'Blue-Dart Air'])
+@pytest.mark.parametrize('name', ['Blue Dart Air', 'BLUEDART Air', 'Blue-Dart Air'])
 async def test_blue_dart_name_variants_precede_other_fast_couriers(name):
     rows = [preferred_courier_options()[3] | {'courier_name': name}, preferred_courier_options()[4]]
     assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 4
+
+
+@pytest.mark.parametrize('changes', [
+    {'mode': 0}, {'mode': 'Surface'}, {'mode': None}, {'mode': True},
+    {'is_surface': True}, {'is_surface': '1'}, {'is_surface': 1.0},
+    {'courier_name': 'DTDC Surface', 'mode': 1},
+])
+async def test_surface_unknown_or_conflicting_mode_cannot_win_by_brand_price_or_speed(changes):
+    rows = preferred_courier_options()
+    candidate = rows[1] | {'rate': 50, 'estimated_delivery_days': '1'} | changes
+    assert flow.choose_courier({'data': {'available_courier_companies': [candidate, rows[2]]}}, 400)['courier_id'] == 3
+
+
+async def test_surface_only_route_pauses_instead_of_booking():
+    rows = [row | {'mode': 0, 'is_surface': True} for row in preferred_courier_options()]
+    with pytest.raises(PickupProviderError) as error:
+        flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)
+    assert error.value.state == 'no_air_courier'
+
+
+async def test_only_surface_preferred_services_do_not_block_another_air_courier():
+    rows = preferred_courier_options()
+    rows = [row | {'mode': 0, 'is_surface': True, 'rate': 450} for row in rows[:4]] + rows[4:]
+    assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 5
+
+
+async def test_serviceability_query_requests_air_forward_route(monkeypatch):
+    from app.integrations.shiprocket_pickup_client import ShiprocketPickupClient
+    provider = ShiprocketPickupClient()
+    recorded = {}
+    async def request(method, path, *, params):
+        recorded.update(params)
+        return {'data': {'available_courier_companies': []}}
+    monkeypatch.setattr(provider, 'request', request)
+    await provider.couriers(ADDRESS, flow.DEFAULT_PARCEL)
+    assert recorded['mode'] == 'Air' and recorded['is_return'] == 0
+    assert recorded['pickup_postcode'] == ADDRESS['pincode'] and recorded['delivery_postcode'] == '422003'
 
 
 async def test_concurrent_confirm_and_worker_claims_do_not_duplicate(setup):
@@ -444,7 +481,7 @@ async def test_pre_send_copy_and_malformed_courier_row_do_not_claim_success(setu
     async with async_session_maker() as db:
         intent = await db.get(Intent, setup.id)
         assert 'sent to' not in flow.view(intent)['message'].lower()
-    good = dict(courier_company_id=7, courier_name='Synthetic Fast', rate=120, estimated_delivery_days='3', pickup_availability='0')
+    good = dict(courier_company_id=7, courier_name='Synthetic Fast', mode=1, rate=120, estimated_delivery_days='3', pickup_availability='0')
     chosen = flow.choose_courier({'data': {'available_courier_companies': [good | {'rate': None}, good | {'rate': 'NaN'}, good]}}, 400)
     assert chosen['courier_id'] == 7
 
