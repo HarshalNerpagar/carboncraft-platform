@@ -136,3 +136,5 @@ from app.models.order_pickup import OrderPickupTask
 from app.models.customer_pilot_collaboration import PilotStaffEntry
 
 from app.models.dtdc_pickup import DtdcPickupAttempt
+
+from app.models.shiprocket_pickup import ShiprocketPickupIntent, ShiprocketPickupStep, ShiprocketOtpReservation

@@ -368,6 +368,28 @@ async def _order_from_card_token(db: AsyncSession, token: Optional[str], brand: 
     return order
 
 
+async def _forward_pickup_token(db, order):
+    """Read an existing collection invitation; GET cannot enrol or book."""
+    from app.models.shiprocket_pickup import ShiprocketPickupIntent
+    from app.services.shiprocket_pickup_service import token_for
+    intent = await db.scalar(select(ShiprocketPickupIntent).where(ShiprocketPickupIntent.order_id == order.id))
+    return token_for(intent) if intent else None
+
+
+async def _guard_confirmed_collection_address(db, order, updates):
+    """Keep a confirmed inbound address stable while provider requests are running."""
+    if not order.pickup_requested or not any(str(value or "").strip()
+            and str(value).strip() != str(getattr(order, field, "") or "").strip()
+            for field, value in updates.items()):
+        return
+    from app.models.shiprocket_pickup import ShiprocketPickupIntent
+    await db.scalar(select(Order.id).where(Order.id == order.id).with_for_update())
+    intent = await db.scalar(select(ShiprocketPickupIntent).where(
+        ShiprocketPickupIntent.order_id == order.id).with_for_update())
+    if intent and intent.confirmed_at and intent.state not in {"completed", "cancelled"}:
+        raise HTTPException(409, "Your collection address is already confirmed. Contact the team before changing it.")
+
+
 # Per-brand WhatsApp template name for the card-details link. Meta locks a deleted
 # template's name for ~4 weeks, so CarbonCraft uses a versioned name while
 # MetalExpress keeps the original. Each must be UTILITY category with the SAME
@@ -1222,6 +1244,12 @@ async def complete_order_details(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    address = " ".join(p for p in [data.shippingAddress, data.shippingAddress2] if p).strip()
+    await _guard_confirmed_collection_address(db, order, {
+        "shipping_name": data.customerName, "shipping_phone": data.whatsappNumber,
+        "shipping_address": address, "shipping_city": data.shippingCity,
+        "shipping_state": data.shippingState, "shipping_pincode": data.shippingPincode})
+
     if data.whatsappNumber:
         try:
             normalized_phone = normalize_phone_for_db(data.whatsappNumber)
@@ -1235,7 +1263,6 @@ async def complete_order_details(
         order.shipping_name = data.customerName
         if order.customer and (not order.customer.name or order.customer.name == "Customer"):
             order.customer.name = data.customerName
-    address = " ".join(p for p in [data.shippingAddress, data.shippingAddress2] if p).strip()
     if address:
         order.shipping_address = address
     if data.shippingCity:
@@ -1295,6 +1322,7 @@ async def complete_order_details(
         "success": True,
         "order_number": order.order_number,
         "message": "Details saved",
+        "pickup_token": await _forward_pickup_token(db, order),
     }
 
 
@@ -1342,6 +1370,7 @@ async def card_link_info(
         "shipping_phone": _clean(order.shipping_phone),
         "already_submitted": order.card_details_submitted_at is not None,
         "locked": locked,
+        "pickup_token": await _forward_pickup_token(db, order),
     }
 
 
@@ -1378,6 +1407,11 @@ async def submit_card_details(
                 data.shippingPhone = normalize_phone_for_db(data.shippingPhone)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    await _guard_confirmed_collection_address(db, order, {
+        "shipping_name": data.shippingName, "shipping_phone": data.shippingPhone,
+        "shipping_address": data.shippingAddress, "shipping_city": data.shippingCity,
+        "shipping_state": data.shippingState, "shipping_pincode": data.shippingPincode})
 
     if data.nameOnCard and data.nameOnCard.strip():
         order.name_on_card = data.nameOnCard.strip()
@@ -1424,7 +1458,8 @@ async def submit_card_details(
         order_number=order.order_number,
         brand=brand.slug,
     )
-    return {"success": True, "order_number": order.order_number, "message": "Order details saved"}
+    return {"success": True, "order_number": order.order_number, "message": "Order details saved",
+            "pickup_token": await _forward_pickup_token(db, order)}
 
 
 @router.post("/payment-screenshot")

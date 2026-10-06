@@ -3,6 +3,7 @@
 import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { UAE_EMIRATES } from "@/lib/market";
 import { useParams } from "next/navigation";
+import ForwardPickupForm from '@/components/shipping/ForwardPickupForm';
 
 /**
  * CarbonCraft — self-serve "Complete your order" page.
@@ -72,6 +73,7 @@ type Boot = {
   already_submitted?: boolean;
   locked?: boolean;
   message?: string;
+  pickup_token?: string | null;
 };
 
 type Form = {
@@ -156,6 +158,7 @@ export default function CompleteOrderPage() {
   const [proofPreview, setProofPreview] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [pickupToken, setPickupToken] = useState<string | null>(null);
 
   const isUae = boot?.market === "AE" || boot?.shipping_country === "AE";
   const collectProof = !!boot?.collect_payment_proof && !isUae;
@@ -175,6 +178,8 @@ export default function CompleteOrderPage() {
         const d: Boot = await r.json();
         if (!on) return;
         setBoot(d);
+        setPickupToken(d.pickup_token || null);
+        if (d.already_submitted && d.pickup_token) setPhase('done');
         const yy = String(new Date().getFullYear() % 100).padStart(2, "0");
         setForm((f) => ({
           ...f,
@@ -250,6 +255,7 @@ export default function CompleteOrderPage() {
         setErr(d?.message || "Could not save your details. Please try again.");
         return;
       }
+      setPickupToken(d.pickup_token || boot?.pickup_token || null);
 
       // QR orders: upload the payment screenshot. Details are already saved, so a
       // failed upload doesn't lose the order — surface it for a retry.
@@ -352,6 +358,7 @@ export default function CompleteOrderPage() {
             Back to CarbonCraft <Arrow />
           </a>
         </div>
+        {pickupToken && <div className="mt-6 rounded-3xl border border-neutral-200 bg-white p-6 shadow-sm"><ForwardPickupForm token={pickupToken} /></div>}
       </Shell>
     );
   }

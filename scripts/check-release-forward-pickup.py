@@ -1,0 +1,45 @@
+"""Read-only pickup schema/route preflight from the actual immutable image."""
+import argparse
+import json
+import os
+import subprocess
+import tempfile
+
+CHECK = r'''
+import asyncio,json
+from sqlalchemy import text
+from app.core.database import async_session_maker,engine
+from app.models.shiprocket_pickup import ShiprocketPickupIntent,ShiprocketPickupStep,ShiprocketOtpReservation
+from app.api.website.forward_pickups import router
+from app.services.shiprocket_pickup_service import view
+async def main():
+ async with async_session_maker() as db:
+  await db.execute(text('SET TRANSACTION READ ONLY'))
+  for model in (ShiprocketPickupIntent,ShiprocketPickupStep,ShiprocketOtpReservation):
+   actual=set((await db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=:name"),{'name':model.__tablename__})).scalars())
+   assert set(model.__table__.columns.keys()) <= actual, 'Incomplete pickup schema: '+model.__tablename__
+  indexes=set((await db.execute(text("SELECT indexname FROM pg_indexes WHERE tablename='shiprocket_pickup_intents'"))).scalars())
+  assert 'uq_shiprocket_pickup_active_trial' in indexes
+  constraints=set((await db.execute(text("SELECT conname FROM pg_constraint WHERE conrelid='shiprocket_pickup_steps'::regclass AND contype='u'"))).scalars())
+  assert 'uq_shiprocket_pickup_step' in constraints
+ assert any(route.path.endswith('/otp/verify') for route in router.routes)
+ await engine.dispose()
+ print(json.dumps({'forward_pickup_schema':'ok','token_routes':True,'database_read_only':True}))
+asyncio.run(main())
+'''
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image')
+    args = parser.parse_args()
+    container = json.loads(subprocess.check_output(['docker','inspect','carboncraft_backend'],text=True))[0]
+    values = container['Config']['Env']
+    if any('\n' in value or '\r' in value for value in values):
+        raise SystemExit('Multiline environment cannot be represented safely')
+    with tempfile.NamedTemporaryFile(mode='w',prefix='cc-pickup-preflight-',suffix='.env') as env:
+        os.chmod(env.name,0o600)
+        env.write('\n'.join(values)+'\n');env.flush()
+        result = subprocess.run(['docker','run','--rm','-i','--network','container:carboncraft_backend',
+            '--env-file',env.name,'--entrypoint','python',args.image,'-'],input=CHECK,text=True)
+    raise SystemExit(result.returncode)

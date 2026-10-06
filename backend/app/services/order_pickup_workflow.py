@@ -60,6 +60,9 @@ async def sync_order(db, order):
         # Never automatically retry a send whose provider outcome was uncertain.
         if task.notice_state != 'unknown':
             task.notice_state, task.notice_provider_id = None, None
+    # Feature-gated prospective enrolment; never books or sends an OTP here.
+    from app.services.shiprocket_pickup_service import ensure_order_intent
+    await ensure_order_intent(db, order)
     return task
 
 
@@ -76,6 +79,11 @@ async def notify(db, order, task):
     from app.utils.phone import to_wa_send_number
     from app.models.conversation import ConversationChannel
     if task.notice_state or task.status not in {'awaiting_address', 'verify_address'} or not eligible(order):
+        return
+    from app.models.shiprocket_pickup import ShiprocketPickupIntent
+    if await db.scalar(select(ShiprocketPickupIntent.id).where(ShiprocketPickupIntent.order_id == order.id)):
+        # The existing secure order form contains the self-service pickup phase.
+        # Do not tell an automatically enrolled customer to wait for a staff call.
         return
     conv = await db.scalar(select(Conversation).join(Channel, Channel.id == Conversation.channel_id).where(
         Conversation.customer_id == order.customer_id, Conversation.brand_id == order.brand_id,

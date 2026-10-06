@@ -298,6 +298,13 @@ class Settings(BaseSettings):
         description="Shiprocket tracking-webhook shared secret; validated against the "
         "inbound 'x-api-key' header (set the same value in Shiprocket Settings -> API -> Webhooks)",
     )
+    # Forward customer collections: production stays off until the invited trial passes.
+    sr_forward_pickup_enabled: bool = False
+    sr_forward_pickup_trial_enabled: bool = False
+    sr_forward_pickup_production_since: str = ""
+    sr_pickup_broker_url: str = ""
+    sr_pickup_broker_token: str = ""
+
     # Direct DTDC: opt-in, outward only. No production activation on deploy by default.
     dtdc_enabled: bool = False
     dtdc_api_key: str = ""

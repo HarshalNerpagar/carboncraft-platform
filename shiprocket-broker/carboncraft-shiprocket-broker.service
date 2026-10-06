@@ -1,0 +1,24 @@
+[Unit]
+Description=CarbonCraft private Shiprocket seller-session broker
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+WorkingDirectory=/usr/local/lib/carboncraft-shiprocket-broker
+ExecStart=/var/lib/carboncraft-shiprocket/venv/bin/python /usr/local/lib/carboncraft-shiprocket-broker/broker.py --bind 172.18.0.1 --port 8756
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/carboncraft-shiprocket
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

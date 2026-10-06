@@ -66,7 +66,8 @@ async def shiprocket_tracking(request: Request, db: AsyncSession = Depends(get_d
             from app.queue.client import enqueue
 
             for ev in events:
-                await enqueue("process_logistics_tracking_task", ev)
+                await enqueue("process_logistics_tracking_task", ev,
+                    verified=bool(settings.shiprocket_webhook_secret))
             return {"status": "queued", "count": len(events)}
         except Exception as e:
             logger.warning("Shiprocket webhook enqueue failed — processing inline", error=str(e))
@@ -76,6 +77,10 @@ async def shiprocket_tracking(request: Request, db: AsyncSession = Depends(get_d
     service = ShipmentService(db)
     for ev in events:
         try:
+            if settings.shiprocket_webhook_secret:
+                from app.services.shiprocket_pickup_service import apply_tracking
+                if await apply_tracking(db, ev):
+                    continue
             await service.apply_tracking_update(ev)
         except Exception as e:
             # Acknowledge (200) so Shiprocket doesn't hammer retries; the poll

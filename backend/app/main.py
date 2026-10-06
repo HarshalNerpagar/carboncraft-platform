@@ -285,6 +285,12 @@ async def validation_exception_handler(request, exc: RequestValidationError):
     """
     Custom handler for validation errors to provide better logging.
     """
+    if request.url.path.startswith("/api/v1/pickups/") or "/forward-pickups" in request.url.path:
+        # Courier codes and collection addresses must not enter generic error logs.
+        # Validation errors include raw input/body by default, including invalid OTPs.
+        return JSONResponse(status_code=422, content={"detail":
+            "Enter the six-digit courier code" if request.url.path.endswith("/otp/verify")
+            else "Check the pickup form fields and try again"})
     logger.error(
         "Request validation failed",
         path=str(request.url.path),

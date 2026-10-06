@@ -144,7 +144,7 @@ export default function RootLayout({
         {GA_ID && (
           <>
             <Script id="ga-init" strategy="beforeInteractive">
-              {`if (!location.pathname.startsWith("/delivery/address/")) {
+              {`if (!/^\\/(?:delivery\\/address|pickup\\/forward|card-details)\\//.test(location.pathname)) {
 window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 // The hosting layer can install this same Google tag before the app starts.
@@ -167,7 +167,7 @@ window.dispatchEvent(new Event('cc:ga-ready'));
         {META_PIXEL_ID && (
           <>
             <Script id="meta-pixel" strategy="beforeInteractive">
-              {`if (!location.pathname.startsWith("/delivery/address/")) {
+              {`if (!/^\\/(?:delivery\\/address|pickup\\/forward|card-details)\\//.test(location.pathname)) {
 !function(f,b,e,v,n,t,s)
 {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};

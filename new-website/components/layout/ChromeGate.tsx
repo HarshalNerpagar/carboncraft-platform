@@ -13,5 +13,6 @@ export function ChromeGate({ children }: { children: React.ReactNode }) {
   if (pathname?.startsWith("/checkout")) return null;
   if (pathname?.startsWith("/card-details/")) return null;
   if (pathname?.startsWith("/delivery/address/")) return null;
+  if (pathname?.startsWith("/pickup/forward/")) return null;
   return <>{children}</>;
 }

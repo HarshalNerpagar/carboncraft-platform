@@ -28,3 +28,6 @@ website_router.include_router(qualification_links_router)
 
 from app.api.website.dtdc import router as dtdc_router
 website_router.include_router(dtdc_router)
+
+from app.api.website.forward_pickups import router as forward_pickups_router
+website_router.include_router(forward_pickups_router)

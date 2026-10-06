@@ -56,10 +56,15 @@ async def pickups(db=Depends(get_db)):
         .join(Order, Order.id == OrderPickupTask.order_id).join(Customer, Customer.id == Order.customer_id)
         .where(Order.brand_id == cfg.get('brand_id'), OrderPickupTask.status.notin_(['completed', 'cancelled']))
         .order_by(OrderPickupTask.created_at).limit(100))).all()
+    from app.models.shiprocket_pickup import ShiprocketPickupIntent
+    from app.services.shiprocket_pickup_service import view as pickup_view
+    order_ids = [o.id for t, o, c in rows]
+    forward = {intent.order_id: pickup_view(intent) for intent in await db.scalars(
+        select(ShiprocketPickupIntent).where(ShiprocketPickupIntent.order_id.in_(order_ids)))} if order_ids else {}
     return [{'id': t.id, 'order_id': o.id, 'order_number': o.order_number,
         'customer_name': c.name, 'phone': c.phone, 'status': t.status,
         'notice_state': t.notice_state, 'created_at': t.created_at,
-        'note': t.resolution_note} for t, o, c in rows]
+        'note': t.resolution_note, 'forward_intent': forward.get(o.id)} for t, o, c in rows]
 
 
 class PickupAction(BaseModel):
@@ -81,6 +86,9 @@ async def pickup_action(task_id: UUID, body: PickupAction, db=Depends(get_db)):
         Order.brand_id == cfg.get('brand_id')).with_for_update())
     if not order:
         raise HTTPException(404, 'Pickup request not found')
+    from app.models.shiprocket_pickup import ShiprocketPickupIntent
+    if await db.scalar(select(ShiprocketPickupIntent.id).where(ShiprocketPickupIntent.order_id == order.id)):
+        raise HTTPException(409, 'This pickup has an automatic collection record. Review its current status before another booking.')
     original_digest = row.address_digest
     task = await sync_order(db, order)
     if body.action != 'cancel' and (not eligible(order) or not address_digest(order)):

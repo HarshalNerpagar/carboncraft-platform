@@ -256,6 +256,11 @@ def start_scheduler():
         id='order_pickup_intake', name='Paid pickup address verification',
         replace_existing=True, max_instances=1)
 
+    from app.services.shiprocket_pickup_service import process_due as forward_pickups_due
+    scheduler.add_job(forward_pickups_due, 'interval', seconds=20,
+        id='forward_pickup_booking', name='Forward customer collection reconciliation',
+        replace_existing=True, max_instances=1)
+
     # Metadata review is gated by its durable next_due_at. Polling uses no model
     # and cannot send customers messages or publish business policy.
     from app.services.customer_pilot_learning import scheduled_review

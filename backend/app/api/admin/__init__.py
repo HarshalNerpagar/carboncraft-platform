@@ -60,3 +60,6 @@ admin_router.include_router(customer_pilot_router)
 
 from app.api.admin.customer_pilot_collaboration import router as customer_pilot_collaboration_router
 admin_router.include_router(customer_pilot_collaboration_router)
+
+from app.api.admin.forward_pickups import router as forward_pickups_router
+admin_router.include_router(forward_pickups_router)

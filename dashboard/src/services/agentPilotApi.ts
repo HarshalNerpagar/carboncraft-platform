@@ -117,6 +117,29 @@ export async function cancelPilotFollowup(id: string): Promise<void> {
 export interface PickupTask {
   id: string; order_id: string; order_number: string; customer_name: string | null;
   phone: string | null; status: string; notice_state: string | null; created_at: string; note: string | null;
+  forward_intent?: ForwardPickupIntent | null;
+}
+export interface ForwardPickupIntent {
+  id: string; state: string; order_number?: string | null; message?: string | null;
+  awb?: string | null; courier?: string | null; pickup_date?: string | null;
+  label_ready?: boolean; trial_url?: string | null; customer_url?: string | null;
+  failed_step?: string | null; is_trial?: boolean;
+  purpose?: string; tracking_status?: string | null;
+}
+export interface ForwardPickupOverview {
+  enabled: boolean; mode?: string; seller_session?: { state: string }; intents: ForwardPickupIntent[];
+}
+export async function getForwardPickups(): Promise<ForwardPickupOverview> {
+  return (await api.get('/forward-pickups')).data;
+}
+export async function createForwardPickupTrial(): Promise<{ url: string; intent: ForwardPickupIntent }> {
+  return (await api.post('/forward-pickups/trials', {})).data;
+}
+export async function downloadForwardPickupLabel(id: string): Promise<void> {
+  const response = await api.get(`/forward-pickups/${encodeURIComponent(id)}/label`, { responseType: 'blob' });
+  const url = URL.createObjectURL(response.data);
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'carboncraft-pickup-label.pdf'; anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export async function getPickupTasks(): Promise<PickupTask[]> {
   return (await api.get('/customer-pilot/pickups')).data;
