@@ -100,7 +100,27 @@ WITH scoped_orders AS (
    AND (CASE WHEN p.gateway_response->>'amount' ~ '^[0-9]+([.][0-9]+)?$'
        THEN (p.gateway_response->>'amount')::numeric END)=p.amount*100,false) AS captured,
   coalesce(p.razorpay_payment_id IS NULL AND p.razorpay_order_id IS NULL
-   AND p.gateway_response IS NULL AND p.verified_amount=p.amount
+   AND (p.gateway_response IS NULL OR (
+    -- Mira's admin-confirmed QR receipts carry audit metadata rather than a
+    -- gateway capture. Accept only their durable, same-order executed action.
+    p.gateway_response->>'mechanism'='manual_upi_qr'
+    AND p.gateway_response->>'verification_source'='admin_receipt_attestation'
+    AND p.gateway_response->>'verified_by'=o.verified_by_agent_id::text
+    AND EXISTS (
+     SELECT 1 FROM customer_pilot_staff_entries e
+     JOIN customer_pilot_sessions s ON s.id=e.session_id
+     JOIN conversations c ON c.id=s.conversation_id
+     JOIN agents a ON a.id=o.verified_by_agent_id
+     WHERE e.id::text=p.gateway_response->>'staff_entry_id'
+      AND a.role::text='admin'
+      AND e.result->'ledger_saved'='true'::jsonb
+      AND e.result->>'executed_by'=a.id::text
+      AND e.result->'action_request'->>'kind' IN ('create_paid_order','record_qr_advance')
+      AND e.result->'action_preview'->>'order_id'=o.id::text
+      AND CASE WHEN e.result->'action_preview'->>'amount_inr' ~ '^[0-9]+([.][0-9]+)?$'
+       THEN (e.result->'action_preview'->>'amount_inr')::numeric END=p.amount
+      AND c.id=o.conversation_id AND c.customer_id=o.customer_id AND c.brand_id=o.brand_id
+    ))) AND p.verified_amount=p.amount
    AND o.verified_by_agent_id IS NOT NULL
    AND EXISTS(SELECT 1 FROM agents a WHERE a.id=o.verified_by_agent_id)
    AND o.awaiting_payment_verification=false

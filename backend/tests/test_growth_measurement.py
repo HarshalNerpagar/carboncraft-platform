@@ -49,7 +49,9 @@ def fixture_payment(**changes):
 
 SCHEMAS={
  "brands":"id text, slug text",
- "agents":"id text",
+ "agents":"id text, role text",
+ "customer_pilot_staff_entries":"id text,session_id text,result jsonb",
+ "customer_pilot_sessions":"id text,conversation_id text",
  "orders":"id text,brand_id text,customer_id text,conversation_id text,order_number text,created_at timestamptz,source text,amount numeric,currency text,market text,advance_amount numeric,advance_paid numeric,balance_paid numeric,status text,payment_status text,service_type text,card_type text,razorpay_order_id text,verified_by_agent_id text,awaiting_payment_verification boolean,acquisition jsonb",
  "payments":"id text,order_id text,brand_id text,upi_id text,bank_reference text,error_code text,amount numeric,currency text,payment_type text,status text,created_at timestamptz,verified_at timestamptz,verified_amount numeric,refunded_at timestamptz,razorpay_payment_id text,razorpay_order_id text,gateway_response jsonb",
  "ad_referrals":"conversation_id text,customer_id text,brand_id text,received_at timestamptz,channel text,source_type text,source_id text,ad_slug text",
@@ -59,9 +61,10 @@ SCHEMAS={
 }
 
 
-def read_fixture(orders, payments, touches=(), start=START):
+def read_fixture(orders, payments, touches=(), start=START, staff_entries=(), staff_sessions=()):
     values={"brands":[{"id":"b1","slug":"carboncraft"},{"id":"b2","slug":"other"}],
-            "agents":[{"id":"a1"}],"orders":orders,"payments":payments,"ad_referrals":list(touches),
+            "agents":[{"id":"a1","role":"admin"}],"customer_pilot_staff_entries":list(staff_entries),
+            "customer_pilot_sessions":list(staff_sessions),"orders":orders,"payments":payments,"ad_referrals":list(touches),
             "conversations":[{"id":"conv1","brand_id":"b1","customer_id":"c1","channel_id":"ch1","channel":"whatsapp"}],
             "channels":[{"id":"ch1","brand_id":"b1","channel_type":"whatsapp"}]}
     return read_sql_fixture(MODULE.booking_evidence_sql(start, END),values)
@@ -133,6 +136,44 @@ class EvidenceSQLTests(unittest.TestCase):
                       ({"awaiting_payment_verification":True},{}),({}, {"verified_amount":None})]:
             with self.subTest(oc=oc,pc=pc):
                 self.assertEqual(read_fixture([{**o,**oc}],[{**p,**pc}])["orders"],[])
+
+    def test_mira_admin_receipt_requires_durable_same_order_action(self):
+        o=fixture_order(source="whatsapp",verified_by_agent_id="a1",razorpay_order_id=None)
+        p=fixture_payment(razorpay_payment_id=None,razorpay_order_id=None,
+            gateway_response={"mechanism":"manual_upi_qr","staff_entry_id":"e1",
+                "verified_by":"a1","verification_source":"admin_receipt_attestation"})
+        entry={"id":"e1","session_id":"s1","result":{"ledger_saved":True,"executed_by":"a1",
+            "action_request":{"kind":"record_qr_advance"},
+            "action_preview":{"order_id":"o1","amount_inr":"1000.00"}}}
+        sessions=[{"id":"s1","conversation_id":"conv1"}]
+        def check(oc=None,pc=None,entries=None,ss=None):
+            return read_fixture([{**o,**(oc or {})}],[{**p,**(pc or {})}],
+                staff_entries=[entry] if entries is None else entries,
+                staff_sessions=sessions if ss is None else ss)
+        r=check();self.assertEqual(len(r["orders"]),1)
+        self.assertEqual(r["orders"][0]["payment_evidence"],"staff_verified")
+        self.assertEqual(r["diagnostics"]["unverified_success"],0)
+        self.assertEqual(check(entries=[])["orders"],[])
+        self.assertEqual(check(ss=[])["orders"],[])
+        for key,value in [("staff_entry_id","other"),("verified_by","other"),
+                ("verification_source","customer_claim"),("mechanism","native")]:
+            self.assertEqual(check(pc={"gateway_response":{**p["gateway_response"],key:value}})["orders"],[])
+        for key,value in [("ledger_saved",False),("executed_by","other")]:
+            bad=copy.deepcopy(entry);bad["result"][key]=value
+            self.assertEqual(check(entries=[bad])["orders"],[])
+        for key,value in [("order_id","other"),("amount_inr","999"),("amount_inr","bad")]:
+            bad=copy.deepcopy(entry);bad["result"]["action_preview"][key]=value
+            self.assertEqual(check(entries=[bad])["orders"],[])
+        for change in [{"awaiting_payment_verification":True},{"customer_id":"other"},
+                {"conversation_id":"other"},{"brand_id":"b2"}]:
+            self.assertEqual(check(oc=change)["orders"],[])
+        for change in [{"verified_at":None},{"status":"pending"},{"amount":500},
+                {"razorpay_payment_id":"not-manual"}]:
+            self.assertEqual(check(pc=change)["orders"],[])
+        # The new evidence path still cannot count a second booking on a later day.
+        r=read_fixture([o],[p],start=datetime.fromisoformat("2026-09-14T03:00:00+00:00"),
+            staff_entries=[entry],staff_sessions=sessions)
+        self.assertEqual(r["orders"],[])
 
     @staticmethod
     def native_fixture():
