@@ -63,6 +63,12 @@ def view(session, cfg=None):
     result = {key: current.get(key) for key in
         ('reason', 'human_until', 'rescue_due_at', 'activity_until', 'waiting_since')}
     result.update(mode=mode(session), enabled=enabled(cfg or {}))
+    # An operational pause overrides an older automatic policy. Show its actual
+    # cause, not the stale policy label ("automatic") as a review instruction.
+    if result['mode'] == 'blocked' and current.get('mode') in {'auto', 'temporary'}:
+        result['reason'] = session.last_error or 'ownership_review'
+    if session.status == 'stopped':
+        result['reason'] = 'customer_stop'
     if not result['reason'] and result['mode'] == 'blocked':
         result['reason'] = 'customer_stop' if session.status == 'stopped' else session.last_error or 'ownership_review'
     return result
@@ -135,7 +141,20 @@ async def _handled(db, session, message):
     mira_reply = select(Run.id).join(Outbound, Outbound.run_id == Run.id).where(
         Outbound.provider_id == Message.whatsapp_message_id, Run.message_id == message.id,
         Run.proposal['_source'].astext.is_(None)).exists()
-    return bool(await db.scalar(later.where(or_(manual_reply, reviewed_reply, mira_reply)).limit(1)))
+    if await db.scalar(later.where(or_(manual_reply, reviewed_reply, mira_reply)).limit(1)):
+        return True
+    # A source-bound FAQ answer from the fallback flow is also a completed
+    # reply. Its welcome, media, menus and handoff notices are not answers.
+    from app.models.qualification import QualificationSession, QualificationOutbox
+    return bool(await db.scalar(select(QualificationOutbox.id)
+        .join(QualificationSession, QualificationSession.id == QualificationOutbox.session_id)
+        .join(Message, Message.whatsapp_message_id == QualificationOutbox.provider_message_id)
+        .where(QualificationSession.conversation_id == session.conversation_id,
+            Message.conversation_id == session.conversation_id,
+            QualificationOutbox.source_message_id == message.id,
+            QualificationOutbox.status == 'sent',
+            QualificationOutbox.message['card_id'].astext == 'faq_answer',
+            Message.failed_at.is_(None) | Message.delivered_at.is_not(None) | Message.read_at.is_not(None)).limit(1)))
 
 
 async def _seed_pending(db, conv, session, current):
@@ -310,6 +329,57 @@ async def _uncertain(db, session):
     return bool(await _dispatch_state(db, session))
 
 
+async def continuation_blocker(db, conv, session, cfg):
+    """One read-only decision for explicit staff delegation and the panel.
+
+    Historical handoffs are not irreversible. Current opt-outs, runtime failure
+    and uncertain effects are; the executor repeats this under the chat lock.
+    """
+    from app.services import customer_pilot as pilot
+    from app.services.customer_pilot_fallback import fresh_ready
+    from app.models.qualification import QualificationSession, QualificationOutbox
+    legacy = await db.scalar(select(QualificationSession).where(QualificationSession.conversation_id == conv.id))
+    if session.status == 'stopped' or (legacy and (legacy.status == 'stopped' or (legacy.state or {}).get('stage') == 'stopped')):
+        return 'The customer opted out. Continue cannot restart messages.'
+    if conv.status == ConversationStatus.CLOSED:
+        return 'Reopen this conversation before giving it to Mira.'
+    if pilot.runtime_blocked(cfg) or not await pilot.scoped(db, cfg, conv):
+        return 'Mira is currently unavailable for this chat. Your team can continue manually.'
+    if (session.owner == 'legacy' or (legacy and (legacy.state or {}).get('_pilot_quota_fallback')) or session.last_error in {'subscription_usage_fallback',
+        'quota_fallback_staff_review', 'runtime_unavailable', 'model_authentication', 'staff_review_during_fallback'}) and not fresh_ready(cfg):
+        return 'Waiting for Mira to confirm that her connection and capacity have recovered.'
+    if (state(session).get('manual_send') or {}).get('status') in {'sending', 'unknown'} or await _uncertain(db, session):
+        return 'A previous customer action is sending or needs delivery review before Mira can continue.'
+    if legacy and await db.scalar(select(QualificationOutbox.id).where(
+        QualificationOutbox.session_id == legacy.id, QualificationOutbox.status.in_(['attempting', 'unknown'])).limit(1)):
+        return 'Check delivery of the previous fallback message before Mira continues.'
+    message = await _latest_customer(db, conv)
+    if message and (message.provider_sent_at or message.created_at) >= utcnow() - timedelta(hours=23) and not await _handled(db, session, message):
+        run = await db.scalar(select(Run).where(Run.message_id == message.id))
+        if run and run.status not in {'sent', 'completed', 'no_reply'} and not await _replayable_pending(db, run):
+            return 'The latest request has an unfinished action. Review its delivery or payment result before continuing.'
+    return None
+
+
+async def _replayable_pending(db, run):
+    """Only preparation with no attempted effects can be queued again."""
+    from app.services.customer_pilot_recovery import clean_failed_reply
+    if await clean_failed_reply(db, run):
+        return True
+    proposal = run.proposal or {}
+    outputs = list(await db.scalars(select(Outbound).where(Outbound.run_id == run.id)))
+    quota_preparation = (run.status == 'cancelled' and run.error == 'subscription_usage_fallback'
+        and proposal.get('_source') == 'subscription_usage_fallback')
+    return bool((run.status in {'queued', 'running'} or
+        quota_preparation or (run.status == 'cancelled' and run.error in {'human_takeover', 'staff_continue', 'staff_pause', 'human_only_hold', 'newer_inbound'}))
+        and not run.quote and not any(not key.startswith('_') for key in proposal)
+        and (not proposal.get('_source') or quota_preparation)
+        and not any(proposal.get(key) for key in ('_payment_id', '_payment_confirmation', '_followup_id'))
+        and all(row.status == 'cancelled' and not row.provider_id for row in outputs)
+        and not await db.scalar(select(Task.id).where(Task.run_id == run.id).limit(1))
+        and not await db.scalar(select(DesignJob.id).where(DesignJob.run_id == run.id).limit(1)))
+
+
 async def _legacy_state(db, conv, session, cfg, at):
     """Migrate only on a fresh inbound, using affirmative manual ownership evidence."""
     from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
@@ -425,14 +495,7 @@ async def _queue_pending(db, conv, session, current, at):
     if run:
         if run.status in {'sent', 'completed', 'no_reply'}:
             return 'quiet'
-        outputs = list(await db.scalars(select(Outbound).where(Outbound.run_id == run.id)))
-        proposal = run.proposal or {}
-        safe = (run.status == 'cancelled' and run.error in {'human_takeover', 'staff_continue', 'staff_pause', 'human_only_hold', 'newer_inbound'}
-            and not run.quote and not any(not key.startswith('_') for key in proposal)
-            and not any(proposal.get(key) for key in ('_source', '_payment_id', '_payment_confirmation', '_followup_id'))
-            and all(row.status == 'cancelled' and not row.provider_id for row in outputs)
-            and not await db.scalar(select(Task.id).where(Task.run_id == run.id).limit(1))
-            and not await db.scalar(select(DesignJob.id).where(DesignJob.run_id == run.id).limit(1)))
+        safe = await _replayable_pending(db, run)
         from app.services.customer_pilot_recovery import clean_failed_reply, resolve_reply_incidents
         if await clean_failed_reply(db, run):
             safe = True
@@ -455,11 +518,20 @@ async def resume(db, conv, session, cfg, *, actor_id=None, reason='staff_continu
     at, current = now_at or utcnow(), state(session)
     if session.status == 'stopped':
         return False
+    from app.models.qualification import QualificationSession, QualificationOutbox
+    legacy = await db.scalar(select(QualificationSession).where(QualificationSession.conversation_id == conv.id).with_for_update())
+    if legacy and (legacy.status == 'stopped' or (legacy.state or {}).get('stage') == 'stopped' or
+        await db.scalar(select(QualificationOutbox.id).where(QualificationOutbox.session_id == legacy.id,
+            QualificationOutbox.status.in_(['attempting', 'unknown'])).limit(1))):
+        return False
     reservation = current.get('manual_send') or {}
     if reservation.get('status') in {'sending', 'unknown'} or await _uncertain(db, session):
         return False
     await pilot.cancel_pending(db, session, 'staff_continue')
-    if recover_pending and not current.get('pending_message_id'):
+    if recover_pending:
+        # Blocked chats can receive new inbound messages without refreshing the
+        # old handback pointer. Match the decision's latest-customer candidate.
+        current.pop('pending_message_id', None)
         await _seed_pending(db, conv, session, current)
     outcome = await _queue_pending(db, conv, session, current, at) if recover_pending else 'quiet'
     if outcome not in {'quiet', 'queued'}:

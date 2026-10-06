@@ -35,6 +35,8 @@ export interface MiraOverview {
   last_inbound_at: string | null; can_edit: boolean; window_open: boolean; runtime_ready: boolean; last_error: string | null;
   can_verify_payment?: boolean;
   operation_pending?: boolean;
+  continue_available?: boolean;
+  continue_blocked_reason?: string | null;
   reply_recovery_available?: boolean;
   operation_blocked_reason?: string | null;
   can_cancel_followups?: boolean;

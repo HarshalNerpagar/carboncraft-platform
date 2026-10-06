@@ -163,6 +163,15 @@ async def restore_on_inbound(db, cfg, conv, session, legacy):
     from app.services.customer_pilot_handback import enabled as handback_enabled
     if (conv.assigned_to_id and not handback_enabled(cfg)) or legacy_human(legacy):
         session.status, session.owner = "paused", "human"
+        from app.services import customer_pilot_handback as handback
+        stopped = bool(legacy and (legacy.status == 'stopped' or (legacy.state or {}).get('stage') == 'stopped'))
+        reason = ('customer_stop' if stopped else 'customer_requested_human'
+            if legacy and (legacy.state or {}).get('human_requested') else 'legacy_ownership_review')
+        session.last_error = None
+        if stopped:
+            session.status = 'stopped'
+        if handback.enabled(cfg):
+            await handback.block(db, conv, session, cfg, reason=reason)
         return False
     if (session.status != "fallback" or cfg.get("mode") != "production"
             or cfg.get("production_enabled") is not True or not await pilot.scoped(db, cfg, conv)):

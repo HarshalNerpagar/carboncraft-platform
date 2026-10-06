@@ -215,7 +215,10 @@ async def overview(db, cid, actor):
     from app.services import customer_pilot_handback as handback
     from app.services.customer_pilot_recovery import resumable_reply_failure
     reply_recovery_available = await resumable_reply_failure(db, session)
+    continue_blocked_reason = await handback.continuation_blocker(db, conv, session, cfg)
     return {'reply_recovery_available': reply_recovery_available,
+        'continue_available': continue_blocked_reason is None,
+        'continue_blocked_reason': continue_blocked_reason,
         'handling': {**handback.view(session), 'enabled': handback.enabled(cfg)},
         'capabilities': CAPABILITIES,
         'operation_pending': operation_pending,
@@ -247,20 +250,9 @@ async def control(db, cid, actor, action, key, *, reason=None):
     if previous:
         return {'status': previous.status}
     if action == 'continue':
-        if session.owner == 'legacy' or session.last_error == 'staff_review_during_fallback':
-            raise HTTPException(409, 'Legacy fallback requires review in the Agent Pilot desk before resuming.')
-        if session.status == 'stopped' or conv.status in {ConversationStatus.CLOSED}:
-            raise HTTPException(409, 'Reopen the conversation first. Customer opt-out cannot be overridden here.')
-        if pilot.runtime_blocked(cfg) or not await pilot.scoped(db, cfg, conv):
-            raise HTTPException(409, 'Mira is unavailable. Your team can continue manually.')
-        uncertain = await db.scalar(select(Entry.id).where(Entry.session_id == session.id,
-            Entry.status.in_(['sending', 'unknown', 'executing'])).limit(1))
-        if not uncertain:
-            failed_actions = (await db.scalars(select(Entry).where(Entry.session_id == session.id,
-                Entry.status == 'action_review_needed'))).all()
-            uncertain = any(any(step.get('status') in {'sending', 'unknown'} for step in (e.result or {}).get('notifications', [])) for e in failed_actions)
-        if uncertain:
-            raise HTTPException(409, 'Review the uncertain send before continuing automatically.')
+        blocked = await handback.continuation_blocker(db, conv, session, cfg)
+        if blocked:
+            raise HTTPException(409, blocked)
         if session.owner == 'pilot' and session.status == 'active' and (handback.enabled(cfg) or not conv.assigned_to_id):
             return {'status': session.status}
         if handback.enabled(cfg):
@@ -269,7 +261,9 @@ async def control(db, cid, actor, action, key, *, reason=None):
                 raise HTTPException(409, 'A previous action needs delivery review before Mira can continue.')
         else:
             await pilot.cancel_pending(db, session, 'staff_continue')
-            session.status, session.owner = 'active', 'pilot'
+            from app.services.customer_pilot_fallback import retire_legacy
+            await retire_legacy(db, conv, 'agent_restored')
+            session.status, session.owner, session.last_error = 'active', 'pilot', None
             conv.ai_handled, conv.assigned_to_id = True, None
         from app.models.conversation_lock import ConversationLock
         from sqlalchemy import delete

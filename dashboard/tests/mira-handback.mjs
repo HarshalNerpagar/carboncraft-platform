@@ -148,6 +148,43 @@ try {
   await panel().getByText('Needs team attention · Check whether the last manual reply was delivered', { exact: true }).waitFor();
   assert(await button('Continue').isDisabled());
   assert.equal(await button('Keep with human').count(), 0);
+  await panel().getByTestId('mira-continue-blocked').getByText('Cannot continue: Review the handling issue shown above before continuing with Mira.', { exact: true }).waitFor();
+  // New servers decide eligibility from current state, even when local legacy checks would allow it.
+  const beforeAvailabilityChecks = writes.length;
+  handling.mode = 'temporary'; handling.reason = null;
+  state.continue_available = false;
+  state.continue_blocked_reason = 'A customer reply is still being sent. Wait for delivery confirmation.';
+  await button('Close Mira panel').click(); await open();
+  const blockedReason = panel().getByTestId('mira-continue-blocked');
+  await blockedReason.getByText(`Cannot continue: ${state.continue_blocked_reason}`, { exact: true }).waitFor();
+  assert(await blockedReason.isVisible(), 'the actual server blocker must be visible, not only a tooltip');
+  assert(await button('Continue').isDisabled());
+  assert.equal(await button('Continue').getAttribute('aria-describedby'), await blockedReason.getAttribute('id'));
+  assert.equal(writes.length, beforeAvailabilityChecks, 'checking availability must not mutate the chat');
+  // Recovered runtime allows one-click handback despite a stale subscription fallback marker.
+  handling.mode = 'blocked'; handling.reason = 'subscription_usage_fallback';
+  state.owner = 'legacy'; state.status = 'paused'; state.reply_recovery_available = false;
+  state.continue_available = true; state.continue_blocked_reason = null;
+  await button('Close Mira panel').click(); await open();
+  await panel().getByText('Needs team attention · Paused after an earlier subscription limit', { exact: true }).waitFor();
+  assert.equal(await button('Continue').isDisabled(), false, 'current server availability overrides a stale blocked mode');
+  assert.equal(await panel().getByTestId('mira-continue-blocked').count(), 0);
+  await button('Continue').click();
+  await page.getByTestId('conversation-handler').getByText('Mira handling', { exact: true }).waitFor();
+  assert.equal(writes.length, beforeAvailabilityChecks + 1, 'recovered Continue remains one action without customer sends');
+  assert.equal(writes.at(-1).body.action, 'continue');
+  assert.equal(handling.mode, 'auto');
+  assert.equal(conv.assigned_to_id, actor.id);
+  // Availability applies only to Continue; it must not prevent immediate Take over.
+  state.continue_available = false;
+  state.continue_blocked_reason = 'Mira is temporarily unavailable. Your team can handle this chat.';
+  await button('Close Mira panel').click(); await open();
+  assert.equal(await button('Take over').isDisabled(), false);
+  await button('Take over').click();
+  await panel().getByTestId('mira-continue-blocked').getByText(`Cannot continue: ${state.continue_blocked_reason}`, { exact: true }).waitFor();
+  assert.equal(writes.at(-1).body.action, 'pause');
+  assert.equal(handling.mode, 'temporary');
+  delete state.continue_available; delete state.continue_blocked_reason; delete state.reply_recovery_available;
   // Phone layout preserves both the hold controls and private composer.
   handling.mode = 'human_only'; handling.reason = 'Customer requested a callback before discussing the next step.';
   await button('Close Mira panel').click();
@@ -169,5 +206,5 @@ try {
   await page.getByRole('dialog').getByText('Kept with your team until you Continue with Mira. The reason is visible in this chat.', { exact: true }).waitFor();
   assert.equal(writes.filter(write => /\/(messages|send|execute|entries)$/.test(write.path)).length, 0, 'test must not send any customer message');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ result: 'passed', activity: 'trusted foreground only; empty payload; throttled; no keepalive', controls: 'temporary/hold/continue', layouts: ['desktop', 'mobile'], customer_messages: 0, page_errors: 0 }));
+  console.log(JSON.stringify({ result: 'passed', activity: 'trusted foreground only; empty payload; throttled; no keepalive', controls: 'temporary/hold/continue; authoritative availability and visible blockers; old-server fallback', layouts: ['desktop', 'mobile'], customer_messages: 0, page_errors: 0 }));
 } finally { if (browser) await browser.close(); server.kill(); }

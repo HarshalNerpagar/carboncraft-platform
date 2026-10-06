@@ -13,7 +13,7 @@ const reasonLabels: Record<string, string> = {
   manual_send_interrupted: 'A manual send was interrupted; check delivery',
   model_timeout: 'Mira could not finish preparing a reply',
   runtime_unavailable: 'Mira is temporarily unavailable',
-  subscription_usage_fallback: 'Subscription allowance is unavailable',
+  subscription_usage_fallback: 'Paused after an earlier subscription limit',
   quota_fallback_staff_review: 'The team needs to handle this while Mira is unavailable',
 };
 
