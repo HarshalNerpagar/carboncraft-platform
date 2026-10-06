@@ -16,6 +16,7 @@ from app.models.dtdc import DtdcAwb, DtdcIntent
 from app.models.order import Order, OrderStatus
 from app.models.shipment import Shipment, ShipmentStatus
 from app.integrations.dtdc_client import dtdc_client, DtdcError
+from app.integrations.dtdc_references import same_carrier_reference
 from app.schemas.dtdc import DeliveryAddress, OutboundParcel
 
 
@@ -276,7 +277,9 @@ async def process_due(db):
             await db.commit()  # preserve acceptance before tracking/label I/O
         tracking = await dtdc_client.track(intent.awb)
         # Reconciliation must prove this is OUR booking, not another user's old docket.
-        if tracking.get('reference_number') != intent.awb or tracking.get('customer_reference_number') != intent.payload['customer_reference_number']:
+        if (not same_carrier_reference(tracking.get('reference_number'), intent.awb)
+                or not same_carrier_reference(tracking.get('customer_reference_number'),
+                                              intent.payload['customer_reference_number'])):
             intent.state = 'review'
             awb.state = 'uncertain'
             intent.error = 'Docket exists but does not match this booking reference. Manual reconciliation required.'
@@ -292,23 +295,28 @@ async def process_due(db):
         shipment.last_tracked_at = now()
         mapped = {'softdata_upload': ShipmentStatus.AWB_ASSIGNED, 'pickup_awaited': ShipmentStatus.AWB_ASSIGNED,
             'pickup_scheduled': ShipmentStatus.PICKUP_SCHEDULED, 'pickup_completed': ShipmentStatus.IN_TRANSIT,
-            'in_transit': ShipmentStatus.IN_TRANSIT, 'out_for_delivery': ShipmentStatus.OUT_FOR_DELIVERY,
+            'booked_at_hub': ShipmentStatus.PICKUP_SCHEDULED, 'in_transit': ShipmentStatus.IN_TRANSIT,
+            'out_for_delivery': ShipmentStatus.OUT_FOR_DELIVERY,
             'delivered': ShipmentStatus.DELIVERED, 'rto': ShipmentStatus.RTO}
         # Exact event codes only; preserve unrecognized native states for staff review.
         progression = [ShipmentStatus.DRAFT, ShipmentStatus.AWB_ASSIGNED, ShipmentStatus.LABEL_GENERATED,
             ShipmentStatus.PICKUP_SCHEDULED, ShipmentStatus.IN_TRANSIT, ShipmentStatus.OUT_FOR_DELIVERY,
             ShipmentStatus.RTO, ShipmentStatus.DELIVERED, ShipmentStatus.CANCELLED]
-        if native in mapped and shipment.status not in (ShipmentStatus.DELIVERED, ShipmentStatus.CANCELLED):
-            if progression.index(mapped[native]) >= progression.index(shipment.status):
-                shipment.status = mapped[native]
+        carrier_states = [event.get('type') for event in tracking.get('events', []) if isinstance(event, dict)]
+        carrier_states.append(native)
+        recognized = [mapped[state] for state in carrier_states if state in mapped]
+        if recognized and shipment.status not in (ShipmentStatus.DELIVERED, ShipmentStatus.CANCELLED):
+            most_advanced = max(recognized, key=progression.index)
+            if progression.index(most_advanced) >= progression.index(shipment.status):
+                shipment.status = most_advanced
         order = await db.get(Order, intent.order_id)
         order.tracking_number = intent.awb
         order.courier = 'DTDC B2C Priority'
-        if native == 'delivered' and order.status != OrderStatus.CANCELLED:
+        if 'delivered' in carrier_states and order.status != OrderStatus.CANCELLED:
             order.status = OrderStatus.DELIVERED
             if not order.delivered_at:
                 order.delivered_at = datetime.utcnow()
-        if native in ('pickup_completed', 'in_transit', 'out_for_delivery') and order.status not in (OrderStatus.DELIVERED, OrderStatus.CANCELLED):
+        if any(state in ('pickup_completed', 'in_transit', 'out_for_delivery') for state in carrier_states) and order.status not in (OrderStatus.DELIVERED, OrderStatus.CANCELLED):
             order.status = OrderStatus.SHIPPED
             if not order.shipped_at:
                 order.shipped_at = datetime.utcnow()

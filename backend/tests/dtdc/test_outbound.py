@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.database import Base, engine, async_session_maker
 from app.models import Agent, Brand, Customer, Order, CardType, OrderStatus
 from app.models.dtdc import DtdcAwb, DtdcIntent
-from app.models.shipment import Shipment
+from app.models.shipment import Shipment, ShipmentStatus
 from app.services.dtdc_service import DtdcService, process_due, now
 from app.schemas.dtdc import OutboundParcel, DeliveryAddress
 from app.integrations.dtdc_client import dtdc_client, DtdcError
@@ -144,6 +144,33 @@ async def test_crash_after_submission_reconciles_without_booking(seeded, monkeyp
     async with async_session_maker() as db: await process_due(db)
     book.assert_not_called()
     async with async_session_maker() as db: assert (await db.get(DtdcIntent, i)).state == 'booked'
+
+
+@pytest.mark.asyncio
+async def test_tracking_uppercase_reference_and_hub_booking_reconcile(seeded, monkeypatch):
+    i, _ = await prepare(seeded); awb = await submit(i)
+    monkeypatch.setattr(dtdc_client, 'book', AsyncMock(return_value={
+        'success': True, 'reference_number': awb}))
+    monkeypatch.setattr(dtdc_client, 'track', AsyncMock(return_value={
+        'reference_number': awb,
+        'customer_reference_number': ('CC-' + str(i)).upper(),
+        'status': 'booked_at_hub',
+        'events': [
+            {'type': 'softdata_upload'},
+            {'type': 'pickup_awaited'},
+            {'type': 'pickup_scheduled'},
+            {'type': 'booked_at_hub'},
+        ],
+    }))
+    monkeypatch.setattr(dtdc_client, 'label', AsyncMock(return_value=b'%PDF-test'))
+    async with async_session_maker() as db: await process_due(db)
+    async with async_session_maker() as db:
+        intent = await db.get(DtdcIntent, i)
+        shipment = await db.get(Shipment, intent.shipment_id)
+        assert intent.state == 'booked' and intent.error is None and intent.label_ready
+        assert shipment.status == ShipmentStatus.PICKUP_SCHEDULED
+        assert shipment.sr_status_label == 'Booked At Hub'
+        assert (await db.get(DtdcAwb, awb)).state == 'used'
 
 
 @pytest.mark.asyncio

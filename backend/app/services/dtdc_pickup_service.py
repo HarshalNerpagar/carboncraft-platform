@@ -16,6 +16,7 @@ from app.schemas.dtdc import DeliveryAddress, OutboundParcel
 from app.services.dtdc_service import ensure_enabled, origin
 from app.services.order_pickup_workflow import eligible
 from app.integrations.dtdc_client import dtdc_client, DtdcError
+from app.integrations.dtdc_references import same_carrier_reference
 
 
 def customer_origin(order):
@@ -117,7 +118,9 @@ async def refresh(db, attempt_id):
         return attempt
     try:
         tracking = await dtdc_client.track(attempt.awb)
-        if tracking.get('reference_number') != attempt.awb or str(tracking.get('customer_reference_number') or '').upper() != attempt.payload['customer_reference_number'].upper():
+        if (not same_carrier_reference(tracking.get('reference_number'), attempt.awb)
+                or not same_carrier_reference(tracking.get('customer_reference_number'),
+                                              attempt.payload['customer_reference_number'])):
             raise DtdcError('Tracking does not match the inbound trial reference; manual review required', uncertain=True)
         attempt.tracking = tracking
         attempt.state = 'accepted'
