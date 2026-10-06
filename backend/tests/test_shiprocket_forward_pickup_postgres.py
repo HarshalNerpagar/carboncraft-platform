@@ -334,6 +334,53 @@ async def test_courier_policy_prefers_speed_under_cap():
     assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 2
 
 
+def preferred_courier_options():
+    return [
+        dict(courier_company_id=1, courier_name='DTDC Surface', rate=120, estimated_delivery_days='5', rating=1),
+        dict(courier_company_id=2, courier_name='DTDC Air 500gm', rate=180, estimated_delivery_days='3', rating=1),
+        dict(courier_company_id=3, courier_name='Delhivery Air', rate=110, estimated_delivery_days='2', rating=4),
+        dict(courier_company_id=4, courier_name='Blue Dart Air', rate=240, estimated_delivery_days='1', rating=5),
+        dict(courier_company_id=5, courier_name='Other Fast Courier', rate=80, estimated_delivery_days='1', rating=5),
+    ]
+
+
+@pytest.mark.parametrize('available_ids,chosen', [({1, 2, 3, 4, 5}, 2), ({3, 4, 5}, 3), ({4, 5}, 4), ({5}, 5)])
+async def test_founder_carrier_priority_precedes_speed_price_and_rating(available_ids, chosen):
+    rows = [row for row in preferred_courier_options() if row['courier_company_id'] in available_ids]
+    assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == chosen
+
+
+@pytest.mark.parametrize('flag,value', [('blocked', True), ('is_available', '0'), ('is_return', 1)])
+async def test_unavailable_or_reverse_dtdc_falls_back_to_delhivery(flag, value):
+    rows = preferred_courier_options()
+    for row in rows[:2]:
+        row[flag] = value
+    assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 3
+
+
+async def test_preferred_couriers_over_budget_pause_instead_of_using_other_carriers():
+    rows = preferred_courier_options()
+    for row in rows[:4]:
+        row['rate'] = 450
+    with pytest.raises(PickupProviderError) as error:
+        flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)
+    assert error.value.state == 'preferred_rate_limit'
+    rows[2]['rate'] = 110
+    assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 3
+
+
+async def test_speed_ties_within_dtdc_choose_lower_rate():
+    rows = preferred_courier_options()
+    rows[0]['estimated_delivery_days'] = '3'
+    assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 1
+
+
+@pytest.mark.parametrize('name', ['Blue Dart Surface', 'BLUEDART Air', 'Blue-Dart Air'])
+async def test_blue_dart_name_variants_precede_other_fast_couriers(name):
+    rows = [preferred_courier_options()[3] | {'courier_name': name}, preferred_courier_options()[4]]
+    assert flow.choose_courier({'data': {'available_courier_companies': rows}}, 400)['courier_id'] == 4
+
+
 async def test_concurrent_confirm_and_worker_claims_do_not_duplicate(setup):
     async def confirm():
         async with async_session_maker() as db:

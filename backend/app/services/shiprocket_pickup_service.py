@@ -490,19 +490,29 @@ async def location_step(db, intent):
     return await step(db, intent, 'location:' + intent.address_digest, create, find)
 
 
+PREFERRED_COURIERS = ('dtdc', 'delhivery', 'bluedart')
+
+
+def courier_priority(name):
+    normalized = re.sub(r'[^a-z0-9]', '', name.casefold())
+    return next((rank for rank, family in enumerate(PREFERRED_COURIERS)
+        if normalized.startswith(family)), len(PREFERRED_COURIERS))
+
+
 def choose_courier(response, max_rate):
     data = response.get('data') or {}
     rows = data.get('available_courier_companies')
     if not isinstance(rows, list):
         raise PickupProviderError('unknown')
     options = []
+    preferred_over_budget = False
     for row in rows:
         try:
             rate = Decimal(str(row.get('rate')))
             eta = float(row.get('estimated_delivery_days') or row.get('etd_hours', 0) / 24)
             courier_id = int(row['courier_company_id'])
             name = str(row['courier_name'])
-            if not rate.is_finite() or rate <= 0 or rate > Decimal(str(max_rate)) or eta <= 0 or not math.isfinite(eta):
+            if not rate.is_finite() or rate <= 0 or eta <= 0 or not math.isfinite(eta):
                 continue
             if 'india post' in name.casefold() or 'indiapost' in name.casefold():
                 continue
@@ -510,12 +520,23 @@ def choose_courier(response, max_rate):
             # the scheduling response, not this flag, confirms the actual date.
             if row.get('is_return') in (1, True, '1') or row.get('is_available') in (0, False, '0') or row.get('blocked') in (1, True, '1'):
                 continue
-            options.append((eta, rate, courier_id, name))
+            priority = courier_priority(name)
+            if rate > Decimal(str(max_rate)):
+                preferred_over_budget |= priority < len(PREFERRED_COURIERS)
+                continue
+            options.append((priority, eta, rate, courier_id, name))
         except (ValueError, KeyError, TypeError, InvalidOperation):
             continue
+    preferred = [option for option in options if option[0] < len(PREFERRED_COURIERS)]
+    if preferred:
+        options = preferred
+    elif preferred_over_budget:
+        # Other carriers are a serviceability fallback, not a way to silently
+        # bypass the founder's carrier preference or the configured price cap.
+        raise PickupProviderError('preferred_rate_limit')
     if not options:
         raise PickupProviderError('no_courier')
-    _, _, courier_id, name = min(options)
+    _, _, _, courier_id, name = min(options)
     return dict(courier_id=courier_id, courier=name)
 
 
@@ -767,7 +788,8 @@ async def process_due(limit=20):
                     continue
                 intent.state = 'review_unknown' if state == 'unknown' else 'login_required' if state == 'login_required' else 'review_required'
                 intent.error = {'unknown': 'Courier response is uncertain; reconciliation is required.',
-                    'login_required': 'Courier account reconnection is required.', 'no_courier': 'No suitable forward courier was available within the pickup rate limit.'}.get(state, 'Courier data needs team review.')
+                    'login_required': 'Courier account reconnection is required.', 'no_courier': 'No suitable forward courier was available within the pickup rate limit.',
+                    'preferred_rate_limit': 'Preferred couriers are serviceable but exceed the pickup rate limit. Team review is required.'}.get(state, 'Courier data needs team review.')
                 intent.lease_until = None
                 intent.next_run_at = now() + timedelta(minutes=2) if state == 'unknown' else None
                 await db.commit()

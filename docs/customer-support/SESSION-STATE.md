@@ -18,6 +18,15 @@ preserving Next hydration and screenshot previews; public analytics are preserve
 
 `SR_FORWARD_PICKUP_ENABLED=false`; `SR_FORWARD_PICKUP_TRIAL_ENABLED=true`.
 
+Courier preference is now DTDC → Delhivery → Blue Dart, then other eligible
+forward couriers only when the preferred brands are not serviceable. ETA and price
+break ties within a brand; serviceable preferred brands over the rate cap require
+review. Latest API/queue/scheduler image:
+`sha256:e53ad3b9dd9d7afee644cf508939df78362cb89d4c3ae1cd01865c00122ba777`.
+57 exact-image pickup/API checks and a real read-only DTDC selection passed;
+preflight/after-release checks and service hashes/health are verified.
+
+
 Latest backend overlay after the founder requested a fresh form:
 `sha256:84fca54e497d3014fc467921e1108981085524cdd8fea6e8e32d2d607ec27280`.
 One unfinished founder invitation is reused; previous scheduled collections retain

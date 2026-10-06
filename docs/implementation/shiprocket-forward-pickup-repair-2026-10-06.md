@@ -171,3 +171,35 @@ worker action. Its actual mobile page was verified at address entry with empty
 fields and read-only city/state. The original pickup remains scheduled. Opening
 the new link is read-only; confirmation starts a separate collection request.
 The signed URL is private in `output/shiprocket-fresh-trial-20261006/trial.private.json`.
+
+## Founder courier preference
+
+The founder requested DTDC first, Delhivery second (typed “Delivery”), Blue Dart
+third, then other eligible forward couriers only when the preferred brands are
+not serviceable. The former selection used ETA followed by price without ratings.
+Selection now sorts eligible Shiprocket route options by courier family, ETA,
+rate and stable ID. Name normalization covers spaces/hyphens/case and service
+variants. Within the first eligible family, the shortest ETA wins; equal ETAs
+choose the lower rate. Ratings are not used.
+
+The configured rate cap remains ₹400 or the trial's lower cap. If preferred
+brands are serviceable but all exceed that cap, the request pauses for review
+rather than automatically using another brand. A within-cap preferred brand can
+still be selected when a higher-priority brand exceeds the cap. Existing forward,
+blocked-carrier, valid-rate/ETA and India Post eligibility checks remain in force.
+This applies at new courier selection; assigned/ booked courier identities are
+preserved. It is Shiprocket's customer-to-workshop flow, not a switch to native
+DTDC reverse pickup or a change to outbound finished-card shipments.
+
+Immutable backend overlay:
+`sha256:e53ad3b9dd9d7afee644cf508939df78362cb89d4c3ae1cd01865c00122ba777`.
+57 exact-image pickup PostgreSQL/API checks passed, covering ordered family
+fallback, faster competing brands, rating/price precedence, within-family ETA/
+rate ties, blocked/reverse choices, Blue Dart spelling and over-cap review.
+A read-only real 422003 → 422003 serviceability request selected DTDC Surface
+without creating a shipment. Schema/checkout/pickup preflights passed before and
+after the shared-lock cutover; the changed file hash matches API/queue/scheduler,
+all are healthy and Mira's host workers resumed. No migration or provider mutation
+was needed. Production enrolment remains disabled pending the broader pilot review.
+Private deployment/rollback evidence is under
+`output/shiprocket-courier-priority-20261007/` and stays outside Git.

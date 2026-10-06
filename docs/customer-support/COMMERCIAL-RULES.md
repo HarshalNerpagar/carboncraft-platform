@@ -28,6 +28,15 @@ The founder approved implementation and explicitly authorized one recovery messa
 
 Founder selected **“Any time while the WhatsApp window is open”** for unsolicited India sales follow-ups. This authorizes any-time scheduling for the proposed new policy, rather than a default quiet-hours restriction. Customer-requested timing, opt-outs, ownership, actual sending eligibility and frequency limits still apply. Incoming customer replies continue as usual. At the time of this research the engine still used 09:00–20:00 IST. The 3 October implementation above supersedes that restriction. The original cadence and mechanism are documented in [FOLLOWUP-ARCHITECTURE-2026-10-02.md](FOLLOWUP-ARCHITECTURE-2026-10-02.md).
 
+## Forward pickup courier preference
+
+Founder-directed preference for Shiprocket customer-to-workshop collection:
+**DTDC → Delhivery → Blue Dart**. Other eligible forward couriers are fallback
+choices when these preferred brands are not serviceable for the route. This is
+an operational preference, not a promise of arrival or a new customer fee.
+The [pickup implementation record](../implementation/shiprocket-forward-pickup-repair-2026-10-06.md)
+separately documents ETA/price tie-breaking and existing rate-limit controls.
+
 ## Full service and courier charges
 
 - Doorstep collection of the customer's original card is optional and costs **₹400 extra**.
