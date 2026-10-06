@@ -11,7 +11,8 @@ import { type Market, marketPath, UAE_ADVANCE, formatAED } from "@/lib/market";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
-import { depositFor, formatINR } from "@/lib/constants";
+import { depositFor, formatINR, SELF_TRANSFER_VIDEO } from "@/lib/constants";
+import { VideoPoster } from "@/components/ui/VideoPoster";
 import { track } from "@/lib/analytics";
 import type { Method } from "@/lib/types";
 
@@ -236,6 +237,18 @@ export function ProcessSlides({ market = "IN" }: { market?: Market } = {}) {
         <span className="inline-flex items-center rounded-[var(--radius-pill)] bg-warning-bg px-3 py-1.5 text-sm font-semibold text-ink">
           {PILL[flow]}
         </span>
+        {flow === "self" && (
+          <VideoPoster
+            variant="link"
+            href={SELF_TRANSFER_VIDEO.url}
+            source={SELF_TRANSFER_VIDEO.source}
+            poster={SELF_TRANSFER_VIDEO.poster}
+            alt="Placing a gold chip into a matte black CarbonCraft metal card with tweezers"
+            label="Watch self-transfer · 95 sec"
+            videoId={SELF_TRANSFER_VIDEO.id}
+            context="home_self_transfer"
+          />
+        )}
         <Link href={marketPath("/how-it-works", market)} className="link text-sm font-semibold text-ink">
           Full walkthrough →
         </Link>

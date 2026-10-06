@@ -21,10 +21,12 @@ export interface VideoPosterProps {
   videoId: string;
   /** Where the poster is rendered, for analytics (e.g. "how_it_works_self"). */
   context: string;
+  /** A quiet text control for compact sections; the player stays the same. */
+  variant?: "poster" | "link";
   className?: string;
 }
 
-export function VideoPoster({ href, source, poster, alt, label, videoId, context, className }: VideoPosterProps) {
+export function VideoPoster({ href, source, poster, alt, label, videoId, context, variant = "poster", className }: VideoPosterProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,24 +55,38 @@ export function VideoPoster({ href, source, poster, alt, label, videoId, context
       aria-label={label}
       aria-haspopup="dialog"
       className={cn(
-        "group relative block w-full cursor-pointer overflow-hidden rounded-[var(--radius-card)] border border-steel-light shadow-feather focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink",
+        "group cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink",
+        variant === "link"
+          ? "inline-flex min-h-11 items-center gap-2.5 rounded-full text-sm font-semibold text-ink"
+          : "relative block w-full overflow-hidden rounded-[var(--radius-card)] border border-steel-light shadow-feather",
         className,
       )}
     >
-      <FadeImage src={poster} alt={alt} width={1280} height={720} className="h-auto w-full" />
-      {/* Soft darken on hover so the whole poster reads as clickable. */}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-0 transition-colors duration-200 group-hover:bg-ink/[0.06]"
-      />
-      {/* Play control: a solid ink disc with a crisp white ring + feather shadow, parked in
-          the bottom-right corner so it never sits on the poster's baked headline. */}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute bottom-3 right-3 flex h-14 w-14 items-center justify-center rounded-full bg-ink text-paper shadow-feather-lg ring-2 ring-white/80 transition-transform duration-200 group-hover:scale-110 sm:bottom-4 sm:right-4 sm:h-16 sm:w-16"
-      >
-        <PlayIcon size={24} className="ml-0.5 sm:ml-1" />
-      </span>
+      {variant === "link" ? (
+        <>
+          <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-paper transition-colors group-hover:bg-text-muted">
+            <PlayIcon size={12} className="ml-0.5" />
+          </span>
+          <span className="underline decoration-steel underline-offset-4 group-hover:decoration-ink">{label}</span>
+        </>
+      ) : (
+        <>
+        <FadeImage src={poster} alt={alt} width={1280} height={720} className="h-auto w-full" />
+        {/* Soft darken on hover so the whole poster reads as clickable. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 transition-colors duration-200 group-hover:bg-ink/[0.06]"
+        />
+        {/* Play control: a solid ink disc with a crisp white ring + feather shadow, parked in
+            the bottom-right corner so it never sits on the poster's baked headline. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute bottom-3 right-3 flex h-14 w-14 items-center justify-center rounded-full bg-ink text-paper shadow-feather-lg ring-2 ring-white/80 transition-transform duration-200 group-hover:scale-110 sm:bottom-4 sm:right-4 sm:h-16 sm:w-16"
+        >
+          <PlayIcon size={24} className="ml-0.5 sm:ml-1" />
+        </span>
+        </>
+      )}
     </button>
     <dialog
       ref={dialog}

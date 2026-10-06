@@ -6,6 +6,7 @@ export interface HomepageDesign {
   href: string;
   name: string;
   alt: string;
+  bestseller: boolean;
 }
 
 // Resolve the curated homepage selection from the same source as the live catalogue.
@@ -21,17 +22,19 @@ function selectDesigns(ids: string[]): HomepageDesign[] {
       href: `/design/${design.id.toLowerCase()}`,
       name: design.name,
       alt: `${design.name}, ${finish?.description ?? "a CarbonCraft metal card"}`,
+      // Founder confirmed Sovereign as the highest-order design (2026-10-07).
+      bestseller: design.id === "CC-N370",
     };
   });
 }
 
 export const homepageHeroDesigns = selectDesigns([
-  "CC-N365", "CC-N385", "CC-N394", "CC-N349", "CC-N374",
+  "CC-N370", "CC-N057", "CC-N365", "CC-N385", "CC-N394", "CC-N349", "CC-N374",
 ]);
 
 export const homepageFeaturedDesigns = selectDesigns([
-  "CC-N365", "CC-N394", "CC-N349", "CC-N374",
-  "CC-N057", "CC-N017", "CC-N337", "CC-N319",
+  "CC-N370", "CC-N057", "CC-N365", "CC-N394",
+  "CC-N349", "CC-N374", "CC-N017", "CC-N337",
 ]);
 
 export const homepageDesignCount = catalogue.designs.length;
