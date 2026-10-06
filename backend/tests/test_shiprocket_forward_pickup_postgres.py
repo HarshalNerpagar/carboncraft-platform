@@ -153,6 +153,33 @@ async def test_trial_is_order_independent_and_reused(setup):
             await flow.resolve_token(db, str(uuid4()) + '.' + flow.token_for(intent).split('.')[1])
 
 
+async def test_fresh_trial_after_booking_preserves_collection_and_reuses_new_draft(setup):
+    await ready(setup, verified=True)
+    async with async_session_maker() as db:
+        old = await db.get(Intent, setup.id)
+        await flow.process_one(db, old)
+        assert old.state == 'pickup_scheduled'
+        original = (old.provider_order_id, old.awb, old.pickup_date, old.next_run_at)
+    calls = list(setup.provider.calls)
+
+    async def create():
+        async with async_session_maker() as db:
+            intent = await flow.create_trial(db, setup.brand)
+            await db.commit()
+            return intent.id
+
+    identities = await asyncio.gather(*(create() for _ in range(10)))
+    assert len(set(identities)) == 1 and identities[0] != setup.id
+    async with async_session_maker() as db:
+        old = await db.get(Intent, setup.id)
+        new = await db.get(Intent, identities[0])
+        assert old.state == 'pickup_scheduled'
+        assert (old.provider_order_id, old.awb, old.pickup_date, old.next_run_at) == original
+        assert new.state == 'awaiting_confirmation' and new.address is None
+        assert new.provider_order_id is None and new.awb is None and new.next_run_at is None
+    assert setup.provider.calls == calls
+
+
 async def test_ready_confirmation_automatically_requests_one_courier_code(setup):
     async with async_session_maker() as db:
         intent = await db.get(Intent, setup.id)

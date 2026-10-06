@@ -147,3 +147,27 @@ Standalone and embedded flows were also exercised through the actual public host
 with intercepted API mutations. This evidence covers fresh private documents;
 existing public-document SPA transitions require their own rollout review rather
 than assuming a new response policy applies to the old document.
+
+## Fresh invitation after a booked trial
+
+The founder requested a new blank link because the earlier invitation correctly
+resumed its scheduled pickup. Trial creation now reuses only an unfinished form;
+a scheduled/collected/in-transit trial retains its provider identity, status and
+tracking while permitting a new invitation. The partial unique index still allows
+only one unfinished founder form. Account-wide OTP serialization is unchanged.
+
+Revision `shiprocket_trial_intake_001` changes that index without deleting any
+history. Its downgrade refuses to discard conflicting active trial records.
+The immutable backend overlay is
+`sha256:84fca54e497d3014fc467921e1108981085524cdd8fea6e8e32d2d607ec27280`.
+45 PostgreSQL/API checks passed, including ten concurrent fresh-form requests
+returning one new draft while preserving the original schedule and provider calls.
+Schema/checkout/pickup checks passed before/after locked recreation; the release
+checker verifies the candidate's trial-index predicate and all three changed
+hashes match API/queue/scheduler. Production enrolment is still disabled.
+
+A new invitation was created with no address, provider order/AWB, step or scheduled
+worker action. Its actual mobile page was verified at address entry with empty
+fields and read-only city/state. The original pickup remains scheduled. Opening
+the new link is read-only; confirmation starts a separate collection request.
+The signed URL is private in `output/shiprocket-fresh-trial-20261006/trial.private.json`.

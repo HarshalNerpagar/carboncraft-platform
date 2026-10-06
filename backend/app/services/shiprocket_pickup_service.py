@@ -29,6 +29,7 @@ from app.services.shipping_service import WAREHOUSE
 
 DEFAULT_PARCEL = dict(weight_kg=.3, length_cm=15, breadth_cm=10, height_cm=5, declared_value=100, max_rate=400)
 TERMINAL = {'completed', 'cancelled'}
+TRIAL_FORM_FINISHED = TERMINAL | {'pickup_scheduled', 'collected', 'in_transit'}
 BOOKING_STATES = {'queued', 'booking', 'review_unknown'}
 
 
@@ -118,11 +119,11 @@ async def create_trial(db, brand_id, parcel=None):
         raise HTTPException(409, 'Pickup trial is disabled.')
     if await db.scalar(select(Brand.slug).where(Brand.id == brand_id)) != 'carboncraft':
         raise HTTPException(409, 'Pickup trial is available for CarbonCraft only.')
-    # Serialize creation so double clicks return the same form; the unique index
-    # also protects against code paths outside this function.
+    # Reuse an unfinished test form on double clicks. A booked pickup retains
+    # its tracking/history while the founder can start a fresh address trial.
     from sqlalchemy import text
     await db.execute(text('SELECT pg_advisory_xact_lock(716937044)'))
-    intent = await db.scalar(select(Intent).where(Intent.purpose == 'founder_trial', Intent.state.not_in(TERMINAL)))
+    intent = await db.scalar(select(Intent).where(Intent.purpose == 'founder_trial', Intent.state.not_in(TRIAL_FORM_FINISHED)))
     if intent:
         return intent
     identity = uuid4()

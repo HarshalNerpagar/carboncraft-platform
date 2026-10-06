@@ -17,6 +17,14 @@ Private form responses block the hosting-layer Google tag injection while
 preserving Next hydration and screenshot previews; public analytics are preserved.
 
 `SR_FORWARD_PICKUP_ENABLED=false`; `SR_FORWARD_PICKUP_TRIAL_ENABLED=true`.
+
+Latest backend overlay after the founder requested a fresh form:
+`sha256:84fca54e497d3014fc467921e1108981085524cdd8fea6e8e32d2d607ec27280`.
+One unfinished founder invitation is reused; previous scheduled collections retain
+tracking/history. `shiprocket_trial_intake_001` updates the partial unique index.
+The new blank invitation is private under `output/shiprocket-fresh-trial-20261006/`.
+45 exact-image PG/API checks, release preflights and actual mobile opening passed.
+
 The founder completed the real invitation: courier-phone verification passed,
 with one existing forward shipment/AWB and downloadable label. Exact provider
 readback confirms pickup scheduled for 7 October, with a nullable token.

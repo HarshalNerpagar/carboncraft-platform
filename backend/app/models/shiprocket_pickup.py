@@ -12,7 +12,7 @@ from app.core.database import Base
 class ShiprocketPickupIntent(Base):
     __tablename__ = 'shiprocket_pickup_intents'
     __table_args__ = (Index('uq_shiprocket_pickup_active_trial', 'purpose', unique=True,
-        postgresql_where=text("purpose = 'founder_trial' AND state NOT IN ('cancelled','completed')")),
+        postgresql_where=text("purpose = 'founder_trial' AND state NOT IN ('cancelled','completed','pickup_scheduled','collected','in_transit')")),
         Index('ix_shiprocket_pickup_due', 'next_run_at', postgresql_where=text("state NOT IN ('cancelled','completed')")))
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     brand_id: Mapped[UUID] = mapped_column(ForeignKey('brands.id'), nullable=False)

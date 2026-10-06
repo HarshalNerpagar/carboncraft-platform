@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 CHECK = r'''
-import asyncio,json
+import asyncio,json,re
 from sqlalchemy import text
 from app.core.database import async_session_maker,engine
 from app.models.shiprocket_pickup import ShiprocketPickupIntent,ShiprocketPickupStep,ShiprocketOtpReservation
@@ -20,6 +20,10 @@ async def main():
    assert set(model.__table__.columns.keys()) <= actual, 'Incomplete pickup schema: '+model.__tablename__
   indexes=set((await db.execute(text("SELECT indexname FROM pg_indexes WHERE tablename='shiprocket_pickup_intents'"))).scalars())
   assert 'uq_shiprocket_pickup_active_trial' in indexes
+  predicate = await db.scalar(text("SELECT pg_get_expr(indpred, indrelid) FROM pg_index WHERE indexrelid='uq_shiprocket_pickup_active_trial'::regclass"))
+  expected = next(index for index in ShiprocketPickupIntent.__table__.indexes if index.name == 'uq_shiprocket_pickup_active_trial')
+  expected_states = set(re.findall(r"'([^']+)'", str(expected.dialect_options['postgresql']['where'])))
+  assert expected_states <= set(re.findall(r"'([^']+)'", predicate)), 'Pickup trial index is older than the candidate model'
   constraints=set((await db.execute(text("SELECT conname FROM pg_constraint WHERE conrelid='shiprocket_pickup_steps'::regclass AND contype='u'"))).scalars())
   assert 'uq_shiprocket_pickup_step' in constraints
  assert any(route.path.endswith('/otp/verify') for route in router.routes)
