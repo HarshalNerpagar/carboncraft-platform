@@ -2110,6 +2110,14 @@ async def get_media(
         raise HTTPException(status_code=400, detail='Preview is available for images only')
 
     if msg.message_type == MessageType.DOCUMENT:
+        if media_url.startswith('pickup-label:'):
+            from app.services.shiprocket_pickup_notifications import message_label_bytes
+            content = await message_label_bytes(db, msg)
+            return Response(content, media_type='application/pdf', headers={
+                'Content-Disposition': 'inline; filename="CarbonCraft-collection-label.pdf"',
+                'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization',
+                'X-Content-Type-Options': 'nosniff',
+            })
         from app.services import customer_pilot_catalogue_document as catalogue_document
         if media_url == catalogue_document.metadata()['url']:
             # The approved catalogue already lives on this server. Read its

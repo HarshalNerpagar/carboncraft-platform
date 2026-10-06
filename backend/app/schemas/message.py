@@ -281,6 +281,7 @@ class WhatsAppStatusUpdate(BaseModel):
     status: str = Field(description="Status: sent, delivered, read, failed")
     timestamp: str
     recipient_id: str
+    biz_opaque_callback_data: Optional[str] = Field(default=None, max_length=512)
     errors: Optional[List[WhatsAppStatusError]] = Field(
         None,
         description="Error details, present when status is 'failed'"

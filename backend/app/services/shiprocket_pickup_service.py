@@ -51,7 +51,12 @@ def production_since():
 
 def order_enabled(order):
     since = production_since()
-    return enabled('SR_FORWARD_PICKUP_ENABLED') and since is not None and order.created_at >= since
+    try:
+        pilot_id = UUID(os.getenv('SR_FORWARD_PICKUP_PILOT_ORDER_ID', ''))
+    except ValueError:
+        pilot_id = None
+    allowed = enabled('SR_FORWARD_PICKUP_ENABLED') or pilot_id is not None and order.id == pilot_id
+    return allowed and since is not None and order.created_at >= since
 
 
 def clean_address(address):
@@ -221,6 +226,7 @@ MESSAGES = {
     'in_transit': 'Your parcel is on its way to our workshop.', 'completed': 'The courier reports delivery to our workshop.',
     'review_unknown': 'We are checking the courier response. Your request is saved; please do not book again.',
     'review_required': 'The team needs to review this courier request.', 'cancelled': 'This collection request is closed.'}
+MESSAGES['pickup_exception'] = 'The courier reported a collection or delivery issue. Our team is checking it.'
 
 
 def view(intent):
@@ -239,6 +245,7 @@ def view(intent):
             and bool(intent.otp_expires_at and intent.otp_expires_at > now()), retry_after=retry_after,
         awb=intent.awb, courier=intent.courier, pickup_date=intent.pickup_date,
         label_ready=bool(intent.label_url), tracking_status=intent.tracking_status,
+        tracking_checked_at=intent.tracking_at.isoformat() if intent.tracking_at else None,
         message=('Too many unsuccessful courier codes. Wait for this verification to expire before requesting another.'
             if intent.state == 'verification_rejected' and (intent.otp_guesses or 0) >= 5 else message), error=intent.error,
         created_at=intent.created_at.isoformat() if intent.created_at else None)
@@ -457,6 +464,8 @@ async def step(db, intent, name, mutation, recover=None):
         except PickupProviderError as exc:
             if exc.state in {'rejected', 'login_required'}:
                 row.state = 'not_sent' if exc.state == 'login_required' else 'rejected'
+                if exc.state == 'rejected' and exc.validation:
+                    row.result = {'validation': exc.validation}
                 await db.commit()
             raise
     row.state, row.result = 'succeeded', result
@@ -794,7 +803,7 @@ async def process_due(limit=20):
                 await db.rollback()
                 intent = await db.get(Intent, identity)
                 state = exc.state if isinstance(exc, PickupProviderError) else 'unknown'
-                if previous_state in {'pickup_scheduled', 'collected', 'in_transit'}:
+                if previous_state in {'pickup_scheduled', 'collected', 'in_transit', 'pickup_exception'}:
                     intent.state, intent.error, intent.lease_until = previous_state, 'Courier tracking is temporarily unavailable.', None
                     intent.next_run_at = now() + timedelta(minutes=10)
                     await db.commit()
@@ -819,28 +828,65 @@ async def label_bytes(db, intent):
 
 
 def tracking_state(status):
-    status = str(status or '').strip().upper()
+    status = re.sub(r'[^A-Z0-9]', '', str(status or '').strip().upper())
     if status == 'DELIVERED':
         return 'completed'
-    if status in {'PICKED UP', 'PICKUP COMPLETED', 'SHIPPED'}:
+    if status in {'PICKEDUP', 'PICKUPCOMPLETED', 'SHIPPED'}:
         return 'collected'
-    if status in {'IN TRANSIT', 'OUT FOR DELIVERY', 'REACHED AT DESTINATION HUB'}:
+    if status in {'INTRANSIT', 'OUTFORDELIVERY', 'REACHEDATDESTINATIONHUB'}:
         return 'in_transit'
     return None
 
 
-async def apply_tracking(db, event):
+async def apply_tracking(db, event, *, source='webhook'):
     if not isinstance(event, dict) or not event.get('awb'):
         return False
     intent = await db.scalar(select(Intent).where(Intent.awb == str(event['awb'])).with_for_update())
     if not intent:
         return False
-    status = event.get('current_status') or event.get('shipment_status')
+    from app.services.shiprocket_pickup_tracking import record_tracking_event, sanitize_status, provider_timestamp
+    from app.models.shiprocket_pickup_tracking import ShiprocketPickupTrackingEvent
+    status = sanitize_status(event.get('current_status') or event.get('shipment_status'))
+    if not status:
+        return True
+    provider_at = provider_timestamp(event.get('current_timestamp') or event.get('timestamp') or event.get('scan_date'))
+    if provider_at and provider_at > now() + timedelta(minutes=5):
+        provider_at = None
+    latest = await db.scalar(select(ShiprocketPickupTrackingEvent.provider_at).where(
+        ShiprocketPickupTrackingEvent.intent_id == intent.id, ShiprocketPickupTrackingEvent.provider_at.is_not(None))
+        .order_by(ShiprocketPickupTrackingEvent.provider_at.desc()).limit(1))
+    await record_tracking_event(db, intent.id, status, provider_at=provider_at, source=source)
+    if provider_at and latest and provider_at < latest:
+        await db.commit()
+        return True
     new_state = tracking_state(status)
     ranks = {'pickup_scheduled': 0, 'collected': 1, 'in_transit': 2, 'completed': 3}
+    exception = any(term in status for term in ('RTO', 'RETURN', 'EXCEPTION', 'FAILED', 'ERROR', 'CANCELLED', 'CANCELED', 'LOST', 'DAMAGED'))
+    terminal_boundary = None
+    if exception and intent.state == 'completed':
+        # A locally recorded delivery is an upper bound on its unknown scan
+        # time. Only an explicitly newer provider scan can contradict it.
+        completion = await db.scalar(select(ShiprocketPickupTrackingEvent).where(
+            ShiprocketPickupTrackingEvent.intent_id == intent.id,
+            ShiprocketPickupTrackingEvent.status == 'DELIVERED')
+            .order_by(ShiprocketPickupTrackingEvent.recorded_at.desc()).limit(1))
+        terminal_boundary = (completion.provider_at or completion.recorded_at) if completion else intent.tracking_at
+    newer_terminal_exception = bool(provider_at and terminal_boundary and provider_at > terminal_boundary)
+    if exception and intent.state == 'completed' and not newer_terminal_exception:
+        await db.commit()
+        return True
+    if exception and (intent.state != 'completed' or newer_terminal_exception):
+        intent.state, intent.error = 'pickup_exception', 'Courier reported a collection or delivery issue. Team review is required.'
+        intent.tracking_status, intent.tracking_at = status, now()
+    elif new_state and ranks[new_state] < ranks.get(intent.state, -1):
+        # Keep stale phase regressions in history without changing current truth.
+        await db.commit()
+        return True
+    else:
+        intent.tracking_status, intent.tracking_at = status, now()
     if new_state and ranks[new_state] >= ranks.get(intent.state, -1):
-        intent.state, intent.tracking_status, intent.tracking_at = new_state, str(status)[:120], now()
-        intent.next_run_at = None if new_state == 'completed' else now() + timedelta(minutes=10)
+        intent.state, intent.error = new_state, None
+    intent.next_run_at = None if intent.state == 'completed' else now() + timedelta(minutes=10)
     await db.commit()
     return True
 
@@ -853,7 +899,8 @@ async def poll_tracking(db, intent):
         row = rows[0]
         if row.get('awb_code') and str(row['awb_code']) != intent.awb:
             raise PickupProviderError('mismatch')
-        await apply_tracking(db, dict(awb=intent.awb, current_status=row.get('current_status')))
+        await apply_tracking(db, dict(awb=intent.awb, current_status=row.get('current_status'),
+            timestamp=row.get('pickup_date') if row.get('current_status') == 'PICKED UP' else None), source='poll')
     intent.lease_until = None
     intent.next_run_at = None if intent.state == 'completed' else now() + timedelta(minutes=10)
     await db.commit()

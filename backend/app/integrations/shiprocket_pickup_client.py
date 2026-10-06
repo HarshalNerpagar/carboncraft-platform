@@ -1,5 +1,6 @@
 """One-shot forward pickup calls; no transport retry of provider mutations."""
 import os
+import re
 from urllib.parse import urlparse
 
 import httpx
@@ -8,9 +9,61 @@ from app.integrations.http_pool import pooled_client
 from app.integrations.shiprocket_client import SHIPROCKET_API_BASE, shiprocket_client
 
 
+VALIDATION_FIELDS = frozenset({'pickup_location', 'name', 'phone', 'email', 'address', 'address_2',
+    'city', 'state', 'pin_code', 'country', 'order_id', 'shipment_id', 'courier_id',
+    'billing_customer_name', 'billing_last_name', 'billing_phone', 'billing_email', 'billing_address',
+    'billing_address_2', 'billing_city', 'billing_state', 'billing_pincode', 'billing_country',
+    'shipping_customer_name', 'shipping_last_name', 'shipping_phone', 'shipping_email', 'shipping_address',
+    'shipping_address_2', 'shipping_city', 'shipping_state', 'shipping_pincode', 'shipping_country'})
+VALIDATION_REASONS = frozenset({'required', 'invalid_length', 'street_details_required', 'invalid', 'duplicate'})
+
+
+def _validation_metadata(value):
+    """An exception can carry only bounded categorical metadata, never raw errors."""
+    if not isinstance(value, dict):
+        return None
+    status = value.get('http_status')
+    if type(status) is not int or not 100 <= status <= 599:
+        return None
+    fields = value.get('fields')
+    return {'http_status': status, 'fields': {key: reason for key, reason in fields.items()
+        if key in VALIDATION_FIELDS and isinstance(reason, str) and reason in VALIDATION_REASONS}
+        if isinstance(fields, dict) else {}}
+
+
+def _validation_reason(value):
+    values = value if isinstance(value, list) else [value]
+    text = ' '.join(item[:1000] for item in values[:10] if isinstance(item, str)).casefold()
+    if re.search(r'\bduplicate\b|already (?:exists|been taken|registered)', text):
+        return 'duplicate'
+    if re.search(r'\bstreet\b', text) and re.search(r'\brequired\b|\bprovide\b|must (?:contain|include)|\benter\b', text):
+        return 'street_details_required'
+    if re.search(r'\blength\b|\bminimum\b|\bmaximum\b|at least|at most|\bcharacters\b|\bdigits\b|\bsize\b', text):
+        return 'invalid_length'
+    if re.search(r'\brequired\b|must (?:be present|be provided)', text):
+        return 'required'
+    return 'invalid'
+
+
+def rejection_validation(http_status, data):
+    fields = {}
+    containers = [data.get('errors'), data.get('error')]
+    inner = data.get('data')
+    if isinstance(inner, dict):
+        containers.extend([inner.get('errors'), inner.get('error')])
+    for container in containers:
+        if not isinstance(container, dict):
+            continue
+        for field, errors in container.items():
+            if field in VALIDATION_FIELDS:
+                fields[field] = _validation_reason(errors)
+    return _validation_metadata({'http_status': http_status, 'fields': fields})
+
+
 class PickupProviderError(Exception):
-    def __init__(self, state='rejected'):
+    def __init__(self, state='rejected', validation=None):
         self.state = state
+        self.validation = _validation_metadata(validation) if state == 'rejected' else None
         super().__init__('Courier operation requires attention')
 
 
@@ -27,7 +80,7 @@ def checked_response(response):
         raise PickupProviderError('unknown')
     code = data.get('status_code', data.get('status'))
     if response.status_code >= 400 or (type(code) is int and code >= 400) or data.get('success') is False or data.get('status') is False or data.get('status') in ('error', 'failed') or data.get('errors') or data.get('error'):
-        raise PickupProviderError('rejected')
+        raise PickupProviderError('rejected', validation=rejection_validation(response.status_code, data))
     return data
 
 

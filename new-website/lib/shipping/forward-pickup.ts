@@ -10,6 +10,7 @@ export type ForwardPickupStatus = {
   retry_after?: number; awb?: string | null; courier?: string | null;
   pickup_date?: string | null; label_ready?: boolean;
   tracking_status?: string | null; purpose?: string;
+  tracking_checked_at?: string | null;
   phone_verified?: boolean;
 };
 
@@ -27,6 +28,7 @@ export const PICKUP_STAGE_LABELS: Record<string, string> = {
   verification_queue: 'Your verification request is queued', verification_unknown: 'Checking courier verification',
   login_required: 'We are reconnecting to the courier', review_unknown: 'Checking your courier response',
   review_required: 'Our team is checking your pickup', completed: 'Your card reached our workshop', cancelled: 'Collection request closed',
+  pickup_exception: 'Our team is checking a courier issue',
 };
 
 export function pickupError(data: { detail?: unknown }): string {

@@ -13,7 +13,7 @@ try {
     const intent = { id: 'synthetic-intent', state: 'pickup_scheduled', awb: 'SYNTHETIC-AWB', courier: 'Synthetic forward courier', label_ready: true, trial_url: `${base}/synthetic-invitation` };
     await page.route('**/*', async route => {
       const request = route.request(); const url = new URL(request.url());
-      if (url.pathname.includes('/api/')) {
+      if (url.pathname.includes('/api/') || url.pathname.startsWith('/admin')) {
         const path = url.pathname.split('/admin').pop(); let data = {};
         if (path === '/auth/refresh') data = { agent: { id: 'test-admin', name: 'Synthetic admin', role: 'admin', is_active: true } };
         else if (request.method() !== 'GET') { posts += 1; return route.fulfill({ status: 400, json: { detail: 'No mutation permitted in this test' } }); }

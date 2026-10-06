@@ -300,8 +300,10 @@ class Settings(BaseSettings):
     )
     # Forward customer collections: production stays off until the invited trial passes.
     sr_forward_pickup_enabled: bool = False
+    sr_forward_pickup_notifications_enabled: bool = False
     sr_forward_pickup_trial_enabled: bool = False
     sr_forward_pickup_production_since: str = ""
+    sr_forward_pickup_pilot_order_id: str = ""
     sr_pickup_broker_url: str = ""
     sr_pickup_broker_token: str = ""
 

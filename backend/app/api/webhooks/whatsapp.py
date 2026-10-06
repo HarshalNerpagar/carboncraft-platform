@@ -165,7 +165,11 @@ async def receive_webhook(
             )
         if statuses:
             # Delivery receipts -> ticks on the stored outbound messages.
-            background_tasks.add_task(process_message_statuses, statuses)
+            grouped = {}
+            for receipt, phone_id in payload.get_statuses_with_phone_number_id():
+                grouped.setdefault(phone_id, []).append(receipt)
+            for phone_id, receipts in grouped.items():
+                background_tasks.add_task(process_message_statuses, receipts, phone_number_id=phone_id)
         if has_payment:
             for s, payment_phone_id in payload.get_statuses_with_phone_number_id():
                 if s.payment:

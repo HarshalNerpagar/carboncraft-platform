@@ -257,6 +257,10 @@ def start_scheduler():
         replace_existing=True, max_instances=1)
 
     from app.services.shiprocket_pickup_service import process_due as forward_pickups_due
+    from app.services.shiprocket_pickup_notifications import process_due as pickup_notifications_due
+    scheduler.add_job(pickup_notifications_due, 'interval', seconds=30,
+        id='forward_pickup_notifications', name='Confirmed collection label delivery',
+        max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(forward_pickups_due, 'interval', seconds=20,
         id='forward_pickup_booking', name='Forward customer collection reconciliation',
         replace_existing=True, max_instances=1)

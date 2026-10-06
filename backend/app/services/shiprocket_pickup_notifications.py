@@ -1,0 +1,400 @@
+"""Durable, single-attempt pickup PDF delivery. Never books a courier.
+
+The order's buyer receives the document, even when collection uses another phone.
+Unknown message outcomes require review. Media-upload retries cannot send a message.
+"""
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import os
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+
+from app.core.database import async_session_maker
+from app.models import Brand, Channel, Conversation, Customer, Message
+from app.models.conversation import ConversationChannel, ConversationStatus
+from app.models.customer_pilot import PilotSession
+from app.models.message import MessageType, SenderType
+from app.models.order import Order, OrderStatus
+from app.models.qualification import QualificationSession
+from app.models.shiprocket_pickup import ShiprocketPickupIntent as Intent, ShiprocketPickupStep as Step
+from app.services import shiprocket_pickup_templates as template
+from app.utils.phone import to_wa_send_number
+
+STEP = 'whatsapp:scheduled:v1'
+FINISHED = {'accepted', 'rejected', 'unknown'}
+READY_STATES = {'pickup_scheduled'}
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def enabled():
+    return os.getenv('SR_FORWARD_PICKUP_NOTIFICATIONS_ENABLED', 'false').lower() == 'true'
+
+
+def recipient_fingerprint(phone):
+    from app.core.config import settings
+    return hmac.new(settings.secret_key.encode(),
+        ('pickup-notification-recipient.v1:' + to_wa_send_number(phone)).encode(), hashlib.sha256).hexdigest()
+
+
+def prospective(intent):
+    from app.services.shiprocket_pickup_service import production_since
+    cutoff = production_since()
+    return bool(enabled() and cutoff and intent.created_at >= cutoff and intent.order_id
+        and intent.purpose == 'order')
+
+
+def ready(intent):
+    return bool(intent.state in READY_STATES and intent.awb and intent.pickup_date
+        and intent.courier and intent.label_url)
+
+
+def blocked(reason, **values):
+    return {'reason': reason, 'retry_at': (now() + timedelta(minutes=2)).isoformat(), **values}
+
+
+async def approved_template(client):
+    """Read-only account evidence, not a local assumption of Meta approval."""
+    from app.core.config import settings
+    from app.integrations.http_pool import pooled_client
+    async with pooled_client(timeout=15) as http:
+        response = await http.get('https://graph.facebook.com/v21.0/'
+            + settings.whatsapp_business_account_id + '/message_templates',
+            headers=client._get_headers(), params={'name': template.NAME,
+                'fields': 'name,status,category,language,components', 'limit': 100})
+    if response.status_code != 200:
+        return False
+    return any(template.matches(row) for row in response.json().get('data', []))
+
+
+async def context(db, intent):
+    from app.services.order_pickup_workflow import eligible
+    from app.services.shiprocket_pickup_service import production_since, order_enabled
+    order = await db.get(Order, intent.order_id, populate_existing=True) if intent.order_id else None
+    cutoff = production_since()
+    if (not order or not cutoff or not order_enabled(order) or order.created_at < cutoff or not eligible(order)
+        or order.brand_id != intent.brand_id or order.status in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}):
+        return None, 'order_unavailable'
+    if await db.scalar(select(Brand.slug).where(Brand.id == intent.brand_id)) != 'carboncraft':
+        return None, 'identity_mismatch'
+    customer = await db.get(Customer, order.customer_id, populate_existing=True)
+    if not customer or not customer.phone:
+        return None, 'no_recipient'
+    query = select(Conversation).join(Channel, Channel.id == Conversation.channel_id).where(
+        Conversation.customer_id == order.customer_id, Conversation.brand_id == intent.brand_id,
+        Conversation.channel == ConversationChannel.WHATSAPP,
+        Channel.brand_id == intent.brand_id, Channel.channel_type == ConversationChannel.WHATSAPP,
+        Channel.is_active.is_(True))
+    if order.conversation_id:
+        query = query.where(Conversation.id == order.conversation_id)
+    conv = await db.scalar(query.order_by(Conversation.started_at.desc()).limit(1)
+        .with_for_update(of=Conversation).execution_options(populate_existing=True))
+    if not conv:
+        return None, 'no_conversation'
+    session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == conv.id)
+        .with_for_update().execution_options(populate_existing=True))
+    if conv.status == ConversationStatus.CLOSED:
+        return None, 'conversation_closed'
+    if session and (session.status == 'stopped' or (session.handback_state or {}).get('reason') == 'customer_stop'):
+        return None, 'stopped'
+    if session and (session.owner not in {'pilot', 'legacy'} or session.status != 'active'):
+        return None, 'human_owned'
+    if not session and conv.assigned_to_id:
+        return None, 'human_owned'
+    legacy = await db.scalar(select(QualificationSession).where(QualificationSession.conversation_id == conv.id))
+    if legacy and legacy.status == 'stopped':
+        return None, 'stopped'
+    if session:
+        from app.services.customer_pilot_staff_control import dispatch_pending
+        if await dispatch_pending(db, session):
+            return None, 'another_send_pending'
+    channel = await db.get(Channel, conv.channel_id)
+    # The legacy conversation field stores webhook receipt time. A delayed
+    # callback must not open a fresh service window. Use validated provider time.
+    received = await db.scalar(select(func.max(Message.provider_sent_at)).where(
+        Message.conversation_id == conv.id, Message.sender_type == SenderType.CUSTOMER,
+        Message.provider_sent_at <= now()))
+    if session and session.last_inbound_at and session.last_inbound_at <= now():
+        received = max(received, session.last_inbound_at) if received else session.last_inbound_at
+    window = bool(received and now() - timedelta(hours=23) < received <= now())
+    return (order, customer, conv, channel, window), None
+
+
+async def send_once(client, payload):
+    from app.integrations.http_pool import pooled_client
+    url = client.base_url.replace('/v18.0/', '/v21.0/') + '/messages'
+    async with pooled_client(timeout=20) as http:
+        response = await http.post(url, headers=client._get_headers(), json=payload)
+    try:
+        data = response.json()
+    except ValueError:
+        return 'unknown', None
+    if response.status_code >= 400:
+        # A server error may follow provider acceptance. Only explicit 4xx
+        # responses are a proved rejection, never an automatic resend trigger.
+        return ('rejected' if 400 <= response.status_code < 500 else 'unknown'), None
+    rows = data.get('messages') or []
+    identity = rows[0].get('id') if rows and isinstance(rows[0], dict) else None
+    return ('accepted', identity) if isinstance(identity, str) and identity else ('unknown', None)
+
+
+async def notify(db, intent_id):
+    from app.integrations.whatsapp_client import whatsapp_client_for
+    from app.services.customer_pilot_media import upload_media
+    from app.services.shiprocket_pickup_service import label_bytes
+    intent = await db.get(Intent, intent_id)
+    if not intent or not prospective(intent) or not ready(intent):
+        return
+    schedule = await db.scalar(select(Step).where(Step.intent_id == intent.id,
+        Step.step == 'pickup', Step.state == 'succeeded'))
+    if not schedule or not (schedule.result or {}).get('pickup_date'):
+        return  # An AWB/label alone never establishes courier collection.
+    await db.execute(insert(Step).values(intent_id=intent.id, step=STEP, state='pending', result={})
+        .on_conflict_do_nothing(constraint='uq_shiprocket_pickup_step'))
+    await db.commit()
+    # Conversation -> outbox lock order matches takeover. Courier intent is never
+    # held while acquiring a conversation lock, preserving existing payment locks.
+    ctx, reason = await context(db, intent)
+    row = await db.scalar(select(Step).where(Step.intent_id == intent.id, Step.step == STEP)
+        .with_for_update().execution_options(populate_existing=True))
+    if row.state in FINISHED:
+        await db.commit()
+        return
+    data = row.result or {}
+    if row.state in {'preparing', 'attempting'}:
+        expires = datetime.fromisoformat(data['lease_until'])
+        if expires > now():
+            await db.commit()
+            return
+        if row.state == 'attempting':
+            row.state, row.result = 'unknown', {**data, 'reason': 'interrupted_send'}
+            await db.commit()
+            return
+    if reason:
+        row.state, row.result = 'blocked', blocked(reason)
+        await db.commit()
+        return
+    order, customer, conv, channel, window = ctx
+    sender_id, recipient, buyer_id = channel.id, customer.phone, order.customer_id
+    client = whatsapp_client_for(channel)
+    if not window:
+        try:
+            approved = await approved_template(client)
+        except Exception:
+            approved = False
+        if not approved:
+            row.state, row.result = 'blocked', blocked('template_required')
+            await db.commit()
+            return
+    claim = str(uuid4())
+    row.state, row.result = 'preparing', {'claim': claim, 'lease_until': (now() + timedelta(minutes=2)).isoformat()}
+    await db.commit()
+    filename = 'CarbonCraft-collection-' + intent.id.hex[:12] + '.pdf'
+    try:
+        content = await label_bytes(db, intent)
+        media_id = await upload_media(client, filename, content, 'application/pdf')
+    except Exception:
+        row = await db.scalar(select(Step).where(Step.id == row.id).with_for_update()
+            .execution_options(populate_existing=True))
+        if row.state == 'preparing' and (row.result or {}).get('claim') == claim:
+            row.state, row.result = 'blocked', blocked('media_preparation_failed')
+        await db.commit()
+        return
+    # Recheck ownership and recipient after the bounded media-only operation.
+    ctx, reason = await context(db, intent)
+    row = await db.scalar(select(Step).where(Step.id == row.id).with_for_update()
+        .execution_options(populate_existing=True))
+    if row.state != 'preparing' or (row.result or {}).get('claim') != claim:
+        await db.commit()
+        return
+    if reason:
+        row.state, row.result = 'blocked', blocked(reason)
+        await db.commit()
+        return
+    order, customer, conv, channel, window_now = ctx
+    if not window_now and window:
+        row.state, row.result = 'blocked', blocked('window_closed')
+        await db.commit()
+        return
+    values = [customer.name or 'there', order.order_number, intent.pickup_date, intent.courier, intent.awb]
+    caption = template.body(*values)
+    payload = {'messaging_product': 'whatsapp', 'recipient_type': 'individual',
+        'to': to_wa_send_number(customer.phone), 'biz_opaque_callback_data': 'cc-pickup-v1:' + str(row.id)}
+    if window:
+        payload.update(type='document', document={'id': media_id, 'filename': filename, 'caption': caption})
+    else:
+        payload.update(type='template', template={'name': template.NAME,
+            'language': {'code': template.LANGUAGE},
+            'components': template.components(*values, media_id, filename)})
+    row.state, row.result = 'attempting', {'attempted_at': now().isoformat(),
+        'lease_until': (now() + timedelta(minutes=2)).isoformat(),
+        'conversation_id': str(conv.id), 'channel_id': str(channel.id), 'mode': payload['type'],
+        'buyer_id': str(buyer_id), 'recipient_hash': recipient_fingerprint(recipient), 'claim': claim}
+    await db.commit()  # Durable before the only message mutation.
+    ctx, reason = await context(db, intent)
+    row = await db.scalar(select(Step).where(Step.id == row.id).with_for_update()
+        .execution_options(populate_existing=True))
+    if row.state != 'attempting' or (row.result or {}).get('claim') != claim:
+        await db.commit()
+        return
+    if reason:
+        row.state, row.result = 'blocked', blocked(reason)
+        await db.commit()
+        return
+    current_order, current_customer, current_conv, current_channel, current_window = ctx
+    if (current_channel.id != sender_id or current_customer.phone != recipient
+        or current_order.customer_id != buyer_id or (window and not current_window)):
+        row.state, row.result = 'blocked', blocked('identity_or_window_changed')
+        await db.commit()
+        return
+    try:
+        state, provider_id = await send_once(client, payload)
+    except Exception:
+        state, provider_id = 'unknown', None
+    # A genuine correlated callback can beat the POST result. Preserve receipt
+    # proof even when the response is lost; never turn delivered into unknown.
+    await db.refresh(row)
+    proven_id = (row.result or {}).get('provider_id')
+    if proven_id:
+        if not provider_id or provider_id == proven_id:
+            state, provider_id = 'accepted', proven_id
+        else:
+            state, provider_id = 'unknown', proven_id
+    row.state, row.result = state, {**(row.result or {}), 'provider_id': provider_id,
+        'reason': None if state == 'accepted' else 'provider_' + state,
+        'delivery_status': (row.result or {}).get('delivery_status') or ('accepted' if state == 'accepted' else None)}
+    if state == 'accepted':
+        message = Message(conversation_id=conv.id, sender_type=SenderType.AGENT,
+            message_type=MessageType.DOCUMENT, content=caption,
+            media_url='pickup-label:' + str(intent.id), whatsapp_message_id=provider_id)
+        db.add(message)
+        await db.flush()
+        row.result = {**row.result, 'message_id': str(message.id)}
+    elif state in {'unknown', 'rejected'}:
+        conv.needs_attention = True
+    await db.commit()
+
+
+async def process_due():
+    if not enabled():
+        return
+    from app.services.shiprocket_pickup_service import production_since
+    cutoff = production_since()
+    if not cutoff:
+        return
+    async with async_session_maker() as db:
+        # Interrupted message attempts remain uncertain even when courier
+        # tracking has progressed; never replay them to clear a stale state.
+        stale = list(await db.scalars(select(Step).join(Intent, Intent.id == Step.intent_id).where(
+            Step.step == STEP, Step.state == 'attempting', Intent.order_id.is_not(None),
+            Intent.purpose == 'order', Intent.created_at >= cutoff,
+            Step.updated_at <= now() - timedelta(minutes=2))
+            .with_for_update(of=Step, skip_locked=True).limit(20)))
+        for row in stale:
+            row.state, row.result = 'unknown', {**(row.result or {}), 'reason': 'interrupted_send'}
+        await db.commit()
+        ids = list(await db.scalars(select(Intent.id).outerjoin(Step,
+            (Step.intent_id == Intent.id) & (Step.step == STEP)).where(
+                Intent.order_id.is_not(None), Intent.purpose == 'order', Intent.created_at >= cutoff,
+                Intent.state.in_(READY_STATES),
+                (Step.id.is_(None)) | (Step.state.in_(['pending', 'blocked', 'preparing', 'attempting'])
+                    & (Step.updated_at <= now() - timedelta(minutes=2))))
+            .order_by(Step.updated_at.asc().nullsfirst(), Intent.created_at).limit(20)))
+        await db.commit()
+        for identity in ids:
+            try:
+                row = await db.scalar(select(Step).where(Step.intent_id == identity, Step.step == STEP))
+                if row and (row.result or {}).get('retry_at') and datetime.fromisoformat(row.result['retry_at']) > now():
+                    continue
+                await notify(db, identity)
+            except Exception:
+                await db.rollback()
+
+
+async def record_receipt(db, provider_id, status, *, opaque=None, channel_id=None):
+    if status not in {'sent', 'delivered', 'read', 'failed'}:
+        return
+    query = select(Step).where(Step.step == STEP)
+    if opaque and opaque.startswith('cc-pickup-v1:'):
+        try:
+            query = query.where(Step.id == UUID(opaque.removeprefix('cc-pickup-v1:')))
+        except ValueError:
+            return
+    else:
+        query = query.where(Step.result['provider_id'].astext == provider_id)
+    row = await db.scalar(query.with_for_update())
+    if not row:
+        return  # Standard Message receipt fields also reconcile early callbacks.
+    if channel_id is None or (row.result or {}).get('channel_id') != str(channel_id):
+        return  # A receipt from another number must never reconcile this send.
+    if row.state not in {'attempting', 'unknown', 'accepted'}:
+        return
+    existing = (row.result or {}).get('provider_id')
+    if existing and existing != provider_id:
+        return
+    previous = (row.result or {}).get('delivery_status', 'accepted')
+    rank = {'accepted': 0, 'sent': 1, 'failed': 2, 'delivered': 3, 'read': 4}
+    if rank.get(status, 0) >= rank.get(previous, 0):
+        row.state = 'accepted'
+        row.result = {**row.result, 'provider_id': provider_id, 'delivery_status': status,
+            'receipt_at': now().isoformat(), 'reason': None}
+    if not (row.result or {}).get('message_id'):
+        # The POST may have timed out after Meta accepted it. A verified receipt
+        # is sufficient to restore its inbox document without another send.
+        intent = await db.get(Intent, row.intent_id)
+        order = await db.get(Order, intent.order_id) if intent and intent.order_id else None
+        conv_id = (row.result or {}).get('conversation_id')
+        conv = await db.get(Conversation, UUID(conv_id)) if conv_id else None
+        customer = await db.get(Customer, order.customer_id) if order else None
+        if (order and customer and conv and order.brand_id == intent.brand_id == conv.brand_id
+            and order.customer_id == conv.customer_id and str(conv.channel_id) == str(channel_id)
+            and (row.result or {}).get('buyer_id') == str(order.customer_id)
+            and (row.result or {}).get('recipient_hash') == recipient_fingerprint(customer.phone)):
+            message = Message(conversation_id=conv.id, sender_type=SenderType.AGENT,
+                message_type=MessageType.DOCUMENT,
+                content=template.body(customer.name or 'there', order.order_number,
+                    intent.pickup_date, intent.courier, intent.awb),
+                media_url='pickup-label:' + str(intent.id), whatsapp_message_id=provider_id)
+            db.add(message)
+            await db.flush()
+            row.result = {**row.result, 'message_id': str(message.id)}
+    await db.commit()
+
+
+async def summary(db, intent_id):
+    row = await db.scalar(select(Step).where(Step.intent_id == intent_id, Step.step == STEP))
+    if not row:
+        return {'kind': 'collection_label', 'state': 'pending', 'reason': None, 'delivery_status': None}
+    data = row.result or {}
+    # Message receipts cover callbacks that beat the send's outbox commit.
+    status = data.get('delivery_status')
+    if data.get('message_id'):
+        message = await db.get(Message, UUID(data['message_id']))
+        if message:
+            status = 'read' if message.read_at else 'delivered' if message.delivered_at else 'failed' if message.failed_at else status
+    return {'kind': 'collection_label', 'state': row.state, 'reason': data.get('reason'),
+        'delivery_status': status, 'updated_at': row.updated_at}
+
+
+async def message_label_bytes(db, message):
+    """Called only after existing inbox authorization, with exact order binding."""
+    from app.services.shiprocket_pickup_service import label_bytes
+    try:
+        if not message.media_url.startswith('pickup-label:'):
+            raise ValueError('Not a pickup label')
+        identity = UUID(message.media_url.removeprefix('pickup-label:'))
+    except (ValueError, AttributeError):
+        raise HTTPException(404, 'Collection label unavailable') from None
+    intent = await db.get(Intent, identity)
+    order = await db.get(Order, intent.order_id) if intent and intent.order_id else None
+    conv = await db.get(Conversation, message.conversation_id)
+    if (not order or not conv or intent.brand_id != order.brand_id
+        or order.brand_id != conv.brand_id or order.customer_id != conv.customer_id):
+        raise HTTPException(404, 'Collection label unavailable')
+    return await label_bytes(db, intent)

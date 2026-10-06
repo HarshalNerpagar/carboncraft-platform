@@ -820,6 +820,8 @@ def _build_website_order_create(
         service_type=service_type,
         card_type=_map_card_type(data.product.name, data.selectedColor),
         card_design=data.product.name,
+        # The verified storefront cart contains exactly one card/design.
+        quantity=1,
         customization_notes=data.requirements,
         name_on_card=data.nameOnCard,
         name_position=data.namePosition or "front",

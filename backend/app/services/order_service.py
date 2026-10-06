@@ -219,6 +219,7 @@ class OrderService:
             advance_paid=advance_paid,
             product_id=data.product_id,
             card_type=data.card_type,
+            card_quantity=None if data.source == "website" and data.card_design == "Details pending" else data.quantity,
             card_design=data.card_design,
             design_description=data.design_description,
             customization_notes=data.customization_notes or data.special_instructions,
@@ -350,6 +351,12 @@ class OrderService:
             OrderStatus.ADVANCE_RECEIVED,
         }
         for key, value in field_values.items():
+            if key == "card_quantity":
+                # Finalizing a placeholder may establish a count. Repeated
+                # provisional callbacks cannot erase or change a known count.
+                if order.card_quantity is None and value is not None:
+                    order.card_quantity = value
+                continue
             if key == "pickup_requested":
                 order.pickup_requested = bool(order.pickup_requested or value)
                 continue

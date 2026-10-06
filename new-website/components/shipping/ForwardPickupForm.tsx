@@ -8,7 +8,8 @@ import { EMPTY_PICKUP_ADDRESS, PICKUP_STAGE_LABELS, pickupDateLabel, pickupError
 const primary = 'inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-paper transition-colors hover:bg-black disabled:cursor-not-allowed disabled:bg-steel-light disabled:text-text-muted';
 const secondary = 'inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-steel-light bg-white px-4 py-3 text-sm font-semibold text-ink hover:bg-paper disabled:opacity-50';
 const card = 'rounded-[24px] border border-steel-light bg-surface p-5 shadow-feather sm:p-6';
-const pollingStates = new Set(['queued', 'processing', 'booking', 'awaiting_code', 'session_required', 'awaiting_otp', 'verification_queue', 'verification_unknown', 'login_required', 'review_unknown']);
+const trackingStates = new Set(['pickup_scheduled', 'collected', 'in_transit', 'pickup_exception']);
+const pollingStates = new Set(['queued', 'processing', 'booking', 'awaiting_code', 'session_required', 'awaiting_otp', 'verification_queue', 'verification_unknown', 'login_required', 'review_unknown', ...trackingStates]);
 const waitingStates = new Set(['queued', 'processing', 'booking', 'verification_queue', 'verification_unknown', 'review_unknown']);
 const completedStates = new Set(['pickup_scheduled', 'collected', 'in_transit', 'workshop_delivered', 'completed']);
 
@@ -72,6 +73,7 @@ function stateGuidance(state: string, phoneVerified: boolean) {
   if (state === 'review_unknown') return 'The courier response needs checking. Your request is saved; please do not start another booking.';
   if (state === 'login_required' || state === 'session_required') return 'Courier verification is paused while our team reconnects the account. Your collection address is saved.';
   if (state === 'review_required' || state === 'needs_review') return 'Your request is saved, but our team needs to check it before collection can be arranged.';
+  if (state === 'pickup_exception') return 'The courier reported a collection or delivery issue. Your booking is saved and our team needs to check the latest update.';
   if (state === 'cancelled') return 'This collection request is closed. A pickup cannot be arranged through this form.';
   return 'Your request is saved. You can return to this page to check its status.';
 }
@@ -149,7 +151,7 @@ export default function ForwardPickupForm({ token }: { token: string }) {
   useEffect(() => {
     if (!currentState || !pollingStates.has(currentState)) return;
     const controller = new AbortController();
-    const timer = setInterval(() => { if (!running.current && !statusController.current) void refresh(controller.signal); }, 5000);
+    const timer = setInterval(() => { if (!running.current && !statusController.current) void refresh(controller.signal); }, trackingStates.has(currentState) ? 30000 : 5000);
     return () => { clearInterval(timer); controller.abort(); };
   }, [currentState, refresh]);
   useEffect(() => {
@@ -275,6 +277,14 @@ export default function ForwardPickupForm({ token }: { token: string }) {
       </p>
       </div> : <p className="mt-3 text-xs leading-relaxed text-text-muted">You can close this page and return to the same link. Waiting here will not speed up the team check.</p>}<button disabled={busy} onClick={() => void refresh()} className={`${secondary} mt-4`}>Check pickup status</button>
       </div>}
+      {!complete && status.awb && <section className={card} aria-label="Courier record">
+      <h2 className="text-lg font-semibold">Your courier record</h2>
+      <p className="mt-2 text-xs leading-relaxed text-text-muted">Keep this tracking number. Our team is checking the request; please do not arrange another collection.</p>
+      <p className="mt-4 text-sm font-medium">{status.courier}</p>
+      <p className="mt-1 break-all font-mono text-base font-semibold">{status.awb}</p>
+      {status.tracking_status && <p className="mt-3 text-xs text-text-muted">Latest courier update: {status.tracking_status}</p>}
+      {status.label_ready && <a href={`${endpoint}/label`} className={`${secondary} mt-4`} referrerPolicy="no-referrer">Download collection label</a>}
+      </section>}
       {complete && <div className={`${card} border-verify/20`} aria-live="polite">
       <div className="flex items-center gap-3">
       <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[#eaf6ed] text-verify">
@@ -303,7 +313,7 @@ export default function ForwardPickupForm({ token }: { token: string }) {
       </dd>
       </div>}
       </dl>{status.tracking_status && <p className="mt-3 text-xs text-text-muted">Latest update: {status.tracking_status}
-      </p>}{status.label_ready && <a href={`${endpoint}/label`} className={`${primary} mt-4`} referrerPolicy="no-referrer">Download collection label <ArrowRightIcon size={16} />
+      </p>}{status.tracking_checked_at && <p className="mt-2 text-xs text-text-muted">Status last checked: {new Date(status.tracking_checked_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST</p>}{status.label_ready && <a href={`${endpoint}/label`} className={`${primary} mt-4`} referrerPolicy="no-referrer">Download collection label <ArrowRightIcon size={16} />
       </a>}{status.state === 'pickup_scheduled' && <div className="mt-4 rounded-2xl bg-[#eef6ef] p-4">
       <h3 className="text-sm font-semibold">Before the courier arrives</h3>
       <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-text-muted">

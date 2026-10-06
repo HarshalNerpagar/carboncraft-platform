@@ -10,12 +10,15 @@ import asyncio,json,re
 from sqlalchemy import text
 from app.core.database import async_session_maker,engine
 from app.models.shiprocket_pickup import ShiprocketPickupIntent,ShiprocketPickupStep,ShiprocketOtpReservation
+from app.models.shiprocket_pickup_receipt import ShiprocketPickupReceipt
+from app.models.shiprocket_pickup_tracking import ShiprocketPickupTrackingEvent
+from app.models.order import Order
 from app.api.website.forward_pickups import router
 from app.services.shiprocket_pickup_service import view
 async def main():
  async with async_session_maker() as db:
   await db.execute(text('SET TRANSACTION READ ONLY'))
-  for model in (ShiprocketPickupIntent,ShiprocketPickupStep,ShiprocketOtpReservation):
+  for model in (ShiprocketPickupIntent,ShiprocketPickupStep,ShiprocketOtpReservation,ShiprocketPickupReceipt,ShiprocketPickupTrackingEvent,Order):
    actual=set((await db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=:name"),{'name':model.__tablename__})).scalars())
    assert set(model.__table__.columns.keys()) <= actual, 'Incomplete pickup schema: '+model.__tablename__
   indexes=set((await db.execute(text("SELECT indexname FROM pg_indexes WHERE tablename='shiprocket_pickup_intents'"))).scalars())
@@ -26,7 +29,14 @@ async def main():
   assert expected_states <= set(re.findall(r"'([^']+)'", predicate)), 'Pickup trial index is older than the candidate model'
   constraints=set((await db.execute(text("SELECT conname FROM pg_constraint WHERE conrelid='shiprocket_pickup_steps'::regclass AND contype='u'"))).scalars())
   assert 'uq_shiprocket_pickup_step' in constraints
+  for table, required in [('orders', {'ck_order_card_quantity'}), ('shiprocket_pickup_receipts', {'ck_shiprocket_pickup_receipt_cards'}), ('shiprocket_pickup_tracking_events', {'uq_shiprocket_pickup_tracking_fingerprint','ck_shiprocket_pickup_tracking_source'})]:
+   found=set((await db.execute(text("SELECT conname FROM pg_constraint WHERE conrelid=CAST(:table AS regclass)"), {'table':table})).scalars())
+   assert required <= found, 'Incomplete pickup constraints: '+table
  assert any(route.path.endswith('/otp/verify') for route in router.routes)
+ from app.services.shiprocket_pickup_notifications import process_due, record_receipt
+ from app.services.customer_pilot_pickup_context import context
+ from app.api.admin.forward_pickups import router as admin_router
+ assert any(route.path.endswith('/receipt') for route in admin_router.routes)
  await engine.dispose()
  print(json.dumps({'forward_pickup_schema':'ok','token_routes':True,'database_read_only':True}))
 asyncio.run(main())

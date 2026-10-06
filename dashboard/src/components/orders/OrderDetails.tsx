@@ -50,6 +50,7 @@ import {
 } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import ShipmentPanel from './ShipmentPanel';
+import InboundPickupPanel from './InboundPickupPanel';
 
 // Backend origin (for /uploads/* assets) — VITE_API_URL includes the /admin path,
 // so strip it to the origin to build the screenshot image URL.
@@ -560,6 +561,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
               )}
 
               {/* Consolidated Shiprocket shipment (create / status / label / tracking) */}
+              <InboundPickupPanel orderId={order.id} />
               <ShipmentPanel order={order} />
 
               {/* Legacy tracking card — only for orders not on a shipment */}
