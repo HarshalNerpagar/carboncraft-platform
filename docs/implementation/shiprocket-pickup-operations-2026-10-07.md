@@ -41,3 +41,15 @@ Qualify the actual immutable image against a schema-only production clone, isola
 Meta approval is external. Building or submitting this template does not establish successful buyer delivery. A real paid, order-bound founder trial must prove genuine customer OTP, one forward booking, PDF receipt and carrier scheduling before broad enrollment. A physical collection and workshop receipt still require actual courier/staff evidence.
 
 Meta approved the exact `pickup_scheduled_v1` utility/document template on 7 October 2026 (IST), verified read-only. No buyer messages were sent during implementation. Broad enrollment and notifications remain disabled pending the founder's order-bound live trial.
+
+## Verified staged deployment
+
+Implementation commit `31ee609` is deployed as immutable images:
+
+- API/queue/scheduler: `sha256:b8b42c276b05713245e416f901c24b8eb10f799cb85beae77c8cbb59a441bf21`. All three healthy; 27 intended backend file hashes verified.
+- Dashboard: `sha256:181025b7370d8f707efb75c893c82b8d661281d3eb3473e2513c1a1b3716953e`. Healthy; 33 retained/new compiled assets verified; canonical dashboard API and cookie CORS preflight passed.
+- Website: `sha256:f1088802911bf54dbee20e356ee314e34cd41ba10237236e829b88fced4b2ce3`. Healthy; 121 compiled asset hashes verified, preserving the current deployed homepage and private form policies.
+
+The candidate passed 191 focused isolated backend checks, including booking, ownership, quantity convergence, receipt concurrency, provider error privacy, notification idempotency, actual receipt-handler recovery and existing pickup/order support. The additive migration passed against a schema-only production clone before live migration. Desktop/mobile compiled desk and customer progress/tracking flows passed. Live authenticated dashboard login/reload and pickup totals passed. Read-only Meta inspection using the deployed channel confirms exact template approval. The carrier webhook secret is configured; polling remains the fallback. Mira host services were restored and are active.
+
+Production enrollment, notification sending and the optional order pilot are still disabled/unselected. No buyer messages, new courier bookings or new OTP requests were issued during this staged rollout. The next step is an explicitly selected paid owner/team order and a complete live trial before broad production activation. Private deployment/rollback files and verification evidence remain outside Git under `output/pickup-production-release-20261007/`.

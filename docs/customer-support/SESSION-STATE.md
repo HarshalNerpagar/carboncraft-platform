@@ -812,3 +812,14 @@ Retain exact identity/brand binding, one conversation owner, narrow proposal con
 ## Memory and privacy
 
 General business memory and engineering findings live under this directory. The private original audit remains `/opt/carboncraft/output/sales-agent-audit-2026-09-29/` with restrictive permissions; do not commit it or feed it wholesale into customer runtime prompts. Shared business rules, individual customer state, operational events and reviewed learning examples are separate layers. Read source freshness before acting; saved findings can become outdated as code changes.
+
+
+## 7 October 2026 — inbound collection operations and WhatsApp PDF
+
+Verified implementation now extends the forward customer-to-Nashik collection workflow with a dedicated pickup desk, durable carrier history, explicit staff card-receipt evidence and buyer/brand-scoped Mira support context. Finished-card delivery remains separate. The earlier pickup limitations above describe the audit at that time; they are not a claim that this newly implemented contract is globally enabled.
+
+Meta has approved the exact `pickup_scheduled_v1` utility/document template. The separate PDF outbox records accepted/delivered/read outcomes, observes messaging-window and ownership/STOP constraints, and can reconcile a lost send response without resending. No actual buyer messages were sent during this implementation.
+
+Broad production enrollment and notifications remain off pending an order-bound founder live trial. An exact `SR_FORWARD_PICKUP_PILOT_ORDER_ID` plus prospective cutoff can enable only the explicitly selected paid order while the global flag stays off. Existing manual and DTDC requests are not silently enrolled; founder-only address trials do not receive production notifications. Mira can report recorded inbound facts, but cannot claim collection, WhatsApp delivery or staff workshop receipt without their distinct evidence.
+
+Mechanism, release constraints and validation: [inbound collection operations](../implementation/shiprocket-pickup-operations-2026-10-07.md), [pickup document notifications](../implementation/shiprocket-pickup-messaging-2026-10-07.md). Implementation commit `31ee609`; additive schema revision `pickup_operations_001`. The immutable API/queue/scheduler release passed schema, durable checkout and pickup preflights and preserved the seller broker and Mira services.
