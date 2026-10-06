@@ -241,7 +241,7 @@ def previous_rejected_image(config, job):
 
 def generate(config, job):
     identifier, _ = worker.job_identity(job)
-    if job.get("model") != "gpt-6-astra" or not isinstance(job.get("brief"), str) or not 8 <= len(job["brief"]) <= 4000:
+    if job.get("model") not in worker.ALLOWED_MODELS or not isinstance(job.get("brief"), str) or not 8 <= len(job["brief"]) <= 4000:
         raise worker.WorkerError("design_job_invalid")
     kind = job.get('output_kind', 'mockup')
     if kind not in {'mockup', 'engraving_artwork'}:

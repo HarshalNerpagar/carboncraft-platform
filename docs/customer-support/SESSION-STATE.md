@@ -1,3 +1,5 @@
+Latest model deployment: Sol 6.1 is enabled in production; low conversation/business reasoning, medium image preparation, high engineering implementation/review. See [migration evidence and rollback](SOL-6-1-MIGRATION-2026-10-06.md).
+
 # Explicit handback after quota fallback — 6 October 2026, 15:06 IST
 
 Deployed `0d84eb7`; checkpoint `62465ec`. Read [cause and corrected continuation contract](CONTINUE-HANDBACK-2026-10-06.md).

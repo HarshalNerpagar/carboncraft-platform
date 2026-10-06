@@ -1,3 +1,5 @@
+Latest model migration: [Sol 6.1 production](SOL-6-1-MIGRATION-2026-10-06.md). Low effort for conversations/business actions, medium for image preparation, high for engineering. Updated Codex subscription runtime verified.
+
 Latest production repair: [explicit handback after quota fallback](CONTINUE-HANDBACK-2026-10-06.md), deployed 6 October at 15:06 IST. Continue now uses one shared backend decision and shows real blocking reasons. Historical fallback/human handoffs can be explicitly returned to Mira without replaying answered questions. The reported chat had already recovered naturally and remains active; see [session state](SESSION-STATE.md).
 
 Previous production repair: [Mira operational recovery](MIRA-OPERATIONAL-RECOVERY-2026-10-06.md), deployed 6 October at 14:04 IST. Staff-question payment acceptance, automatic preparation repair, private catalogue attachments, functional retry controls and engineering snapshot/reporting are repaired. Both reported private requests now prepare correctly against current state, with no duplicate customer effects. See [session state](SESSION-STATE.md) for exact release, validation and rollback.

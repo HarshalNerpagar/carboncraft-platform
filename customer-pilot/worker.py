@@ -28,6 +28,7 @@ MAX_BRIDGE_BYTES = 9_000_000  # Three bounded high-resolution design references.
 MAX_IMAGE_BYTES = 400_000
 MAX_IMAGES = 4
 MAX_OUTPUT_BYTES = 64_000
+ENGINEERING_TIMEOUT_SECONDS = 180  # Renewed engineering lease; separate from customer latency.
 MODEL_TIMEOUT_SECONDS = 45
 STAFF_TIMEOUT_SECONDS = 90  # Private review remains within the 150-second backend lease.
 LEARNING_TIMEOUT_SECONDS = 90  # Read-only background review, within its 120-second lease.
@@ -36,7 +37,7 @@ DISABLED_FEATURES = (
     "computer_use", "browser_use", "image_generation", "view_image", "hooks",
     "skill_search", "goals", "sleep_tool",
 )
-ALLOWED_MODELS = frozenset({"gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-luna"})
+ALLOWED_MODELS = frozenset({"gpt-6-astra", "gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna"})
 
 
 class WorkerError(Exception):
@@ -188,8 +189,9 @@ def model_command(config, job, workspace, schema_path, result_path, image_paths=
                "--json", "--color", "never", "-C", str(workspace), "-m", job["model"]]
     for feature in DISABLED_FEATURES:
         command.extend(["--disable", feature])
+    effort = 'high' if job.get('job_kind') == 'engineering' else 'low'
     for setting in ('forced_login_method="chatgpt"', 'web_search="disabled"',
-                    'model_reasoning_effort="low"', 'approval_policy="never"'):
+                    f'model_reasoning_effort="{effort}"', 'approval_policy="never"'):
         command.extend(["-c", setting])
     if job.get("developer_instructions"):
         # Reviewed policy only; customer text stays in stdin. JSON string syntax
@@ -265,7 +267,8 @@ def prepare_images(job, workspace):
 
 
 def infer(config, job, should_continue=None):
-    timeout = (LEARNING_TIMEOUT_SECONDS if job.get("job_kind") == "learning" else
+    timeout = (ENGINEERING_TIMEOUT_SECONDS if job.get("job_kind") == "engineering" else
+        LEARNING_TIMEOUT_SECONDS if job.get("job_kind") == "learning" else
         STAFF_TIMEOUT_SECONDS if job.get("job_kind") == "staff" else MODEL_TIMEOUT_SECONDS)
     if job.get("model") not in ALLOWED_MODELS:
         raise WorkerError("model_not_allowed")

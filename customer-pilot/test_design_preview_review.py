@@ -20,7 +20,7 @@ class DesignPreviewReviewTests(unittest.TestCase):
             image = b'\x89PNG\r\n\x1a\nmock-generated-pixels'
             generated.write_bytes(image)
             cfg = SimpleNamespace(home=root / 'home', codex_home=root / 'codex', work_dir=root / 'work')
-            job = {'id': 'preview-test', 'lease_token': 'lease', 'model': 'gpt-6-astra',
+            job = {'id': 'preview-test', 'lease_token': 'lease', 'model': 'gpt-6.1-sol',
                    'finish_id': 'CC-BLANK-01', 'brief': 'Preserve the customer portrait and ARJUN lettering.'}
             if private:
                 job['job_kind'] = 'staff_design'

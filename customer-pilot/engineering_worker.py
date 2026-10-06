@@ -83,7 +83,7 @@ class Engine:
             'developer_instructions': policy, 'schema': output_schema}
         r = subprocess.run(['runuser', '-u', 'carboncraft-pilot', '--', 'python3',
             self.cfg['infer_script']], input=json.dumps(payload).encode(), stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, timeout=115)
+            stderr=subprocess.PIPE, timeout=195)
         try:
             reply = json.loads(r.stdout)
         except ValueError:

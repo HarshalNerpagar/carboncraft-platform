@@ -12,7 +12,7 @@ def main():
     cfg = Config(base_url='http://127.0.0.1:8001', token_file=home/'unused',
         codex_home=home/'.codex', work_dir=home/'work',
         codex_bin=Path('/usr/local/bin/carboncraft-codex'), home=home)
-    job['job_kind'] = 'staff'
+    job['job_kind'] = 'engineering'
     try:
         result, latency = infer(cfg, job)
         print(json.dumps({'result': result, 'latency_ms': latency, 'usage': numeric_usage(job)}))

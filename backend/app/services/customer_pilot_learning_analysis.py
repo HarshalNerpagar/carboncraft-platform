@@ -33,7 +33,7 @@ REVIEWED_LESSONS_CHARS = 8000
 LEASE_SECONDS = 120
 RETRY_SECONDS = 300
 MAX_ATTEMPTS = 2
-MODELS = {'gpt-6-astra', 'gpt-5.6-terra', 'gpt-5.6-luna'}
+MODELS = {'gpt-6-astra', 'gpt-6.1-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'}
 RUNTIME_ERRORS = frozenset({'invalid_proposal', 'model_timeout', 'model_connection', 'model_failed',
     'model_start_failed', 'model_output_invalid', 'model_output_too_large', 'model_usage_limit',
     'model_authentication', 'interrupted_dispatch', 'provider_result_unknown', 'lease_expired'})

@@ -210,7 +210,7 @@ async def claim(db):
         job.leased_until = pilot.now() + timedelta(seconds=480)
         await db.commit()
         return {"id": str(job.id), "lease_token": job.lease_token, "brief": job.brief,
-            "finish_id": job.finish_id, "model": "gpt-6-astra", 'references': references,
+            "finish_id": job.finish_id, "model": cfg["model"], 'references': references,
             'attempt': state['attempts'],
             'mockup_layout': request.mockup_layout, 'output_kind': 'mockup',
             'repair_feedback': (state.get('failures', [{}])[-1].get('review') or {}).get('issues', [])}

@@ -64,7 +64,7 @@ async def claim(db):
         row.status, row.lease_token, row.leased_until = 'running', uuid4().hex, pilot.now() + timedelta(seconds=480)
         await db.commit()
         return {'id': str(row.id), 'lease_token': row.lease_token, 'job_kind': 'staff_design',
-            'model': 'gpt-6-astra', **request.model_dump(mode='json'), 'references': references}
+            'model': cfg['model'], **request.model_dump(mode='json'), 'references': references}
     await db.commit()
     return None
 

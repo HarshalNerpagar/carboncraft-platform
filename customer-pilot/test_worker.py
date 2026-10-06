@@ -50,6 +50,21 @@ class WorkerTests(unittest.TestCase):
         self.job = {"id": "job-123", "lease_token": "lease-123", "model": "gpt-6-astra",
                     "prompt": "Customer input, private.", "schema": {"type": "object"}}
 
+    def test_sol_61_uses_subscription_and_low_effort(self):
+        self.job['model'] = 'gpt-6.1-sol'
+        with patch.object(worker.subprocess, 'Popen', side_effect=self.fake_process()) as popen:
+            result, _ = worker.infer(self.config, self.job)
+        command = popen.call_args.args[0]
+        self.assertEqual(command[command.index('-m') + 1], 'gpt-6.1-sol')
+        self.assertIn('model_reasoning_effort="low"', command)
+        self.assertEqual(result, {'reply': 'Hello'})
+
+    def test_engineering_uses_high_without_changing_chat_effort(self):
+        self.job.update(model='gpt-6.1-sol', job_kind='engineering')
+        with patch.object(worker.subprocess, 'Popen', side_effect=self.fake_process()) as popen:
+            worker.infer(self.config, self.job)
+        self.assertIn('model_reasoning_effort="high"', popen.call_args.args[0])
+
     def fake_process(self, result='{"reply": "Hello"}', returncode=0):
         def launch(command, **kwargs):
             Path(command[command.index("--output-last-message") + 1]).write_text(result)
