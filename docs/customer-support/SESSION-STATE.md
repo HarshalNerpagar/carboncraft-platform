@@ -1,5 +1,29 @@
 Latest model deployment: Sol 6.1 is enabled in production; low conversation/business reasoning, medium image preparation, high engineering implementation/review. See [migration evidence and rollback](SOL-6-1-MIGRATION-2026-10-06.md).
 
+# Invited forward pickup trial — 6 October 2026
+
+Checkpoint `946ad2d`; implementation `3d7880b`, branch `codex/shiprocket-forward-pickup`.
+[Mechanism and test evidence](../implementation/shiprocket-forward-pickup-build-2026-10-06.md).
+API/queue/scheduler, website and dashboard are healthy on scoped immutable overlays.
+The private seller-session broker is active with encrypted credentials and preserved
+verified device state. Schema/checkout/pickup preflights passed before and after
+cutover under the shared release lock; 20 backend hashes match in all three services.
+Existing Mira conversation/design/engineering units are active.
+
+`SR_FORWARD_PICKUP_ENABLED=false`; `SR_FORWARD_PICKUP_TRIAL_ENABLED=true`.
+One founder invitation is created, awaiting confirmation: no address, provider
+order, AWB or provider step yet. Its signed URL is kept privately under
+`output/shiprocket-forward-pickup-release-20261006/trial.private.json` and shared
+with the founder in chat. Never automatically enrol historical manual or DTDC
+requests. The founder fills the live form; normal customer enrolment stays off
+pending genuine phone verification, label/schedule/collection and stress review.
+
+Private image manifests, deployment/rollback compose snapshots and verification
+records are in `output/shiprocket-forward-pickup-release-20261006/`. They include
+credentials in protected configuration files and must remain outside Git. Preserve
+the additive migration and provider identities on rollback. No commercial test
+order, payment, customer message or courier was fabricated.
+
 # Explicit handback after quota fallback — 6 October 2026, 15:06 IST
 
 Deployed `0d84eb7`; checkpoint `62465ec`. Read [cause and corrected continuation contract](CONTINUE-HANDBACK-2026-10-06.md).

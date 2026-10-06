@@ -104,3 +104,27 @@ verify all intended hashes. Additive tables and provider references survive roll
 
 These checks do not prove a fresh customer phone OTP or real collection. The
 invited founder form is the next live checkpoint before stress and production rollout.
+
+## Invited release completed
+
+Source implementation: `3d7880b`. Three backend services run immutable image
+`sha256:f6fae78b26db7f473e76a85363b7c0bf4fdc2c27cebbff899fd15e8ecd8befb4`.
+Website image: `sha256:80f81a501e87384ac6d7d191afff5447337450d372bf0593188618678d546548`.
+Dashboard image: `sha256:f1c47d45dbe011eb42a06c8c314b6d3e0020d5f544c81103896d2efb463d694c`.
+All five services are healthy. The 20 intended backend file hashes match across
+API, queue and scheduler. Schema, durable checkout and pickup preflights pass
+before and after recreation; Mira's three host workers are active. The broker
+is installed in `/usr/local/lib/carboncraft-shiprocket-broker`, private gateway
+port 8756, with a root-only encrypted state directory and generated bearer secret.
+
+The founder invitation has no commercial order/payment. Public desktop/mobile
+opening and status reads were verified against the actual domain: the form loads,
+fits mobile, reports no browser errors and causes no provider mutation. Database
+state remains awaiting confirmation with no address, order ID, AWB or effect step.
+The actual URL is private; this document intentionally does not publish it.
+
+Automatic production enrolment is **off**. Only this invitation can use the real
+workflow after the founder confirms the ready collection address. Subsequent stress
+and fresh-phone/provider/physical collection evidence determine broad activation.
+Rollback configs use the preceding immutable images and exact original environments;
+retain the additive schema and any later provider/audit records.
