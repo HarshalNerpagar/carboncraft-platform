@@ -1,3 +1,50 @@
+# Forwarded inbound media and durable ingestion — 7 October 2026
+
+Deployed and verified **12:32:43 IST**. Implementation `cd5684a`; rollback checkpoint
+`2e5e8a1`. Read [root cause, coverage and recovery](INBOUND-MEDIA-RELIABILITY-2026-10-07.md).
+
+The reported customer's two forwarded-image deliveries were rejected before
+queue/storage because forwarding context was mistaken for a reply with a required
+ID. The old endpoint acknowledged both failures with HTTP 200. No inbound image
+was saved, and the original payload/media IDs were not retained; request one
+resend after this repair rather than inventing chat history from the screenshot.
+
+Forwarding flags and optional reply IDs now follow the provider contract. Signed
+deliveries persist in a private PostgreSQL inbox before acknowledgement;
+non-success validation/storage responses, leased processing, five bounded
+attempts and a 20-second recovery cron prevent silent worker/queue loss.
+Committed-ID deduplication cannot poison rollback retries, partial batches retain
+successful siblings, and failed media downloads retry with their original
+payload. Completed payload bodies clear after seven days; exhausted/rejected
+deliveries remain private for review. No historical customer replay or synthetic
+production message was performed.
+
+**100 checks passed** on the actual immutable candidate with isolated PostgreSQL,
+signed synthetic HTTP ingress and mocked customer/provider effects. Actual
+dashboard message listing, caption, original bytes, WebP thumbnail and anonymous
+denial are covered, alongside current Mira and payment regressions. The seven-day
+saved-message audit found 330 inbound media rows, all with references and existing
+nonempty local files; this cannot measure deliveries rejected before storage. The additive migration and immutable
+inbound contract passed on the disposable database before production.
+
+API, queue and scheduler run `carboncraft-inbound-media:20261007`, immutable image
+`sha256:b677227160d495c762eb357daccef3be0d315814f9a82b6f04bb77ef1b17441e`.
+All nine intended backend/migration hashes match in all three healthy services.
+Pre/post schema, durable checkout/journey, forward-pickup and inbound contracts
+pass. Shared release lock and zero-active-work checks were used; all three Mira
+host units are active. Public readiness reports DB/Redis healthy, and the new
+recovery cron has completed naturally without error. This does not claim a real
+customer forwarded-image resend has already been received.
+
+Current base preserved:
+`sha256:b8b42c276b05713245e416f901c24b8eb10f799cb85beae77c8cbb59a441bf21`.
+Rollback tag `carboncraft-before-inbound-media:20261007`; exact frozen compose,
+rollback, manifests, tests and private evidence are under
+`output/customer-support-pilot/inbound-media-2026-10-07/`. Retain the additive
+inbox table/history when rolling back code. No dashboard image change.
+
+---
+
 # Dashboard login restored — 7 October 2026
 
 [Login API configuration repair](../implementation/dashboard-login-repair-2026-10-07.md).

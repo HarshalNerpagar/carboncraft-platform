@@ -37,7 +37,7 @@ message commit, suppressing retries following rollback. Media download failure
 was swallowed and could save a caption without its attachment.
 
 The read-only seven-day database audit found **163 inbound images, 133
-documents, 33 audio messages and one video**, all with media references.
+documents, 33 audio messages and one video**, all with media references. All 330 referenced local files exist and are nonempty.
 This measures saved messages only; it cannot count earlier messages rejected
 before storage. The retained six-hour API log contained the two confirmed
 forwarded-context rejections, and its queue log showed no other ingestion or
@@ -78,6 +78,15 @@ replay old customer conversations. Persistent provider failures can exhaust
 retries; retained evidence then requires review rather than disappearing.
 
 ## Verification and release
+
+Deployed **12:32:43 IST** on immutable image
+`sha256:b677227160d495c762eb357daccef3be0d315814f9a82b6f04bb77ef1b17441e`,
+implementation `cd5684a`. All three services are healthy, nine intended file
+hashes match in each, and pre/post schema, checkout/journey, forward-pickup and
+inbound contracts pass. Shared-lock cutover found zero active Mira work; all
+three host units resumed. Public readiness is healthy and the recovery cron has
+completed naturally without error. A customer forwarded-image resend remains
+the natural outcome check; no synthetic production customer message was created.
 
 **100 checks passed** on the release image using an isolated PostgreSQL database,
 synthetic signed requests and mocked provider/customer operations. Coverage

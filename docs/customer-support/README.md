@@ -1,3 +1,5 @@
+Latest inbound reliability repair: [forwarded media and durable ingestion](INBOUND-MEDIA-RELIABILITY-2026-10-07.md), deployed 7 October at 12:32:43 IST. Fixes the forwarded-context rejection and false acknowledgement, with durable receipt storage, bounded recovery and verified media/caption access. See [session state](SESSION-STATE.md) for the exact image and rollback.
+
 Dashboard login is restored: [API configuration repair](../implementation/dashboard-login-repair-2026-10-07.md). The frontend now uses the actual authentication API, with an immutable-artifact release check and verified public login/session refresh.
 
 Latest model migration: [Sol 6.1 production](SOL-6-1-MIGRATION-2026-10-06.md). Low effort for conversations/business actions, medium for image preparation, high for engineering. Updated Codex subscription runtime verified.
