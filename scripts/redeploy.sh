@@ -16,6 +16,10 @@ cd "$(dirname "$0")/.."
 SERVICE="${1:-backend}"
 TIMEOUT="${READY_TIMEOUT:-90}"
 
+if [ "$SERVICE" = "website-next" ]; then
+  exec bash scripts/deploy-website-next.sh
+fi
+
 echo "==> Building ${SERVICE} ..."
 docker compose build "${SERVICE}"
 

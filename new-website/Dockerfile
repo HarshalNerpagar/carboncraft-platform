@@ -37,6 +37,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
+# npm's prebuild validates production tracking config for Docker AND host builds.
+# Runtime environment values cannot repair missing NEXT_PUBLIC build-time values.
+
 RUN npm run build
 
 # ===========================================
