@@ -1,3 +1,4 @@
+import { BookingAdvance } from "@/components/advance/BookingTerms";
 // app/faq/page.tsx — full objection-mapped FAQ (plan/06 v2 + 04 v3 truth).
 // Copy rewritten 2026-07-17 (owner): SIMPLE English — short sentences, everyday
 // words, no jargon. ~95% of the audience is Indian; hard English loses them.
@@ -166,7 +167,7 @@ const CATEGORIES: Category[] = [
         body: (
           <>
             <p>
-              <strong>Step 1:</strong> pick a design and book it from {formatINR(classicDeposit)}. No
+              <strong>Step 1:</strong> pick a design and book it online with <BookingAdvance/>. No
               card details needed now — it takes about two minutes.
             </p>
             <p>
@@ -284,15 +285,15 @@ const CATEGORIES: Category[] = [
     items: [
       {
         key: "deposit",
-        q: `Why do I pay ${formatINR(classicDeposit)} first? Is my money safe?`,
+        q: "Why do I pay a booking amount first? Is my money safe?",
         plain:
-          "Every card is made only for you, so a small booking amount from ₹1,000 saves your order. You get it back in full any time before we start making your card. Payment always goes to CarbonCraft through Razorpay — never to any personal UPI number. And we never message you first asking for money.",
+          "Every card is made only for you. The advance shown at checkout books your order and is credited towards the full price. Eligible Classic online catalogue offers may book with ₹500; other booking amounts are shown before payment. You get the advance back in full until engraving starts. Payment always goes to CarbonCraft through Razorpay — never to any personal UPI number. And we never message you first asking for money.",
         body: (
           <>
             <p>
-              Every card is made only for you, so a small booking amount from{" "}
-              {formatINR(classicDeposit)} saves your order. You get it back{" "}
-              <strong>in full, any time before we start making your card</strong>.
+              Every card is made only for you, so an advance of{" "}
+              <BookingAdvance/> books your Classic catalogue order with online balance payment. The full price stays the same. You get it back{" "}
+              <strong>in full, any time before engraving starts</strong>.
             </p>
             <p>
               Payment always goes to CarbonCraft through Razorpay — never to any personal UPI
@@ -384,7 +385,7 @@ export default function FaqPage({ market = "IN" }: { market?: "IN" | "AE" }) {
               href={market === "AE" ? "/ae/designs" : "/designs"}
               className="inline-flex min-h-[44px] items-center rounded-[var(--radius-pill)] bg-ink px-6 font-semibold text-paper hover:bg-black"
             >
-              Reserve yours from {market === "AE" ? "AED 49" : formatINR(classicDeposit)} →
+              {market === "AE" ? "Reserve yours from AED 49" : "Choose your design"} →
             </Link>
             <Link href={market === "AE" ? "/ae/how-it-works" : "/how-it-works"} className="link self-center text-sm">
               How it works →

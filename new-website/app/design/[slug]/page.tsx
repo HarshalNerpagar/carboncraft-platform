@@ -37,7 +37,7 @@ export async function generateMetadata({
   const design = getDesign(slug);
   if (!design) return {};
   const title = `${design.name} metal card`;
-  const description = `${design.name} is a hand-finished ${design.categoryLabel} metal card made from your own card. Same chip, same bank, same number, from ₹2,999. Reserve from ₹1,000, refundable until engraving starts.`;
+  const description = `${design.name} is a hand-finished ${design.categoryLabel} metal card made from your own card. Same chip, same bank, same number, from ₹2,999. Booking advance refundable until engraving starts.`;
   return {
     title,
     description,

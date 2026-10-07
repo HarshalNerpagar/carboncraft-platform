@@ -45,7 +45,7 @@ export async function generateMetadata({
   if (!view) return { title: "Metal Card" };
   return {
     title: `${view.design.name}: ${view.headlineVariant}`,
-    description: `${view.headlineVariant} We turn your existing ${view.design.categoryLabel.toLowerCase()} card into a hand-finished metal card. Same chip, same bank, same number. From ${COPY.freeShipping}. Reserve from ₹1,000, refundable until engraving.`,
+    description: `${view.headlineVariant} We turn your existing ${view.design.categoryLabel.toLowerCase()} card into a hand-finished metal card. Same chip, same bank, same number. From ${COPY.freeShipping}. Booking advance refundable until engraving starts.`,
     alternates: { canonical: `/go/${campaign}` },
   };
 }

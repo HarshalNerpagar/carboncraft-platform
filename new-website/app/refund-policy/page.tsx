@@ -1,4 +1,4 @@
-import { BookingTerms } from "@/components/advance/BookingTerms";
+import { BookingTerms, BookingAdvance } from "@/components/advance/BookingTerms";
 // app/refund-policy/page.tsx — honest refund policy (plan/06 v2). Every number from constants.
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -16,7 +16,7 @@ import {
 
 export const metadata: Metadata = {
   title: "Refund Policy",
-  description: `The reserve deposit (from ${formatINR(depositFor("classic"))}) is fully refundable until engraving starts. Incompatible chip = automatic full refund. Plain, honest terms.`,
+  description: `Your booking advance is fully refundable until engraving starts. Incompatible chip = automatic full refund. Plain, honest terms.`,
   alternates: { canonical: "/refund-policy" },
 };
 
@@ -31,7 +31,7 @@ export default function RefundPolicyPage() {
       title="Refund Policy"
       intro="Your money is refundable until the moment your card becomes uniquely yours, the instant engraving starts. Before that, one tap gets it back."
       summary={[
-        `The reserve deposit (from ${formatINR(classicDeposit)}) is fully refundable any time before we start engraving.`,
+        "Your booking advance is fully refundable any time before engraving starts.",
         "If your chip turns out incompatible, you get a 100% automatic refund, no questions asked.",
         "Once engraving starts, your card is custom-made for you, so it's covered by our guarantees rather than open returns.",
         "Refused or undelivered COD orders: the deposit covers the crafting we already did for you.",
@@ -44,8 +44,7 @@ export default function RefundPolicyPage() {
           body: (
             <>
               <p>
-                You reserve any design from {formatINR(classicDeposit)} via Razorpay (Classic{" "}
-                {formatINR(depositFor("classic"))}, TapNpay {formatINR(depositFor("tapnpay"))}). This
+                Classic catalogue bookings with online balance payment use a <BookingAdvance/> advance via Razorpay. Custom designs and COD use {formatINR(depositFor("classic"))}; TapNpay uses {formatINR(depositFor("tapnpay"))}. This
                 deposit is <strong>fully refundable until engraving starts</strong>. This is stated at
                 the point of payment, not buried here.
               </p>
@@ -121,7 +120,7 @@ export default function RefundPolicyPage() {
           title: "Custom designs",
           body: (
             <p>
-              A custom card books with the same {formatINR(classicDeposit)} deposit, refundable until
+              A custom card books with a {formatINR(classicDeposit)} deposit, refundable until
               engraving starts. Nothing is engraved before you approve the preview on WhatsApp. If you
               cancel, we delete the design files you uploaded (see the{" "}
               <Link href="/privacy-policy#custom-uploads">privacy policy</Link>).

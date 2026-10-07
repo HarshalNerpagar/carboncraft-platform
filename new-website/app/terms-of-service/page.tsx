@@ -1,4 +1,4 @@
-import { BookingTerms } from "@/components/advance/BookingTerms";
+import { BookingTerms, BookingAdvance, BookingBalance } from "@/components/advance/BookingTerms";
 // app/terms-of-service/page.tsx — readable terms (plan/06 v2). Numbers from constants.
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -31,7 +31,7 @@ export default function TermsOfServicePage() {
       intro="What you're agreeing to when you order, written to be read, not to hide behind."
       summary={[
         "We modify the card you already own into a hand-finished metal card. Same chip, same bank, same account number.",
-        `You reserve from ${formatINR(depositFor("classic"))}; the balance is payable only at ${SITE_DOMAIN}/track or the Razorpay link in your order thread.`,
+        `Your booking amount is shown before you pay; the balance is payable only at ${SITE_DOMAIN}/track or the Razorpay link in your order thread.`,
         "Our three guarantees (Chip-Safe, Re-Transfer and Transit) are stated in full, including the honest worst case.",
         "You confirm any custom artwork is yours to use; we refuse bank/network logos and anything risky.",
       ]}
@@ -70,7 +70,7 @@ export default function TermsOfServicePage() {
             <>
               <p>
                 Prices are shown on each product page and at checkout. Classic self-transfer is{" "}
-                {formatINR(classicSelf)} ({formatINR(depositFor("classic"))} reserve + {formatINR(balanceFor("classic", classicSelf))}{" "}
+                {formatINR(classicSelf)} (<BookingAdvance/> booking advance + <BookingBalance total={classicSelf}/>{" "}
                 balance); full-service adds {formatINR(FULL_SERVICE_PREMIUM)} for tracked courier both
                 ways. TapNpay is full-service only, with a {formatINR(depositFor("tapnpay"))} reserve;
                 its pricing and any COD charges are shown in full before you pay.
