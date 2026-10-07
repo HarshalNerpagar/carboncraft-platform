@@ -2,6 +2,12 @@
 
 Initial rules recorded 29 September 2026 from the founder's direct answers and pricing follow-up, with dated updates below. These rules supersede conflicting historical chat examples and earlier unanswered-question notes. Mira is now deployed in production; use [SESSION-STATE.md](SESSION-STATE.md) for implemented capabilities and the latest release. Historical proposed-work language below does not override later implementation records. This document alone does not change website pricing.
 
+## Visual sales direction, 8 October 2026
+
+The founder approved showing a relevant product image when a customer expresses a card/design preference and proactively preparing a concept from a clear custom idea. Prefer the exact approved real sample when available; label similar options and catalogue/generated previews honestly. A usable personal photo/logo and requested lettering/finish should reach the actual generation workflow without another permission question. A missing personal source or vague idea gets one focused question. Begin with a useful concept and refine from meaningful feedback; this is not an unlimited-revision promise or a new free-product/price policy.
+
+Use remembered delivered assets and customer choices. Do not repeat preparation to answer an acknowledgement, ignore text-only/timing preferences, restart browsing when the customer wants payment, or introduce routine designer review before a normal approved advance. Final production layout approval remains before manufacturing. See [implemented flow and validation](VISUAL-SALES-2026-10-08.md). This applies to eligible prospective conversations, not a historical broadcast.
+
 ## Catalogue-led discovery, 5 October 2026
 
 The founder approved sharing the design catalogue as a normal discovery step for eligible leads, including a useful follow-up that asks whether they prefer a premade design or something unique. When a customer has expressed a style, show relevant approved artwork; once they have selected a design or requested payment, continue that goal. Remember files already sent by Mira or the team. Do not restart browsing or claim that a delivered PDF was read. This extends prospective conversation/follow-up behavior rather than reopening all historical leads. Existing cadence, opt-outs, human holds and WhatsApp eligibility remain in force. See [mechanism and validation](CATALOGUE-OUTREACH-2026-10-05.md).

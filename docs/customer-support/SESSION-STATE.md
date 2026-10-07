@@ -1,3 +1,19 @@
+# Relevant samples and proactive concepts — 8 October 2026
+
+Deployed and verified **02:33:25 IST**, implementation `689370f`. Read [diagnosis, behavior, validation and rollback](VISUAL-SALES-2026-10-08.md). Checkpoint `ed3e883`, tag `codex/before-visual-sales-20261008`.
+
+The narrow public keyword gate missed meaningful Hindi/Hinglish design requests. Approved-library retrieval now supplies a bounded multilingual/spelling-aware shortlist with actual descriptions, finishes, asset kinds and evidence provenance. Exact real samples are preferred within the requested variant; no invented Batman/logo inventory or unrelated colour substitution. Mira proactively sends relevant visuals and commissions a concept for a clear custom idea, preserving source/finish requirements and known customer decisions. Vague ideas get a focused question/inspiration. Payment-ready conversations, text-only preferences, customer timing and active-preview acknowledgements stay on their existing path. Private review and optional follow-ups share search; no silent-lead generation capability or cadence change.
+
+The preexisting private policy measured 60,971 bytes, above the worker's 60,000-byte bound. Removing duplicated public payment instructions from the private contract reduces it to **58,064 bytes**, with its reviewed private payment policy retained. Public instructions are **54,545 bytes**. No size-limit increase.
+
+**257 backend checks and 11 actual subscription-model scenarios passed**, including source-bound blue-logo/UV, proactive Batman/Rohan, original Gold, sher/lion, private sample preparation, quiet waiting, text-only and requested payment. Effects were mocked/no-send; no new image generation or production customer trial was performed. Existing generation/transport tests passed. Future paid-conversion uplift remains a measurement, not a claimed result.
+
+API/queue/scheduler are healthy on `carboncraft-visual-sales:20261008`, digest `sha256:3f39c91cf39566f89f48f4ffa3b1cecf22314a32a763094fd634e54ec2d8382c`; all four intended hashes match in each service. All three Mira host services are active. Pre/post schema, durable checkout/journey, forward pickup and WhatsApp inbox contracts passed on the immutable release. Shared lock and zero-active-work checks were used. No schema/config/website/dashboard/host-worker change or historical replay.
+
+Rollback image `carboncraft-before-visual-sales:20261008` restores the preceding inbound-media base with saved exact compose/environment. Preserve customer and verified delivery/payment history. Private manifests, tests, trial validation, build and cutover evidence: `output/customer-support-pilot/visual-sales-2026-10-08/`. Unrelated Caddy/site/research edits were excluded. The release retains the repaired acquisition/checkout backend; the website tracking release is separate.
+
+---
+
 # Forwarded inbound media and durable ingestion — 7 October 2026
 
 Deployed and verified **12:32:43 IST**. Implementation `cd5684a`; rollback checkpoint

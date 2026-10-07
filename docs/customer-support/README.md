@@ -1,4 +1,6 @@
-Latest inbound reliability repair: [forwarded media and durable ingestion](INBOUND-MEDIA-RELIABILITY-2026-10-07.md), deployed 7 October at 12:32:43 IST. Fixes the forwarded-context rejection and false acknowledgement, with durable receipt storage, bounded recovery and verified media/caption access. See [session state](SESSION-STATE.md) for the exact image and rollback.
+Latest sales improvement: [relevant samples and proactive concepts](VISUAL-SALES-2026-10-08.md), deployed 8 October at 02:33:25 IST. Mira can find Hindi/Hinglish design preferences, show matching approved samples and prepare a concept from a clear custom idea without another permission question. Exact-image and real-model validation, private prompt-bound repair and rollback are recorded in [session state](SESSION-STATE.md).
+
+Previous inbound reliability repair: [forwarded media and durable ingestion](INBOUND-MEDIA-RELIABILITY-2026-10-07.md), deployed 7 October at 12:32:43 IST. Fixes the forwarded-context rejection and false acknowledgement, with durable receipt storage, bounded recovery and verified media/caption access. See [session state](SESSION-STATE.md) for the exact image and rollback.
 
 Dashboard login is restored: [API configuration repair](../implementation/dashboard-login-repair-2026-10-07.md). The frontend now uses the actual authentication API, with an immutable-artifact release check and verified public login/session refresh.
 
