@@ -1,3 +1,7 @@
+## 8 October — signed Classic website advance comparison
+
+Founder authorised the50/50₹500/₹1,000Classic catalogue online-balance test and reconfirmed keeping comparison after seeing control₹1,000. Full prices unchanged; COD/custom/TapNpay/existing orders preserve terms. Respect the signed quote and stored order.advance_amount rather than assuming every website advance is₹1,000. Same common copy/open hero layout in both groups; primary capture remains verified first payment only. Private random browser identifier is not verified person/ad-exposure identity. No ad/budget/control/greeting/scheduler change. [Verified launch](docs/implementation/advance-offer-experiment-2026-10-08.md).
+
 # CarbonCraft project memory
 
 For CarbonCraft card artwork, laser engraving preparation, finish variants or mockup generation, use `skills/carboncraft-laser-design/SKILL.md` and its relevant references. It preserves the approved four blank images, founder direction, catalogue milestones and LightBurn handoff requirements. Current user instructions take precedence over historical notes.

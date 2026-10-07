@@ -22,4 +22,4 @@ Use **“Book this design with ₹500”** on the product page and **“Make it 
 
 ## Release and validation
 
-Pending execution verification. Must validate production configuration, actual immutable website image and live Pixel/checkout behaviour; isolated mocks never claim Meta ingestion or real payments. Backend candidate must preserve current Mira and journey/schema behaviour. Restore previous immutable website image if release verification fails; no ad pause is authorised by a release failure.
+Live launch and founder-confirmed50/50 are recorded in [execution](../implementation/advance-offer-experiment-2026-10-08.md). After founder feedback, the white price panel was removed and the native open hero restored in both groups, without resetting assignment/history. Validate production configuration, actual immutable website image and live Pixel/checkout behaviour; isolated mocks never claim Meta ingestion or real payments. Backend candidate must preserve current Mira and journey/schema behaviour. Restore previous immutable website image if release verification fails; no ad pause is authorised by a release failure.
