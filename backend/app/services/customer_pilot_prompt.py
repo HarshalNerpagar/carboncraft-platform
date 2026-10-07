@@ -13,7 +13,8 @@ def private_base_policy(policy):
     and can make the private worker exceed its validated instruction limit.
     """
     customer_only = ('TURN COMPLETION:', 'ORDER CHANGES:', 'CHECKOUT CONSENT:', 'FOLLOW-UP:',
-        'REPLY RECOVERY:', 'HANDBACK:', 'INTERACTION:', 'DESIGNS:', 'TASKS:', 'LEAD JUDGMENT:')
+        'REPLY RECOVERY:', 'HANDBACK:', 'INTERACTION:', 'VISUAL SALES:', 'DESIGNS:', 'TASKS:', 'LEAD JUDGMENT:',
+        'PAYMENT:', 'PAYMENT STYLE:')
     return '\n'.join(line for line in policy.splitlines() if not line.startswith(customer_only)) + '\n'
 
 
