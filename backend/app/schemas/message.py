@@ -123,10 +123,12 @@ class WhatsAppVideoMessage(BaseModel):
 
 
 class WhatsAppContext(BaseModel):
-    """WhatsApp message context (for replies)."""
+    """Provider context: forwarding/product metadata or an actual reply."""
 
     from_: Optional[str] = Field(None, alias="from", description="Sender of replied-to message")
-    id: str = Field(description="WhatsApp message ID of replied-to message")
+    id: Optional[str] = Field(None, description="Reply ID; absent on forwarded messages")
+    forwarded: bool = False
+    frequently_forwarded: bool = False
 
     model_config = {"populate_by_name": True}
 
@@ -210,7 +212,7 @@ class WhatsAppMessage(BaseModel):
     # validation of the entire webhook. The service handles supported replies.
     interactive: Optional[Dict[str, Any]] = None
     button: Optional[Dict[str, Any]] = None
-    context: Optional[WhatsAppContext] = Field(None, description="Reply context - present when message is a reply")
+    context: Optional[WhatsAppContext] = Field(None, description="Forwarding, product enquiry or reply context")
     reaction: Optional[WhatsAppReaction] = Field(None, description="Reaction payload - present when type is 'reaction'")
     referral: Optional[WhatsAppReferral] = Field(
         None, description="Click-to-WhatsApp ad referral - present on the first message of an ad thread"

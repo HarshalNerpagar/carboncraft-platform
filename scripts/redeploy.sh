@@ -25,6 +25,7 @@ if [ "$SERVICE" = "backend" ] || [ "$SERVICE" = "queue-worker" ] || [ "$SERVICE"
   RELEASE_IMAGE="$(docker compose config --format json | python3 -c 'import json,sys; c=json.load(sys.stdin); s=sys.argv[1]; print(c["services"][s].get("image") or c["name"]+"-"+s)' "$SERVICE")"
   python3 scripts/check-release-schema.py "$RELEASE_IMAGE"
   python3 scripts/check-release-checkout.py "$RELEASE_IMAGE"
+  python3 scripts/check-release-whatsapp-inbox.py "$RELEASE_IMAGE"
 fi
 
 echo "==> Recreating ${SERVICE} ..."

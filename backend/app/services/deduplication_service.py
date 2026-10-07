@@ -148,7 +148,7 @@ class MessageDeduplicationService:
                     cached = await redis_client.get(
                         f"{self.REDIS_PREFIX_MSG_ID}{whatsapp_message_id}"
                     )
-                    if cached:
+                    if cached and cached != "pending":
                         logger.debug(
                             "Duplicate detected in Redis cache",
                             whatsapp_message_id=whatsapp_message_id,
@@ -200,17 +200,8 @@ class MessageDeduplicationService:
         # The _compute_content_hash() and related methods are preserved below
         # in case content-based dedup needs to be re-enabled in the future.
 
-        # Not a duplicate - update Redis cache
-        if redis_client and whatsapp_message_id:
-            try:
-                await redis_client.setex(
-                    f"{self.REDIS_PREFIX_MSG_ID}{whatsapp_message_id}",
-                    self.CACHE_TTL_SECONDS,
-                    "pending",  # Mark as pending until message is saved
-                )
-            except Exception as e:
-                logger.warning("Redis set pending failed", error=str(e))
-
+        # Only register committed messages. A speculative "pending" cache entry
+        # used to suppress retries after a failed/rolled-back ingestion transaction.
         return DeduplicationResult(is_duplicate=False)
 
     async def register_message(

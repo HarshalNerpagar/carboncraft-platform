@@ -117,15 +117,28 @@ async def receive_webhook(
         logger.info("Webhook body parsed", body=json.dumps(redact_pii(body), indent=2)[:500])
     except Exception as e:
         logger.error("Failed to parse webhook body", error=str(e))
-        return {"status": "error", "message": "Invalid JSON"}
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
 
-    # Validate and parse payload
+    # A signed delivery must survive schema, queue and worker failures before ACK.
+    from app.services import whatsapp_webhook_inbox as inbox
+    try:
+        receipt_id = await inbox.receive(body)
+    except Exception as exc:
+        logger.error("Webhook persistence unavailable", error_type=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Webhook storage unavailable")
+
     try:
         payload = WhatsAppWebhookPayload.model_validate(body)
-        logger.info("Payload validated successfully")
-    except Exception as e:
-        logger.error("Failed to validate webhook payload", error=str(e), traceback=traceback.format_exc())
-        return {"status": "error", "message": "Invalid payload format"}
+        await inbox.accept(receipt_id)
+        logger.info("Payload validated successfully", receipt_id=receipt_id)
+    except Exception as exc:
+        from pydantic import ValidationError
+        if not isinstance(exc, ValidationError):
+            raise HTTPException(status_code=503, detail="Webhook storage unavailable")
+        await inbox.mark_rejected(receipt_id)
+        logger.error("Failed to validate webhook payload", receipt_id=receipt_id,
+                     fields=[list(e["loc"]) for e in exc.errors(include_input=False)])
+        raise HTTPException(status_code=422, detail="Invalid webhook payload")
 
     # Extract messages (each paired with the phone_number_id it arrived on, so we
     # can route it to the correct brand) and process in background.
@@ -138,45 +151,25 @@ async def receive_webhook(
         status_count=len(statuses) if statuses else 0,
     )
 
-    has_payment = bool(statuses) and any(s.payment for s in statuses)
-    # Delivery receipts (delivered/read/failed ticks) make EVERY status batch
-    # actionable now, not just payment ones.
     has_work = bool(message_pairs) or bool(statuses)
-
-    # Prefer the arq queue (off the request/event loop) when enabled; fall back to
-    # in-process BackgroundTasks if the queue is off OR an enqueue fails — so an
-    # inbound webhook is never dropped. The task re-parses `body` and runs the same
-    # processing (which de-dupes), so at-least-once delivery is safe.
     queued = False
     if has_work and settings.webhook_queue_enabled:
         try:
             from app.queue.client import enqueue
-            await enqueue("process_whatsapp_webhook_task", body)
-            queued = True
-            logger.info("=== WHATSAPP WEBHOOK ENQUEUED ===")
-        except Exception as e:
-            logger.error("Webhook enqueue failed; processing in-process", error=str(e))
+            job = await enqueue("process_whatsapp_webhook_task", None, receipt_id)
+            queued = job is not None
+            if queued:
+                logger.info("=== WHATSAPP WEBHOOK ENQUEUED ===", receipt_id=receipt_id)
+        except Exception as exc:
+            logger.error("Webhook enqueue failed; using durable fallback",
+                         receipt_id=receipt_id, error_type=type(exc).__name__)
 
     if has_work and not queued:
-        if message_pairs:
-            logger.info("=== PROCESSING MESSAGES IN BACKGROUND ===")
-            background_tasks.add_task(
-                process_incoming_messages, payload=payload, message_pairs=message_pairs
-            )
-        if statuses:
-            # Delivery receipts -> ticks on the stored outbound messages.
-            grouped = {}
-            for receipt, phone_id in payload.get_statuses_with_phone_number_id():
-                grouped.setdefault(phone_id, []).append(receipt)
-            for phone_id, receipts in grouped.items():
-                background_tasks.add_task(process_message_statuses, receipts, phone_number_id=phone_id)
-        if has_payment:
-            for s, payment_phone_id in payload.get_statuses_with_phone_number_id():
-                if s.payment:
-                    logger.info("=== PAYMENT STATUS UPDATE DETECTED ===", message_id=s.id)
-                    background_tasks.add_task(
-                        process_payment_status_update, s.payment.model_dump(), payment_phone_id
-                    )
+        from app.queue.tasks import process_whatsapp_webhook_task
+        background_tasks.add_task(process_whatsapp_webhook_task, {}, None, receipt_id)
+    elif not has_work:
+        # Non-message provider notifications are still received and recorded.
+        await inbox.finish(receipt_id)
 
     return {"status": "ok"}
 
@@ -191,11 +184,13 @@ async def process_incoming_messages(
     Each item in message_pairs is a (message, phone_number_id) tuple. The
     phone_number_id identifies which brand's WhatsApp number the message arrived
     on; we resolve it to a Channel and tag the conversation accordingly. Messages
-    for an unknown/inactive number are dropped fail-closed (never misattributed).
+    for an unknown/inactive number remain in the durable inbox for review/retry
+    and are never misattributed.
     """
     logger.info("=== STARTING MESSAGE PROCESSING ===", message_count=len(message_pairs))
 
     service = WhatsAppService()
+    failed_count = 0
 
     for i, (message, phone_number_id) in enumerate(message_pairs):
         logger.info(f"=== PROCESSING MESSAGE {i+1}/{len(message_pairs)} ===")
@@ -270,7 +265,7 @@ async def process_incoming_messages(
             # === RESOLVE BRAND/CHANNEL (fail-closed) ===
             # Match the inbound number to a connected account. An unknown/inactive
             # phone_number_id is a misconfiguration (e.g. a new number whose channel
-            # row isn't seeded yet): drop the message and alert loudly rather than
+            # row isn't seeded yet): retain for recovery and alert rather than
             # misattribute the customer to the wrong brand.
             async with async_session_maker() as db:
                 channel = await service.get_channel_by_phone_number_id(db, phone_number_id)
@@ -279,13 +274,20 @@ async def process_incoming_messages(
 
             if channel is None:
                 logger.error(
-                    "Inbound WhatsApp message for UNKNOWN phone_number_id — dropping "
+                    "Inbound WhatsApp message for UNKNOWN phone_number_id — retaining "
                     "(fail-closed). Seed an active channel row to enable this number.",
                     phone_number_id=phone_number_id,
                     phone=redact_phone(phone),
                     message_id=message.id,
                 )
-                continue
+                raise RuntimeError("inbound_channel_unknown")
+
+            # A saved sibling/retransmission must not need another CDN download.
+            # The second dedup check below runs under the conversation lock.
+            async with async_session_maker() as db:
+                if (await db.execute(select(Message.id).where(
+                    Message.whatsapp_message_id == message.id).limit(1))).scalar_one_or_none():
+                    continue
 
             # Channel-bound WhatsApp client: media is fetched using THIS brand's
             # identity (token falls back to the shared one when the channel has none).
@@ -312,6 +314,8 @@ async def process_incoming_messages(
                     temp_media_url = await whatsapp.get_media_url(media_id)
                     logger.info("Media URL fetched", media_url=temp_media_url[:50] if temp_media_url else None)
 
+                    if not temp_media_url:
+                        raise RuntimeError("inbound_media_url_unavailable")
                     if temp_media_url:
                         # Download the media immediately (URLs expire!)
                         media_bytes = await whatsapp.download_media(temp_media_url)
@@ -340,9 +344,10 @@ async def process_incoming_messages(
                                        size=len(media_bytes),
                                        path=str(local_file_path))
                         else:
-                            logger.error("Failed to download media bytes")
+                            raise RuntimeError("inbound_media_download_empty")
                 except Exception as e:
-                    logger.error("Failed to fetch/download media", error=str(e))
+                    logger.error("Failed to fetch/download media", error_type=type(e).__name__)
+                    raise
 
             # === SAVE TO DATABASE ===
             # Capture values needed outside the session
@@ -367,10 +372,10 @@ async def process_incoming_messages(
                 channel = await service.get_channel_by_phone_number_id(db, phone_number_id)
                 if channel is None:
                     logger.error(
-                        "Channel disappeared mid-flight (deactivated?) — dropping",
+                        "Channel disappeared mid-flight — retaining for recovery",
                         phone_number_id=phone_number_id,
                     )
-                    continue
+                    raise RuntimeError("inbound_channel_inactive")
 
                 conversation = await service.get_or_create_conversation(
                     db=db,
@@ -380,6 +385,24 @@ async def process_incoming_messages(
                 conversation_id = conversation.id
 
                 logger.info("Conversation ready", conversation_id=str(conversation.id))
+
+                # === UPDATE CONVERSATION TRACKING FIELDS ===
+                # Re-load conversation with FOR UPDATE row lock to prevent race
+                # condition with concurrent agent replies. This blocks other
+                # transactions from modifying the same row until we commit.
+                from app.models.conversation import Conversation as ConversationModel
+                lock_result = await db.execute(
+                    select(ConversationModel)
+                    .where(ConversationModel.id == conversation.id)
+                    .with_for_update()
+                )
+                conv_locked = lock_result.scalar_one_or_none()
+                if not conv_locked:
+                    logger.error(
+                        "Conversation deleted during processing",
+                        conversation_id=str(conversation.id),
+                    )
+                    raise RuntimeError("inbound_conversation_missing")
 
                 # === DEDUPLICATION CHECK ===
                 # Check if this message is a duplicate before processing
@@ -400,24 +423,6 @@ async def process_incoming_messages(
                         existing_message_id=str(dedup_result.existing_message_id) if dedup_result.existing_message_id else None,
                     )
                     # Skip this message but continue processing others
-                    continue
-
-                # === UPDATE CONVERSATION TRACKING FIELDS ===
-                # Re-load conversation with FOR UPDATE row lock to prevent race
-                # condition with concurrent agent replies. This blocks other
-                # transactions from modifying the same row until we commit.
-                from app.models.conversation import Conversation as ConversationModel
-                lock_result = await db.execute(
-                    select(ConversationModel)
-                    .where(ConversationModel.id == conversation.id)
-                    .with_for_update()
-                )
-                conv_locked = lock_result.scalar_one_or_none()
-                if not conv_locked:
-                    logger.error(
-                        "Conversation deleted during processing",
-                        conversation_id=str(conversation.id),
-                    )
                     continue
 
                 now = datetime.now(timezone.utc)
@@ -442,7 +447,7 @@ async def process_incoming_messages(
                 # Extract reply context if customer is replying to a specific message
                 reply_to_message_id = None
                 reply_msg = None
-                if message.context:
+                if message.context and message.context.id:
                     logger.info(
                         "Message has reply context",
                         replied_to_whatsapp_id=message.context.id,
@@ -632,12 +637,18 @@ async def process_incoming_messages(
                 await send_first_touch(*greet_ctx)
 
         except Exception as e:
+            failed_count += 1
             logger.error(
                 "=== FAILED TO PROCESS MESSAGE ===",
                 message_id=message.id,
                 error=str(e),
                 traceback=traceback.format_exc(),
             )
+
+    if failed_count:
+        # Successful siblings remain committed. Retrying the batch deduplicates
+        # them and processes only the failed deliveries.
+        raise RuntimeError(f"inbound_messages_failed:{failed_count}")
 
 
 async def process_payment_status_update(payment_data: dict, phone_number_id: str | None = None) -> None:

@@ -243,7 +243,8 @@ async def test_receipt_wrapper_preserves_currency_offset_sender_and_unknown(monk
 
 async def test_queue_keeps_payment_receipts_bound_to_each_sender(monkeypatch):
     from app.api.webhooks import whatsapp
-    from app.queue.tasks import process_whatsapp_webhook_task
+    # Exercise the existing payment-routing routine independently of durable receipts.
+    from app.queue.tasks import _process_whatsapp_webhook_body as process_whatsapp_webhook_task
     from app.services import message_status_service
     from app.schemas.message import WhatsAppWebhookPayload
     process = AsyncMock()
@@ -290,7 +291,8 @@ async def test_transient_receipt_failure_is_retryable_by_queue(monkeypatch):
 async def test_queue_payment_retry_is_bounded(monkeypatch, attempt):
     from arq import Retry
     from app.api.webhooks import whatsapp
-    from app.queue.tasks import process_whatsapp_webhook_task
+    # Exercise the existing payment-routing routine independently of durable receipts.
+    from app.queue.tasks import _process_whatsapp_webhook_body as process_whatsapp_webhook_task
     from app.services import message_status_service
     monkeypatch.setattr(whatsapp, 'process_payment_status_update', AsyncMock(side_effect=RuntimeError('synthetic failure')))
     monkeypatch.setattr(message_status_service, 'process_message_statuses', AsyncMock())

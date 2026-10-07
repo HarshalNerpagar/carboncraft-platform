@@ -26,7 +26,27 @@ async def ping_task(ctx) -> str:
     return "pong"
 
 
-async def process_whatsapp_webhook_task(ctx, body: dict) -> None:
+async def process_whatsapp_webhook_task(ctx, body: dict | None, receipt_id: str | None = None) -> None:
+    """Database receipt is authoritative; Redis is a wake-up mechanism."""
+    import asyncio
+    from arq import Retry
+    from app.services import whatsapp_webhook_inbox as inbox
+    receipt_id = receipt_id or await inbox.receive(body)
+    claimed = await inbox.claim(receipt_id)
+    if claimed is None:
+        return
+    claimed_body, attempt = claimed
+    try:
+        # Bound in-process fallback too, so its lease cannot outlive processing.
+        async with asyncio.timeout(170):
+            await _process_whatsapp_webhook_body(ctx, claimed_body)
+    except Exception as exc:
+        await inbox.finish(receipt_id, error=exc, attempt=attempt)
+        raise Retry(defer=30 * max(1, ctx.get("job_try", 1))) from exc
+    await inbox.finish(receipt_id, attempt=attempt)
+
+
+async def _process_whatsapp_webhook_body(ctx, body: dict) -> None:
     """Parse a WhatsApp webhook body and run the same processing as in-process."""
     from app.schemas.message import WhatsAppWebhookPayload
     from app.api.webhooks.whatsapp import (

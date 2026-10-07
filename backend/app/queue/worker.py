@@ -13,6 +13,7 @@ from arq import cron
 from app.services.qualification_live import process_qualification_session_task, recover_qualification_task
 
 from app.core.config import settings
+from app.services.whatsapp_webhook_inbox import recover_whatsapp_webhooks_task
 from app.services.dtdc_service import process_dtdc_task
 from app.services.greeting_sequence import send_greeting_designs_task
 from app.queue.tasks import (
@@ -69,7 +70,8 @@ async def on_shutdown(ctx) -> None:
 
 class WorkerSettings:
     cron_jobs = [cron(recover_qualification_task, second=15, unique=True),
-                 cron(process_dtdc_task, second={0, 20, 40}, unique=True, timeout=300)]
+                 cron(process_dtdc_task, second={0, 20, 40}, unique=True, timeout=300),
+                 cron(recover_whatsapp_webhooks_task, second={10, 30, 50}, unique=True)]
     functions = [
         process_qualification_session_task,
         recover_qualification_task,
