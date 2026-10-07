@@ -1,4 +1,5 @@
 "use client";
+import type { AdvanceOffer } from "../advance-offer";
 import { getAcquisition, normalizeAcquisition, newObservationId } from "../acquisition";
 import { getJourneyContext } from "../journey";
 import { isVerifiedFirstPayment } from "../first-paid";
@@ -106,6 +107,7 @@ async function createServerOrder(amount: number, order: WebsiteOrderPayload) {
     keyId?: string;
     amount?: number;
     currency?: string;
+    advance_offer?: AdvanceOffer;
   };
 }
 
@@ -168,6 +170,7 @@ export async function startCheckout(params: StartParams): Promise<CheckoutResult
         try {
           const orderPayload = {
             ...cart,
+            ...(order.advance_offer ? {advance_offer:order.advance_offer} : {}),
             razorpayPaymentId: resp.razorpay_payment_id,
             razorpayOrderId: resp.razorpay_order_id,
             razorpaySignature: resp.razorpay_signature,

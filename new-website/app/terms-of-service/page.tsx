@@ -1,3 +1,4 @@
+import { BookingTerms } from "@/components/advance/BookingTerms";
 // app/terms-of-service/page.tsx — readable terms (plan/06 v2). Numbers from constants.
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -35,6 +36,7 @@ export default function TermsOfServicePage() {
         "You confirm any custom artwork is yours to use; we refuse bank/network logos and anything risky.",
       ]}
       sections={[
+        {id:"your-booking-offer",title:"Your booking amount",body:<p><BookingTerms/> The amount agreed when you book stays attached to your order. Existing orders keep their original terms.</p>},
         {
           id: "who-we-are",
           title: "Who we are & official channels",

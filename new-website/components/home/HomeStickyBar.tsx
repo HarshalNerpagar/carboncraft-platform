@@ -2,13 +2,16 @@
 // components/home/HomeStickyBar.tsx — mobile sticky reserve bar. Appears after the hero
 // scrolls off: "from ₹2,999 · Choose your design →". Mobile only (md:hidden). Uses the
 // frozen StickyBar UI shell. Price from constants (never hardcoded).
+import { useAdvanceOffer } from "@/components/advance/AdvanceOfferProvider";
+import { offerDeposit } from "@/lib/advance-offer";
 import { type Market, marketPath, formatAED, UAE_PRICE } from "@/lib/market";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { COPY, formatINR, PRICING } from "@/lib/constants";
+import { COPY, formatINR } from "@/lib/constants";
 import { StickyBar, Button } from "@/components/ui";
 
 export function HomeStickyBar({ market = "IN" }: { market?: Market } = {}) {
+  const advance = offerDeposit(useAdvanceOffer());
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -35,8 +38,8 @@ export function HomeStickyBar({ market = "IN" }: { market?: Market } = {}) {
       }
     >
       <Link href={marketPath("/designs", market)} className="flex items-baseline gap-1.5">
-        <span className="eyebrow not-italic normal-case tracking-normal text-text-muted">from</span>
-        <span className="price-lockup text-lg text-ink">{market === "AE" ? formatAED(UAE_PRICE) : formatINR(PRICING.classic.self)}</span>
+        <span className="eyebrow not-italic normal-case tracking-normal text-text-muted">{market === "AE" ? "from" : "Book with"}</span>
+        <span className="price-lockup text-lg text-ink">{market === "AE" ? formatAED(UAE_PRICE) : formatINR(advance)}</span>
       </Link>
     </StickyBar>
   );

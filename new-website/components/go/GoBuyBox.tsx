@@ -4,6 +4,8 @@
 // (unlike home). Holds selection state, computes price FROM lib/constants, builds the
 // checkout-contract URL, and renders the synced fixed sticky bar. Fires view_lp on mount
 // + tier_selected / method_selected / reserve_click.
+import { useAdvanceOffer } from "@/components/advance/AdvanceOfferProvider";
+import { offerDeposit } from "@/lib/advance-offer";
 import { useEffect, useRef, useState } from "react";
 import {
   Button,
@@ -17,7 +19,6 @@ import {
 import type { Method, Tier } from "@/lib/types";
 import {
   PRICING,
-  depositFor,
   FULL_SERVICE_PREMIUM,
   DELIVERY,
   methodTotal,
@@ -50,6 +51,7 @@ export interface GoBuyBoxProps {
 }
 
 export function GoBuyBox({ design, campaign }: GoBuyBoxProps) {
+  const offer = useAdvanceOffer();
   const [tier, setTier] = useState<Tier>("classic");
   const [method, setMethod] = useState<Method>("self");
   // The user's own last method choice on Classic; TapNpay's forced "full" is not one.
@@ -61,6 +63,7 @@ export function GoBuyBox({ design, campaign }: GoBuyBoxProps) {
   }, [campaign]);
 
   const total = methodTotal(tier, method);
+  const advance = offerDeposit(offer, tier);
   const anchor = PRICING[tier].anchor;
 
   const checkoutHref =
@@ -150,7 +153,7 @@ export function GoBuyBox({ design, campaign }: GoBuyBoxProps) {
             variant="primary"
             className="w-full"
           >
-            {COPY.ctaReserveDesign(tier)}
+            {`Book this design with ${formatINR(advance)}`}
             <ArrowRightIcon size={18} />
           </Button>
           {/* Escape hatch — required under EVERY reserve CTA (plan/04 v3). */}
@@ -162,7 +165,7 @@ export function GoBuyBox({ design, campaign }: GoBuyBoxProps) {
       <StickyBar
         action={
           <Button href={checkoutHref} onClick={onReserve} variant="primary">
-            Reserve for {formatINR(depositFor(tier))}
+            Book with {formatINR(advance)}
             <ArrowRightIcon size={16} />
           </Button>
         }

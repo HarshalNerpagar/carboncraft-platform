@@ -1,3 +1,4 @@
+import { type AdvanceOffer, offerEvidence } from "./advance-offer";
 import { sendGoogleEvent } from "./google-analytics";
 /**
  * Funnel analytics — the single event interface (plan/09 event map).
@@ -9,6 +10,7 @@ import { getJourneyContext } from "./journey";
 import { pixelPageContext, sendMetaEvent } from "./meta-pixel";
 
 export type FunnelEvent = ({ currency?: "INR" | "AED"; market?: "IN" | "AE" } & (
+  | { name: "advance_offer_exposure"; offer: AdvanceOffer; surface: string }
   | { name: "view_lp"; campaign: string }
   | { name: "view_design"; slug: string }
   | { name: "compat_check_opened"; slug?: string }
@@ -53,7 +55,7 @@ type GtagWindow = Window & {
 
 const TRACK_URL = "/api/track";
 
-function beacon(name: string, params: Record<string, unknown>): void {
+function beacon(name: string, params: Record<string, unknown>, offer?: AdvanceOffer): void {
   try {
     const session = browserAnalyticsSession();
     if (!session) return;
@@ -66,6 +68,7 @@ function beacon(name: string, params: Record<string, unknown>): void {
     const meta = { ...params, ...(session.utm.utm_content ? { utm_content: session.utm.utm_content } : {}),
       ...(latestTouch ? { journey_touch_id: latestTouch.event_id } : {}) };
     const payload = JSON.stringify({
+      ...(offer ? { advance_offer: offer } : {}),
       events: [
         {
           event: name,
@@ -143,7 +146,10 @@ export function track(event: FunnelEvent): void {
   const market = event.market ?? (isUae ? "AE" : "IN");
   const w = window as GtagWindow;
   const { name, ...rawParams } = event;
-  const params = { ...rawParams, currency, market };
+  const offer = "offer" in event ? event.offer : undefined;
+  const params: Record<string, unknown> = { ...rawParams, ...offerEvidence(offer || null), currency, market };
+  delete params.advance_visitor; // Assignment identity stays first-party.
+  delete params.offer; // Signed quote travels only to the same-origin ingest proxy.
   try {
     const id = event.name === 'payment_success' ? event.eventId : undefined;
     const gaParams:Record<string,unknown> = {...params,...('value' in params && typeof params.value === 'number' ? {currency} : {})};
@@ -173,7 +179,7 @@ export function track(event: FunnelEvent): void {
       } else if (standard) sendMetaEvent("track", standard, fbParams);
       else sendMetaEvent("trackCustom", name, fbParams);
   } catch { /* analytics must never break the funnel */ }
-  beacon(name, params);
+  beacon(name, params, offer);
   if (process.env.NODE_ENV !== "production") {
     console.debug("[analytics]", name, params);
   }

@@ -1,5 +1,7 @@
 "use client";
 
+import { useAdvanceOffer } from "@/components/advance/AdvanceOfferProvider";
+import { offerDeposit } from "@/lib/advance-offer";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -26,11 +28,9 @@ import {
   customTotal,
   fullServicePremium,
   CUSTOM_SURCHARGE,
-  balanceFor,
   codBalance,
   codTotal,
   codSurcharge,
-  payNowAmount,
   depositFor,
   PICKUP_FEE,
   pickupFee,
@@ -67,6 +67,7 @@ function parsePlan(v: string | null): PaymentPlan {
 const CUSTOM_DESIGN: CheckoutDesign = { slug: "custom", name: "Your custom design", image: null };
 
 function CheckoutInner() {
+  const offer = useAdvanceOffer();
   const router = useRouter();
   const params = useSearchParams();
 
@@ -145,10 +146,12 @@ function CheckoutInner() {
 
   // Custom adds a flat ₹1,000 to the card total; everything downstream composes unchanged.
   const total = isCustom ? customTotal(tier, method) : methodTotal(tier, method);
-  const deposit = depositFor(tier); // the reserve amount the plan cards label, never the pickup-loaded pay-now
+  const onlineDeposit = offerDeposit(offer, tier, isCustom ? "custom" : "catalog");
+  const codDeposit = depositFor(tier);
+  const deposit = isCod ? codDeposit : onlineDeposit;
   const pickupCost = pickupFee(pickupOn); // ₹400 when taken, else 0
-  const payNow = payNowAmount(tier, pickupOn); // deposit + pickup, charged upfront
-  const balanceDispatch = balanceFor(tier, total); // unchanged by pickup
+  const payNow = deposit + pickupCost;
+  const balanceDispatch = total - onlineDeposit;
   const codCash = codBalance(tier, total); // unchanged by pickup
   const codTot = codTotal(tier, total);
   const codSave = codSurcharge(tier, total);
@@ -192,6 +195,7 @@ function CheckoutInner() {
           .join(" · ")
       : `Tier: ${PRICING[tier].name} · Method: ${methodLabel}${codBit}${pickupBit}`;
     const orderContext = {
+      advance_offer: offer || undefined,
       kind: isCustom ? "custom" : "catalog",
       service: method === "self" ? "diy" : "full-service",
       selectedColor: isCustom ? "Custom design" : (design.finish || design.name),
@@ -350,7 +354,7 @@ function CheckoutInner() {
       </header>
 
       <main className="mx-auto max-w-md px-5 py-8 sm:py-12">
-        <h1 className="display display-h2 mb-6 text-ink">{isCustom ? "Book your custom card" : "Reserve your card"}</h1>
+        <h1 className="display display-h2 mb-6 text-ink">{isCustom ? "Book your custom card" : "Book your metal card"}</h1>
 
         <div className="rounded-[var(--radius-card)] border border-steel-light bg-surface p-5 shadow-feather sm:p-6">
           {/* item — custom has no thumbnail; the design lives in the uploaded files. */}
@@ -443,8 +447,8 @@ function CheckoutInner() {
             <MethodRadioCard
               name="plan"
               value="deposit"
-              label={`Pay ${formatINR(deposit)} now`}
-              subline={`Reserve now · balance ${formatINR(balanceDispatch)} before dispatch`}
+              label={`Book with ${formatINR(onlineDeposit)} now`}
+              subline={`${formatINR(balanceDispatch)} online before dispatch · ${formatINR(total)} card total`}
               recommended
               selected={plan === "deposit"}
               onSelect={() => setPlan("deposit")}
@@ -453,7 +457,7 @@ function CheckoutInner() {
               name="plan"
               value="cod"
               label="Cash on delivery"
-              subline={`Pay ${formatINR(deposit)} now · balance ${formatINR(codCash)} in cash on delivery (incl. +20%)`}
+              subline={`Pay ${formatINR(codDeposit)} now · balance ${formatINR(codCash)} in cash on delivery (incl. +20%)`}
               selected={plan === "cod"}
               onSelect={() => setPlan("cod")}
             />
@@ -504,7 +508,7 @@ function CheckoutInner() {
                 )}
                 {isCod && (
                   <div className="flex justify-between text-text-muted">
-                    <span>COD charge (20% of {formatINR(balanceDispatch)} balance)</span>
+                    <span>COD charge (20% of {formatINR(total - codDeposit)} balance)</span>
                     <span>+{formatINR(codSave)}</span>
                   </div>
                 )}
@@ -514,6 +518,7 @@ function CheckoutInner() {
                 </div>
               </>
             )}
+            {!showBreakdown && <div className="flex justify-between text-text-muted"><span>Order total</span><span>{formatINR(orderTotal)}</span></div>}
             <div
               className={
                 showBreakdown

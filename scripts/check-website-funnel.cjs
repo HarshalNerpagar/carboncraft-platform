@@ -8,11 +8,12 @@ const assert = require('node:assert/strict');
 const { chromium } = require('./website-release/node_modules/playwright');
 const EXPECTED_PIXEL = '957103396186636';
 const EVENT_ID = 'cc-first-paid-12345678-1234-1234-1234-123456789abc';
-const CASES = [
+const BASE_CASES = [
   { name: 'portrait_mobile_verified', creative: 'portrait-p05', width: 390, verified: true },
   { name: 'monopoly_desktop_verified', creative: 'monopoly-p05', width: 1280, verified: true },
   { name: 'mobile_unverified_callback', creative: 'unregistered-release-fixture', width: 390, verified: false },
 ];
+const CASES = BASE_CASES.flatMap(c => ["control_1000", "treatment_500"].map(variant => ({...c, variant, advance: variant === "treatment_500" ? 500 : 1000, name:c.name+"_"+variant})));
 
 function validateBase(base) {
   const url = new URL(base);
@@ -68,6 +69,18 @@ async function checkFunnel(base, { pixelId = EXPECTED_PIXEL } = {}) {
         page.setDefaultTimeout(15000);
         page.on('pageerror', () => errors.push('browser_runtime_error'));
         const query = new URLSearchParams({ campaign: 'cc-web-d02', arm: 'prospecting', utm_source: 'meta', utm_medium: 'paid_social', utm_campaign: 'cc-web-d02', utm_content: fixture.creative, campaign_id: '120250620846170429', adset_id: '120000000000002', ad_id: '120000000000003' });
+        stage = 'offer_assignment';
+        // Obtain an actual signed assignment using document GETs only. All analytics
+        // are intercepted; clearing the isolated test cookie cannot affect customers.
+        let assigned = false;
+        for (let attempt = 0; attempt < 32; attempt++) {
+          await context.clearCookies();
+          await page.goto(origin, {waitUntil:'domcontentloaded'});
+          const variant = await page.locator('[data-advance-variant]').getAttribute('data-advance-variant');
+          if (variant === fixture.variant) { assigned = true; break; }
+        }
+        assert.ok(assigned, 'could not obtain the required signed offer');
+        assert.ok(await page.getByText('Classic cards from', {exact:false}).isVisible());
         stage = 'catalogue_pixel';
         const response = await page.goto(`${origin}/designs?${query}`, { waitUntil: 'domcontentloaded' });
         assert.equal(response.status(), 200);
@@ -88,18 +101,18 @@ async function checkFunnel(base, { pixelId = EXPECTED_PIXEL } = {}) {
         await page.waitForURL('**/design/**');
         await page.waitForFunction(() => window.fbq?.queue.some(x => x[1] === 'PageView' && x[2]?.page_path.startsWith('/design/')));
         stage = 'checkout_navigation';
-        await page.getByRole('link', { name: /Reserve this design for/ }).click();
+        await page.getByRole('link', { name: /(?:Book this design with|Reserve this design for)/ }).click();
         await page.waitForURL('**/checkout?**');
         await page.waitForFunction(() => window.fbq?.queue.some(x => x[1] === 'PageView' && x[2]?.page_path === '/checkout'));
         assert.equal(await page.locator('input[type="tel"],input[type="email"]').count(), 0);
         stage = 'mocked_payment';
         // A changed advance needs a reviewed fixture/contract change, never a real charge.
-        await page.getByRole('button', { name: 'Pay ₹1,000', exact: true }).click();
+        await page.getByRole('button', { name: `Pay ₹${fixture.advance.toLocaleString('en-IN')}`, exact: true }).click();
         await page.waitForFunction(name => window.fbq?.queue.some(x => x[1] === name), fixture.verified ? 'Purchase' : 'payment_pending');
         assert.equal(calls.length, 2);
         assert.equal(calls[0].type, 'gateway'); assert.equal(calls[1].type, 'finalize');
-        assert.equal(calls[0].body.amount, 100000);
-        assert.equal(calls[1].body.paymentDetails.payNow, 1000);
+        assert.equal(calls[0].body.amount, fixture.advance * 100);
+        assert.equal(calls[1].body.paymentDetails.payNow, fixture.advance);
         stage = 'attribution_retained';
         const acq = calls[0].body.order.acquisition;
         assert.deepEqual(calls[1].body.acquisition, acq);
@@ -114,10 +127,10 @@ async function checkFunnel(base, { pixelId = EXPECTED_PIXEL } = {}) {
         assert.equal(events.filter(x => x[1] === 'InitiateCheckout').length, 1);
         assert.equal(purchases.length, fixture.verified ? 1 : 0);
         if (fixture.verified) {
-          assert.equal(purchases[0][2].value, 1000); assert.equal(purchases[0][2].currency, 'INR'); assert.equal(purchases[0][3].eventID, EVENT_ID);
+          assert.equal(purchases[0][2].value, fixture.advance); assert.equal(purchases[0][2].currency, 'INR'); assert.equal(purchases[0][3].eventID, EVENT_ID);
         }
         assert.equal(errors.length, 0);
-        results.push({ case: fixture.name, passed: true, viewport: fixture.width, expected_purchase_count: fixture.verified ? 1 : 0, raw_ad_identity: true, journey_context: true, whatsapp_marker: true, pageviews: true, blocked_requests: blockedRequests, mocked_requests: mockedRequests });
+        results.push({ case: fixture.name, passed: true, viewport: fixture.width, expected_purchase_count: fixture.verified ? 1 : 0, advance: fixture.advance, sticky_offer: true, raw_ad_identity: true, journey_context: true, whatsapp_marker: true, pageviews: true, blocked_requests: blockedRequests, mocked_requests: mockedRequests });
       } catch (_) {
         // Never log raw payloads, query strings, error stacks or browser values.
         results.push({ case: fixture.name, passed: false, failed_stage: stage, browser_errors: errors.length, blocked_requests: blockedRequests, mocked_requests: mockedRequests });

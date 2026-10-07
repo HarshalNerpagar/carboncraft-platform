@@ -1,3 +1,4 @@
+import { BookingTerms } from "@/components/advance/BookingTerms";
 // app/refund-policy/page.tsx — honest refund policy (plan/06 v2). Every number from constants.
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -36,6 +37,7 @@ export default function RefundPolicyPage() {
         "Refused or undelivered COD orders: the deposit covers the crafting we already did for you.",
       ]}
       sections={[
+        {id:"your-booking-offer",title:"Your booking amount",body:<p><BookingTerms/> The amount agreed when you book stays attached to your order. Existing orders keep their original terms.</p>},
         {
           id: "deposit",
           title: "The reserve deposit",

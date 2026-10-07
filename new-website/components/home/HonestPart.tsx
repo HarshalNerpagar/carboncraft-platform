@@ -1,3 +1,6 @@
+"use client";
+import { useAdvanceOffer } from "@/components/advance/AdvanceOfferProvider";
+import { offerDeposit } from "@/lib/advance-offer";
 // components/home/HonestPart.tsx — Block 4 THE HONEST PART. Ink-deep spotlight block
 // (inverse tokens, plan/07). The objection section: one lead line → 4 short scoped-safety
 // cards → one quiet link to the full guarantee. English only. Server component.
@@ -29,6 +32,8 @@ const CARDS: { title: string; body: string }[] = [
 ];
 
 export function HonestPart({ market = "IN" }: { market?: Market } = {}) {
+  const advance = offerDeposit(useAdvanceOffer());
+  const cards = CARDS.map(c => c.title === "Is my money safe?" ? {...c, body:`Book a Classic catalogue card with ${formatINR(advance)} through Razorpay. Full price from ₹2,999, with the balance online before dispatch. Your advance is refundable until engraving starts.`} : c);
   return (
     <section id="honest" data-on-dark className="on-dark bg-ink-deep py-10 text-paper sm:py-16">
       <div className="mx-auto max-w-[1200px] px-4 sm:px-6">
@@ -47,7 +52,7 @@ export function HonestPart({ market = "IN" }: { market?: Market } = {}) {
           {(market === "AE" ? [CARDS[0], CARDS[1],
             {title: "Is my money safe?", body: "You pay AED 49 to book, through Razorpay. Your advance is refundable until engraving starts. AED 300 is payable before dispatch."},
             {title: "What if I need help?", body: "Contact our team before transferring your chip. We can help you check compatibility and follow the kit instructions. Full-service transfer is available in India only."},
-          ] : CARDS).map((c) => (
+          ] : cards).map((c) => (
             <article
               key={c.title}
               className="rounded-[var(--radius-card)] border border-spotlight-border bg-white/[0.02] p-5"

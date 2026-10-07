@@ -1,3 +1,5 @@
+import { requestAdvanceOffer } from "@/lib/advance-offer-server";
+import { offerEvidence } from "@/lib/advance-offer";
 import { NextResponse } from "next/server";
 import { API_BASE_URL, WEBSITE_API_KEY } from "@/lib/api-config";
 import { rateLimiters, checkRateLimit } from "@/lib/checkout/rate-limit";
@@ -41,6 +43,13 @@ export async function POST(req: Request) {
     : [];
   if (events.length === 0) return ok();
 
+  const offer = requestAdvanceOffer(req, (payload as {advance_offer?:unknown})?.advance_offer);
+  const stampedEvents = events.map(raw => {
+    const event = raw as {meta?:Record<string, unknown>; [key:string]:unknown};
+    const meta = {...event.meta};
+    for (const key of ["advance_experiment", "advance_variant", "advance_visitor"]) delete meta[key];
+    return {...event, meta:{...offerEvidence(offer), ...meta}};
+  });
   try {
     await fetch(`${API_BASE_URL}/events`, {
       method: "POST",
@@ -50,7 +59,7 @@ export async function POST(req: Request) {
         Accept: "application/json",
       },
       body: JSON.stringify({
-        events,
+        events: stampedEvents,
         ua: req.headers.get("user-agent") || "",
         ip,
         country: req.headers.get("cf-ipcountry") || undefined,

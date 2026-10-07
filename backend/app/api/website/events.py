@@ -43,6 +43,7 @@ BOT_UA_RE = re.compile(
 )
 
 ALLOWED_EVENTS = {
+    "advance_offer_exposure",
     "page_view",
     "journey_touch",
     "view_lp",

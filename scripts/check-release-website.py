@@ -21,7 +21,8 @@ def check_image(image):
     name = 'cc-website-check-' + uuid.uuid4().hex[:10]
     try:
         run(['docker', 'run', '-d', '--name', name, '--label', 'carboncraft.release-check=true',
-             '-p', '127.0.0.1::3000', '--read-only', '--tmpfs', '/tmp', image_id])
+             '-p', '127.0.0.1::3000', '-e', 'WEBSITE_API_KEY=release-isolated-advance-quote-key',
+             '-e', 'API_BASE_URL=http://127.0.0.1:1/api/v1', '--read-only', '--tmpfs', '/tmp', image_id])
         binding = json.loads(run(['docker', 'inspect', '--format', '{{json .NetworkSettings.Ports}}', name]))
         port = binding['3000/tcp'][0]['HostPort']
         import urllib.request

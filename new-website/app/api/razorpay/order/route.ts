@@ -1,3 +1,4 @@
+import { applyAdvanceOffer, requestAdvanceOffer } from "@/lib/advance-offer-server";
 import { NextResponse } from "next/server";
 import { API_BASE_URL, WEBSITE_API_KEY } from "@/lib/api-config";
 import { rateLimiters, getClientIP, checkRateLimit } from "@/lib/checkout/rate-limit";
@@ -47,7 +48,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const canonicalOrder = withCatalogImage(parsed.data.order);
+  const offer = requestAdvanceOffer(req, parsed.data.order.advance_offer);
+  const canonicalOrder = applyAdvanceOffer(withCatalogImage(parsed.data.order), offer);
   const details = canonicalOrder.paymentDetails as {payNow?:number} | undefined;
   // New collection totals are derived server-side, including the exact tier deposit.
   if (canonicalOrder.selectedColor !== parsed.data.order.selectedColor ||
@@ -56,6 +58,9 @@ export async function POST(req: Request) {
     if (typeof details?.payNow === 'number' && parsed.data.amount !== details.payNow * 100) {
       return NextResponse.json({ok:false,message:'The payment amount does not match this selection.'},{status:400});
     }
+  }
+  if (offer && typeof details?.payNow === "number" && parsed.data.amount !== details.payNow * 100) {
+    return NextResponse.json({ok:false,message:"Your booking amount changed. Please refresh before paying."},{status:400});
   }
   const amountMajor = parsed.data.amount / 100;
 
@@ -87,6 +92,7 @@ export async function POST(req: Request) {
       keyId: data.razorpay_key_id,
       amount: data.amount, // minor currency units
       currency: data.currency || "INR",
+      advance_offer: canonicalOrder.advance_offer,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Could not reach the payment server.";

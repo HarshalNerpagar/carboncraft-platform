@@ -7,6 +7,8 @@
 // squares) is synced to the scroll via IntersectionObserver and is tappable. md+ drops the
 // slider for a quiet 4-column row. The Self-transfer / Full-service toggle swaps the whole
 // deck. English only, no em dashes.
+import { useAdvanceOffer } from "@/components/advance/AdvanceOfferProvider";
+import { offerDeposit } from "@/lib/advance-offer";
 import { type Market, marketPath, UAE_ADVANCE, formatAED } from "@/lib/market";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -73,6 +75,7 @@ const PILL: Record<Method, string> = {
 };
 
 export function ProcessSlides({ market = "IN" }: { market?: Market } = {}) {
+  const advance = offerDeposit(useAdvanceOffer());
   const scroller = useRef<HTMLDivElement>(null);
   const cards = useRef<(HTMLElement | null)[]>([]);
   const reduced = useRef(false);
@@ -83,7 +86,7 @@ export function ProcessSlides({ market = "IN" }: { market?: Market } = {}) {
     STEPS.self[1],
     {...STEPS.self[2], title: "Your kit arrives in 6 to 8 days", line: `${STEPS.self[2].line} Delivered via FedEx or DHL.`},
     STEPS.self[3],
-  ] : STEPS[flow];
+  ] : [{title:"Book your design", line:`Choose a Classic catalogue design and book with ${formatINR(advance)}. Card total from ₹2,999; balance online before dispatch. Refundable until engraving starts.`}, ...STEPS[flow].slice(1)];
 
   // Switching the method swaps the deck: jump back to slide 1 so the story restarts.
   const selectFlow = (f: Method) => {

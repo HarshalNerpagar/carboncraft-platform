@@ -98,6 +98,11 @@ export default function PrivacyPolicyPage({market="IN"}:{market?:"IN"|"AE"}) {
           ),
         },
         {
+          id: "booking-offers",
+          title: "Booking offers",
+          body: <p>We use a random browser cookie for up to 60 days to keep your booking offer consistent and compare which offers help customers order. The identifier contains no name, phone number or bank details. We save the offer against checkout and payment records so we can honour the quoted amount. Clearing cookies or using another device can show a different offer.</p>,
+        },
+        {
           id: "your-rights",
           title: "Your data, your rights",
           body: (

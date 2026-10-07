@@ -1,4 +1,7 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
+import { AdvanceOfferProvider } from "@/components/advance/AdvanceOfferProvider";
+import { readAdvanceOffer } from "@/lib/advance-offer-server";
 import Script from "next/script";
 import { Archivo, Fraunces, Spline_Sans_Mono } from "next/font/google";
 import "./globals.css";
@@ -106,17 +109,19 @@ const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
  *  lib/analytics bridges funnel events to window.fbq once this is on the page. */
 const META_PIXEL_ID = process.env.NEXT_PUBLIC_META_PIXEL_ID;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const offer = readAdvanceOffer((await headers()).get("x-cc-advance-offer"));
   return (
     <html
       lang="en"
       className={`${archivo.variable} ${fraunces.variable} ${splineMono.variable} h-full`}
     >
       <body className="min-h-full flex flex-col bg-paper text-ink antialiased">
+        <AdvanceOfferProvider offer={offer}>
         <OrderGuideProvider>
         {/* Skip link: first focusable element, hidden until focused (keyboard/AT users). */}
         <a
@@ -193,6 +198,7 @@ window.dispatchEvent(new Event('cc:meta-ready'));
           </>
         )}
         </OrderGuideProvider>
+        </AdvanceOfferProvider>
       </body>
     </html>
   );

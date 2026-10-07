@@ -1,3 +1,4 @@
+import { BookingTerms } from "@/components/advance/BookingTerms";
 // app/how-it-works/page.tsx — the How It Works page rebuilt with CarbonCoSkins ELEMENTS on OUR
 // light theme (owner: take their anatomy, not their dark theme). A centered serif H1, stacked
 // light STEP cards (Step 1 carries the two-row design marquee; a Self/Full toggle swaps steps
@@ -108,7 +109,7 @@ export default function HowItWorksPage({ market = "IN" }: { market?: "IN" | "AE"
 
           {/* STEP 2 — reserve */}
           <StepBox n={2} title="Reserve with a deposit">
-            {market === "AE" ? <>Pay AED 49 to book your AED 349 order, then AED 300 before dispatch. UAE shipping and import charges are included. Your advance is refundable until engraving starts.</> : <>Pay {formatINR(depositFor("classic"))} to book your order ({formatINR(depositFor("tapnpay"))} for TapNpay). Fully refundable until engraving starts.</>}
+            {market === "AE" ? <>Pay AED 49 to book your AED 349 order, then AED 300 before dispatch. UAE shipping and import charges are included. Your advance is refundable until engraving starts.</> : <BookingTerms/>}
           </StepBox>
 
           {/* STEPS 3-5 — swapped by the Self / Full toggle */}

@@ -36,6 +36,7 @@ from app.schemas.order import OrderCreate
 from app.schemas.acquisition import WebsiteAcquisition
 from app.utils.phone import normalize_phone_for_db, to_wa_send_number
 from app.services.order_service import OrderService
+from app.services.advance_offer import resolve_deposit, verify_offer
 from app.services.market_checkout import validate_market_cart, validate_uae_address
 from app.services.payment_service import (
     PaymentService,
@@ -141,6 +142,8 @@ class WebsiteOrderCreate(BaseModel):
     acquisition: Optional[WebsiteAcquisition] = None
     # Optional browser evidence, sanitized separately; never authorizes payment.
     journey_context: Optional[dict] = None
+    # Signed server offer persists unchanged in the durable cart and callback recovery.
+    advance_offer: Optional[dict] = None
     # OrderAttachment ids returned by /orders/custom-upload — linked to the order on create.
     customImageRefs: Optional[List[str]] = None
     # Catalog image of the selected design, injected SERVER-SIDE by the website proxy
@@ -789,6 +792,8 @@ def _build_website_order_create(
     # New-site carts carry a tier: their deposit is tier-based and COD adds +20% on the
     # BALANCE only (the deposit is exempt). Legacy carts keep the original model.
     tier_deposit = Decimal("49") if data.market == "AE" else WEBSITE_TIER_DEPOSITS.get(data.tier or "")
+    if data.advance_offer is not None:
+        tier_deposit = resolve_deposit(data.model_dump(), brand.slug, settings.website_api_key, check_age=False)
     pickup_fee = get_pickup_fee(brand.slug)
     if brand.slug == "carboncraft" and not tier_deposit:
         # Legacy CarbonCraft carts (retired site, stash lives ≤48h) charged ₹350.
@@ -1674,7 +1679,17 @@ async def create_razorpay_order_for_checkout(
         d + p for d in deposits for p in (Decimal("0"), *accepted_pickup_fees)
     }
 
-    amount_valid = market == "AE" or requested in valid_advance_amounts
+    quote_deposit = None
+    if isinstance(order, dict) and order.get("advance_offer") is not None:
+        try:
+            quote_deposit = resolve_deposit(order, brand.slug, settings.website_api_key)
+            quote_amount = quote_deposit + (pickup_fee if order.get("needsPickup") else Decimal("0"))
+            if requested != quote_amount:
+                raise ValueError("The payment amount does not match the booking quote.")
+            order = {**order, "advance_offer": {**verify_offer(order["advance_offer"], settings.website_api_key), "token": order["advance_offer"]["token"]}}
+        except (ValueError, ArithmeticError) as exc:
+            raise HTTPException(status_code=400, detail={"success": False, "message": str(exc)}) from exc
+    amount_valid = market == "AE" or requested in valid_advance_amounts or quote_deposit is not None
     if not amount_valid:
         for product_key, prices in PRODUCT_PRICE_CATALOG.items():
             base = prices["base"]

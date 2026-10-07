@@ -5,6 +5,8 @@
 // On mount it reads ?tier / ?method / ?campaign from the URL (client-side, so the PDP
 // stays statically generated) — the checkout "Change" link routes back here with the
 // current selection. Fires view_design (mount), tier_selected, method_selected, reserve_click.
+import { useAdvanceOffer } from "@/components/advance/AdvanceOfferProvider";
+import { offerDeposit } from "@/lib/advance-offer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
@@ -19,10 +21,8 @@ import type { Method, Tier } from "@/lib/types";
 import {
   PRICING,
   DELIVERY,
-  COPY,
   methodTotal,
   fullServicePremium,
-  depositFor,
   formatINR,
 } from "@/lib/constants";
 import { track } from "@/lib/analytics";
@@ -121,6 +121,7 @@ export function ProductConfigurator({
   purchaseEnabled?: boolean;
   galleryViews?: ProductGalleryView[];
 }) {
+  const offer = useAdvanceOffer();
   const { tier, method, setTier, setMethod } = usePdpSelection();
   // The user's own last method choice on Classic, tracked as state so the Classic
   // segment label can read it during render without a ref access. TapNpay forces
@@ -214,6 +215,7 @@ export function ProductConfigurator({
 
   const premium = fullServicePremium(tier);
   const total = market === "AE" ? UAE_PRICE : methodTotal(tier, method);
+  const advance = offerDeposit(offer, tier);
   const checkoutHref = market === "AE" ? `/ae/checkout?design=${encodeURIComponent(design.slug)}` : buildCheckoutHref(design.slug, tier, method, campaign);
 
   function onTier(t: Tier) {
@@ -401,16 +403,17 @@ export function ProductConfigurator({
           </>}
           {/* Reserve CTA + one trust line */}
           <div className="mt-6">
+            {market === "IN" && purchaseEnabled && <p className="mb-3 text-sm text-ink"><strong>{formatINR(advance)} now</strong> · {formatINR(total - advance)} balance before dispatch · {formatINR(total)} total</p>}
             <Button
               href={purchaseEnabled ? checkoutHref : undefined} disabled={!purchaseEnabled}
               onClick={onReserve}
               variant="primary"
               className="w-full"
             >
-              {market === "AE" ? "Reserve this design for AED 49" : COPY.ctaReserveDesign(tier)}
+              {market === "AE" ? "Reserve this design for AED 49" : `Book this design with ${formatINR(advance)}`}
               <ArrowRightIcon size={18} />
             </Button>
-            <p className="mt-3 text-sm text-text-muted">{market === "AE" ? "AED 300 before dispatch · Advance refundable until engraving starts." : purchaseEnabled ? TRUST_LINE : "New collection preview · Reservations are not open yet."}</p>
+            <p className="mt-3 text-sm text-text-muted">{market === "AE" ? "AED 300 before dispatch · Advance refundable until engraving starts." : purchaseEnabled ? `${TRUST_LINE}${tier === "classic" ? " · Online balance payment" : ""}` : "New collection preview · Reservations are not open yet."}</p>
           </div>
         </div>
       </div>
@@ -420,7 +423,7 @@ export function ProductConfigurator({
         className="lg:hidden"
         action={
           <Button href={purchaseEnabled ? checkoutHref : undefined} disabled={!purchaseEnabled} onClick={onReserve} variant="primary">
-            {market === "AE" ? "Reserve for AED 49" : `Reserve for ${formatINR(depositFor(tier))}`}
+            {market === "AE" ? "Reserve for AED 49" : `Book with ${formatINR(advance)}`}
             <ArrowRightIcon size={16} />
           </Button>
         }
