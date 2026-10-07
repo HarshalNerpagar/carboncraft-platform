@@ -113,8 +113,9 @@ function CheckoutInner() {
   useEffect(() => {
     if (!design || showPending || readPending() || enteredDesign.current === design.slug) return;
     enteredDesign.current = design.slug;
+    if (offer && !isCustom && tier === "classic") track({ name: "advance_offer_exposure", offer, surface: "/checkout" });
     track({ name: "checkout_started", plan, slug: design.slug, campaign });
-  }, [design, plan, campaign, showPending]);
+  }, [design, plan, campaign, showPending, offer, isCustom, tier]);
 
   // WebView-death detection: if a previous attempt set the pending marker but the page
   // reloaded without resolving (Android in-app WebView torn down on a UPI app-switch),

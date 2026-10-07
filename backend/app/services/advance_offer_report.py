@@ -16,8 +16,8 @@ async def report(since, now):
     async with async_session_maker() as db:
         await db.execute(text("SET TRANSACTION READ ONLY"))
         await db.execute(text("SET LOCAL statement_timeout='20s'"))
-        exposure=(await db.execute(text("""SELECT meta->>'advance_variant' AS variant,
-          meta->>'advance_visitor' AS visitor, min(created_at) AS first_at
+        exposure=(await db.execute(text("""SELECT w.meta->>'advance_variant' AS variant,
+          w.meta->>'advance_visitor' AS visitor, min(w.created_at) AS first_at
           FROM website_events w JOIN brands b ON b.id=w.brand_id
           WHERE b.slug='carboncraft' AND w.event='advance_offer_exposure'
           AND w.meta->>'advance_experiment'=:experiment AND w.created_at BETWEEN :since AND :now

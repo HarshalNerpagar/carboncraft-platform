@@ -33,14 +33,24 @@ export function Hero({ designs, market = "IN" }: { designs: HomepageDesign[]; ma
 
           <p className="mt-4 max-w-md text-base text-text-muted sm:text-lg">{market === "AE" ? "Your existing card, hand-finished in metal. Transfer the chip yourself, at home. Shipping and import charges included for the UAE." : COPY.heroSub}</p>
 
-          {market === "AE" ? <div className="mt-5"><PriceLockup prefix="from" price={formatAED(UAE_PRICE)} anchor={formatAED(UAE_REGULAR_PRICE)} size="lg" /></div> : (
-            <div className="mt-5 max-w-md rounded-2xl border border-steel-light bg-surface px-5 py-4">
-              <p className="text-sm font-medium text-text-muted">Make it yours. Start with</p>
-              <p className="price-lockup mt-1 text-[2.5rem] leading-tight text-ink sm:text-[3rem]">{formatINR(advance)}</p>
-              <p className="mt-2 text-sm text-ink">Classic cards from <strong>{formatINR(PRICING.classic.self)} total</strong>. Balance before dispatch.</p>
-              <p className="mt-2 text-xs leading-relaxed text-text-muted">Classic catalogue orders with online balance payment. Advance refundable until engraving starts.</p>
-            </div>
-          )}
+          <div className="mt-5">
+            <PriceLockup
+              prefix={market === "AE" ? "from" : "start with"}
+              price={market === "AE" ? formatAED(UAE_PRICE) : formatINR(advance)}
+              anchor={market === "AE" ? formatAED(UAE_REGULAR_PRICE) : undefined}
+              size="lg"
+            />
+            {market === "IN" && (
+              <>
+                <p className="mt-2 text-sm text-ink sm:text-base">
+                  Classic cards from <strong>{formatINR(PRICING.classic.self)} total</strong>. Balance before dispatch.
+                </p>
+                <p className="mt-2 max-w-md text-xs leading-relaxed text-text-muted sm:text-sm">
+                  Classic catalogue bookings with online balance payment. Refundable until engraving starts.
+                </p>
+              </>
+            )}
+          </div>
 
           {/* Dual-intent CTAs (owner review, CarbonCoSkins pattern): the two buyer
               paths side by side on ONE row at every width. */}
