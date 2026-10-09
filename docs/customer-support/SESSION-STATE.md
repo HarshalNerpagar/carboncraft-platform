@@ -1,3 +1,13 @@
+# Confident estimates deployed — 9 October 2026, 15:34:04 IST
+
+[Reassurance guidance and release evidence](CONFIDENT-ESTIMATES-2026-10-09.md). Founder approved direct, positive estimated timing without unsolicited “not guaranteed” / “guarantee nahi” wording. Shared public/private policy, business memory and follow-up instructions updated; normal estimates remain self-transfer 3–4 days / full service 7–10 days for the complete journey. Real delays, direct firm-deadline requests and relevant material limitations are answered honestly; no new warranty/refund promise.
+
+Implementation `b693a08`; checkpoint `e581faa`, tag `codex/before-estimate-reassurance-20261009`. **32 candidate prompt/schema/quote checks and 14 actual Sol no-send scenarios passed**. API `sha256:428b34458712a54cafe1b8be304650c95f5f18dbe4d7f9bdc1f71c4f08aae389`; queue/scheduler `sha256:ae322d63513f92a2febd640602e87aada2b1623fbe2121c6ec418c55aaac45e5`. Three intended file hashes and installed runtime policy verified; schema/checkout checked on both distinct images, forward-pickup/inbox on API. Containers healthy; host workers active/unfrozen under shared lock and drain checks. Sol remains selected. No historical replay, pricing/greeting/scheduler/website/advance-experiment change. Private evidence and exact previous rollback set: ignored `output/customer-support-pilot/confident-estimates-2026-10-09/`.
+
+The separately diagnosed empty-preview-path classification/generic design failure notice remains pending; this is only the founder-approved communication update.
+
+---
+
 # GPT-6.1 Sol restored — 9 October 2026, 14:46:26 IST
 
 [Production restoration](SOL-RESTORED-2026-10-09.md) supersedes the Luna selection below. Founder approved `gpt-6.1-sol` after the matched benchmark. Shared model setting updated atomically with all other pilot configuration unchanged; active work drained and workers froze/thawed safely. Current API/queue/scheduler images retained, preserving checkout/journey and `43d2bf7` recovery. Fresh no-send worker response/schema/render check passed in 11.465s; live setting Sol, enabled/production, runtime ready, containers healthy and all host units active/unfrozen. No synthetic customer send, order, payment or context reset.
