@@ -106,6 +106,33 @@ async def test_exhausted_recovery_hands_ownership_to_team_once(pilot):
         tasks=list(await db.scalars(select(Task).where(Task.session_id==s.id)))
         assert len(tasks)==1 and tasks[0].title=='Reply needs team attention'
 
+async def test_recovered_runtime_allows_one_explicit_retry_of_effect_free_model_failure(pilot):
+    from app.services import customer_pilot_handback as handback
+    from app.services.customer_pilot_recovery import clean_failed_reply
+    cid=await pilot.conversation();await pilot.incoming(cid,'What is the price?');first=await pilot.claim()
+    assert (await fail(first,'model_failed'))['status']=='retry_queued'
+    await retry_due(first);second=await pilot.claim()
+    assert (await fail(second,'model_failed'))['status']=='failed'
+    async with async_session_maker() as db:
+        session=await db.scalar(select(Session).where(Session.conversation_id==cid))
+        conv=await db.get(Conversation,cid)
+        assert session.last_error=='model_failed' and session.owner=='human'
+        assert await handback.continuation_blocker(db,conv,session,pilot.cfg) is None
+        assert await handback.resume(db,conv,session,pilot.cfg,recover_pending=True)
+        await db.commit()
+    retried=await pilot.claim()
+    assert retried and retried['id']==first['id']
+    async with async_session_maker() as db:
+        run=await db.get(Run,UUID(first['id']))
+        assert run.status=='running' and run.proposal['_operator_retry_count']==1
+        assert not await db.scalar(select(Task.id).where(Task.run_id==run.id,Task.status.in_(['open','in_progress'])))
+    # A further failure cannot loop through another explicit retry.
+    assert (await fail(retried,'model_failed'))['status']=='failed'
+    async with async_session_maker() as db:
+        run=await db.get(Run,UUID(first['id']))
+        assert not await clean_failed_reply(db,run)
+    assert pilot.sent==[]
+
 @pytest.mark.parametrize('case', ['new_message','takeover','stop','disabled','closed','window_expired'])
 async def test_retry_respects_new_state(pilot,case):
     from app.models.conversation import ConversationStatus

@@ -12,9 +12,16 @@ RETRY_DELAY_SECONDS = 8
 
 
 async def clean_failed_reply(db, run):
-    """Only a known pre-effect validation failure can be explicitly retried."""
+    """Allow one explicit retry of a known pre-effect inference failure.
+
+    The automatic retry is intentionally bounded. Once the runtime has been
+    restored, an operator may request one fresh inference for the same genuine
+    customer turn, but only while its failure is known to be pre-effect. Never
+    retry a provider attempt, quote, payment, follow-up or design operation.
+    """
     value = run.proposal or {}
-    if (run.status != 'failed' or run.error != 'invalid_proposal' or run.quote
+    if (run.status != 'failed' or run.error not in RETRYABLE or run.quote
+        or int(value.get('_operator_retry_count', 0) or 0) >= 1
         or any(not k.startswith('_') for k in value)
         or any(value.get(k) for k in ('_source', '_payment_id', '_payment_confirmation', '_followup_id'))):
         return False
@@ -28,9 +35,9 @@ async def clean_failed_reply(db, run):
 async def resumable_reply_failure(db, session):
     from app.services import customer_pilot_handback as handback
     from app.services.customer_pilot_staff_control import dispatch_pending
-    if (session.owner != 'human' or session.status != 'paused' or session.last_error != 'invalid_proposal'
+    if (session.owner != 'human' or session.status != 'paused' or session.last_error not in RETRYABLE
         or handback.mode(session) != 'blocked'
-        or (session.handback_state or {}).get('reason') != 'invalid_proposal'
+        or (session.handback_state or {}).get('reason') != session.last_error
         or (session.handback_state or {}).get('manual_send', {}).get('status') in {'sending', 'unknown'}):
         return False
     if await dispatch_pending(db, session) or await handback._uncertain(db, session):

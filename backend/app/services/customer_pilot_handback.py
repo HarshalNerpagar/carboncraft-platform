@@ -496,9 +496,12 @@ async def _queue_pending(db, conv, session, current, at):
         if run.status in {'sent', 'completed', 'no_reply'}:
             return 'quiet'
         safe = await _replayable_pending(db, run)
+        recovery = dict(run.proposal or {})
+        explicit_retry = False
         from app.services.customer_pilot_recovery import clean_failed_reply, resolve_reply_incidents
         if await clean_failed_reply(db, run):
             safe = True
+            explicit_retry = True
             await resolve_reply_incidents(db, session, 'Staff continued Mira; unsent reply preparation retried with fresh context.')
         if not safe:
             return 'pending_effect_review'
@@ -507,6 +510,10 @@ async def _queue_pending(db, conv, session, current, at):
         run.lease_token, run.leased_until = None, None
         run.revision = session.revision
         run.proposal = {'_handback': True}
+        if explicit_retry:
+            run.proposal['_operator_retry_count'] = int(recovery.get('_operator_retry_count', 0) or 0) + 1
+            if recovery.get('_recovery'):
+                run.proposal['_recovery'] = recovery['_recovery']
     else:
         db.add(Run(id=uuid4(), session_id=session.id, message_id=message.id,
             revision=session.revision, status='queued', proposal={'_handback': True}))
