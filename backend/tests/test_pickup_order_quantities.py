@@ -45,3 +45,39 @@ def test_order_bound_pilot_cannot_enable_other_or_historical_orders(monkeypatch)
     chosen.created_at=cutoff+timedelta(seconds=1)
     monkeypatch.setenv('SR_FORWARD_PICKUP_PILOT_ORDER_ID','invalid-id')
     assert not order_enabled(chosen)
+
+
+def test_explicit_existing_order_does_not_reopen_historical_backlog(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.services.shiprocket_pickup_service import order_enabled
+    cutoff=datetime.now(timezone.utc)
+    chosen=Order(id=uuid4(),created_at=cutoff-timedelta(days=1))
+    other=Order(id=uuid4(),created_at=chosen.created_at)
+    future=Order(id=uuid4(),created_at=cutoff+timedelta(seconds=1))
+    monkeypatch.setenv('SR_FORWARD_PICKUP_ENABLED','true')
+    monkeypatch.setenv('SR_FORWARD_PICKUP_PRODUCTION_SINCE',cutoff.isoformat())
+    monkeypatch.setenv('SR_FORWARD_PICKUP_PILOT_ORDER_ID','')
+    monkeypatch.setenv('SR_FORWARD_PICKUP_EXISTING_ORDER_ID',str(chosen.id))
+    assert order_enabled(chosen) and order_enabled(future)
+    assert not order_enabled(other)
+    monkeypatch.setenv('SR_FORWARD_PICKUP_ENABLED','false')
+    assert not order_enabled(chosen) and not order_enabled(future)
+    monkeypatch.setenv('SR_FORWARD_PICKUP_ENABLED','true')
+    monkeypatch.setenv('SR_FORWARD_PICKUP_EXISTING_ORDER_ID','invalid-id')
+    assert not order_enabled(chosen) and order_enabled(future)
+    monkeypatch.setenv('SR_FORWARD_PICKUP_PRODUCTION_SINCE','')
+    assert not order_enabled(chosen) and not order_enabled(future)
+
+
+def test_pickup_eligibility_respects_stored_website_advance_including_offer():
+    from app.models.order import ServiceType, PaymentStatus, OrderStatus
+    from app.services.order_pickup_workflow import eligible
+    for advance in [900,1400]:
+        order=Order(pickup_requested=True,service_type=ServiceType.FULL_SERVICE,
+            market='IN',currency='INR',status=OrderStatus.CONFIRMED,
+            payment_status=PaymentStatus.ADVANCE_PAID,advance_amount=Decimal(advance),
+            advance_paid=Decimal(advance),balance_paid=Decimal('0'),
+            awaiting_payment_verification=False,flagged_for_review=False)
+        assert eligible(order)
+        order.advance_paid=Decimal(advance-1)
+        assert not eligible(order)

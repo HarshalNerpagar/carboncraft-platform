@@ -51,12 +51,23 @@ def production_since():
 
 def order_enabled(order):
     since = production_since()
+    if since is None:
+        return False
+    if enabled('SR_FORWARD_PICKUP_ENABLED'):
+        try:
+            included_id = UUID(os.getenv('SR_FORWARD_PICKUP_EXISTING_ORDER_ID', ''))
+        except ValueError:
+            included_id = None
+        if included_id is not None and order.id == included_id:
+            # The founder can explicitly enroll one existing order without
+            # moving the prospective cutoff or reopening the historical queue.
+            return True
     try:
         pilot_id = UUID(os.getenv('SR_FORWARD_PICKUP_PILOT_ORDER_ID', ''))
     except ValueError:
         pilot_id = None
     allowed = enabled('SR_FORWARD_PICKUP_ENABLED') or pilot_id is not None and order.id == pilot_id
-    return allowed and since is not None and order.created_at >= since
+    return allowed and order.created_at >= since
 
 
 def clean_address(address):

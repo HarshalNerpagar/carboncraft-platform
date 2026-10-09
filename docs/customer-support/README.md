@@ -1,3 +1,5 @@
+Latest pickup release: [automatic forward pickup production](../implementation/shiprocket-pickup-production-2026-10-09.md), enabled 9 October at 19:35:14 IST. Future eligible paid pickup orders receive secure address-confirmation/courier-verification forms and, after provider scheduling, PDF labels. The founder-selected older order was explicitly enrolled and its form delivery was verified. This supersedes earlier trial-only pickup rollout notes; customer confirmation and genuine courier OTP still precede booking.
+
 Latest conversation guidance: [confident estimates and relevant reassurance](CONFIDENT-ESTIMATES-2026-10-09.md), deployed 9 October at 15:34:04 IST. Ordinary timing answers give the supported estimate without unsolicited no-guarantee disclaimers; direct deadlines, actual delays and relevant limitations remain truthful. Fourteen actual Sol scenarios and 32 backend checks passed.
 
 Latest model setting: [GPT-6.1 Sol restored](SOL-RESTORED-2026-10-09.md), 9 October at 14:46:26 IST, on the current immutable release. Founder approved restoration after the matched comparison; fresh no-send worker/schema checks and live setting/service verification passed.

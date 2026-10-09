@@ -22,9 +22,11 @@ from app.models.order import Order, OrderStatus
 from app.models.qualification import QualificationSession
 from app.models.shiprocket_pickup import ShiprocketPickupIntent as Intent, ShiprocketPickupStep as Step
 from app.services import shiprocket_pickup_templates as template
+from app.services import shiprocket_pickup_form_templates as form_template
 from app.utils.phone import to_wa_send_number
 
 STEP = 'whatsapp:scheduled:v1'
+FORM_STEP = 'whatsapp:form:v1'
 FINISHED = {'accepted', 'rejected', 'unknown'}
 READY_STATES = {'pickup_scheduled'}
 
@@ -59,18 +61,18 @@ def blocked(reason, **values):
     return {'reason': reason, 'retry_at': (now() + timedelta(minutes=2)).isoformat(), **values}
 
 
-async def approved_template(client):
+async def approved_template(client, definition=template):
     """Read-only account evidence, not a local assumption of Meta approval."""
     from app.core.config import settings
     from app.integrations.http_pool import pooled_client
     async with pooled_client(timeout=15) as http:
         response = await http.get('https://graph.facebook.com/v21.0/'
             + settings.whatsapp_business_account_id + '/message_templates',
-            headers=client._get_headers(), params={'name': template.NAME,
+            headers=client._get_headers(), params={'name': definition.NAME,
                 'fields': 'name,status,category,language,components', 'limit': 100})
     if response.status_code != 200:
         return False
-    return any(template.matches(row) for row in response.json().get('data', []))
+    return any(definition.matches(row) for row in response.json().get('data', []))
 
 
 async def context(db, intent):
@@ -78,7 +80,7 @@ async def context(db, intent):
     from app.services.shiprocket_pickup_service import production_since, order_enabled
     order = await db.get(Order, intent.order_id, populate_existing=True) if intent.order_id else None
     cutoff = production_since()
-    if (not order or not cutoff or not order_enabled(order) or order.created_at < cutoff or not eligible(order)
+    if (not order or not cutoff or not order_enabled(order) or not eligible(order)
         or order.brand_id != intent.brand_id or order.status in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}):
         return None, 'order_unavailable'
     if await db.scalar(select(Brand.slug).where(Brand.id == intent.brand_id)) != 'carboncraft':
@@ -142,6 +144,117 @@ async def send_once(client, payload):
     rows = data.get('messages') or []
     identity = rows[0].get('id') if rows and isinstance(rows[0], dict) else None
     return ('accepted', identity) if isinstance(identity, str) and identity else ('unknown', None)
+
+
+def form_ready(intent):
+    from app.services.shiprocket_pickup_service import digest
+    return bool(intent.state == 'awaiting_confirmation' and not intent.confirmed_at
+        and isinstance(intent.address, dict) and intent.address_digest
+        and all(intent.address.get(field) for field in ['name', 'phone', 'address', 'city', 'state', 'pincode'])
+        and digest(intent.address) == intent.address_digest)
+
+
+async def notify_form(db, intent_id):
+    """Invite the paid buyer to confirm an existing address. No OTP or booking."""
+    from app.integrations.whatsapp_client import whatsapp_client_for
+    from app.services.shiprocket_pickup_service import token_for
+    intent = await db.get(Intent, intent_id, populate_existing=True)
+    if not intent or not prospective(intent) or not form_ready(intent):
+        return
+    await db.execute(insert(Step).values(intent_id=intent.id, step=FORM_STEP, state='pending', result={})
+        .on_conflict_do_nothing(constraint='uq_shiprocket_pickup_step'))
+    await db.commit()
+    ctx, reason = await context(db, intent)
+    row = await db.scalar(select(Step).where(Step.intent_id == intent.id, Step.step == FORM_STEP)
+        .with_for_update().execution_options(populate_existing=True))
+    if row.state in FINISHED or row.state == 'cancelled':
+        await db.commit()
+        return
+    data = row.result or {}
+    if row.state == 'attempting':
+        if datetime.fromisoformat(data['lease_until']) <= now():
+            row.state, row.result = 'unknown', {**data, 'reason': 'interrupted_send'}
+        await db.commit()
+        return
+    if reason:
+        row.state, row.result = 'blocked', blocked(reason)
+        await db.commit()
+        return
+    await db.refresh(intent)
+    if not form_ready(intent):
+        row.state, row.result = 'cancelled', {'reason': 'customer_already_proceeded'}
+        await db.commit()
+        return
+    order, customer, conv, channel, window = ctx
+    sender_id, recipient, buyer_id = channel.id, customer.phone, order.customer_id
+    client = whatsapp_client_for(channel)
+    if not window:
+        try:
+            approved = await approved_template(client, form_template)
+        except Exception:
+            approved = False
+        if not approved:
+            row.state, row.result = 'blocked', blocked('form_template_required')
+            await db.commit()
+            return
+    claim = str(uuid4())
+    row.state, row.result = 'attempting', {'claim': claim, 'attempted_at': now().isoformat(),
+        'lease_until': (now() + timedelta(minutes=2)).isoformat(),
+        'conversation_id': str(conv.id), 'channel_id': str(channel.id),
+        'buyer_id': str(buyer_id), 'recipient_hash': recipient_fingerprint(recipient),
+        'mode': 'text' if window else 'template'}
+    await db.commit()  # Committed before the only customer-message mutation.
+    ctx, reason = await context(db, intent)
+    row = await db.scalar(select(Step).where(Step.id == row.id).with_for_update()
+        .execution_options(populate_existing=True))
+    if row.state != 'attempting' or (row.result or {}).get('claim') != claim:
+        await db.commit()
+        return
+    if reason:
+        row.state, row.result = 'blocked', blocked(reason)
+        await db.commit()
+        return
+    current_order, current_customer, current_conv, current_channel, current_window = ctx
+    if (current_channel.id != sender_id or current_customer.phone != recipient
+        or current_order.customer_id != buyer_id or (window and not current_window)):
+        row.state, row.result = 'blocked', blocked('identity_or_window_changed')
+        await db.commit()
+        return
+    # Serialize the final phase check with the customer's confirmation. Once it
+    # advances, no invitation is sent. This never acquires an Order mutation lock.
+    intent = await db.scalar(select(Intent).where(Intent.id == intent_id).with_for_update()
+        .execution_options(populate_existing=True))
+    if not prospective(intent) or not form_ready(intent):
+        row.state, row.result = 'cancelled', {'reason': 'customer_already_proceeded'}
+        await db.commit()
+        return
+    token = token_for(intent)
+    caption = form_template.summary(customer.name or 'there', order.order_number, mode='text' if window else 'template')
+    payload = {'messaging_product': 'whatsapp', 'recipient_type': 'individual',
+        'to': to_wa_send_number(recipient), 'biz_opaque_callback_data': 'cc-pickup-form-v1:' + str(row.id)}
+    if window:
+        payload.update(type='text', text={'body': form_template.text_body(customer.name or 'there', order.order_number)
+            + '\n\nhttps://shiprocket.carboncraft.in/pickup/forward/' + token, 'preview_url': False})
+    else:
+        payload.update(type='template', template={'name': form_template.NAME,
+            'language': {'code': form_template.LANGUAGE},
+            'components': form_template.components(customer.name or 'there', order.order_number, token)})
+    try:
+        state, provider_id = await send_once(client, payload)
+    except Exception:
+        state, provider_id = 'unknown', None
+    row.state, row.result = state, {**(row.result or {}), 'provider_id': provider_id,
+        'reason': None if state == 'accepted' else 'provider_' + state,
+        'delivery_status': 'accepted' if state == 'accepted' else None}
+    if state == 'accepted':
+        message = Message(conversation_id=conv.id, sender_type=SenderType.AGENT,
+            message_type=MessageType.TEXT, content=caption, whatsapp_message_id=provider_id)
+        db.add(message)
+        await db.flush()
+        row.result = {**row.result, 'message_id': str(message.id)}
+    elif state in {'unknown', 'rejected'}:
+        conv.needs_attention = True
+    await db.commit()
 
 
 async def notify(db, intent_id):
@@ -292,13 +405,38 @@ async def process_due():
         # Interrupted message attempts remain uncertain even when courier
         # tracking has progressed; never replay them to clear a stale state.
         stale = list(await db.scalars(select(Step).join(Intent, Intent.id == Step.intent_id).where(
-            Step.step == STEP, Step.state == 'attempting', Intent.order_id.is_not(None),
+            Step.step.in_([STEP, FORM_STEP]), Step.state == 'attempting', Intent.order_id.is_not(None),
             Intent.purpose == 'order', Intent.created_at >= cutoff,
             Step.updated_at <= now() - timedelta(minutes=2))
             .with_for_update(of=Step, skip_locked=True).limit(20)))
         for row in stale:
             row.state, row.result = 'unknown', {**(row.result or {}), 'reason': 'interrupted_send'}
         await db.commit()
+        obsolete = list(await db.scalars(select(Step).join(Intent, Intent.id == Step.intent_id).where(
+            Step.step == FORM_STEP, Step.state.in_(['pending', 'blocked']),
+            Intent.purpose == 'order', Intent.created_at >= cutoff,
+            Intent.state != 'awaiting_confirmation')
+            .with_for_update(of=Step, skip_locked=True).limit(20)))
+        for row in obsolete:
+            row.state, row.result = 'cancelled', {'reason': 'customer_already_proceeded'}
+        await db.commit()
+        form_ids = list(await db.scalars(select(Intent.id).outerjoin(Step,
+            (Step.intent_id == Intent.id) & (Step.step == FORM_STEP)).where(
+                Intent.order_id.is_not(None), Intent.purpose == 'order', Intent.created_at >= cutoff,
+                Intent.state == 'awaiting_confirmation', Intent.confirmed_at.is_(None),
+                Intent.address.is_not(None), Intent.address_digest.is_not(None),
+                (Step.id.is_(None)) | (Step.state.in_(['pending', 'blocked', 'attempting'])
+                    & (Step.updated_at <= now() - timedelta(minutes=2))))
+            .order_by(Step.updated_at.asc().nullsfirst(), Intent.created_at).limit(20)))
+        await db.commit()
+        for identity in form_ids:
+            try:
+                row = await db.scalar(select(Step).where(Step.intent_id == identity, Step.step == FORM_STEP))
+                if row and (row.result or {}).get('retry_at') and datetime.fromisoformat(row.result['retry_at']) > now():
+                    continue
+                await notify_form(db, identity)
+            except Exception:
+                await db.rollback()
         ids = list(await db.scalars(select(Intent.id).outerjoin(Step,
             (Step.intent_id == Intent.id) & (Step.step == STEP)).where(
                 Intent.order_id.is_not(None), Intent.purpose == 'order', Intent.created_at >= cutoff,
@@ -320,10 +458,13 @@ async def process_due():
 async def record_receipt(db, provider_id, status, *, opaque=None, channel_id=None):
     if status not in {'sent', 'delivered', 'read', 'failed'}:
         return
-    query = select(Step).where(Step.step == STEP)
-    if opaque and opaque.startswith('cc-pickup-v1:'):
+    query = select(Step).where(Step.step.in_([STEP, FORM_STEP]))
+    prefix = next((value for value in ['cc-pickup-v1:', 'cc-pickup-form-v1:']
+        if opaque and opaque.startswith(value)), None)
+    if prefix:
         try:
-            query = query.where(Step.id == UUID(opaque.removeprefix('cc-pickup-v1:')))
+            query = query.where(Step.id == UUID(opaque.removeprefix(prefix)),
+                Step.step == (FORM_STEP if prefix == 'cc-pickup-form-v1:' else STEP))
         except ValueError:
             return
     else:
@@ -357,20 +498,24 @@ async def record_receipt(db, provider_id, status, *, opaque=None, channel_id=Non
             and (row.result or {}).get('buyer_id') == str(order.customer_id)
             and (row.result or {}).get('recipient_hash') == recipient_fingerprint(customer.phone)):
             message = Message(conversation_id=conv.id, sender_type=SenderType.AGENT,
-                message_type=MessageType.DOCUMENT,
-                content=template.body(customer.name or 'there', order.order_number,
-                    intent.pickup_date, intent.courier, intent.awb),
-                media_url='pickup-label:' + str(intent.id), whatsapp_message_id=provider_id)
+                message_type=MessageType.TEXT if row.step == FORM_STEP else MessageType.DOCUMENT,
+                content=form_template.summary(customer.name or 'there', order.order_number,
+                    mode=(row.result or {}).get('mode', 'template')) if row.step == FORM_STEP
+                    else template.body(customer.name or 'there', order.order_number,
+                        intent.pickup_date, intent.courier, intent.awb),
+                media_url=None if row.step == FORM_STEP else 'pickup-label:' + str(intent.id),
+                whatsapp_message_id=provider_id)
             db.add(message)
             await db.flush()
             row.result = {**row.result, 'message_id': str(message.id)}
     await db.commit()
 
 
-async def summary(db, intent_id):
-    row = await db.scalar(select(Step).where(Step.intent_id == intent_id, Step.step == STEP))
+async def summary(db, intent_id, *, step=STEP):
+    row = await db.scalar(select(Step).where(Step.intent_id == intent_id, Step.step == step))
+    kind = 'confirm_collection_address' if step == FORM_STEP else 'collection_label'
     if not row:
-        return {'kind': 'collection_label', 'state': 'pending', 'reason': None, 'delivery_status': None}
+        return {'kind': kind, 'state': 'pending', 'reason': None, 'delivery_status': None}
     data = row.result or {}
     # Message receipts cover callbacks that beat the send's outbox commit.
     status = data.get('delivery_status')
@@ -378,7 +523,7 @@ async def summary(db, intent_id):
         message = await db.get(Message, UUID(data['message_id']))
         if message:
             status = 'read' if message.read_at else 'delivered' if message.delivered_at else 'failed' if message.failed_at else status
-    return {'kind': 'collection_label', 'state': row.state, 'reason': data.get('reason'),
+    return {'kind': kind, 'state': row.state, 'reason': data.get('reason'),
         'delivery_status': status, 'updated_at': row.updated_at}
 
 

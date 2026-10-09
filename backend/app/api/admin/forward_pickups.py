@@ -34,7 +34,8 @@ def trial_url(intent):
 
 def _notice(step):
     result = step.result if isinstance(step.result, dict) else {}
-    return {'kind': 'collection_label', 'state': step.state, 'reason': result.get('reason'),
+    return {'kind': 'confirm_collection_address' if step.step == 'whatsapp:form:v1' else 'collection_label',
+        'state': step.state, 'reason': result.get('reason'),
         'delivery_status': result.get('delivery_status'), 'updated_at': step.updated_at}
 
 
