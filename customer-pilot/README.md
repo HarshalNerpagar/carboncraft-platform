@@ -13,7 +13,7 @@ This directory contains isolated Python standard-library workers for WhatsApp co
 
 All calls use `Authorization: Bearer <private token>` and JSON. The base URL must be HTTP on host loopback; redirects and environment proxy settings are disabled.
 
-1. `POST /internal/customer-pilot/claim` with `{}` returns `{"job": null}` or a job containing string `id`, string `lease_token`, string `prompt`, object `schema`, an optional `images` array (up to four labelled JPEGs, each at most 400 KB), and an approved model (`gpt-6-astra`, `gpt-5.6-terra` or `gpt-5.6-luna`).
+1. `POST /internal/customer-pilot/claim` with `{}` returns `{"job": null}` or a job containing string `id`, string `lease_token`, string `prompt`, object `schema`, an optional `images` array (up to four labelled JPEGs, each at most 400 KB), and an approved model (`gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-luna`, `gpt-5.6-terra` or `gpt-5.6-luna`).
 2. The worker runs one ephemeral Codex invocation, with a 45-second timeout, in a private temporary workspace containing only that turn’s bounded image inputs. Parent backend lease duration is 150 seconds.
 3. `POST /internal/customer-pilot/jobs/{id}/complete` receives `{lease_token, proposal, model, latency_ms, metrics?}`. `proposal` must be a JSON object; backend schema/business validation remains mandatory.
 4. Model failure sends `POST /internal/customer-pilot/jobs/{id}/fail` with `{lease_token, error_code, metrics?}`. There is no automatic model retry or paid API fallback.

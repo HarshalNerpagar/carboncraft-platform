@@ -1,3 +1,15 @@
+# GPT-6 Luna production migration — 9 October 2026
+
+Deployed 11:39:55 IST. Production model setting is `gpt-6-luna` (GPT-6 Luna, distinct from GPT-5.6 Luna). Customer conversations, private work, design orchestration, engineering, optional follow-ups and learning use this configured model; effort remains low for customer/business/private/learning work, medium for image preparation, and high for engineering. The separate image-generation tool is unchanged.
+
+One real-runtime synthetic no-send inference returned schema-valid output in 4.1 seconds. Schema, checkout/journey, pickup and WhatsApp-inbox release preflights passed. API, queue worker and scheduler are healthy with all intended hashes; all three host Mira units are active. The live database setting is verified. No customer or order effects. This is a compatibility smoke check, not a comparative quality benchmark.
+
+Checkpoint `19d487b`, tag `codex/before-mira-gpt-6-luna-20261009`. API image `sha256:b686925ad0664a84791ce78974996d0b2be78b392a3dfa255e979e470d3c717c`; queue/scheduler `sha256:dbe3d01dfe4f8afe6bd59a2e1bbf2afa5904b5a63acb15082bcb6b85f5c504ad`. Rollback images: API `sha256:41ac604aad40d4d2dc44a41102df97423045ef4ee401b3fb98fe2464123110ed`; queue/scheduler `sha256:3f39c91cf39566f89f48f4ffa3b1cecf22314a32a763094fd634e54ec2d8382c`. Private rollback command and exact environment snapshots are under ignored `output/customer-support-pilot/gpt-6-luna-2026-10-09/rollback.py`; use the shared Mira release lock. Rollback restores only the model selection, host worker and these exact prior images.
+
+Read [migration details and validation](GPT-6-LUNA-MIGRATION-2026-10-09.md).
+
+---
+
 # Relevant samples and proactive concepts — 8 October 2026
 
 Deployed and verified **02:33:25 IST**, implementation `689370f`. Read [diagnosis, behavior, validation and rollback](VISUAL-SALES-2026-10-08.md). Checkpoint `ed3e883`, tag `codex/before-visual-sales-20261008`.

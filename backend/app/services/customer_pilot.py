@@ -162,7 +162,7 @@ def eligible(cfg, conv, channel, brand, customer):
         mode_allowed = ((cfg.get("mode") == "simulation" and cfg.get("recipient") == phone)
             or (cfg.get("mode") == "production" and cfg.get("production_enabled") is True))
         return bool(cfg.get("enabled") is True and mode_allowed
-            and cfg.get("model") in {"gpt-6-astra", "gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna"}
+            and cfg.get("model") in {"gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"}
             and phone and phone not in {to_wa_send_number(p) for p in cfg.get("excluded_phones", [])}
             and cfg["channel_id"] == str(channel.id)
             and cfg["brand_id"] == str(brand.id) and brand.slug == "carboncraft"

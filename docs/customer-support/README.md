@@ -1,3 +1,5 @@
+Latest model migration: [GPT-6 Luna production](GPT-6-LUNA-MIGRATION-2026-10-09.md), deployed 9 October 2026. Mira uses the distinct GPT-6 Luna subscription model across conversations, private work, image orchestration and learning; Sol 6.1 rollback and validation are recorded in the migration report.
+
 Latest sales improvement: [relevant samples and proactive concepts](VISUAL-SALES-2026-10-08.md), deployed 8 October at 02:33:25 IST. Mira can find Hindi/Hinglish design preferences, show matching approved samples and prepare a concept from a clear custom idea without another permission question. Exact-image and real-model validation, private prompt-bound repair and rollback are recorded in [session state](SESSION-STATE.md).
 
 Previous inbound reliability repair: [forwarded media and durable ingestion](INBOUND-MEDIA-RELIABILITY-2026-10-07.md), deployed 7 October at 12:32:43 IST. Fixes the forwarded-context rejection and false acknowledgement, with durable receipt storage, bounded recovery and verified media/caption access. See [session state](SESSION-STATE.md) for the exact image and rollback.

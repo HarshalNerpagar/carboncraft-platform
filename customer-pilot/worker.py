@@ -37,7 +37,7 @@ DISABLED_FEATURES = (
     "computer_use", "browser_use", "image_generation", "view_image", "hooks",
     "skill_search", "goals", "sleep_tool",
 )
-ALLOWED_MODELS = frozenset({"gpt-6-astra", "gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna"})
+ALLOWED_MODELS = frozenset({"gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"})
 
 
 class WorkerError(Exception):
