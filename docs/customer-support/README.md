@@ -1,3 +1,5 @@
+Latest measured model comparison: [Luna versus Sol benchmark](LUNA-SOL-BENCHMARK-2026-10-09.md), 9 October. 100 no-send chat/action trials plus four matched image workflows favour Sol for the current primary workflow; production remains Luna pending a model decision. Read the report for exact metrics, matched-input verification and limits.
+
 Latest model migration: [GPT-6 Luna production](GPT-6-LUNA-MIGRATION-2026-10-09.md), deployed 9 October 2026. Mira uses the distinct GPT-6 Luna subscription model across conversations, private work, image orchestration and learning; Sol 6.1 rollback and validation are recorded in the migration report.
 
 Latest sales improvement: [relevant samples and proactive concepts](VISUAL-SALES-2026-10-08.md), deployed 8 October at 02:33:25 IST. Mira can find Hindi/Hinglish design preferences, show matching approved samples and prepare a concept from a clear custom idea without another permission question. Exact-image and real-model validation, private prompt-bound repair and rollback are recorded in [session state](SESSION-STATE.md).

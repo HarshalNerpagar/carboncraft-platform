@@ -1,3 +1,15 @@
+# Measured Luna/Sol comparison — 9 October 2026
+
+Read [benchmark method, findings and limitations](LUNA-SOL-BENCHMARK-2026-10-09.md). 36 matched unique scenarios plus six repeats (84 calls), eight gateway-feedback calls and eight Luna-medium calls: **100 no-send chat/action inferences**, plus four matched image-generation workflows. Same deployed prompts/schemas/capability data; no customer/order/payment/model-setting effect.
+
+At low effort, usable first outputs were **Sol 36/36 and Luna 30/36**; with repeats Sol 42/42 and Luna 34/42. Median latency was 11.488s versus 4.764s. Luna's six unique misses concern literal money/draft rendering, staff-source binding and repeated dollar-design clarification. Corrective feedback: Sol 4/4, Luna 0/4. Luna medium improved the selected harder subset from 2/8 to 4/8. Sol generated both matched paired concepts; Luna returned one empty path and one rejected collage. These targeted rates do not measure live conversion, all future reliability or universal image quality.
+
+Both exact model slugs are accessible on the dedicated Plus connection. Recommendation is Sol for current customer/private operations; **production is still `gpt-6-luna`**. The prior explicit model-failure recovery commit `43d2bf7` remains the backend source checkpoint. No production cutover was performed for this comparison. A separate backend design defect is diagnosed but unpatched: an empty generated path is labelled tool-unavailable, and all exhausted failures use misleading correction copy. Do not claim that the tool was absent or that the customer's design caused this incident merely from that error name.
+
+Private evidence, grading and searchable report: ignored `output/customer-support-pilot/luna-sol-benchmark-2026-10-09/`. Paired input hashes and deployed worker hashes were checked. No real customer identifiers or transactional secrets belong in the tracked summary.
+
+---
+
 # GPT-6 Luna production migration — 9 October 2026
 
 Deployed 11:39:55 IST. Production model setting is `gpt-6-luna` (GPT-6 Luna, distinct from GPT-5.6 Luna). Customer conversations, private work, design orchestration, engineering, optional follow-ups and learning use this configured model; effort remains low for customer/business/private/learning work, medium for image preparation, and high for engineering. The separate image-generation tool is unchanged.
