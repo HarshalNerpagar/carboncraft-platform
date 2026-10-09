@@ -1,3 +1,11 @@
+# GPT-6.1 Sol restored — 9 October 2026, 14:46:26 IST
+
+[Production restoration](SOL-RESTORED-2026-10-09.md) supersedes the Luna selection below. Founder approved `gpt-6.1-sol` after the matched benchmark. Shared model setting updated atomically with all other pilot configuration unchanged; active work drained and workers froze/thawed safely. Current API/queue/scheduler images retained, preserving checkout/journey and `43d2bf7` recovery. Fresh no-send worker response/schema/render check passed in 11.465s; live setting Sol, enabled/production, runtime ready, containers healthy and all host units active/unfrozen. No synthetic customer send, order, payment or context reset.
+
+Checkpoint `83385fe`, tag `codex/before-sol-restore-20261009`. Private rollback/config/smoke evidence under ignored `output/customer-support-pilot/sol-restore-2026-10-09/`. Model rollback is a scoped setting merge, never a rollback to obsolete images. The independently diagnosed preview failure classification/copy bug is still separate pending work, not repaired by this model change.
+
+---
+
 # Measured Luna/Sol comparison — 9 October 2026
 
 Read [benchmark method, findings and limitations](LUNA-SOL-BENCHMARK-2026-10-09.md). 36 matched unique scenarios plus six repeats (84 calls), eight gateway-feedback calls and eight Luna-medium calls: **100 no-send chat/action inferences**, plus four matched image-generation workflows. Same deployed prompts/schemas/capability data; no customer/order/payment/model-setting effect.

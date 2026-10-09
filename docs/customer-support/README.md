@@ -1,3 +1,5 @@
+Latest model setting: [GPT-6.1 Sol restored](SOL-RESTORED-2026-10-09.md), 9 October at 14:46:26 IST, on the current immutable release. Founder approved restoration after the matched comparison; fresh no-send worker/schema checks and live setting/service verification passed.
+
 Latest measured model comparison: [Luna versus Sol benchmark](LUNA-SOL-BENCHMARK-2026-10-09.md), 9 October. 100 no-send chat/action trials plus four matched image workflows favour Sol for the current primary workflow; production remains Luna pending a model decision. Read the report for exact metrics, matched-input verification and limits.
 
 Latest model migration: [GPT-6 Luna production](GPT-6-LUNA-MIGRATION-2026-10-09.md), deployed 9 October 2026. Mira uses the distinct GPT-6 Luna subscription model across conversations, private work, image orchestration and learning; Sol 6.1 rollback and validation are recorded in the migration report.
