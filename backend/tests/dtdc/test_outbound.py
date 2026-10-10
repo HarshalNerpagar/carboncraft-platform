@@ -14,7 +14,7 @@ from app.core.database import Base, engine, async_session_maker
 from app.models import Agent, Brand, Customer, Order, CardType, OrderStatus
 from app.models.dtdc import DtdcAwb, DtdcIntent
 from app.models.shipment import Shipment, ShipmentStatus
-from app.services.dtdc_service import DtdcService, process_due, now
+from app.services.dtdc_service import DtdcService, process_due, now, set_safety
 from app.schemas.dtdc import OutboundParcel, DeliveryAddress
 from app.integrations.dtdc_client import dtdc_client, DtdcError
 
@@ -66,6 +66,36 @@ async def due(i):
         intent = await db.get(DtdcIntent, i); intent.next_run_at = now() - timedelta(seconds=1); await db.commit()
 
 
+def tracking(i, awb, status='pickup_awaited', events=None):
+    stamp = int(now().timestamp() * 1000)
+    return {'reference_number': awb, 'customer_reference_number': 'CC-' + str(i),
+        'service_type_id': 'B2C PRIORITY', 'creation_date': stamp,
+        'is_cod': False, 'cod_amount': 0, 'status': status,
+        'events': [dict(e, event_time=e.get('event_time', stamp)) for e in (events or [])]}
+
+
+async def preflight(i, monkeypatch):
+    existing = dtdc_client.track
+    monkeypatch.setattr(dtdc_client, 'track', AsyncMock(side_effect=DtdcError(
+        'Reference number is not valid', reference_not_found=True)))
+    async with async_session_maker() as db:
+        await process_due(db)
+        intent = await db.get(DtdcIntent, i)
+        assert intent.state == 'ready_to_submit' and intent.submitted_at is None
+    dispatch_absent_then(monkeypatch, existing)
+
+
+def dispatch_absent_then(monkeypatch, existing):
+    final_check = True
+    async def track(awb):
+        nonlocal final_check
+        if final_check:
+            final_check = False
+            raise DtdcError('Reference number is not valid', reference_not_found=True)
+        return await existing(awb)
+    monkeypatch.setattr(dtdc_client, 'track', AsyncMock(side_effect=track))
+
+
 @pytest.mark.asyncio
 async def test_view_reserves_nothing_and_reissue_invalidates(seeded):
     i, token = await prepare(seeded)
@@ -102,10 +132,12 @@ async def test_concurrent_orders_get_distinct_awbs(seeded):
 async def test_delayed_label_does_not_rebook(seeded, monkeypatch):
     i, _ = await prepare(seeded); awb = await submit(i)
     book = AsyncMock(return_value={'success': True, 'reference_number': awb})
-    track = AsyncMock(return_value={'reference_number': awb, 'customer_reference_number': 'CC-' + str(i),
-        'status': 'pickup_awaited', 'events': []})
+    track = AsyncMock(return_value=tracking(i, awb))
     label = AsyncMock(side_effect=[DtdcError('Booking sync incomplete', pending=True), b'%PDF-test'])
     monkeypatch.setattr(dtdc_client, 'book', book); monkeypatch.setattr(dtdc_client, 'track', track); monkeypatch.setattr(dtdc_client, 'label', label)
+    await preflight(i, monkeypatch)
+    async with async_session_maker() as db: await process_due(db)
+    await due(i)
     async with async_session_maker() as db: await process_due(db)
     await due(i)
     async with async_session_maker() as db: await process_due(db)
@@ -123,6 +155,7 @@ async def test_uncertain_response_never_rebooks_or_releases(seeded, monkeypatch)
     book = AsyncMock(side_effect=DtdcError('timeout', uncertain=True))
     monkeypatch.setattr(dtdc_client, 'book', book)
     monkeypatch.setattr(dtdc_client, 'track', AsyncMock(side_effect=DtdcError('Reference number is not valid')))
+    await preflight(i, monkeypatch)
     async with async_session_maker() as db: await process_due(db)
     await due(i)
     async with async_session_maker() as db: await process_due(db)
@@ -136,10 +169,9 @@ async def test_uncertain_response_never_rebooks_or_releases(seeded, monkeypatch)
 async def test_crash_after_submission_reconciles_without_booking(seeded, monkeypatch):
     i, _ = await prepare(seeded); awb = await submit(i)
     async with async_session_maker() as db:
-        intent = await db.get(DtdcIntent, i); intent.state = 'submitting'; await db.commit()
+        intent = await db.get(DtdcIntent, i); intent.state = 'submitting'; intent.submitted_at = now(); await db.commit()
     book = AsyncMock(); monkeypatch.setattr(dtdc_client, 'book', book)
-    monkeypatch.setattr(dtdc_client, 'track', AsyncMock(return_value={'reference_number': awb,
-        'customer_reference_number': 'CC-' + str(i), 'status': 'pickup_awaited'}))
+    monkeypatch.setattr(dtdc_client, 'track', AsyncMock(return_value=tracking(i, awb)))
     monkeypatch.setattr(dtdc_client, 'label', AsyncMock(return_value=b'%PDF-test'))
     async with async_session_maker() as db: await process_due(db)
     book.assert_not_called()
@@ -151,18 +183,14 @@ async def test_tracking_uppercase_reference_and_hub_booking_reconcile(seeded, mo
     i, _ = await prepare(seeded); awb = await submit(i)
     monkeypatch.setattr(dtdc_client, 'book', AsyncMock(return_value={
         'success': True, 'reference_number': awb}))
-    monkeypatch.setattr(dtdc_client, 'track', AsyncMock(return_value={
-        'reference_number': awb,
-        'customer_reference_number': ('CC-' + str(i)).upper(),
-        'status': 'booked_at_hub',
-        'events': [
-            {'type': 'softdata_upload'},
-            {'type': 'pickup_awaited'},
-            {'type': 'pickup_scheduled'},
-            {'type': 'booked_at_hub'},
-        ],
-    }))
+    response = tracking(i, awb, 'booked_at_hub', events=[
+        {'type': 'softdata_upload'}, {'type': 'pickup_awaited'},
+        {'type': 'pickup_scheduled'}, {'type': 'booked_at_hub'}])
+    response['customer_reference_number'] = response['customer_reference_number'].upper()
+    monkeypatch.setattr(dtdc_client, 'track', AsyncMock(return_value=response))
+    await preflight(i, monkeypatch)
     monkeypatch.setattr(dtdc_client, 'label', AsyncMock(return_value=b'%PDF-test'))
+    async with async_session_maker() as db: await process_due(db)
     async with async_session_maker() as db: await process_due(db)
     async with async_session_maker() as db:
         intent = await db.get(DtdcIntent, i)
@@ -202,6 +230,7 @@ async def test_reject_cod_and_expired_links(seeded):
 async def test_reconciliation_reference_mismatch_needs_review(seeded, monkeypatch):
     i, _ = await prepare(seeded); awb = await submit(i)
     monkeypatch.setattr(dtdc_client, 'book', AsyncMock(side_effect=DtdcError('timeout', uncertain=True)))
+    await preflight(i, monkeypatch)
     async with async_session_maker() as db: await process_due(db)
     monkeypatch.setattr(dtdc_client, 'track', AsyncMock(return_value={'reference_number': awb, 'customer_reference_number': 'another-order'}))
     await due(i)
@@ -215,6 +244,7 @@ async def test_explicit_rejection_keeps_docket_for_review(seeded, monkeypatch):
     i, _ = await prepare(seeded); awb = await submit(i)
     book = AsyncMock(side_effect=DtdcError('Service type does not match'))
     monkeypatch.setattr(dtdc_client, 'book', book)
+    await preflight(i, monkeypatch)
     async with async_session_maker() as db: await process_due(db)
     async with async_session_maker() as db:
         intent = await db.get(DtdcIntent, i)
@@ -252,7 +282,7 @@ async def test_label_download_requires_agent_and_is_private(seeded):
     from app.models.agent import AgentRole
     i, _ = await prepare(seeded)
     async with async_session_maker() as db:
-        intent = await db.get(DtdcIntent, i); intent.label_pdf = b'%PDF-private'; intent.label_ready = True
+        intent = await db.get(DtdcIntent, i); intent.label_pdf = b'%PDF-private'; intent.label_ready = True; intent.state = 'booked'; set_safety(intent, tracking={'state': 'valid'})
         sid = intent.shipment_id; await db.commit()
     app = FastAPI(); app.include_router(router)
     async with AsyncClient(transport=ASGITransport(app), base_url='http://test') as client:
@@ -272,7 +302,7 @@ async def test_print_bridge_uses_private_dtdc_pdf(seeded):
     from app.services.print_job_service import PrintJobService
     i, _ = await prepare(seeded)
     async with async_session_maker() as db:
-        intent = await db.get(DtdcIntent, i); intent.label_pdf = b'%PDF-print'; intent.label_ready = True
+        intent = await db.get(DtdcIntent, i); intent.label_pdf = b'%PDF-print'; intent.label_ready = True; intent.state = 'booked'; set_safety(intent, tracking={'state': 'valid'})
         await db.commit()
         service = PrintJobService(db)
         job = await service.create_job(intent.shipment_id, seeded[0])

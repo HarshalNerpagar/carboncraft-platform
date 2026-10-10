@@ -7,10 +7,24 @@ BASE = "https://pxapi.dtdc.in/api/customer/integration/consignment"
 
 
 class DtdcError(Exception):
-    def __init__(self, message, *, uncertain=False, pending=False):
+    def __init__(self, message, *, uncertain=False, pending=False, reference_not_found=False):
         super().__init__(message)
         self.uncertain = uncertain
         self.pending = pending
+        self.reference_not_found = reference_not_found
+
+
+def exact_reference_not_found(status_code, data):
+    """Only DTDC's observed tracking rejection establishes absence.
+
+    A timeout, auth failure, generic validation response or malformed body
+    must never permit a first booking POST against an assigned docket.
+    """
+    if status_code != 400 or not isinstance(data, dict):
+        return False
+    error = data.get('error')
+    return (isinstance(error, dict) and error.get('code') == 'WRONG_INPUT'
+        and error.get('message') == 'Reference number is not valid')
 
 
 class DtdcClient:
@@ -36,7 +50,9 @@ class DtdcClient:
             error = data.get("error") or {}
             msg = error.get("message", "DTDC request failed") if isinstance(error, dict) else "DTDC request failed"
             raise DtdcError(msg, uncertain=r.status_code >= 500 or r.status_code in (408, 429),
-                            pending="booking sync" in msg.lower())
+                            pending="booking sync" in msg.lower(),
+                            reference_not_found=(method == 'GET' and path == '/track'
+                                and exact_reference_not_found(r.status_code, data)))
         if pdf:
             raise DtdcError("DTDC did not return a PDF")
         return data

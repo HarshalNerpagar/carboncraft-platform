@@ -19,7 +19,9 @@ router = APIRouter(prefix='/dtdc', tags=['DTDC outward'], dependencies=[Depends(
 async def config(db: AsyncSession = Depends(get_db)):
     return dict(enabled=settings.dtdc_enabled and bool(settings.dtdc_api_key),
         cod_enabled=settings.dtdc_cod_enabled, brand_slug=settings.dtdc_brand_slug,
-        inventory=await DtdcService(db).inventory())
+        inventory=await DtdcService(db).inventory(),
+        docket_check='carrier_history_before_submission',
+        delivery_otp={'capability': 'not_verified', 'enforced': False})
 
 
 @router.get('/orders/{order_id}')

@@ -80,9 +80,10 @@ class PrintJobService:
         # Label must exist or be regenerable (needs a Shiprocket shipment id).
         if shipment.provider == "dtdc":
             from app.models.dtdc import DtdcIntent
-            ready = await self.db.scalar(select(DtdcIntent.label_ready).where(DtdcIntent.shipment_id == shipment.id))
-            if not ready:
-                raise PrintJobError("DTDC label is still being prepared")
+            from app.services.dtdc_service import can_use_label
+            intent = await self.db.scalar(select(DtdcIntent).where(DtdcIntent.shipment_id == shipment.id))
+            if not intent or not intent.label_ready or not can_use_label(intent):
+                raise PrintJobError("DTDC booking identity must be verified before printing its label")
         if shipment.provider != "dtdc" and not shipment.label_url and not shipment.shiprocket_shipment_id:
             raise PrintJobError("Label not available yet — create the shipment/AWB first")
 

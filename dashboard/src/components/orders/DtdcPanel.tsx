@@ -9,6 +9,9 @@ interface Intent {
   id: string; state: string; awb: string | null; shipment_id: string;
   label_ready: boolean; error?: string; tracking_status?: string;
   expires_at?: string;
+  evidence?: { booking_identity: string; blocked: boolean; reason_codes: string[];
+    route: string; delivery_reported: boolean; delivery_otp_verified: boolean;
+    mandatory_delivery_otp: string };
 }
 
 async function downloadDtdcLabel(shipmentId: string) {
@@ -26,7 +29,8 @@ export function DtdcLabelButton({ shipmentId }: { shipmentId: string }) {
 }
 
 const labels: Record<string, string> = {
-  awaiting_address: 'Waiting for address', queued: 'Booking queued', submitting: 'Booking in progress',
+  awaiting_address: 'Waiting for address', queued: 'Booking queued', checking_carrier: 'Checking docket with DTDC',
+  ready_to_submit: 'Docket checked; preparing booking', submitting: 'Booking in progress',
   uncertain: 'Checking booking with DTDC', booked: 'Booked', awaiting_stock: 'Waiting for docket stock',
   review: 'Needs staff review', revoked: 'Address link revoked',
 };
@@ -56,14 +60,23 @@ export default function DtdcPanel({ order }: { order: Order }) {
   if (order.shipment && order.shipment.provider !== 'dtdc') return null;
   if (['shipped', 'delivered', 'cancelled'].includes(order.status) && !i) return null;
   const editable = !i || ['awaiting_address', 'revoked'].includes(i.state);
+  const labelUsable = i?.label_ready && i.state === 'booked' &&
+    i.evidence?.booking_identity === 'valid' && !i.evidence.blocked;
   return <section className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-3">
     <div className="flex justify-between gap-2"><h3 className="font-semibold">DTDC · Delivery to customer</h3>
-      <span className="text-xs">{config.data?.inventory?.available || 0} dockets available</span></div>
+      <span className="text-xs">{config.data?.inventory?.available || 0} dockets pending carrier check</span></div>
     {i && <p className="text-sm">{labels[i.state] || i.state}{i.tracking_status ? ` · ${i.tracking_status}` : ''}
       {i.awb && <strong className="block font-mono">{i.awb}</strong>}</p>}
     {i?.error && <p role="alert" className="text-sm text-amber-800">{i.error}</p>}
+    {i?.evidence?.blocked && <p className="text-sm text-amber-800">This docket needs reconciliation with DTDC. Label download and printing are blocked.</p>}
+    {i?.evidence?.booking_identity === 'valid' && i.evidence.delivery_reported && <p className="text-sm">
+      {i.evidence.delivery_otp_verified ? 'DTDC recorded delivery OTP verification.' : 'DTDC reported delivery; delivery OTP verification is unavailable.'}
+    </p>}
+    {i?.evidence?.booking_identity === 'valid' && i.evidence.route === 'unknown' &&
+      <p className="text-xs text-gray-600">DTDC tracking has not confirmed the destination.</p>}
+    <p className="text-xs text-gray-600">Mandatory delivery OTP has not been confirmed for this DTDC account and service.</p>
     {editable && config.data?.enabled && <>
-      <p className="text-xs text-gray-600">Prepare this outward shipment. Customer address submission books it automatically. DTDC route coverage is not checked automatically.</p>
+      <p className="text-xs text-gray-600">Customer confirmation starts a carrier check before booking. An occupied docket or an inconclusive check requires review. DTDC route coverage is not checked automatically.</p>
       <div className="grid grid-cols-2 gap-2">{Object.entries(parcel).map(([key, value]) => (
         <label key={key} className="text-xs">{{ weight_kg: 'Packed weight (kg)', length_cm: 'Length (cm)', width_cm: 'Width (cm)', height_cm: 'Height (cm)', declared_value: 'Declared value (₹)', cod_amount: 'COD to collect (₹)' }[key]}
           <input className="block w-full rounded border p-2" type="number" min={key === 'cod_amount' ? 0 : 0.01} step="0.01" value={value}
@@ -90,7 +103,7 @@ export default function DtdcPanel({ order }: { order: Order }) {
       <Button size="sm" variant="secondary" onClick={() => void navigator.clipboard.writeText(url).catch(() => setError('Select and copy the link above.'))}>Copy link</Button>
       <p className="text-xs">Valid for seven days. Replacing it invalidates the earlier link.</p></div>}
     {i && <div className="flex flex-wrap gap-2">
-      {i.label_ready && <><DtdcLabelButton shipmentId={i.shipment_id} /><PrintLabelButton shipmentId={i.shipment_id} canPrint /></>}
+      {labelUsable && <><DtdcLabelButton shipmentId={i.shipment_id} /><PrintLabelButton shipmentId={i.shipment_id} canPrint /></>}
       {i.state === 'booked' && !i.label_ready && <p className="text-xs">Label is being prepared. This page updates automatically.</p>}
       {['booked', 'uncertain', 'awaiting_stock'].includes(i.state) && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(async () => {
         await api.post(`/dtdc/intents/${i.id}/refresh`);
