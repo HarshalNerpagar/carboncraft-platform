@@ -243,3 +243,31 @@ async def test_additive_migration_from_prior_schema(pilot):
         await conn.run_sync(upgrade)
         assert await conn.scalar(text("SELECT count(*) FROM information_schema.columns WHERE table_schema=:s AND table_name='order_attachments' AND column_name IN ('source_message_id','receipt_metadata','payment_proof_reviewed_at')"),{'s':schema})==3
         await conn.execute(text(f'DROP SCHEMA {schema} CASCADE'))
+
+
+async def test_fully_paid_receipt_review_cannot_record_money(pilot,monkeypatch,tmp_path):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.api.admin.orders import router
+    from app.api.deps import get_current_agent
+    from app.models.agent import Agent, AgentRole
+    from app.models.payment import Payment
+    _,oid,mid,_=await fixture(pilot,monkeypatch,tmp_path,paid=3999)
+    async with async_session_maker() as db:
+        order=await db.get(Order,oid);order.payment_status=PaymentStatus.FULLY_PAID
+        actor=Agent(id=uuid4(),name='Synthetic supervisor',email=uuid4().hex+'@invalid.test',password_hash='synthetic-only',role=AgentRole.ADMIN,is_active=True)
+        db.add(actor);await db.commit()
+    await capture(mid)
+    async with async_session_maker() as db:
+        att=await db.scalar(select(OrderAttachment).where(OrderAttachment.order_id==oid));aid=att.id
+    app=FastAPI();app.include_router(router,prefix='/orders');app.dependency_overrides[get_current_agent]=lambda:actor
+    async with AsyncClient(transport=ASGITransport(app=app),base_url='http://isolated.test') as client:
+        for _ in range(2):
+            result=await client.post(f'/orders/{oid}/payment-proofs/{aid}/review')
+            assert result.status_code==200,result.text
+            assert result.json()['payment_status']=='fully_paid'
+            assert result.json()['advance_paid']=='3999.00'
+            assert not result.json()['payment_screenshot_verification_needed']
+    async with async_session_maker() as db:
+        assert not await db.scalar(select(Payment.id).where(Payment.order_id==oid))
+    assert not pilot.sent
