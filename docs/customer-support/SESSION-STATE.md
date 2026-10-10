@@ -1,3 +1,5 @@
+Latest preview repair: [custom back and private preparation](CUSTOM-BACK-PREVIEW-2026-10-10.md). Literal website lettering no longer blocks design briefs; explicit back-side requirements override default dummy typography. The reported request produced a preview with a clean visual review and was subsequently sent through the panel.
+
 # MetalExpress pickup production enabled — 10 October 2026, 11:30:07 IST
 
 [Release and verification](../implementation/metalexpress-pickup-production-2026-10-10.md). Founder authorised the same secure forward customer-to-workshop collection flow for MetalExpress and one selected earlier paid pickup order. Separate brand enrollment/notification flags and prospective cutoff are enabled across API/queue/scheduler. Existing CarbonCraft production settings, signed advance comparison and Sol remain unchanged. Genuine captured/refund-adjusted MetalExpress payment evidence, registered workshop destination and exact brand/sender binding are enforced.
