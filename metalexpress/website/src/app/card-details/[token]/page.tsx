@@ -10,6 +10,7 @@ import {
   WhatsAppIcon,
 } from "@/components/Icons";
 import SmartImage from "@/components/SmartImage";
+import ForwardPickupForm from '@/components/shipping/ForwardPickupForm';
 
 type Boot = {
   success?: boolean;
@@ -33,6 +34,7 @@ type Boot = {
   already_submitted?: boolean;
   locked?: boolean;
   message?: string;
+  pickup_token?: string | null;
 };
 
 type Form = {
@@ -139,6 +141,7 @@ export default function CompleteOrderPage() {
   const [proofPreview, setProofPreview] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [pickupToken, setPickupToken] = useState<string | null>(null);
 
   const collectProof = !!boot?.collect_payment_proof;
 
@@ -150,6 +153,8 @@ export default function CompleteOrderPage() {
         const d: Boot = await r.json();
         if (!on) return;
         setBoot(d);
+        setPickupToken(d.pickup_token || null);
+        if (d.already_submitted && d.pickup_token) setPhase('done');
         // default "Member since" to the current 2-digit year (computed client-side
         // to avoid hydration mismatch); prefill saved values on a re-edit.
         const yy = String(new Date().getFullYear() % 100).padStart(2, "0");
@@ -243,6 +248,7 @@ export default function CompleteOrderPage() {
         }
       }
 
+      setPickupToken(d.pickup_token || boot?.pickup_token || null);
       setPhase("done");
     } catch {
       setErr("Could not reach the server. Please try again.");
@@ -331,6 +337,7 @@ export default function CompleteOrderPage() {
             Back to MetalExpress <ArrowRight width={17} height={17} />
           </a>
         </div>
+        {pickupToken && <div className="mt-6"><ForwardPickupForm token={pickupToken} /></div>}
       </Shell>
     );
   }

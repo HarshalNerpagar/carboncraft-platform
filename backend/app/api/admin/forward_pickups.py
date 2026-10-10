@@ -28,8 +28,9 @@ TRAVELLING = {'collected', 'in_transit'}
 DELIVERED = {'completed', 'workshop_delivered'}
 
 
-def trial_url(intent):
-    return 'https://shiprocket.carboncraft.in/pickup/forward/' + service.token_for(intent)
+def trial_url(intent, brand_slug='carboncraft'):
+    base = 'https://metalexpress.in/pickup/forward/' if brand_slug == 'metalexpress' else 'https://shiprocket.carboncraft.in/pickup/forward/'
+    return base + service.token_for(intent)
 
 
 def _notice(step):
@@ -118,6 +119,7 @@ async def status(order_id: UUID | None = None, limit: int = Query(100, ge=1, le=
                     'state': step.state, 'updated_at': step.updated_at,
                     'validation': PickupProviderError('rejected', validation=(step.result or {}).get('validation')).validation
                         if step.state == 'rejected' and isinstance(step.result, dict) else None})
+    brands = {brand.id: brand for brand in await db.scalars(select(Brand).where(Brand.id.in_([row.brand_id for row in rows])))} if rows else {}
     intents = []
     for row in rows:
         customer, receipt = customers.get(row.order_id), receipts.get(row.id)
@@ -126,7 +128,8 @@ async def status(order_id: UUID | None = None, limit: int = Query(100, ge=1, le=
             'customer_name': customer.customer_name if customer else None,
             'customer_phone': customer.customer_phone if customer else None,
             'card_count': quantities.get(row.order_id), 'pickup_token': row.pickup_token,
-            'tracking_at': row.tracking_at, 'trial_url': trial_url(row), 'steps': steps.get(row.id, []),
+            'tracking_at': row.tracking_at, 'trial_url': trial_url(row, brands[row.brand_id].slug),
+            'brand_slug': brands[row.brand_id].slug, 'brand_name': brands[row.brand_id].name, 'steps': steps.get(row.id, []),
             'tracking_events': tracking_events.get(row.id, []),
             'notifications': notices.get(row.id, []),
             'workshop_received_at': receipt.received_at if receipt else None,
@@ -143,6 +146,7 @@ async def status(order_id: UUID | None = None, limit: int = Query(100, ge=1, le=
     return {'enabled': settings.sr_forward_pickup_enabled,
         'mode': 'production' if settings.sr_forward_pickup_enabled else 'order_pilot' if pilot_configured else 'founder_trial',
         'trial_enabled': settings.sr_forward_pickup_trial_enabled,
+        'brand_activation': {'carboncraft': settings.sr_forward_pickup_enabled, 'metalexpress': settings.sr_me_forward_pickup_enabled},
         'seller_session': {'state': 'broker_configured' if settings.sr_pickup_broker_url and settings.sr_pickup_broker_token else 'not_configured'},
         'intents': intents, 'counts': {key: value for key, value in counts.items() if key != 'total'},
         'customer_total': counts['total'], 'total': total, 'limit': limit, 'offset': offset,
@@ -173,7 +177,8 @@ async def label(intent_id: UUID, db: AsyncSession = Depends(get_db)):
     if not intent:
         raise HTTPException(404, 'Pickup request not found')
     pdf = await service.label_bytes(db, intent)
+    brand = await db.get(Brand, intent.brand_id)
     return Response(pdf, media_type='application/pdf', headers={
         'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
-        'Content-Disposition': 'attachment; filename="carboncraft-pickup-label.pdf"',
+        'Content-Disposition': 'attachment; filename="metalexpress-pickup-label.pdf"' if brand and brand.slug == 'metalexpress' else 'attachment; filename="carboncraft-pickup-label.pdf"',
     })

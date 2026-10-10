@@ -111,9 +111,9 @@ class ShiprocketPickupClient:
     async def add_location(self, payload):
         return await self.request('POST', '/settings/company/addpickup', body=payload)
 
-    async def couriers(self, address, parcel):
+    async def couriers(self, address, parcel, delivery_postcode='422003'):
         return await self.request('GET', '/courier/serviceability/', params={
-            'pickup_postcode': address['pincode'], 'delivery_postcode': '422003', 'is_return': 0, 'mode': 'Air',
+            'pickup_postcode': address['pincode'], 'delivery_postcode': delivery_postcode, 'is_return': 0, 'mode': 'Air',
             'weight': parcel['weight_kg'], 'length': parcel['length_cm'], 'breadth': parcel['breadth_cm'],
             'height': parcel['height_cm'], 'cod': 0, 'declared_value': parcel['declared_value']})
 

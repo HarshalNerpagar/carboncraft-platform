@@ -26,6 +26,7 @@ from app.models.order_pickup import OrderPickupTask
 from app.models.shiprocket_pickup import ShiprocketOtpReservation as Reservation, ShiprocketPickupIntent as Intent, ShiprocketPickupStep as Step
 from app.services.order_pickup_workflow import address_digest as order_digest, eligible
 from app.services.shipping_service import WAREHOUSE
+from app.services.shiprocket_pickup_payment_evidence import verified_pickup_payment
 
 DEFAULT_PARCEL = dict(weight_kg=.3, length_cm=15, breadth_cm=10, height_cm=5, declared_value=100, max_rate=400)
 TERMINAL = {'completed', 'cancelled'}
@@ -41,32 +42,37 @@ def enabled(name):
     return os.getenv(name, 'false').lower() in {'true', '1', 'yes'}
 
 
-def production_since():
+SUPPORTED_BRANDS = {'carboncraft', 'metalexpress'}
+
+
+def production_since(brand_slug='carboncraft'):
+    if brand_slug not in SUPPORTED_BRANDS:
+        return None
+    prefix = 'SR_ME_FORWARD_PICKUP' if brand_slug == 'metalexpress' else 'SR_FORWARD_PICKUP'
     try:
-        value = datetime.fromisoformat(os.getenv('SR_FORWARD_PICKUP_PRODUCTION_SINCE', '').replace('Z', '+00:00'))
+        value = datetime.fromisoformat(os.getenv(prefix + '_PRODUCTION_SINCE', '').replace('Z', '+00:00'))
         return value if value.tzinfo else None
     except ValueError:
         return None
 
 
-def order_enabled(order):
-    since = production_since()
+def order_enabled(order, brand_slug='carboncraft'):
+    since = production_since(brand_slug)
     if since is None:
         return False
-    if enabled('SR_FORWARD_PICKUP_ENABLED'):
+    prefix = 'SR_ME_FORWARD_PICKUP' if brand_slug == 'metalexpress' else 'SR_FORWARD_PICKUP'
+    if enabled(prefix + '_ENABLED'):
         try:
-            included_id = UUID(os.getenv('SR_FORWARD_PICKUP_EXISTING_ORDER_ID', ''))
+            included_id = UUID(os.getenv(prefix + '_EXISTING_ORDER_ID', ''))
         except ValueError:
             included_id = None
         if included_id is not None and order.id == included_id:
-            # The founder can explicitly enroll one existing order without
-            # moving the prospective cutoff or reopening the historical queue.
             return True
     try:
-        pilot_id = UUID(os.getenv('SR_FORWARD_PICKUP_PILOT_ORDER_ID', ''))
+        pilot_id = UUID(os.getenv('SR_FORWARD_PICKUP_PILOT_ORDER_ID', '')) if brand_slug == 'carboncraft' else None
     except ValueError:
         pilot_id = None
-    allowed = enabled('SR_FORWARD_PICKUP_ENABLED') or pilot_id is not None and order.id == pilot_id
+    allowed = enabled(prefix + '_ENABLED') or pilot_id is not None and order.id == pilot_id
     return allowed and order.created_at >= since
 
 
@@ -151,14 +157,15 @@ async def create_trial(db, brand_id, parcel=None):
 
 
 async def ensure_order_intent(db, order):
-    if not order_enabled(order) or not eligible(order):
+    brand_slug = await db.scalar(select(Brand.slug).where(Brand.id == order.brand_id, Brand.is_active.is_(True)))
+    if brand_slug not in SUPPORTED_BRANDS or not order_enabled(order, brand_slug) or not eligible(order):
         return None
-    if await db.scalar(select(Brand.slug).where(Brand.id == order.brand_id)) != 'carboncraft':
+    if not await verified_pickup_payment(db, order, brand_slug):
         return None
     identity = uuid4()
     await db.execute(insert(Intent).values(id=identity, brand_id=order.brand_id, order_id=order.id,
         purpose='order', state='awaiting_confirmation', parcel=DEFAULT_PARCEL,
-        phone_verified=False, provider_reference='CCP-' + identity.hex).on_conflict_do_nothing(index_elements=['order_id']))
+        phone_verified=False, provider_reference=('MEP-' if brand_slug == 'metalexpress' else 'CCP-') + identity.hex).on_conflict_do_nothing(index_elements=['order_id']))
     intent = await db.scalar(select(Intent).where(Intent.order_id == order.id).with_for_update())
     if not intent.address and order_digest(order):
         customer = await db.get(Customer, order.customer_id)
@@ -184,8 +191,11 @@ async def permitted(db, intent):
             raise HTTPException(409, 'Pickup trial is paused.')
         return
     order = await db.scalar(select(Order).where(Order.id == intent.order_id).with_for_update().execution_options(populate_existing=True))
-    if not order or not order_enabled(order) or not eligible(order):
+    brand_slug = await db.scalar(select(Brand.slug).where(Brand.id == intent.brand_id, Brand.is_active.is_(True)))
+    if not order or order.brand_id != intent.brand_id or brand_slug not in SUPPORTED_BRANDS or not order_enabled(order, brand_slug) or not eligible(order):
         raise HTTPException(409, 'This order is not ready for automatic pickup.')
+    if not await verified_pickup_payment(db, order, brand_slug):
+        raise HTTPException(409, 'This order needs verified pickup payment evidence.')
     if intent.confirmed_at and intent.order_address_digest != order_digest(order):
         raise HTTPException(409, 'The order address changed. Team review is required before collection.')
     task = await db.scalar(select(OrderPickupTask).where(OrderPickupTask.order_id == order.id))
@@ -210,7 +220,9 @@ async def confirm(db, intent, address, ready, expected_digest=None):
     if reservation and reservation.intent_id == intent.id and reservation.expires_at and reservation.expires_at > now():
         raise HTTPException(409, 'Finish or wait for the active courier verification before editing this address.')
     intent.address, intent.address_digest = cleaned, new_digest
-    intent.location_name = f'CCP-{intent.id.hex[:8]}-{new_digest[:20]}'
+    brand_slug = await db.scalar(select(Brand.slug).where(Brand.id == intent.brand_id))
+    prefix = 'MEP' if brand_slug == 'metalexpress' else 'CCP'
+    intent.location_name = f'{prefix}-{intent.id.hex[:8]}-{new_digest[:20]}'
     intent.location_id, intent.phone_verified = None, False
     if intent.order_id:
         order = await db.get(Order, intent.order_id)
@@ -268,10 +280,15 @@ async def reservation_locked(db):
     return await db.scalar(select(Reservation).where(Reservation.account == 'shiprocket').with_for_update().execution_options(populate_existing=True))
 
 
-async def verified_location(intent):
+async def verified_location(intent, db=None):
+    fallback_email = WAREHOUSE['email']
+    if db is not None:
+        from app.services.shiprocket_pickup_workshop import destination
+        _, workshop = await destination(db, intent)
+        fallback_email = workshop['email']
     rows = await pickup_client.locations()
     found = [r for r in rows if int(r.get('id') or 0) == intent.location_id]
-    return len(found) == 1 and location_matches(found[0], intent) and str(found[0].get('phone_verified')) == '1'
+    return len(found) == 1 and location_matches(found[0], intent, fallback_email=fallback_email) and str(found[0].get('phone_verified')) == '1'
 
 
 async def accept_phone_proof(db, intent, reservation):
@@ -290,7 +307,7 @@ async def accept_phone_proof(db, intent, reservation):
     # Read failures must not erase the genuine provider proof or repeat the code.
     await db.commit()
     try:
-        matches = await verified_location(intent)
+        matches = await verified_location(intent, db)
     except PickupProviderError:
         return
     intent = await locked(db, intent)
@@ -432,12 +449,12 @@ async def verify_otp(db, intent, code):
     return intent
 
 
-def location_matches(row, intent):
+def location_matches(row, intent, *, fallback_email=None):
     a = intent.address
     def norm(value):
         return ' '.join(str(value or '').split()).casefold()
     values = {'phone': a['phone'], 'address': a['address'], 'address_2': a['landmark'], 'city': a['city'],
-        'state': a['state'], 'pin_code': a['pincode'], 'name': a['name'], 'email': a['email'] or WAREHOUSE['email']}
+        'state': a['state'], 'pin_code': a['pincode'], 'name': a['name'], 'email': a['email'] or fallback_email or WAREHOUSE['email']}
     return all(norm(row.get(k)) == norm(v) for k, v in values.items())
 
 
@@ -485,10 +502,12 @@ async def step(db, intent, name, mutation, recover=None):
 
 
 async def location_step(db, intent):
+    from app.services.shiprocket_pickup_workshop import destination
+    brand_slug, workshop = await destination(db, intent)
     async def find():
         rows = await pickup_client.locations()
         matches = [r for r in rows if str(r.get('pickup_location', r.get('pickup_code'))) == intent.location_name]
-        if len(matches) > 1 or matches and not location_matches(matches[0], intent):
+        if len(matches) > 1 or matches and not location_matches(matches[0], intent, fallback_email=workshop['email']):
             raise PickupProviderError('mismatch')
         if matches:
             return dict(location_id=int(matches[0]['id']), phone_verified=str(matches[0].get('phone_verified')) == '1')
@@ -499,7 +518,7 @@ async def location_step(db, intent):
     async def create():
         a = intent.address
         response = await pickup_client.add_location(dict(pickup_location=intent.location_name, name=a['name'],
-            phone=a['phone'], email=a['email'] or WAREHOUSE['email'], address=a['address'], address_2=a['landmark'],
+            phone=a['phone'], email=a['email'] or workshop['email'], address=a['address'], address_2=a['landmark'],
             city=a['city'], state=a['state'], pin_code=a['pincode'], country='India'))
         if response.get('success') is not True:
             raise PickupProviderError('unknown')
@@ -573,17 +592,21 @@ def choose_courier(response, max_rate):
     return dict(courier_id=courier_id, courier=name)
 
 
-def booking_payload(intent):
-    w, p = WAREHOUSE, intent.parcel
+def booking_payload(intent, brand_slug='carboncraft', workshop=None):
+    if brand_slug not in SUPPORTED_BRANDS:
+        raise PickupProviderError('warehouse_unavailable')
+    if brand_slug == 'metalexpress' and workshop is None:
+        raise PickupProviderError('warehouse_unavailable')
+    w, p = workshop or WAREHOUSE, intent.parcel
     return dict(order_id=intent.provider_reference, order_date=now().astimezone(timezone(timedelta(hours=5, minutes=30))).strftime('%Y-%m-%d %H:%M'),
         pickup_location=intent.location_name, billing_customer_name=w['name'], billing_last_name='',
         billing_address=w['address'], billing_address_2=w['address_2'], billing_city=w['city'],
         billing_state=w['state'], billing_pincode=w['pincode'], billing_country='India',
         billing_email=w['email'], billing_phone=w['phone'], shipping_is_billing=True,
-        order_items=[dict(name='Original card for workshop service', sku='CC-INBOUND', units=1, selling_price=p['declared_value'])],
+        order_items=[dict(name='Original card for workshop service', sku='ME-INBOUND' if brand_slug == 'metalexpress' else 'CC-INBOUND', units=1, selling_price=p['declared_value'])],
         payment_method='Prepaid', shipping_charges=0, giftwrap_charges=0, transaction_charges=0,
         total_discount=0, sub_total=p['declared_value'], length=p['length_cm'], breadth=p['breadth_cm'],
-        height=p['height_cm'], weight=p['weight_kg'], is_insurance_opt=False, order_tag='CarbonCraft inbound pickup')
+        height=p['height_cm'], weight=p['weight_kg'], is_insurance_opt=False, order_tag='MetalExpress inbound pickup' if brand_slug == 'metalexpress' else 'CarbonCraft inbound pickup')
 
 
 async def recover_order(intent):
@@ -682,6 +705,8 @@ async def recover_pickup_schedule(intent):
 
 async def process_one(db, intent, *, auto_verify=True):
     await permitted(db, intent)
+    from app.services.shiprocket_pickup_workshop import destination
+    brand_slug, workshop = await destination(db, intent)
     if not intent.confirmed_at or not intent.address:
         raise PickupProviderError('mismatch')
     intent.state = 'booking'
@@ -698,12 +723,12 @@ async def process_one(db, intent, *, auto_verify=True):
         return
     await permitted(db, intent)
     if not intent.courier_id:
-        courier = choose_courier(await pickup_client.couriers(intent.address, intent.parcel), intent.parcel['max_rate'])
+        courier = choose_courier(await pickup_client.couriers(intent.address, intent.parcel, workshop['pincode']), intent.parcel['max_rate'])
         intent.courier_id, intent.courier = courier['courier_id'], courier['courier']
         await db.commit()
     if not intent.provider_order_id:
         async def create():
-            data = await pickup_client.create_order(booking_payload(intent))
+            data = await pickup_client.create_order(booking_payload(intent, brand_slug, workshop))
             if not data.get('order_id') or not data.get('shipment_id'):
                 raise PickupProviderError('unknown')
             return dict(provider_order_id=int(data['order_id']), provider_shipment_id=int(data['shipment_id']))
@@ -786,7 +811,7 @@ async def process_due(limit=20):
                 elif intent.state in {'verification_unknown', 'awaiting_otp', 'verification_rejected', 'login_required'}:
                     proof = await db.scalar(select(Step).where(Step.intent_id == intent.id,
                         Step.step == 'otp_verified:' + str(intent.address_digest), Step.state == 'succeeded'))
-                    if intent.state == 'verification_unknown' and proof and await verified_location(intent):
+                    if intent.state == 'verification_unknown' and proof and await verified_location(intent, db):
                         intent.phone_verified, intent.state, intent.error = True, 'queued', None
                         intent.lease_until, intent.next_run_at = None, now()
                         await db.commit()

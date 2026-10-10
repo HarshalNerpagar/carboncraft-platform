@@ -88,5 +88,5 @@ async def label(token: str, db: AsyncSession = Depends(get_db), brand: Brand = D
     return Response(pdf, media_type="application/pdf", headers={
         "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",
-        "Content-Disposition": 'attachment; filename="carboncraft-pickup-label.pdf"',
+        "Content-Disposition": 'attachment; filename="metalexpress-pickup-label.pdf"' if brand.slug == "metalexpress" else 'attachment; filename="carboncraft-pickup-label.pdf"',
     })

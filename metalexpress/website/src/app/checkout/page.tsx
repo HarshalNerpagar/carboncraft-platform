@@ -6,6 +6,7 @@ import { useSelection } from "@/components/SelectionContext";
 import { formatINR } from "@/lib/products";
 import { startCheckout, type CheckoutResult } from "@/lib/razorpay";
 import { LockIcon, ArrowRight, CheckIcon } from "@/components/Icons";
+import ForwardPickupForm from '@/components/shipping/ForwardPickupForm';
 
 /** Advance (security deposit) to reserve an order — compulsory for every plan, in ₹. */
 const ADVANCE_INR = 1000;
@@ -102,6 +103,7 @@ export default function CheckoutPage() {
   const [errors, setErrors] = useState<Partial<Record<keyof Details, boolean>>>({});
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsNote, setDetailsNote] = useState<string | null>(null);
+  const [pickupToken, setPickupToken] = useState<string | null>(null);
 
   // honor /checkout?plan=advance|cod from the entry CTA
   useEffect(() => {
@@ -229,6 +231,7 @@ export default function CheckoutPage() {
       });
       const data = await r.json();
       if (r.ok && data?.success) {
+        setPickupToken(data.pickup_token || null);
         setPhase("done");
       } else {
         setDetailsNote(
@@ -297,6 +300,7 @@ export default function CheckoutPage() {
             </Link>
           </div>
         )}
+        {pickupToken && <div className="mt-8 w-full text-left"><ForwardPickupForm token={pickupToken} /></div>}
         <Link
           href="/"
           className={

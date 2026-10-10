@@ -38,7 +38,9 @@ async def sync_order(db, order):
     # Flush the order before locking its work item: keep Order -> Task lock order
     # for payment callbacks, address saves and the reconciliation worker.
     await db.flush()
-    if await db.scalar(select(Brand.slug).where(Brand.id == order.brand_id)) != 'carboncraft':
+    brand_slug = await db.scalar(select(Brand.slug).where(Brand.id == order.brand_id, Brand.is_active.is_(True)))
+    from app.services.shiprocket_pickup_service import order_enabled, SUPPORTED_BRANDS
+    if brand_slug not in SUPPORTED_BRANDS or brand_slug == 'metalexpress' and not order_enabled(order, brand_slug):
         return None
     task = await db.scalar(select(OrderPickupTask).where(OrderPickupTask.order_id == order.id).with_for_update())
     if task and task.status in {'completed', 'cancelled'}:
@@ -78,6 +80,8 @@ async def notify(db, order, task):
     from app.services.customer_pilot_payments import details_link
     from app.utils.phone import to_wa_send_number
     from app.models.conversation import ConversationChannel
+    if await db.scalar(select(Brand.slug).where(Brand.id == order.brand_id)) != 'carboncraft':
+        return  # Other brands use their own automated form/label identity.
     if task.notice_state or task.status not in {'awaiting_address', 'verify_address'} or not eligible(order):
         return
     from app.models.shiprocket_pickup import ShiprocketPickupIntent
@@ -130,7 +134,7 @@ async def reconcile():
     from app.core.database import async_session_maker
     async with async_session_maker() as db:
         ids = list(await db.scalars(select(Order.id).join(Brand, Brand.id == Order.brand_id).where(
-            Order.pickup_requested.is_(True), Brand.slug == 'carboncraft').order_by(Order.created_at.desc()).limit(500)))
+            Order.pickup_requested.is_(True), Brand.slug.in_(['carboncraft', 'metalexpress'])).order_by(Order.created_at.desc()).limit(500)))
         for oid in ids:
             order = await db.scalar(select(Order).where(Order.id == oid).with_for_update())
             task = await sync_order(db, order)
