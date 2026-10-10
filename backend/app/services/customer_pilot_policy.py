@@ -231,8 +231,8 @@ class DesignRequest(_StrictModel):
     @classmethod
     def safe_brief(cls, value):
         _validate_no_secrets(value)
-        if _URL.search(value):
-            raise ValueError("Design briefs cannot fetch external resources")
+        # Website lettering is ordinary artwork content. References are loaded
+        # only through scoped asset IDs; the image runner disables external fetch.
         return value
 
 

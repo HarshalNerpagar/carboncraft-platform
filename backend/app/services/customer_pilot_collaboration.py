@@ -576,7 +576,8 @@ async def complete(db, identifier, token, raw):
         if code == 'invalid_private_reply' and stage in {'reply_schema', 'reply_rendering', 'attachment'}:
             failure = {'code': code, 'stage': stage}
             if isinstance(error, ValidationError):
-                failure['fields'] = [{'field': '.'.join(map(str, e['loc'])), 'type': e['type']}
+                failure['fields'] = [{'field': '.'.join(map(str, e['loc'])), 'type': e['type'],
+                    'reason': pilot.redact_sensitive_text(str(e.get('msg', 'Invalid field')))[:200]}
                     for e in error.errors(include_input=False, include_context=False)[:6]]
             row.result = {**row.result, 'preparation_failure': failure}
         import logging

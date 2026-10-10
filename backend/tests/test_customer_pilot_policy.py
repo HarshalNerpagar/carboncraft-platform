@@ -142,6 +142,15 @@ class QuotePolicyTests(unittest.TestCase):
 
 
 class ProposalPolicyTests(unittest.TestCase):
+    def test_card_website_lettering_is_design_content(self):
+        request = policy.DesignRequest(brief='Keep ICICI bank branding and print www.icicibank.com on the custom back. Use SECURITY CODE placeholders.', finish_id='CC-BLANK-01')
+        self.assertIn('www.icicibank.com', request.brief)
+
+    def test_website_lettering_does_not_allow_real_card_credentials(self):
+        for sensitive in ['CVV 123', 'card number 4242 4242 4242 4242']:
+            with self.assertRaises(ValidationError):
+                policy.DesignRequest(brief='Print www.icicibank.com and ' + sensitive, finish_id='CC-BLANK-01')
+
     def test_model_currency_prefix_and_markdown_keep_trusted_amount(self):
         quote = policy.compute_quote(spec(discount=500))
         text = policy.render_reply("₹{{quote_discount}} discount. Total **{{quote_total}}**.", quote)
