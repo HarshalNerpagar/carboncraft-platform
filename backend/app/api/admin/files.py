@@ -37,6 +37,10 @@ class AttachmentResponse(BaseModel):
     description: Optional[str] = None
     uploaded_at: datetime
     url: str
+    is_payment_proof: bool = False
+    source_message_id: Optional[UUID] = None
+    payment_proof_reviewed_at: Optional[datetime] = None
+    receipt_metadata: Optional[dict] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -54,6 +58,10 @@ def _attachment_to_response(attachment, service: FileService) -> AttachmentRespo
         description=attachment.description,
         uploaded_at=attachment.uploaded_at,
         url=service.get_file_url(attachment),
+        is_payment_proof=attachment.is_payment_proof,
+        source_message_id=attachment.source_message_id,
+        payment_proof_reviewed_at=attachment.payment_proof_reviewed_at,
+        receipt_metadata=attachment.receipt_metadata,
     )
 
 
@@ -201,6 +209,10 @@ async def download_file(
     from pathlib import Path
 
     file_path = Path(attachment.file_path)
+    if attachment.storage_provider == 'mira_payment_proof':
+        from app.services.order_payment_proofs import PROOFS
+        if file_path.is_symlink() or not file_path.resolve().is_relative_to(PROOFS.resolve()):
+            raise HTTPException(status_code=404, detail='Payment screenshot unavailable')
     if not file_path.exists():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -211,6 +223,7 @@ async def download_file(
         path=file_path,
         filename=attachment.file_name,
         media_type=attachment.mime_type,
+        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'} if attachment.is_payment_proof else None,
     )
 
 

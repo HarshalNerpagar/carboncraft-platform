@@ -221,6 +221,14 @@ class WorkerTests(unittest.TestCase):
             self.assertTrue(worker.process_one(self.config, bridge))
         self.assertEqual(bridge.post.call_args_list[-1].args[0], '/staff/job-123/complete')
 
+    def test_receipt_evidence_uses_separate_completion_route(self):
+        job = dict(self.job, job_kind='payment_proof')
+        bridge = Mock()
+        bridge.post.side_effect = [{'job': job}, {'status': 'ready'}]
+        with patch.object(worker, 'infer', return_value=({'answer': 'Private', 'draft': '', 'next_actions': []}, 30)):
+            self.assertTrue(worker.process_one(self.config, bridge))
+        self.assertEqual(bridge.post.call_args_list[-1].args[0], '/payment-proofs/job-123/complete')
+
     def test_learning_review_has_no_customer_completion_or_usage_identity(self):
         job = dict(self.job, job_kind='learning', _metrics={'input_tokens': 1200, 'output_tokens': 180})
         bridge = Mock()

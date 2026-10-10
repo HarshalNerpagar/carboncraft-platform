@@ -1,3 +1,4 @@
+import PaymentVerificationBadge from '../components/orders/PaymentVerificationBadge';
 import { orderCardTier } from '../utils/cardTier';
 import {parseMoney as parseAmount, formatMoney as formatCurrency} from '../utils/money';
 import { useState, useEffect } from 'react';
@@ -144,6 +145,7 @@ interface OrderItem {
   created_by_agent?: { id: string; name: string } | null;
   brand?: { id: string; slug: string; name: string; color?: string | null } | null;
   needs_payment_verification?: boolean;
+  payment_screenshot_verification_needed?: boolean;
   card_details_submitted_at?: string | null;
   shipment_id?: string | null;
   shipment?: { id: string; status: string; awb_code?: string | null } | null;
@@ -538,12 +540,7 @@ export default function Orders() {
                       </div>
                       <div className="flex flex-col items-end gap-1">
                         <StatusBadge status={order.status} />
-                        {order.needs_payment_verification && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-amber-100 text-amber-700">
-                            <AlertCircle className="w-3 h-3" />
-                            Verify
-                          </span>
-                        )}
+                        <PaymentVerificationBadge order={order} />
                       </div>
                     </div>
                     <div className="mb-3">
@@ -705,12 +702,7 @@ export default function Orders() {
                         <td className="px-6 py-4">
                           <div className="flex flex-col items-start gap-1">
                             <StatusBadge status={order.status} />
-                            {order.needs_payment_verification && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-amber-100 text-amber-700">
-                                <AlertCircle className="w-3 h-3" />
-                                Verify payment
-                              </span>
-                            )}
+                            <PaymentVerificationBadge order={order} />
                           </div>
                         </td>
                         <td className="px-6 py-4">

@@ -119,3 +119,6 @@ Snapshot: 28 September 2026, 18:37:53 UTC / 29 September, 00:07:53 IST. Source c
 For future work, update this memory with dated evidence and explicit decisions. Keep observations, proposals, approved policies, and measured results separate. Read the relevant app's instructions before implementation.
 
 - [Private-panel reliability and blocker audit (5 October)](PRIVATE-PANEL-RELIABILITY-2026-10-05.md) — preparation versus execution, format contract, reviewed recovery and remaining operation gaps.
+
+
+Payment screenshot capture and passive verification indicators: [10 October mechanism and release](PAYMENT-SCREENSHOT-REVIEW-2026-10-10.md). Screenshot capture is independent of chat ownership and never records funds.

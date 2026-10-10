@@ -452,7 +452,7 @@ def process_one(config, bridge, circuit=None):
     if job is None:
         return False
     identifier, lease = job_identity(job)
-    completion_path = {'staff': '/staff/', 'learning': '/learning/'}.get(job.get('job_kind'), '/jobs/')
+    completion_path = {'staff': '/staff/', 'learning': '/learning/', 'payment_proof': '/payment-proofs/'}.get(job.get('job_kind'), '/jobs/')
     def current():
         try:
             status = bridge.post('/attempts/' + job['attempt_id'] + '/status',

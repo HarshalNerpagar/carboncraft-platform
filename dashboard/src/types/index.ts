@@ -30,6 +30,8 @@ export interface ConversationOrderSummary {
   paid_amount: string;
   balance_due: string;
   needs_payment_verification: boolean;
+  has_payment_proof?: boolean;
+  payment_screenshot_verification_needed?: boolean;
   created_at: string;
 }
 
@@ -165,6 +167,10 @@ export interface Order {
   created_by_type?: 'website' | 'agent' | 'system';
   needs_payment_verification?: boolean;
   payment_proof_url?: string | null;
+  has_payment_proof?: boolean;
+  payment_screenshot_verification_needed?: boolean;
+  payment_proof_attachment_id?: string | null;
+  payment_proof_received_at?: string | null;
   estimated_delivery: string | null;
   shipped_at: string | null;
   delivered_at: string | null;
@@ -264,6 +270,10 @@ export interface OrderAttachment {
   description: string | null;
   uploaded_at: string;
   url: string;
+  is_payment_proof?: boolean;
+  source_message_id?: string | null;
+  payment_proof_reviewed_at?: string | null;
+  receipt_metadata?: { classification?: string; payment_state?: string } | null;
 }
 
 // Analytics types

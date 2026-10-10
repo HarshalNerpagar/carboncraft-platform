@@ -9,8 +9,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, func
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import UUID as PGUUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -45,6 +45,7 @@ class OrderAttachment(Base):
     """
 
     __tablename__ = "order_attachments"
+    __table_args__ = (UniqueConstraint('order_id', 'source_message_id', name='uq_order_attachment_source_message'),)
 
     # Primary Key
     id: Mapped[UUID] = mapped_column(
@@ -124,6 +125,12 @@ class OrderAttachment(Base):
         nullable=False,
         comment="True if this is a payment screenshot (for manual advance verification)",
     )
+
+    source_message_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey('messages.id', ondelete='SET NULL'), nullable=True,
+    )
+    payment_proof_reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    receipt_metadata: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
     # WhatsApp Integration
     whatsapp_media_id: Mapped[Optional[str]] = mapped_column(

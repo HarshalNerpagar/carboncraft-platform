@@ -23,6 +23,7 @@ export const EventType = {
   CONVERSATION_ASSIGNED: 'conversation_assigned',
   CONVERSATION_UNASSIGNED: 'conversation_unassigned',
   CONVERSATION_CLOSED: 'conversation_closed',
+  ORDER_UPDATED: 'order_updated',
   TYPING_INDICATOR: 'typing_indicator',
   LOCK_STATUS: 'lock_status',
   LOCK_ACQUIRED: 'lock_acquired',
@@ -211,6 +212,15 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
       const data: WebSocketEvent = JSON.parse(event.data);
 
       switch (data.type) {
+        case EventType.ORDER_UPDATED:
+          // Passive cache refresh: receipt capture must not create a notification.
+          if (data.data.order_id) {
+            void queryClient.invalidateQueries({ queryKey: ['order', data.data.order_id] });
+          }
+          void queryClient.invalidateQueries({ queryKey: ['orders'] });
+          void queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+          scheduleListInvalidation();
+          break;
         case EventType.NEW_MESSAGE:
           console.log('[WebSocket] New message received:', data.data.conversation_id);
 

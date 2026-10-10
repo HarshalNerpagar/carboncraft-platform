@@ -11,6 +11,7 @@ from sqlalchemy.dialects import sqlite
 
 from app.models import Brand, Channel, Conversation, ConversationChannel
 from app.models.order import Order, OrderStatus, PaymentStatus
+from app.models.order_attachment import OrderAttachment
 from app.services.customer_order_context import (batch_order_context, order_conversation_context,
                                                   batch_customer_totals, list_customer_orders)
 
@@ -20,7 +21,7 @@ class ContextDatabase:
         self.sql = sqlite3.connect(":memory:")
         self.sql.row_factory = sqlite3.Row
         self.calls = 0
-        for model in (Order, Brand, Channel, Conversation):
+        for model in (Order, Brand, Channel, Conversation, OrderAttachment):
             cols = ', '.join('"' + c.name + '"' for c in model.__table__.columns)
             self.sql.execute(f'CREATE TABLE {model.__tablename__} ({cols})')
         for record in records:

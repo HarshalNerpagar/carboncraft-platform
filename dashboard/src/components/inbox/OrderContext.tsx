@@ -34,6 +34,7 @@ export function OrderCustomerBadge({ context, compact = false }: {
 }
 
 export function OrderPaymentLabel({ order }: { order: ConversationOrderSummary }) {
+  if (order.payment_screenshot_verification_needed) return <span className="text-amber-700">Payment screenshot · verification needed</span>;
   if (order.needs_payment_verification) return <span className="text-amber-700">Verify payment</span>;
   if (order.status === 'cancelled') return null;
   if (order.payment_status === 'refunded' || order.status === 'refunded') return <span className="text-gray-500">Refunded</span>;

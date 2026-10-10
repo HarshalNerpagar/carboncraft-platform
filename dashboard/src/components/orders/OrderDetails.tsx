@@ -1,6 +1,8 @@
 import {parseMoney as parseAmount, formatMoney} from '../../utils/money';
 import UpiPaymentPanel from '../payments/UpiPaymentPanel';
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import PaymentProofPreview from './PaymentProofPreview';
 import {
   X,
   Package,
@@ -46,6 +48,7 @@ import {
 import {
   getOrderCardDetails,
   deleteOrderCardDetails,
+  reviewRecordedPaymentProof,
   type CardEngravingDetails,
 } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -114,7 +117,9 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
   const formatCurrency = (amount: number) => formatMoney(amount, order?.currency);
   const { data: timeline } = useOrderTimeline(orderId);
   const { data: payments, refetch: refetchPayments } = useOrderPayments(orderId);
-  const { data: attachments } = useOrderAttachments(orderId);
+  const { data: attachments, refetch: refetchAttachments } = useOrderAttachments(orderId);
+  const queryClient = useQueryClient();
+  const [reviewingProof, setReviewingProof] = useState(false);
   const updateStatus = useUpdateOrderStatus();
   const { isAdmin } = useAuth();
   const verifyPayment = useVerifyOrderPayment();
@@ -124,11 +129,23 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
     if (!order) return;
     setVerifyError(null);
     try {
-      await verifyPayment.mutateAsync(order.id);
+      if (['paid', 'fully_paid'].includes(order.payment_status) && order.payment_proof_attachment_id) {
+        setReviewingProof(true);
+        await reviewRecordedPaymentProof(order.id, order.payment_proof_attachment_id);
+        queryClient.invalidateQueries({ queryKey: ['orders'] });
+        queryClient.invalidateQueries({ queryKey: ['conversations'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'orders', 'stats'] });
+        queryClient.invalidateQueries({ queryKey: ['customer'] });
+      } else {
+        await verifyPayment.mutateAsync({ id: order.id, proofId: order.payment_proof_attachment_id || undefined });
+      }
+      refetchAttachments();
       refetchOrder();
       refetchPayments();
     } catch (e: any) {
       setVerifyError(e?.response?.data?.detail || 'Failed to verify payment. Please try again.');
+    } finally {
+      setReviewingProof(false);
     }
   };
 
@@ -380,8 +397,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {/* Payment verification banner (agent QR/UPI orders) */}
-          {order.needs_payment_verification && (() => {
-            const proofUrl = order.payment_proof_url ? `${apiOrigin}${order.payment_proof_url}` : null;
+          {(order.needs_payment_verification || order.payment_screenshot_verification_needed) && (() => {
             return (
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
                 <div className="flex items-start gap-3">
@@ -389,32 +405,19 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                     <AlertTriangle className="w-4 h-4 text-amber-600" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-amber-900">Payment verification needed</p>
+                    <p className="font-semibold text-amber-900">{order.payment_screenshot_verification_needed ? 'Payment screenshot · verification needed' : 'Payment verification needed'}</p>
                     <p className="text-sm text-amber-700 mt-0.5">
-                      Advance {formatCurrency(parseAmount(order.advance_amount) || 1000)} paid by UPI/QR —
-                      review the screenshot before this order goes live.
+                      Check the receipt in your bank before confirming payment.
+                      {order.advance_amount ? ` Requested advance: ${formatCurrency(parseAmount(order.advance_amount))}.` : ''}
                     </p>
                     <p className="text-xs text-amber-600 mt-1">
                       {order.card_details_submitted_at ? 'Customer details submitted' : 'Awaiting customer details'}
                     </p>
 
-                    {proofUrl ? (
-                      <a href={proofUrl} target="_blank" rel="noopener noreferrer" className="mt-3 block">
-                        <img
-                          src={proofUrl}
-                          alt="Payment screenshot"
-                          className="max-h-52 w-auto rounded-xl border border-amber-200 object-contain bg-white"
-                        />
-                        <span className="text-xs text-amber-700 underline mt-1 inline-block">
-                          Open full screenshot
-                        </span>
-                      </a>
-                    ) : (
-                      <div className="mt-3 flex items-center gap-2 text-sm text-amber-700 bg-amber-100/60 rounded-xl p-3">
-                        <Image className="w-4 h-4" />
-                        No payment screenshot uploaded yet.
-                      </div>
-                    )}
+                    {order.payment_proof_received_at && <p className="text-xs text-amber-700 mt-1">Screenshot received {new Date(order.payment_proof_received_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST</p>}
+                    <div className="mt-3">
+                      {order.payment_proof_attachment_id ? <PaymentProofPreview id={order.payment_proof_attachment_id} /> : <p className="text-sm text-amber-700">No payment screenshot attached yet.</p>}
+                    </div>
 
                     {verifyError && <p className="text-sm text-red-600 mt-2">{verifyError}</p>}
 
@@ -422,15 +425,15 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                       {isAdmin ? (
                         <button
                           onClick={handleVerifyPayment}
-                          disabled={verifyPayment.isPending}
+                          disabled={verifyPayment.isPending || reviewingProof}
                           className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50"
                         >
-                          {verifyPayment.isPending ? (
+                          {verifyPayment.isPending || reviewingProof ? (
                             <Loader2 className="w-4 h-4 animate-spin" />
                           ) : (
                             <CheckCircle className="w-4 h-4" />
                           )}
-                          Verify payment
+                          {['paid', 'fully_paid'].includes(order.payment_status) ? 'Mark screenshot reviewed' : 'Verify bank receipt'}
                         </button>
                       ) : (
                         <p className="text-xs text-amber-600">Only a supervisor can verify this payment.</p>
@@ -695,7 +698,12 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
           >
             {attachments && attachments.length > 0 ? (
               <div className="grid grid-cols-3 gap-2">
-                {attachments.map((attachment: OrderAttachment) => (
+                {attachments.map((attachment: OrderAttachment) => attachment.is_payment_proof ? (
+                  <div key={attachment.id} className="p-2 rounded-xl border border-amber-200 bg-amber-50">
+                    <PaymentProofPreview id={attachment.id} compact />
+                    <p className="mt-1 text-[11px] text-amber-800">{attachment.payment_proof_reviewed_at ? 'Reviewed' : 'Not verified'}</p>
+                  </div>
+                ) : (
                   <a
                     key={attachment.id}
                     href={`${apiOrigin}${attachment.url}`}

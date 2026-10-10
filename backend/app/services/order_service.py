@@ -444,7 +444,7 @@ class OrderService:
         if needs_verification:
             # The "Needs verification" queue: agent QR/UPI orders awaiting a
             # supervisor's payment-screenshot verification.
-            filters.append(Order.awaiting_payment_verification.is_(True))
+            filters.append(or_(Order.awaiting_payment_verification.is_(True), Order.payment_screenshot_verification_needed.is_(True)))
             filters.append(Order.status.notin_([OrderStatus.CANCELLED, OrderStatus.REFUNDED]))
 
         if payment_status:
@@ -607,7 +607,7 @@ class OrderService:
         # Needs-verification queue count (agent QR orders awaiting supervisor verify).
         needs_verification_result = await self.db.execute(
             select(func.count(Order.id)).where(
-                Order.awaiting_payment_verification.is_(True),
+                or_(Order.awaiting_payment_verification.is_(True), Order.payment_screenshot_verification_needed.is_(True)),
                 Order.status.notin_([OrderStatus.CANCELLED, OrderStatus.REFUNDED]),
             )
         )

@@ -11,11 +11,12 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text, func, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text, func, text, select, or_
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, column_property
 
 from app.core.database import Base
+from app.models.order_attachment import OrderAttachment as AttachmentRecord
 
 if TYPE_CHECKING:
     from app.models.agent import Agent
@@ -127,6 +128,17 @@ class Order(Base):
         primary_key=True,
         default=uuid4,
     )
+
+    has_payment_proof: Mapped[bool] = column_property(select(AttachmentRecord.id).where(
+        AttachmentRecord.order_id == id, AttachmentRecord.is_payment_proof.is_(True)
+    ).correlate_except(AttachmentRecord).exists())
+    payment_screenshot_verification_needed: Mapped[bool] = column_property(select(AttachmentRecord.id).where(
+        AttachmentRecord.order_id == id, AttachmentRecord.is_payment_proof.is_(True),
+        AttachmentRecord.storage_provider == 'mira_payment_proof',
+        AttachmentRecord.payment_proof_reviewed_at.is_(None),
+        or_(AttachmentRecord.receipt_metadata['payment_state'].astext.is_(None),
+            AttachmentRecord.receipt_metadata['payment_state'].astext != 'failed')
+    ).correlate_except(AttachmentRecord).exists())
 
     # Order Number (human-readable, unique)
     order_number: Mapped[Optional[str]] = mapped_column(

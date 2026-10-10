@@ -26,6 +26,7 @@ class EventType(str, Enum):
     CONVERSATION_ASSIGNED = "conversation_assigned"
     CONVERSATION_UNASSIGNED = "conversation_unassigned"
     CONVERSATION_CLOSED = "conversation_closed"
+    ORDER_UPDATED = "order_updated"
 
     # Real-time interaction events
     TYPING_INDICATOR = "typing_indicator"

@@ -1030,8 +1030,9 @@ export function useVerifyOrderPayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (id: string) => api.verifyOrderPayment(id),
-    onSuccess: (_, id) => {
+    mutationFn: (input: string | { id: string; proofId?: string }) => api.verifyOrderPayment(typeof input === 'string' ? input : input.id, typeof input === 'string' ? undefined : input.proofId),
+    onSuccess: (_, input) => {
+      const id = typeof input === 'string' ? input : input.id;
       queryClient.invalidateQueries({ queryKey: ['order', id] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       invalidateOrderContext(queryClient);

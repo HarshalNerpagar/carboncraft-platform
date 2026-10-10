@@ -243,6 +243,9 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
     """Called under the existing inbound Conversation lock, in its transaction."""
     cfg = await config(db)
     session = (await db.execute(select(Session).where(Session.conversation_id == conv.id).with_for_update())).scalar_one_or_none()
+    if session:
+        from app.services.order_payment_proofs import enqueue as capture_receipt
+        await capture_receipt(db, conv, session, message, cfg)
     if not eligible(cfg, conv, channel, brand, customer):
         # An already enrolled chat stays with humans if the master switch stops.
         return session is not None
@@ -264,6 +267,8 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
             session.status, session.owner = "paused", "human"
         db.add(session)
         await db.flush()
+        from app.services.order_payment_proofs import enqueue as capture_receipt
+        await capture_receipt(db, conv, session, message, cfg)
     if (await db.execute(select(Run.id).where(Run.message_id == message.id))).scalar_one_or_none():
         return True
     delayed_inbound = bool(session.last_inbound_at and received < session.last_inbound_at)

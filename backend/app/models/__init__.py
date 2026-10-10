@@ -133,6 +133,7 @@ from app.models.dtdc import DtdcAwb, DtdcIntent
 from app.models.customer_pilot import PilotSession, PilotRun, PilotTask, PilotOutbound, PilotDesignJob, PilotFollowup
 
 from app.models.customer_pilot_usage import PilotInferenceAttempt, PilotQuotaSnapshot
+from app.models.payment_proof_capture import PaymentProofCapture
 from app.models.order_pickup import OrderPickupTask
 from app.models.customer_pilot_collaboration import PilotStaffEntry
 

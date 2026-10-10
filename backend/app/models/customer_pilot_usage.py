@@ -14,6 +14,7 @@ class PilotInferenceAttempt(Base):
     run_id: Mapped[UUID | None] = mapped_column(ForeignKey('customer_pilot_runs.id'), nullable=True)
     design_job_id: Mapped[UUID | None] = mapped_column(ForeignKey('customer_pilot_design_jobs.id'), nullable=True)
     staff_job_id: Mapped[UUID | None] = mapped_column(ForeignKey('customer_pilot_staff_entries.id'), nullable=True)
+    proof_capture_id: Mapped[UUID | None] = mapped_column(ForeignKey('order_payment_proof_captures.id', ondelete='SET NULL'), nullable=True)
     token_sha256: Mapped[str] = mapped_column(String(64))
     model: Mapped[str] = mapped_column(String(80))
     workload: Mapped[str] = mapped_column(String(24))

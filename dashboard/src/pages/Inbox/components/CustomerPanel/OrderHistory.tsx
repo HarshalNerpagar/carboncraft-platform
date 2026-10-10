@@ -98,7 +98,7 @@ function OrderHistory({ customerId, brandId, brandName }: OrderHistoryProps) {
                 </div>
                 <div className="flex items-center justify-between gap-2 mt-1.5">
                   <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${config.tone}`}>
-                    {order.needs_payment_verification ? 'Verify payment' : config.label}
+                    {order.payment_screenshot_verification_needed ? 'Verify screenshot' : order.needs_payment_verification ? 'Verify payment' : config.label}
                   </span>
                   {order.amount && <span className="text-xs font-medium text-ink tabular-nums">{formatMoney(Number(order.amount), order.currency)}</span>}
                 </div>

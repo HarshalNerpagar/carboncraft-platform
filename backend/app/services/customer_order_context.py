@@ -39,6 +39,8 @@ def compact_order(row):
         "amount": str(amount), "paid_amount": str(paid),
         "balance_due": str(Decimal(0) if status in CLOSED or _value(row.payment_status) == PaymentStatus.REFUNDED.value else max(Decimal(0), amount - paid)),
         "needs_payment_verification": bool(row.awaiting_payment_verification) and status not in CLOSED,
+        "has_payment_proof": bool(getattr(row,'has_payment_proof',False)),
+        "payment_screenshot_verification_needed": bool(getattr(row,'payment_screenshot_verification_needed',False)) and status not in CLOSED,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -64,7 +66,8 @@ async def batch_order_context(db, pairs: list[tuple[UUID, UUID]]):
     result = await db.execute(
         select(Order.id, Order.customer_id, Order.brand_id, Order.order_number,
                Order.status, Order.payment_status, Order.amount, Order.advance_paid,
-               Order.balance_paid, Order.awaiting_payment_verification, Order.created_at)
+               Order.balance_paid, Order.awaiting_payment_verification, Order.created_at,
+               Order.has_payment_proof, Order.payment_screenshot_verification_needed)
         .where(tuple_(Order.customer_id, Order.brand_id).in_(pairs))
         .order_by(Order.created_at.desc(), Order.id.desc())
     )
@@ -84,7 +87,7 @@ async def batch_order_context(db, pairs: list[tuple[UUID, UUID]]):
             context["latest_order"] = item
         # The most recent unfinished purchase is more useful than an abandoned
         # checkout created afterwards. Prefer history only after active work.
-        rank = 3 if active else 2 if purchased else 1 if pending else 0
+        rank = 4 if item['payment_screenshot_verification_needed'] else 3 if active else 2 if purchased else 1 if pending else 0
         if key not in ranks or rank > ranks[key]:
             context["primary_order"] = item
             ranks[key] = rank

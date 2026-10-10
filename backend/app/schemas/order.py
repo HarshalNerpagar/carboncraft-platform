@@ -232,6 +232,10 @@ class OrderResponse(BaseModel):
     # agent-created order is still awaiting supervisor payment verification.
     payment_proof_url: Optional[str] = None
     needs_payment_verification: bool = False
+    has_payment_proof: bool = False
+    payment_screenshot_verification_needed: bool = False
+    payment_proof_attachment_id: Optional[UUID] = None
+    payment_proof_received_at: Optional[datetime] = None
 
     # Pricing
     subtotal: Decimal

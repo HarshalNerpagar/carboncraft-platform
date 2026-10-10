@@ -589,8 +589,8 @@ export const recordQrOrder = async (
 };
 
 // Supervisor verifies a QR/UPI advance (after reviewing the payment screenshot).
-export const verifyOrderPayment = async (id: string): Promise<Order> => {
-  const { data } = await api.post(`/orders/${id}/verify-payment`);
+export const verifyOrderPayment = async (id: string, proofId?: string): Promise<Order> => {
+  const { data } = await api.post(`/orders/${id}/verify-payment`, proofId ? { proof_attachment_id: proofId } : undefined);
   return data;
 };
 
@@ -1235,6 +1235,16 @@ export const getOrderTimeline = async (id: string): Promise<any[]> => {
 
 export const getOrderAttachments = async (id: string): Promise<any[]> => {
   const { data } = await api.get(`/files/order/${id}`);
+  return data;
+};
+
+export const getOrderAttachmentBlob = async (id: string, signal?: AbortSignal): Promise<Blob> => {
+  const { data } = await api.get(`/files/${id}/download`, { responseType: 'blob', signal });
+  return data;
+};
+
+export const reviewRecordedPaymentProof = async (orderId: string, attachmentId: string) => {
+  const { data } = await api.post(`/orders/${orderId}/payment-proofs/${attachmentId}/review`);
   return data;
 };
 

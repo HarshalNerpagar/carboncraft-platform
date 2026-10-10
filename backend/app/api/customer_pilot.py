@@ -95,6 +95,10 @@ def safe_metrics(value):
 async def claim(db=Depends(worker_db)):
     from app.services.customer_pilot_usage import issue_attempt
     from app.services import customer_pilot_collaboration as collaboration
+    from app.services import order_payment_proofs as proofs
+    proof = await proofs.claim(db)
+    if proof:
+        return {"job": await issue_attempt(db, proof, kind='payment_proof')}
     job = await pilot.claim(db)
     if job:
         return {"job": await issue_attempt(db, job)}
@@ -103,6 +107,18 @@ async def claim(db=Depends(worker_db)):
         return {"job": await issue_attempt(db, job, kind='staff')}
     from app.services import customer_pilot_learning_analysis as learning
     return {"job": await learning.claim(db)}
+
+
+@router.post('/payment-proofs/{job_id}/complete')
+async def complete_payment_proof(job_id: UUID, body: Completion, db=Depends(worker_db)):
+    from app.services import order_payment_proofs as proofs
+    return await proofs.complete(db, job_id, body.lease_token, body.proposal, body.model)
+
+
+@router.post('/payment-proofs/{job_id}/fail')
+async def fail_payment_proof(job_id: UUID, body: Failure, db=Depends(worker_db)):
+    from app.services import order_payment_proofs as proofs
+    return await proofs.fail(db, job_id, body.lease_token, body.error_code)
 
 
 @router.post('/learning/{report_id}/complete')

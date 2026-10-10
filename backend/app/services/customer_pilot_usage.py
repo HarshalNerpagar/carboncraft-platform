@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import select, delete
 from app.models.customer_pilot_usage import PilotInferenceAttempt as Attempt, PilotQuotaSnapshot as Snapshot
+from app.models.payment_proof_capture import PaymentProofCapture as ProofCapture
 from app.models.customer_pilot import PilotRun as Run, PilotDesignJob as Design, PilotSession as Session
 from app.models.customer_pilot_collaboration import PilotStaffEntry as StaffJob
 from app.models import Conversation, Customer
@@ -30,7 +31,7 @@ async def issue_attempt(db, job, *, kind='chat'):
     """Called once by the claim route. A lost response records issued, not spent."""
     if job is None or job.get('attempt_id'):
         return job
-    row = await db.get(StaffJob if kind in {'staff', 'staff_design'} else Design if kind == 'design' else Run, UUID(job['id']))
+    row = await db.get(ProofCapture if kind == 'payment_proof' else StaffJob if kind in {'staff', 'staff_design'} else Design if kind == 'design' else Run, UUID(job['id']))
     if not row or row.status != 'running' or not row.lease_token or not hmac.compare_digest(row.lease_token, job['lease_token']):
         return None
     session = await db.get(Session, row.session_id)
@@ -38,12 +39,13 @@ async def issue_attempt(db, job, *, kind='chat'):
     customer = await db.get(Customer, conv.customer_id)
     from app.services import customer_pilot as pilot
     cfg = await pilot.config(db)
-    workload = kind if kind in {'staff', 'staff_design'} else 'design' if kind == 'design' else ('founder' if to_wa_send_number(customer.phone or '') == cfg.get('recipient') else ('followup' if (row.proposal or {}).get('_followup_id') else 'chat'))
+    workload = kind if kind in {'staff', 'staff_design', 'payment_proof'} else 'design' if kind == 'design' else ('founder' if to_wa_send_number(customer.phone or '') == cfg.get('recipient') else ('followup' if (row.proposal or {}).get('_followup_id') else 'chat'))
     token = uuid4().hex + uuid4().hex
     attempt = Attempt(id=uuid4(), session_id=row.session_id,
-        run_id=None if kind in {'staff', 'staff_design'} else row.run_id if kind == 'design' else row.id,
+        run_id=None if kind in {'staff', 'staff_design', 'payment_proof'} else row.run_id if kind == 'design' else row.id,
         design_job_id=row.id if kind == 'design' else None,
         staff_job_id=row.id if kind in {'staff', 'staff_design'} else None,
+        proof_capture_id=row.id if kind == 'payment_proof' else None,
         token_sha256=hashlib.sha256(token.encode()).hexdigest(), model=job['model'],
         workload=workload, outcome='issued')
     db.add(attempt)
@@ -72,6 +74,13 @@ async def attempt_active(db, identifier, token):
     attempt = await db.get(Attempt, identifier)
     if not attempt or not hmac.compare_digest(attempt.token_sha256, hashlib.sha256(token.encode()).hexdigest()):
         raise HTTPException(404, 'Inference attempt unavailable')
+    if attempt.proof_capture_id:
+        from app.services import order_payment_proofs as proofs, customer_pilot as pilot
+        job = await db.get(ProofCapture, attempt.proof_capture_id)
+        cfg = await pilot.config(db)
+        return {'active': bool(attempt.outcome == 'issued' and job and job.status == 'running'
+            and job.leased_until and job.leased_until > pilot.now() and not pilot.runtime_blocked(cfg)
+            and await proofs.in_scope(db, cfg, job))}
     if attempt.staff_job_id:
         from app.services import customer_pilot_collaboration as collaboration, customer_pilot as pilot
         from app.models import Agent

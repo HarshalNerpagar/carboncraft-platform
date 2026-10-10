@@ -165,25 +165,23 @@ def _loaded_shipment(order) -> Optional[ShipmentSummary]:
     )
 
 
-def _payment_proof_url(order) -> Optional[str]:
-    """
-    URL of the order's payment screenshot, but ONLY if attachments are eager-loaded
-    (avoids a lazy load in this sync helper / async context). Endpoints that want it
-    must selectinload(Order.attachments) — get_order() does; the list view does not.
-    """
+def _latest_payment_proof(order):
     try:
-        if "attachments" in sa_inspect(order).unloaded:
-            return None
-        attachments = order.attachments or []
-    except Exception:
-        return None
-    for att in attachments:
-        if getattr(att, "is_payment_proof", False):
-            path = att.public_url or att.file_path or ""
-            if path.startswith("uploads/"):
-                return "/" + path
-            return path if path.startswith(("/", "http")) else f"/{path}"
-    return None
+        if "attachments" in sa_inspect(order).unloaded:return None
+        proofs=[a for a in (order.attachments or []) if a.is_payment_proof]
+        pending=[a for a in proofs if a.storage_provider=='mira_payment_proof' and not a.payment_proof_reviewed_at and (a.receipt_metadata or {}).get('payment_state')!='failed']
+        return max(pending or proofs,key=lambda a:(a.uploaded_at.isoformat() if a.uploaded_at else '',str(a.id))) if proofs else None
+    except Exception:return None
+
+
+def _payment_proof_url(order) -> Optional[str]:
+    proof=_latest_payment_proof(order)
+    if not proof:return None
+    from app.services.file_service import FileService
+    if proof.storage_provider=='mira_payment_proof':return f'/admin/files/{proof.id}/download'
+    path=proof.public_url or proof.file_path or ''
+    if path.startswith('uploads/'):return '/'+path
+    return path if path.startswith(('/', 'http')) else '/'+path
 
 
 def _order_to_response(order) -> OrderResponse:
@@ -230,6 +228,10 @@ def _order_to_response(order) -> OrderResponse:
         card_details_submitted_at=order.card_details_submitted_at,
         payment_proof_url=_payment_proof_url(order),
         needs_payment_verification=needs_payment_verification,
+        has_payment_proof=bool(order.has_payment_proof),
+        payment_screenshot_verification_needed=bool(order.payment_screenshot_verification_needed) and order.status not in (OrderStatus.CANCELLED,OrderStatus.REFUNDED),
+        payment_proof_attachment_id=getattr(_latest_payment_proof(order), 'id', None),
+        payment_proof_received_at=getattr(_latest_payment_proof(order), 'uploaded_at', None),
         subtotal=order.subtotal,
         discount=order.discount,
         amount=order.amount,
@@ -1517,9 +1519,14 @@ async def clear_order_flag(
     }
 
 
+class PaymentProofVerification(BaseModel):
+    proof_attachment_id: Optional[UUID] = None
+
+
 @router.post("/{order_id}/verify-payment", response_model=OrderResponse)
 async def verify_order_payment(
     order_id: UUID,
+    evidence: Optional[PaymentProofVerification] = None,
     db: AsyncSession = Depends(get_db),
     current_agent: Agent = Depends(get_current_agent),
 ):
@@ -1558,7 +1565,17 @@ async def verify_order_payment(
             detail="No pending payment to verify for this order",
         )
 
+    from app.models.order_attachment import OrderAttachment
+    selected_id=evidence.proof_attachment_id if evidence else getattr(_latest_payment_proof(order),'id',None)
+    if selected_id:
+        selected=await db.get(OrderAttachment,selected_id)
+        if not selected or selected.order_id!=order.id or not selected.is_payment_proof:
+            raise HTTPException(409,'Select a payment screenshot belonging to this order')
     await PaymentService(db).verify_payment(pending.id, current_agent.id)
+    if selected_id:
+        from app.services.order_payment_proofs import mark_reviewed
+        await mark_reviewed(db,order_id,attachment_id=selected_id)
+        await db.commit()
 
     # Best-effort audit trail (skip cleanly if the enum value isn't defined).
     try:
@@ -1582,5 +1599,24 @@ async def verify_order_payment(
         agent_id=str(current_agent.id),
     )
 
+    await db.refresh(order)
     order = await service.get_order(order_id)
     return _order_to_response(order)
+
+
+@router.post("/{order_id}/payment-proofs/{attachment_id}/review", response_model=OrderResponse)
+async def review_recorded_payment_proof(order_id: UUID, attachment_id: UUID, db=Depends(get_db), current_agent=Depends(get_current_agent)):
+    from app.models.order_attachment import OrderAttachment
+    from app.services.order_payment_proofs import mark_reviewed
+    if current_agent.role != AgentRole.ADMIN:raise HTTPException(403,'Only supervisors can review payment screenshots')
+    service=OrderService(db);order=await service.get_order(order_id)
+    if not order:raise HTTPException(404,'Order not found')
+    att=await db.get(OrderAttachment,attachment_id)
+    if not att or att.order_id!=order.id or not att.is_payment_proof:raise HTTPException(404,'Payment screenshot not found')
+    if order.awaiting_payment_verification or not order.is_fully_paid:raise HTTPException(409,'Verify or record the actual received payment before marking this screenshot reviewed')
+    await mark_reviewed(db,order.id,attachment_id=att.id)
+    await order_audit_service.log_action(db,order.id,OrderAuditAction.DETAILS_UPDATED,current_agent.id,
+        'Payment screenshot reviewed against the recorded paid order; no additional funds recorded.',new_value={'attachment_id':str(att.id)})
+    await db.commit()
+    await db.refresh(order)
+    return _order_to_response(await service.get_order(order_id))

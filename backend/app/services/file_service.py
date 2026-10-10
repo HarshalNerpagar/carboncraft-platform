@@ -284,6 +284,8 @@ class FileService:
 
     def get_file_url(self, attachment: OrderAttachment) -> str:
         """Get URL for accessing the file."""
+        if attachment.storage_provider == 'mira_payment_proof':
+            return f'/admin/files/{attachment.id}/download'
         # This returns a relative path - adjust based on your static file serving
         return f"/uploads/{attachment.file_path.replace('uploads/', '')}"
 
