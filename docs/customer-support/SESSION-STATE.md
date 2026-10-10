@@ -1,3 +1,13 @@
+# MetalExpress pickup production enabled — 10 October 2026, 11:30:07 IST
+
+[Release and verification](../implementation/metalexpress-pickup-production-2026-10-10.md). Founder authorised the same secure forward customer-to-workshop collection flow for MetalExpress and one selected earlier paid pickup order. Separate brand enrollment/notification flags and prospective cutoff are enabled across API/queue/scheduler. Existing CarbonCraft production settings, signed advance comparison and Sol remain unchanged. Genuine captured/refund-adjusted MetalExpress payment evidence, registered workshop destination and exact brand/sender binding are enforced.
+
+Both MetalExpress utility templates are approved. The selected buyer's single secure-form invitation has a real WhatsApp `sent` receipt; recipient delivery/read is not yet confirmed. Its state remains `awaiting_confirmation`, with no OTP or courier booking manufactured by us. The saved-address mobile form and authenticated pickup desk were verified read-only. Customer confirmation and genuine courier SMS verification precede booking; PDF notifications require actual scheduling evidence. Future eligible paid/address-saved MetalExpress orders enroll automatically. Historical/manual/DTDC collections remain excluded except the explicitly selected case.
+
+Implementation `4af32e3`; immutable API/worker and independent MetalExpress website releases are documented above. Schema/checkout/pickup preflights, 244 focused API and 71 worker checks, compiled/source preservation and public/mobile checks passed. CarbonCraft production tracking/funnel checks passed after website cutover. Private customer links, receipts, canonical configuration and rollback evidence stay under ignored `output/metalexpress-pickup-production-20261010/`.
+
+---
+
 # Confident estimates deployed — 9 October 2026, 15:34:04 IST
 
 [Reassurance guidance and release evidence](CONFIDENT-ESTIMATES-2026-10-09.md). Founder approved direct, positive estimated timing without unsolicited “not guaranteed” / “guarantee nahi” wording. Shared public/private policy, business memory and follow-up instructions updated; normal estimates remain self-transfer 3–4 days / full service 7–10 days for the complete journey. Real delays, direct firm-deadline requests and relevant material limitations are answered honestly; no new warranty/refund promise.

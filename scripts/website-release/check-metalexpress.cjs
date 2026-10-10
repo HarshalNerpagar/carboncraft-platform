@@ -32,7 +32,10 @@ function policy(origin, request) {
   if (url.origin !== origin) return 'abort';
   if (url.pathname.startsWith('/api/')) return 'mock';
   if (request.method() !== 'GET') return 'abort';
-  if (request.resourceType() === 'script' && !url.pathname.startsWith('/_next/')) return 'abort';
+  // Email obfuscation rewrites server-rendered contact text. Its decoder must
+  // restore that text before React hydrates; it is not an analytics SDK.
+  const hydrationLoader = /^\/cdn-cgi\/scripts\/[^/]+\/cloudflare-static\/(?:rocket-loader|email-decode)\.min\.js$/.test(url.pathname);
+  if (request.resourceType() === 'script' && !url.pathname.startsWith('/_next/') && !hydrationLoader) return 'abort';
   return 'continue';
 }
 async function runtimeTracking(page) {
@@ -49,7 +52,8 @@ async function checkoutCase(browser, base, fixture, candidate) {
   const context = await browser.newContext({ viewport: { width: fixture.width, height: 900 }, serviceWorkers: 'block' });
   const page = await context.newPage(); page.setDefaultTimeout(15000);
   const errors = [], scripts = [], scriptReads = [], attempts = [], calls = [];
-  page.on('pageerror', () => errors.push('browser_runtime_error'));
+  let stage = 'document';
+  page.on('pageerror', error => errors.push((error.name + ': ' + error.message).replace(/https?:\/\/[^\s]+/g, '[url]').slice(0, 160)));
   page.on('response', response => {
     if (response.request().resourceType() === 'script' && new URL(response.url()).pathname.startsWith('/_next/'))
       scriptReads.push(response.text().then(text => scripts.push(text)).catch(() => {}));
@@ -90,13 +94,17 @@ async function checkoutCase(browser, base, fixture, candidate) {
   try {
     const home = await page.goto(origin + '/?design=amex-platinum', { waitUntil: 'domcontentloaded' }); assert.equal(home.status(), 200);
     const homeHtml = await page.content();
+    stage = 'transfer_selection';
     await page.getByRole('button', { name: fixture.method === 'full' ? /Transfer by MetalExpress/ : /Self transfer/ }).first().click();
     await page.getByRole('button', { name: /Confirm your order/ }).first().click(); await page.waitForURL('**/checkout?**');
+    stage = 'checkout_options';
     if (fixture.pickup) await page.getByRole('button', { name: /Arrange doorstep pickup/ }).click();
     if (fixture.cod) await page.getByRole('button', { name: /Cash on delivery/ }).click();
     const advance = 1000 + (fixture.pickup ? 400 : 0);
+    stage = 'mock_payment';
     await page.getByRole('button', { name: `Pay ₹${advance.toLocaleString('en-IN')}`, exact: true }).click();
     await page.getByLabel('Full name', { exact: true }).waitFor();
+    stage = 'checkout_payload';
     assert.equal(calls.length, 2); assert.equal(calls[0].body.amount, advance * 100);
     const order = calls[1].body;
     assert.equal(order.needsPickup, fixture.pickup);
@@ -110,6 +118,7 @@ async function checkoutCase(browser, base, fixture, candidate) {
     assert.equal(order.paymentDetails.total, expectedTotal);
     await Promise.all(scriptReads); const tracking = trackingEvidence(homeHtml + await page.content(), scripts, await runtimeTracking(page), attempts);
     if (candidate && fixture.pickup) {
+      stage = 'complete_details';
       const fields = { 'Full name': 'Synthetic recipient', Email: 'synthetic@example.test', Phone: '9999999999', 'Address line 1': '10 Synthetic Street', City: 'Nashik', State: 'Maharashtra', 'PIN code': '422003', 'Name to engrave': 'SYNTHETIC' };
       for (const [name, value] of Object.entries(fields)) await page.getByLabel(name, { exact: true }).fill(value);
       await page.getByRole('button', { name: 'Save & finish' }).click();
@@ -119,7 +128,7 @@ async function checkoutCase(browser, base, fixture, candidate) {
     }
     assert.deepEqual(errors, []);
     return { name: fixture.name, passed: true, checkout: { needs_pickup: order.needsPickup, advance, price: order.paymentDetails.price, total: order.paymentDetails.total, plan: order.paymentOption }, tracking };
-  } catch (_) { return { name: fixture.name, passed: false, errors: ['metalexpress_checkout_or_tracking_probe_failed'] }; }
+  } catch (error) { return { name: fixture.name, passed: false, stage, errors: ['metalexpress_checkout_or_tracking_probe_failed', ...errors], diagnostic: String(error.message || error.name).replace(/https?:\/\/[^\s]+/g, '[url]').slice(0, 240) }; }
   finally { await context.close(); }
 }
 async function pickupCase(browser, base, width) {
@@ -175,4 +184,4 @@ if (require.main === module) {
   if (!values.includes('--url') || !values.includes('--baseline-url')) { console.error('Usage: check-metalexpress.cjs --url CANDIDATE --baseline-url IMMUTABLE_BASELINE'); process.exit(2); }
   checkMetalexpress(candidate, baseline).then(result => { console.log(JSON.stringify(result, null, 2)); process.exitCode = result.passed ? 0 : 1; }).catch(() => { console.error('MetalExpress release checker failed'); process.exitCode = 1; });
 }
-module.exports = { checkMetalexpress, compareTracking, trackingEvidence, policy };
+module.exports = { checkMetalexpress, checkoutCase, compareTracking, trackingEvidence, policy };
