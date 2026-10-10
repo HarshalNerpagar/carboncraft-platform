@@ -1,5 +1,15 @@
 Latest preview repair: [custom back and private preparation](CUSTOM-BACK-PREVIEW-2026-10-10.md). Literal website lettering no longer blocks design briefs; explicit back-side requirements override default dummy typography. The reported request produced a preview with a clean visual review and was subsequently sent through the panel.
 
+# DTDC docket-history safeguards deployed — 10 October 2026
+
+[Root cause, architecture, release and evidence](../implementation/dtdc-carrier-evidence-2026-10-10.md). Founder authorised a root repair after the public tracking record disagreed with a CRM booking's reference and destination. Read-only carrier audit found 17 of 97 locally available air numbers already occupied and both booked intents with history predating submission. The 17 stock rows and two conflicting booked dockets are quarantined with retained proofs/audits. No replacement booking, new docket consumption, customer send or payment change was made.
+
+Implementation `474ed5b` is live in scoped immutable API/queue/scheduler/dashboard images. Exact absence is required in a durable initial phase and a second GET immediately before the first POST. Lease/eligibility/shared-pool checks, timestamp identity guards and latched conflict prevent replay or cached label/print bypass. Carrier-reported delivery requires matching routing and actual delivery-event OTP proof before automatic final-order projection. Mandatory DTDC delivery OTP remains **not verified** for PO4362/B2C PRIORITY; founder is checking the dashboard. Do not invent an API field or confuse pickup-address OTP with delivery OTP.
+
+Actual release image passed 140 isolated checks; compiled mobile/desktop cases, all preflights and live authenticated review/409-label checks passed. Six changed and 800 preserved runtime Python hashes were verified, along with 23 dashboard files. Sol, concurrent preview features, checkout/journey, stored advance terms and both production pickup systems remain unchanged. Host workers are active/unfrozen. DTDC still needs to reconcile its external booking/POD records; quarantine does not establish the physical recipient or recover the parcel.
+
+---
+
 # MetalExpress pickup production enabled — 10 October 2026, 11:30:07 IST
 
 [Release and verification](../implementation/metalexpress-pickup-production-2026-10-10.md). Founder authorised the same secure forward customer-to-workshop collection flow for MetalExpress and one selected earlier paid pickup order. Separate brand enrollment/notification flags and prospective cutoff are enabled across API/queue/scheduler. Existing CarbonCraft production settings, signed advance comparison and Sol remain unchanged. Genuine captured/refund-adjusted MetalExpress payment evidence, registered workshop destination and exact brand/sender binding are enforced.

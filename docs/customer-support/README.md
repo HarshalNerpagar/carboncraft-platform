@@ -76,6 +76,8 @@ Status: production enabled 29 September 2026. Latest: [reply recovery and semant
 
 The founder wants a commercially thoughtful assistant that understands CarbonCraft, converses naturally in English/Hinglish, helps customers choose designs, resolves objections, creates accurate orders, and follows through after payment. The pilot must use the existing Codex subscription; a paid API migration is a later decision.
 
+Latest courier repair: [DTDC docket-history and delivery-evidence safeguards](../implementation/dtdc-carrier-evidence-2026-10-10.md), 10 October 2026. Occupied stock and historically conflicting bookings are quarantined; labels/printing and false delivery projection are blocked. Mandatory carrier delivery OTP remains unverified pending the founder's dashboard check. Both automatic pickup flows remain enabled.
+
 Latest pickup release: [MetalExpress automatic forward collection in production](../implementation/metalexpress-pickup-production-2026-10-10.md), 10 October 2026. MetalExpress now uses its own branded secure form, approved WhatsApp invitation/PDF templates and verified captured-payment eligibility. The selected existing buyer was sent the form; customer confirmation and genuine courier OTP remain required before booking. CarbonCraft's production flow remains enabled. See [session state](SESSION-STATE.md) for current evidence and scope.
 
 ## Reading order

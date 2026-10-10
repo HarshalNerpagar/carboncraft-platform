@@ -55,3 +55,18 @@ The actual API candidate passed **140 isolated checks**, including crash recover
 Schema, durable checkout and forward-pickup preflights are required on all three exact immutable backend images before cutover; the dashboard artifact has its own API/auth/CORS preflight. Cutover uses the shared release lock, preserves exact environments and all unrelated source hashes, retains rollback and drains/freezes/thaws host workers. Production image identities and final live verification are recorded in the dated continuation below and private deployment journal.
 
 Raw customer/booking proof, signed-label files, stock snapshots and deployment/rollback configurations remain private under ignored `output/dtdc-delivery-diagnosis-20261010/` and `output/dtdc-conflict-root-repair-20261010/`. Keep disputed dockets and their audit history intact. Parcel recovery and the exact delivery-OTP setting remain dependent on carrier evidence rather than another softdata overwrite.
+
+## Production continuation
+
+Implementation `474ed5b81c9cbfc1c3deddebf1e13526ceaa312b` is deployed. All services are healthy:
+
+- API: `sha256:f77a61d68de51feb12f3439a44c23d666c844233aa536c93ab2b7e3cdee0dbe6`.
+- Queue: `sha256:02971ee3de885af0415badae19b217d7e49ee4bc8e978662b66acd46a4eee479`.
+- Scheduler: `sha256:9cbc4a40c76a649b1413d3566a2f0887125d94ff0e8bdfbdcf3f71f5d9e79ba8`.
+- Dashboard: `sha256:b76a31e92347298a8b3c79707fc009ecf54ebd6bf0aa0b88f51ca714854e6ed0`.
+
+All exact-image preflights passed before and after cutover. Six intended Python file hashes, **800 other Python file hashes** across the distinct runtimes and 23 compiled dashboard files were verified. Exact prior environments, Sol, checkout/journey, shared allocation records and both production pickup flows are preserved. Host workers are active/unfrozen. No website, Pixel, advertising or unrelated cadence was changed.
+
+The two historically conflicting booked intents were reconciled with fresh read-only carrier pulls and quarantined with append-only order audit entries. Their payments and confirmed order states remain unchanged. Original PDFs and acceptance records remain stored, but label use is blocked. The live authenticated dashboard shows the reported order under review; its label GET returns **409**, download/print controls are absent, and pickup desk reload/login/cookie checks pass without browser errors. Today's official-public tracking screenshot remains separate evidence; this release does not repair DTDC's external record or locate the physical recipient.
+
+Prior rollback bases: API `sha256:b50b7d09d0acd94a70a0d97fbc556c9fe620f87a808b7570a0dcba9b67086ceb`, queue `sha256:582398e519b6632fcff20ddc53d588e34591631cceabd98a5d76f7b7813575ac`, scheduler `sha256:82e3c9ce37aa892e65a943e0623e9f2e820b47e8fd53023c8a6aa9fcb9c6cc54`, dashboard `sha256:181025b7370d8f707efb75c893c82b8d661281d3eb3473e2513c1a1b3716953e`. Retain quarantines, intents and actual audit/message/payment evidence during rollback. Older code lacks these label guards: inspect that limitation before exposing disputed labels through an older image. Never restore a stock snapshot to clear quarantine.
