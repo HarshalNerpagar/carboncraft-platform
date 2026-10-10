@@ -91,11 +91,13 @@ def deliverable_contract(job):
     layout = job.get('mockup_layout', 'front_back')
     if layout == 'front_back':
         faces = ('For EACH distinct concept, one complete pair: horizontal front above horizontal back on an opaque white studio background. '
-            'By DEFAULT preserve the approved lower back dummy typography and alignment. '
-            'When the brief explicitly requests a custom back, reproduce its requested ordinary branding, website lettering, '
-            'manufacturer marking, layout and removals from the supplied back reference instead of the default dummy text. '
-            'Use non-sensitive field placeholders exactly as requested, never real banking values. '
-            'Explicit front/back design requirements override default master typography while preserving physical card geometry.')
+            'The BACK must keep the approved fixed card-details template, stripe/signature zones and field positions. '
+            'Full artwork customisation belongs on the FRONT only. Never put portraits, large illustrations or a full-back theme on the back, '
+            'even if an old brief or reference image asks for them. Omitting card details never opens space for replacement artwork. '
+            'When explicitly requested, omit selected detail fields or security-code text while preserving remaining positions. '
+            'Only explicitly requested small bank logos or a few minor decorative elements are allowed on the back within its fixed layout. '
+            'Bank-card back references may inform a requested small logo/lettering; they cannot replace or rearrange the approved back template. '
+            'Use non-sensitive placeholders or approved dummy values, never actual banking credentials.')
     elif layout == 'front_only':
         faces = ('For EACH distinct concept, one horizontal card FRONT ONLY on an opaque white studio background. '
             'Use the supplied master front geometry, finish and chip; omit its entire back. '
@@ -135,8 +137,9 @@ def quality_review(config, job, workspace, temp, environment, paths, output, pro
         'For engraving_artwork require a flat black-on-white artwork proof with no metal texture, mockup back or chip drawing; '
         'check marking polarity against the source/finish. For mockups check master geometry, chip and physical base finish; '
         'UV/colour printed artwork must retain its requested palette; it need not use the metal engraving colour. '
-        'For front_back, apply the deliverable_contract: the dummy back is a DEFAULT, not mandatory when the brief requests a custom back. '
-        'For a custom back check the requested source branding, website lettering, manufacturer marking, fields and removals. '
+        'For front_back require the fixed approved back layout. Only requested detail omissions and explicitly requested small logos/minor elements are allowed. '
+        'Reject large rear portraits, illustrations, full-back themes or replacing omitted details with artwork. '
+        'Do not reject for omitting an unsupported rear-art instruction from an older brief: the fixed-back business rule takes precedence. '
         'Placeholder labels or approved dummy data may replace banking values; never demand real card credentials. '
         'Require no back for front_only. '
         'Finish 01: gold marks become black, dark substrate white; 02: silver marks black, dark substrate white; '

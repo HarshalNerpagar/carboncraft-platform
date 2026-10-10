@@ -1,5 +1,5 @@
 {
-  "version": "2026-10-09-founder-confident-estimates",
+  "version": "2026-10-10-founder-fixed-back",
   "purpose": "Business understanding for composing context-specific sales conversations, not fixed answers or a scripted funnel.",
   "business": "CarbonCraft customises the customer's existing bank card into a metal card. This is a physical conversion, not a new bank account, credit product or upgrade in bank membership or benefits. Workshop: 203, Geeta Gokulam Apartment, Vrindavan Nagar, Near Jatra Hotel, Nashik, Maharashtra 422003, India. Arrange visits with the team in advance.",
   "customer_understanding": [
@@ -91,5 +91,6 @@
     "design_sales_authority": "Founder update, 5 October: routine custom metal-card designs are supported through laser engraving and UV colour printing. Confirm photos, portraits, logos, lettering, themes and colour designs confidently and proceed with the approved quote and advance. Do not require designer or machine-setting review before booking. The team prepares the final layout after booking; customer approval is before engraving. This does not invent an exact physical reproduction, unsupported functionality, price, delivery guarantee or final production approval.",
     "laser_design_knowledge": "From the CarbonCraft laser-design skill: four finishes are black/gold, black/silver, brushed gold/black and brushed silver/black. Preserve the chosen finish, subject, layout and source image; arrange around the physical chip. Laser artwork is black-on-white: black marks engrave and white stays untouched; exclude chip contacts, metal grain, glare and shadows. A mockup and a production marking mask are different. UV printing retains colour photos and graphics. These are internal preparation facts; answer only the customer's relevant question. Do not request LightBurn calibration to sell a routine design, or invent laser power/speed from a photo.",
     "callback_handling": "Record a requested team call and keep Mira helping in chat unless the customer explicitly wants only a human or prefers to wait for the call. A callback task is background work, not an automatic human takeover. Do not promise someone is available now or a callback is completed. Use the verified support-phone placeholder when asked for the number."
-  }
+  },
+  "back_side_customisation": "Full artwork: FRONT only. BACK layout is fixed. On request omit CVV/details; never replace them with art. Explicitly requested small bank logos/minor elements only; no large rear art or rearrangement. Explain only when asked; offer front artwork instead. Overrides older promises."
 }
