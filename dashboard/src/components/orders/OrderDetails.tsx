@@ -1,3 +1,4 @@
+import { getOrderStatusDisplay } from '../../utils/orderStatus';
 import {parseMoney as parseAmount, formatMoney} from '../../utils/money';
 import UpiPaymentPanel from '../payments/UpiPaymentPanel';
 import { useState } from 'react';
@@ -69,15 +70,6 @@ interface OrderDetailsProps {
   orderId: string;
   onClose: () => void;
 }
-
-const statusConfig: Record<OrderStatus, { label: string; color: string; bg: string; text: string }> = {
-  pending: { label: 'Pending', color: 'bg-yellow-500', bg: 'bg-yellow-50', text: 'text-yellow-700' },
-  confirmed: { label: 'Confirmed', color: 'bg-blue-500', bg: 'bg-blue-50', text: 'text-blue-700' },
-  in_production: { label: 'In Production', color: 'bg-indigo-500', bg: 'bg-indigo-50', text: 'text-indigo-700' },
-  shipped: { label: 'Shipped', color: 'bg-green-500', bg: 'bg-green-50', text: 'text-green-700' },
-  delivered: { label: 'Delivered', color: 'bg-emerald-500', bg: 'bg-emerald-50', text: 'text-emerald-700' },
-  cancelled: { label: 'Cancelled', color: 'bg-red-500', bg: 'bg-red-50', text: 'text-red-700' },
-};
 
 const cardTypeDisplay: Record<string, string> = {
   matte_black: 'Matte Black Metal Card',
@@ -220,7 +212,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
   };
 
   const getNextStatus = (current: OrderStatus): OrderStatus | null => {
-    const flow: Record<OrderStatus, OrderStatus | null> = {
+    const flow: Partial<Record<OrderStatus, OrderStatus | null>> = {
       pending: 'confirmed',
       confirmed: 'in_production',
       in_production: 'shipped',
@@ -228,7 +220,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
       delivered: null,
       cancelled: null,
     };
-    return flow[current];
+    return flow[current] ?? null;
   };
 
   if (orderLoading) {
@@ -252,7 +244,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
     );
   }
 
-  const config = statusConfig[order.status] || statusConfig.pending;
+  const config = getOrderStatusDisplay(order.status);
   const nextStatus = getNextStatus(order.status);
 
   return (
@@ -277,7 +269,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                   'inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full',
                   config.bg, config.text
                 )}>
-                  <span className={clsx('w-1.5 h-1.5 rounded-full', config.color)} />
+                  <span className={clsx('w-1.5 h-1.5 rounded-full', config.dot)} />
                   {config.label}
                 </span>
               </div>
@@ -378,7 +370,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                   ) : (
                     <>
                       <CheckCircle className="w-4 h-4" />
-                      Mark as {statusConfig[nextStatus].label}
+                      Mark as {getOrderStatusDisplay(nextStatus).label}
                     </>
                   )}
                 </button>
@@ -396,6 +388,11 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {order.status === 'advance_received' && !order.card_details_submitted_at && (
+            <p className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-sm text-emerald-800">
+              Advance received. Awaiting customer card details.
+            </p>
+          )}
           {/* Payment verification banner (agent QR/UPI orders) */}
           {(order.needs_payment_verification || order.payment_screenshot_verification_needed) && (() => {
             return (

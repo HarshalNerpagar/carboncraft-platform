@@ -1,3 +1,4 @@
+import { getOrderStatusDisplay } from '../utils/orderStatus';
 import PaymentVerificationBadge from '../components/orders/PaymentVerificationBadge';
 import { orderCardTier } from '../utils/cardTier';
 import {parseMoney as parseAmount, formatMoney as formatCurrency} from '../utils/money';
@@ -90,19 +91,11 @@ function getOrderBrand(order: { brand?: OrderBrand | null; order_number?: string
   return (prefix && ORDER_PREFIX_BRAND[prefix]) || {};
 }
 
-const statusConfig = {
-  pending: { label: 'Pending', color: 'bg-yellow-100 text-yellow-700', icon: Clock, dot: 'bg-yellow-500' },
-  confirmed: { label: 'Confirmed', color: 'bg-blue-100 text-blue-700', icon: CheckCircle, dot: 'bg-blue-500' },
-  in_production: { label: 'In Production', color: 'bg-indigo-100 text-indigo-700', icon: Package, dot: 'bg-indigo-500' },
-  shipped: { label: 'Shipped', color: 'bg-green-100 text-green-700', icon: Truck, dot: 'bg-green-500' },
-  delivered: { label: 'Delivered', color: 'bg-emerald-100 text-emerald-700', icon: CheckCircle, dot: 'bg-emerald-500' },
-  cancelled: { label: 'Cancelled', color: 'bg-red-100 text-red-700', icon: XCircle, dot: 'bg-red-500' },
-} as const;
-
 // Map frontend filter value to backend status
 const filterToBackendStatus: Record<string, string | undefined> = {
   all: undefined,
   pending: 'pending',
+  advance_received: 'advance_received',
   confirmed: 'confirmed',
   in_production: 'in_production',
   shipped: 'shipped',
@@ -198,7 +191,7 @@ function StatCard({
 
 // Status Badge Component
 function StatusBadge({ status }: { status: string }) {
-  const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.pending;
+  const config = getOrderStatusDisplay(status);
 
   return (
     <span className={clsx(
@@ -447,7 +440,7 @@ export default function Orders() {
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl overflow-x-auto scrollbar-hide -mx-1 px-1">
-            {['all', 'needs_verification', 'pending', 'confirmed', 'in_production', 'shipped', 'delivered'].map((status) => (
+            {['all', 'needs_verification', 'pending', 'advance_received', 'confirmed', 'in_production', 'shipped', 'delivered'].map((status) => (
               <button
                 key={status}
                 onClick={() => {
@@ -461,7 +454,7 @@ export default function Orders() {
                     : 'text-gray-500 hover:text-gray-700 active:bg-white/50'
                 )}
               >
-                {status.replace('_', ' ')}
+                {getOrderStatusDisplay(status).label}
               </button>
             ))}
           </div>

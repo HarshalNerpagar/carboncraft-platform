@@ -104,7 +104,9 @@ export interface Message {
 }
 
 // Order types
-export type OrderStatus = 'pending' | 'confirmed' | 'in_production' | 'shipped' | 'delivered' | 'cancelled';
+export type OrderStatus = 'pending' | 'confirmed' | 'advance_received' | 'design_pending'
+  | 'design_approved' | 'in_production' | 'quality_check' | 'ready_to_ship'
+  | 'shipped' | 'delivered' | 'cancelled' | 'refunded';
 export type CardType = 'american_express' | 'website_design' | 'custom_design';
 export type ServiceType = 'diy' | 'full_service';
 export type PaymentStatus = 'pending' | 'partial' | 'paid' | 'refunded';

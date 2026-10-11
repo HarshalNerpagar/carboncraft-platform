@@ -1,13 +1,9 @@
+import { getOrderStatusDisplay } from '../../utils/orderStatus';
 import { Link } from 'react-router-dom';
 import { Package, ArrowUpRight, Clock } from 'lucide-react';
 import type { ConversationOrderContext, ConversationOrderSummary } from '../../types';
 
-export const orderStatusLabel = (status: string) => ({
-  pending: 'Pending', confirmed: 'Confirmed', in_production: 'In production',
-  shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', refunded: 'Refunded',
-  advance_received: 'Advance received', design_pending: 'Design pending', design_approved: 'Design approved',
-  quality_check: 'Quality check', ready_to_ship: 'Ready to ship',
-}[status] || status.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase()));
+export const orderStatusLabel = (status: string) => getOrderStatusDisplay(status).label;
 
 export const orderMoney = (amount: string | number) =>
   `₹${Number(String(amount).replace(/[₹,]/g, '')).toLocaleString('en-IN')}`;
