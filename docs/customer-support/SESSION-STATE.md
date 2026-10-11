@@ -1,3 +1,42 @@
+# Verified advance status display — 11 October 2026, 20:00:20 IST
+
+Implementation `3d1666a`; rollback checkpoint `91fe02c`. Read
+[diagnosis and verification](ORDER-STATUS-DISPLAY-2026-10-11.md).
+
+The reported payment screenshot was already reviewed and its ₹1,400 advance
+verified. The backend correctly stored `advance_received`, with ₹3,499 remaining
+and customer card details still outstanding. Both dashboard order surfaces lacked
+this fulfillment state and silently displayed Pending. No duplicate payment
+verification or forced confirmation was performed.
+
+All twelve backend order states now have one shared display registry, a complete
+TypeScript union, a backend-enum contract regression and a neutral unknown-state
+fallback. The Orders page has an Advance received filter; details explain the
+outstanding customer fields. Existing manual transitions retain their scope.
+Stored advance terms, including the ₹500/₹1,000 website comparison, are unchanged.
+
+TypeScript/production build, the status-contract regression and desktop/mobile
+verification/reload/filter tests passed against source and the exact release
+image. Authenticated candidate and public-live checks show the reported order
+correctly on desktop, mobile and reload, with no page errors or forwarded
+customer/financial writes. Before/after order, payment, proof and audit snapshots
+are identical.
+
+Dashboard image:
+`sha256:957cfadff9df776473f584af05c05619d819f950170544e7be212035f97fcbed`.
+All 23 compiled release files match; dashboard health and pre/post production
+API/auth/CORS checks pass. Only dashboard recreation occurred under the shared
+release lock. Backend, queues, host workers, website and concurrent Caddy work
+are untouched.
+
+Rollback: `carboncraft-order-status-before:20261011`, immutable prior dashboard
+`sha256:902b833ace295209c8fa866a4878afd2e5acc765872de16cda11ab1bb57a8503`.
+Exact frozen compose, private read-only evidence, browser screenshots and release
+manifest remain in `output/customer-support-pilot/payment-status-2026-10-11/`.
+Preserve order/payment history on code rollback.
+
+---
+
 Latest founder design rule: [front artwork and fixed back](FIXED-BACK-RULE-2026-10-10.md), deployed 10 October. Full artwork is front-only; fixed back permits requested detail omissions and explicitly requested small logos/minor elements. Explain only when asked. This supersedes the broad custom-back override below. Seven actual Sol trials and 63 focused checks passed; no customer replay.
 
 Latest preview repair: [custom back and private preparation](CUSTOM-BACK-PREVIEW-2026-10-10.md). Literal website lettering no longer blocks design briefs; explicit back-side requirements override default dummy typography. The reported request produced a preview with a clean visual review and was subsequently sent through the panel.

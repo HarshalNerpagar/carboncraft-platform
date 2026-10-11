@@ -1,3 +1,5 @@
+Latest dashboard repair: [verified advance status display](ORDER-STATUS-DISPLAY-2026-10-11.md), deployed 11 October at 20:00:20 IST. Paid advances awaiting customer details now show their actual Advance received state; shared labels cover every backend fulfillment status.
+
 Latest founder design rule: [front artwork and fixed back](FIXED-BACK-RULE-2026-10-10.md), deployed 10 October. Full artwork is front-only; fixed back permits requested detail omissions and explicitly requested small logos/minor elements. Explain only when asked. This supersedes the broad custom-back override below. Seven actual Sol trials and 63 focused checks passed; no customer replay.
 
 Latest preview repair: [custom back and private preparation](CUSTOM-BACK-PREVIEW-2026-10-10.md). Literal website lettering no longer blocks design briefs; explicit back-side requirements override default dummy typography. The reported request produced a preview with a clean visual review and was subsequently sent through the panel.

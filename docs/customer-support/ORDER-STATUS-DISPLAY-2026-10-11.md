@@ -36,6 +36,14 @@ comparison and the reported ₹1,400 advance.
 
 ## Validation and release
 
+Deployed **20:00:20 IST**, implementation `3d1666a`, dashboard image
+`sha256:957cfadff9df776473f584af05c05619d819f950170544e7be212035f97fcbed`.
+Pre/post API/auth/CORS checks pass; all 23 compiled release file hashes match and
+dashboard health is good. Authenticated public-live desktop/mobile/reload checks
+confirm the correct actual status without page errors. Before/after order,
+payment, proof and audit snapshots are identical; no customer/financial write
+was forwarded. Only the dashboard was recreated under the shared release lock.
+
 TypeScript/production build passed. A contract regression compares the display
 registry with the actual Python backend enum, checks all twelve states and
 guards neutral unknown-state handling. Synthetic desktop/mobile tests cover
