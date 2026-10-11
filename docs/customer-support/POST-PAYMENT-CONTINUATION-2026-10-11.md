@@ -122,3 +122,51 @@ configuration stay in
 `output/customer-support-pilot/post-payment-2026-10-11/`. Preserve receipts,
 event states, sent messages, pickup intents and the additive index on code
 rollback. Never reset an unknown send to replay it.
+
+## Final production verification and complete details handoff
+
+The main continuation release `f72f08e` deployed **21:51:58 IST**. Live inspection
+then found the last missing transition: the secure form promoted only Pending
+orders, leaving a previously verified Advance received order unchanged after its
+real details arrived. Implementation `7ce476a` now confirms Pending/Advance
+received only with verified funds meeting the stored advance and no pending
+verification flag. Production/dispatch states retain their progress.
+
+**69 additional final checks passed** on the actual API image, including six
+specific verification-before-details cases across ₹500/₹1,000/₹1,400 and
+underpaid/unverified/already-in-production cases, hosted checkout and UAE cases.
+The complete handoff deployed **22:06:59 IST**. Its preflight initially rejected
+copying the API checkout file into workers because their preserved variants lack
+that API-only advance-offer dependency. No rejected image was switched. The
+final overlay changes the same condition in each actual runtime's own file,
+retaining all other checkout features.
+
+Final immutable images:
+
+- API: `sha256:fd958682c8f47bc5acdb8ea500bce4261c117e0adb7533228d8cc6dc8860dddd`.
+- Queue: `sha256:34d9fc9b321739b29247b7ca4958fff4a8c9ee10f9f155be5cb4790c2ec3052a`.
+- Scheduler: `sha256:fad99e6f4b206a3e6d4078201090b8bfb9c0ad3dcc27517e22f8bb2906de88e1`.
+- Dashboard: `sha256:434bfb867335d666ff15d7f5add5c270cccef4ebc3b72a172e7c67bec03df9fc`.
+
+All source/dependency Python hashes match (4,274 API and 4,272 in each worker)
+and all 23 dashboard release files match. Runtime environments are unchanged.
+Every backend image passed schema, checkout/journey, pickup, inbound and
+post-payment preflights before and after its cutover; dashboard API/auth/CORS
+checks pass. Four containers are healthy; host workers are active/unfrozen.
+Public readiness and normal recovery-cron executions are healthy.
+
+The reported buyer's form had already been sent through the earlier manual
+follow-up, and the customer submitted genuine details at 20:38 IST. No receipt,
+form or historical payment was replayed. After validating the saved verified
+₹1,400 advance, the required amount, submitted details and absence of a hold, the
+one stale order status was reconciled to Confirmed with a system audit. Funds,
+customer data, pickup confirmation and shipping progress were unchanged; no
+customer message was sent by that repair. Authenticated final desktop/mobile
+and reload checks show the real Confirmed order without page errors or
+forwarded financial/customer writes.
+
+The private original and second-stage immutable rollback configurations remain
+in the evidence directory. A code rollback must preserve the actual customer
+form, verified receipt, audit, status reconciliation and all delivery/pickup
+history. No old image's missing feature should be reintroduced by a blanket
+rollback.

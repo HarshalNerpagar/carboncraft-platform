@@ -1,3 +1,55 @@
+# Automatic post-payment continuation — 11 October 2026
+
+Implemented `f72f08e`; completed secure-details handoff `7ce476a`; initial
+rollback checkpoint `4f9fe31`. Read
+[flow, controls, diagnosis and final verification](POST-PAYMENT-CONTINUATION-2026-10-11.md).
+
+Clicking supervisor bank verification now commits actual funds and durable
+next-step work together. It sends one confirmation and the existing secure
+details form if needed, without another Mira instruction. Pickup uses existing
+address/readiness/courier verification and actual scheduled-label delivery.
+Ordinary chat ownership stays unchanged; the exact approved transaction grants
+pickup notifications without general model handover. STOP/human-only and
+uncertain competing effects remain protected and visible in the order panel.
+
+Payment/step/channel callback correlation recovers ambiguous accepted sends
+without replay. The actual payment proof is acknowledged without cancelling a
+later unrelated question. Form guards prevent duplicate requests. The active
+recovery index is `post_payment_followup_001`; existing 20-second cadence is
+retained. The signed advance comparison, pricing, website/Pixel, model,
+greetings and unrelated carrier safeguards remain intact.
+
+231 backend/pickup regressions plus 69 final form/hosted/UAE checks passed on
+immutable candidates. Production build and source/exact-image desktop/mobile
+verification/reload/continuation display passed with all test effects
+intercepted. All backend schema/checkout/pickup/inbound/post-payment and dashboard
+API/auth/CORS preflights pass before/after cutover.
+
+Final release **22:06:59 IST**: API
+`sha256:fd958682c8f47bc5acdb8ea500bce4261c117e0adb7533228d8cc6dc8860dddd`;
+queue `sha256:34d9fc9b321739b29247b7ca4958fff4a8c9ee10f9f155be5cb4790c2ec3052a`;
+scheduler `sha256:fad99e6f4b206a3e6d4078201090b8bfb9c0ad3dcc27517e22f8bb2906de88e1`;
+dashboard `sha256:434bfb867335d666ff15d7f5add5c270cccef4ebc3b72a172e7c67bec03df9fc`.
+Shared release lock and drained/frozen host units were used. Four services
+healthy; host units active/unfrozen; all 4,274/4,272/4,272 Python and 23 dashboard
+file hashes and original environments verified. Workers retain their own
+checkout variants after an initial rejected candidate import was caught before
+cutover.
+
+The reported buyer already had the form and submitted real details at 20:38.
+The final repair also fixes verification-before-details becoming Confirmed, and
+reconciles that one stale status with an audit. ₹1,400 paid/₹3,499 due and submitted
+data were preserved; no duplicate send, receipt, booking or historical replay.
+Final live desktop/mobile/reload verification passed read-only.
+
+Private evidence, exact two-stage rollback, manifests, synthetic tests and
+customer audit are under
+`output/customer-support-pilot/post-payment-2026-10-11/`.
+Preserve actual verified funds, sent messages, customer details, pickup states
+and audit history on code rollback. Concurrent Caddy/site/research work excluded.
+
+---
+
 # Verified advance status display — 11 October 2026, 20:00:20 IST
 
 Implementation `3d1666a`; rollback checkpoint `91fe02c`. Read
