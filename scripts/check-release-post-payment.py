@@ -19,6 +19,9 @@ assert 'schedule(' in inspect.getsource(PaymentService.verify_payment)
 assert continue_verified_payment_task in WorkerSettings.functions
 assert 'post_payment_followup' in OrderResponse.model_fields
 assert 'proof_attachment_id' in inspect.signature(PaymentService.verify_payment).parameters
+from app.api.website.orders import submit_card_details
+source=inspect.getsource(submit_card_details)
+assert 'OrderStatus.ADVANCE_RECEIVED' in source and 'order.advance_amount' in source, 'Paid details handoff missing'
 async def main():
     async with async_session_maker() as db:
         await db.execute(text('SET TRANSACTION READ ONLY'))

@@ -328,3 +328,38 @@ async def test_manual_send_lock_respects_pending_transactional_message(pilot,mon
         from fastapi import HTTPException
         with pytest.raises(HTTPException):
             await handback.manual_start(db,conv,session,{'auto_handback_enabled':True},'synthetic-token',actor_id=case.actor)
+
+
+@pytest.mark.parametrize('advance',[500,1000,1400])
+async def test_details_submitted_after_verification_confirms_order(pilot,monkeypatch,advance):
+    from app.api.website.orders import submit_card_details,CardDetailsSubmit,_make_card_link_token
+    from app.models import Brand
+    case=await make_case(pilot,monkeypatch,advance=advance)
+    await verify(case)
+    async with async_session_maker() as db:
+        order=await db.get(Order,case.oid);brand=await db.get(Brand,order.brand_id)
+        assert order.status==OrderStatus.ADVANCE_RECEIVED
+        await submit_card_details(CardDetailsSubmit(token=_make_card_link_token(order.id),nameOnCard='SYNTHETIC',
+            shippingName='Synthetic buyer',shippingAddress='12 Synthetic Street',shippingCity='Nashik',
+            shippingState='Maharashtra',shippingPincode='422003'),db,brand)
+        await db.refresh(order)
+        assert order.status==OrderStatus.CONFIRMED and order.confirmed_at and order.card_details_submitted_at
+        assert order.advance_amount==advance and order.advance_paid==advance
+
+
+@pytest.mark.parametrize('scenario',['underpaid','not_verified','already_in_production'])
+async def test_details_save_cannot_fabricate_readiness_or_rewind_progress(pilot,monkeypatch,scenario):
+    from app.api.website.orders import submit_card_details,CardDetailsSubmit,_make_card_link_token
+    from app.models import Brand
+    case=await make_case(pilot,monkeypatch)
+    if scenario!='not_verified':await verify(case)
+    async with async_session_maker() as db:
+        order=await db.get(Order,case.oid);brand=await db.get(Brand,order.brand_id)
+        if scenario=='underpaid':order.advance_paid=100
+        if scenario=='already_in_production':order.status=OrderStatus.IN_PRODUCTION
+        expected=order.status;await db.commit()
+        await submit_card_details(CardDetailsSubmit(token=_make_card_link_token(order.id),nameOnCard='SYNTHETIC',
+            shippingName='Synthetic buyer',shippingAddress='12 Synthetic Street',shippingCity='Nashik',
+            shippingState='Maharashtra',shippingPincode='422003'),db,brand)
+        await db.refresh(order)
+        assert order.status==expected

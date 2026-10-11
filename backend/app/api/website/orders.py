@@ -1448,10 +1448,10 @@ async def submit_card_details(
     order.card_details_submitted_at = datetime.utcnow()
     # Confirm the order ONLY if the advance is already verified/paid. Agent QR orders
     # stay PENDING here (awaiting supervisor verification of the payment screenshot).
-    if order.status == OrderStatus.PENDING and (
+    if order.status in {OrderStatus.PENDING, OrderStatus.ADVANCE_RECEIVED} and (
         order.payment_status in (PaymentStatus.ADVANCE_PAID, PaymentStatus.FULLY_PAID)
         or (order.payment_status == PaymentStatus.COD and (order.advance_paid or Decimal('0')) > 0)
-    ):
+    ) and not order.awaiting_payment_verification and order.total_paid >= (order.advance_amount or 0):
         order.status = OrderStatus.CONFIRMED
         if not order.confirmed_at:
             order.confirmed_at = datetime.utcnow()
