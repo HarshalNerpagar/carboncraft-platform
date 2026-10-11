@@ -242,6 +242,8 @@ async def manual_start(db, conv, session, cfg, token, *, actor_id=None, now_at=N
         return False  # Completed, rejected and ambiguous attempts are idempotent too.
     if prior.get('status') in {'sending', 'unknown'}:
         raise HTTPException(409, 'Another manual send is in progress or needs delivery review.')
+    if await _dispatch_state(db, session, at):
+        raise HTTPException(409, 'Another customer message is sending or needs delivery review.')
     await takeover(db, conv, session, cfg, actor_id=actor_id, reason='manual_send', now_at=at)
     current = state(session)
     latest = await _latest_customer(db, conv)
@@ -305,6 +307,10 @@ async def _dispatch_state(db, session, at=None):
     """A live dispatch is briefly busy; an uncertain one needs reconciliation."""
     from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
     at, busy = at or utcnow(), False
+    from app.services.order_payment_continuation import active_send
+    post_payment = await active_send(db, session.conversation_id)
+    if post_payment:
+        return 'unknown' if post_payment == 'unknown' else 'busy'
     outputs = await db.execute(select(Outbound.status, Run.leased_until)
         .join(Run, Run.id == Outbound.run_id).where(Run.session_id == session.id,
             Outbound.status.in_(['attempting', 'unknown'])))

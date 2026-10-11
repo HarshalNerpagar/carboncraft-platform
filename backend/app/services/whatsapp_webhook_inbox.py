@@ -109,3 +109,10 @@ async def recover_whatsapp_webhooks_task(ctx):
             await enqueue("process_whatsapp_webhook_task", None, receipt_id)
         except Exception:
             logger.warning("Webhook recovery enqueue unavailable", receipt_id=receipt_id)
+
+    # Billing continuation cannot prevent incoming webhook recovery.
+    try:
+        from app.services.order_payment_continuation import recover
+        await recover(ctx)
+    except Exception as exc:
+        logger.error("Post-payment recovery needs review", error_type=type(exc).__name__)

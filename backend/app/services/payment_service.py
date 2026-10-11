@@ -1121,6 +1121,7 @@ Thank you for choosing CarbonCraft! 🙏"""
         self,
         payment_id: uuid.UUID,
         admin_id: uuid.UUID,
+        proof_attachment_id: Optional[uuid.UUID] = None,
     ) -> Payment:
         """
         Supervisor verifies a PENDING manual payment after checking the proof
@@ -1128,10 +1129,14 @@ Thank you for choosing CarbonCraft! 🙏"""
         who verified, and moves the order out of the PENDING verification queue
         into the live pipeline. Idempotent (re-verifying is a no-op).
         """
-        payment = await self.get_payment(payment_id)
-        if not payment:
+        initial = await self.get_payment(payment_id)
+        if not initial:
             raise ValueError(f"Payment {payment_id} not found")
-        order = await self._get_order(payment.order_id)
+        # Serialize verification and refunds; duplicate approvals cannot credit twice.
+        order = await self.db.scalar(select(Order).where(Order.id == initial.order_id)
+            .with_for_update().execution_options(populate_existing=True))
+        payment = await self.db.scalar(select(Payment).where(Payment.id == payment_id)
+            .with_for_update().execution_options(populate_existing=True))
         if not order:
             raise ValueError(f"Order {payment.order_id} not found")
 
@@ -1139,9 +1144,13 @@ Thank you for choosing CarbonCraft! 🙏"""
         if payment.status == TransactionStatus.SUCCESS and payment.verified_at is not None:
             return payment
 
+        if payment.status != TransactionStatus.PENDING or payment.payment_type == PaymentType.REFUND:
+            raise ValueError("Only a pending received payment can be verified")
         payment.status = TransactionStatus.SUCCESS
         payment.verified_at = datetime.utcnow()
         payment.verified_amount = payment.amount
+        payment.gateway_response = {**(payment.gateway_response or {}),
+            'verification_source': 'supervisor_bank_receipt', 'verified_by': str(admin_id)}
 
         if payment.payment_type == PaymentType.FULL:
             order.payment_status = PaymentStatus.FULLY_PAID
@@ -1171,6 +1180,8 @@ Thank you for choosing CarbonCraft! 🙏"""
             else:
                 order.status = OrderStatus.ADVANCE_RECEIVED
 
+        from app.services.order_payment_continuation import schedule
+        await schedule(self.db, order, payment, admin_id, proof_attachment_id=proof_attachment_id)
         await self.db.commit()
         await self.db.refresh(payment)
 

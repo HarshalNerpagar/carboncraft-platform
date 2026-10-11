@@ -103,6 +103,9 @@ async def process_message_statuses(statuses: List[WhatsAppStatusUpdate], phone_n
                 channel_id = channels[0]
         for status in statuses:
             try:
+                from app.services.order_payment_continuation import record_receipt as post_payment_receipt
+                await post_payment_receipt(db,status.id,status.status,
+                    opaque=status.biz_opaque_callback_data,channel_id=channel_id)
                 from app.services.shiprocket_pickup_notifications import record_receipt as pickup_receipt
                 await pickup_receipt(db, status.id, status.status,
                     opaque=status.biz_opaque_callback_data, channel_id=channel_id)

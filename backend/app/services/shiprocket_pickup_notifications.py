@@ -135,12 +135,13 @@ async def context(db, intent):
         return None, 'conversation_closed'
     if session and (session.status == 'stopped' or (session.handback_state or {}).get('reason') == 'customer_stop'):
         return None, 'stopped'
-    if session and (session.owner not in {'pilot', 'legacy'} or session.status != 'active'):
-        return None, 'human_owned'
-    if not session and conv.assigned_to_id:
-        return None, 'human_owned'
+    if ((session and (session.owner not in {'pilot', 'legacy'} or session.status != 'active'))
+        or (not session and conv.assigned_to_id)):
+        from app.services.order_payment_continuation import pickup_transaction_authorized
+        if not await pickup_transaction_authorized(db,order,conv,session):
+            return None, 'human_owned'
     legacy = await db.scalar(select(QualificationSession).where(QualificationSession.conversation_id == conv.id))
-    if legacy and legacy.status == 'stopped':
+    if legacy and (legacy.status == 'stopped' or (legacy.state or {}).get('human_requested')):
         return None, 'stopped'
     if session:
         from app.services.customer_pilot_staff_control import dispatch_pending

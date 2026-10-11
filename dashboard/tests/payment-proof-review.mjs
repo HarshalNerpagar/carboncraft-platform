@@ -17,11 +17,11 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await page.routeWebSocket(/.*/,()=>{});
   const brand={id:'brand',slug:'carboncraft',name:'CarbonCraft'},customer={id:'customer',name:'Receipt test',phone:'+910000000000'};
-  let reviewed=false; const listStatuses=[];
+  let reviewed=false, followupStatus="queued"; const listStatuses=[];
   const order=()=>({id:'order',order_number:'CC-SYNTHETIC',status:reviewed?'advance_received':'pending',payment_status:reviewed?'advance_paid':'pending',brand,customer,customer_id:customer.id,
    amount:'3999',subtotal:'3999',discount:'0',advance_amount:'500',advance_paid:reviewed?'500':'0',balance_paid:'0',balance_amount:reviewed?'3499':'3999',balance_due:reviewed?'3499':'3999',card_type:'gold',service_type:'full_service',
    created_at:'2026-10-10T16:40:00Z',updated_at:'2026-10-10T16:42:00Z',needs_payment_verification:!reviewed,payment_screenshot_verification_needed:!reviewed,has_payment_proof:true,
-   payment_proof_attachment_id:'proof',payment_proof_received_at:'2026-10-10T16:42:08Z',is_priority:false});
+   post_payment_followup:reviewed?{status:followupStatus,reason:null,confirmation_sent:followupStatus==='complete',details_sent:followupStatus==='complete'}:null, payment_proof_attachment_id:'proof',payment_proof_received_at:'2026-10-10T16:42:08Z',is_priority:false});
   await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url()),path=url.pathname;
    if(path.startsWith('/admin')){
@@ -60,6 +60,10 @@ try{
   await page.getByRole('button',{name:'Verify bank receipt',exact:true}).click();
   await until(async()=>!(await title.count()));
   assert.deepEqual(writes,[{proof_attachment_id:'proof'}]);
+  await page.getByText('Payment verified. Sending the confirmation and required next steps automatically.',{exact:true}).waitFor();
+  followupStatus='complete';
+  await page.reload();
+  await page.getByText('Payment confirmation and required next-step messages have been sent.',{exact:true}).waitFor();
   await page.getByText('Advance received. Awaiting customer card details.',{exact:true}).waitFor();
   assert.ok(await page.getByText('Advance received',{exact:true}).count()>=2, 'Verified advance has correct list and detail labels');
   assert.equal(await page.getByRole('button',{name:'Mark as Confirmed',exact:true}).count(),0,'Do not manufacture completed customer details');

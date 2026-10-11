@@ -20,6 +20,9 @@ def control_current(row, conv, session):
 
 
 async def dispatch_pending(db, session, *, excluding=None):
+    from app.services.order_payment_continuation import active_send
+    if await active_send(db, session.conversation_id):
+        return True
     query = select(Entry).where(Entry.session_id == session.id,
         Entry.status.in_(['sending', 'executing', 'unknown', 'action_review_needed']))
     if excluding:

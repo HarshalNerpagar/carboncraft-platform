@@ -173,6 +173,13 @@ export interface Order {
   payment_screenshot_verification_needed?: boolean;
   payment_proof_attachment_id?: string | null;
   payment_proof_received_at?: string | null;
+  pickup_requested?: boolean;
+  post_payment_followup?: {
+    status: string;
+    reason?: string | null;
+    confirmation_sent: boolean;
+    details_sent: boolean;
+  } | null;
   estimated_delivery: string | null;
   shipped_at: string | null;
   delivered_at: string | null;

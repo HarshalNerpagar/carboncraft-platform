@@ -18,6 +18,7 @@ from app.services.dtdc_service import process_dtdc_task
 from app.services.greeting_sequence import send_greeting_designs_task
 from app.queue.tasks import (
     ping_task,
+    continue_verified_payment_task,
     process_whatsapp_webhook_task,
     process_instagram_webhook_task,
     process_logistics_tracking_task,
@@ -77,6 +78,7 @@ class WorkerSettings:
         recover_qualification_task,
         send_greeting_designs_task,
         ping_task,
+        continue_verified_payment_task,
         process_whatsapp_webhook_task,
         process_instagram_webhook_task,
         process_logistics_tracking_task,

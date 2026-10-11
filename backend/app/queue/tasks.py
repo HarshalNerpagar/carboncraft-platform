@@ -13,6 +13,14 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 
+async def continue_verified_payment_task(ctx, payment_id: str):
+    from uuid import UUID
+    from app.core.database import async_session_maker
+    from app.services.order_payment_continuation import process
+    async with async_session_maker() as db:
+        await process(db, UUID(payment_id))
+
+
 async def ping_task(ctx) -> str:
     """Plumbing health check: proves enqueue -> worker execution works end-to-end."""
     import redis.asyncio as aioredis
@@ -63,6 +71,16 @@ async def _process_whatsapp_webhook_body(ctx, body: dict) -> None:
         await process_incoming_messages(payload=payload, message_pairs=message_pairs)
 
     if statuses:
+        from app.services.order_payment_continuation import PREFIX, record_receipt
+        from app.core.database import async_session_maker
+        from app.models import Channel
+        from sqlalchemy import select
+        for receipt, phone_id in payload.get_statuses_with_phone_number_id():
+            if isinstance(receipt.biz_opaque_callback_data,str) and receipt.biz_opaque_callback_data.startswith(PREFIX):
+                async with async_session_maker() as db:
+                    channel_id = await db.scalar(select(Channel.id).where(Channel.phone_number_id==phone_id))
+                    await record_receipt(db,receipt.id,receipt.status,
+                        opaque=receipt.biz_opaque_callback_data,channel_id=channel_id)
         # Delivery receipts (delivered/read/failed) -> ticks on stored messages.
         # Idempotent (first receipt wins), so arq's at-least-once delivery is safe.
         grouped = {}

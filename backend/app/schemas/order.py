@@ -236,6 +236,7 @@ class OrderResponse(BaseModel):
     payment_screenshot_verification_needed: bool = False
     payment_proof_attachment_id: Optional[UUID] = None
     payment_proof_received_at: Optional[datetime] = None
+    post_payment_followup: Optional[dict] = None
 
     # Pricing
     subtotal: Decimal

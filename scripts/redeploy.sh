@@ -30,6 +30,7 @@ if [ "$SERVICE" = "backend" ] || [ "$SERVICE" = "queue-worker" ] || [ "$SERVICE"
   python3 scripts/check-release-schema.py "$RELEASE_IMAGE"
   python3 scripts/check-release-checkout.py "$RELEASE_IMAGE"
   python3 scripts/check-release-whatsapp-inbox.py "$RELEASE_IMAGE"
+  python3 scripts/check-release-post-payment.py "$RELEASE_IMAGE"
 fi
 
 echo "==> Recreating ${SERVICE} ..."

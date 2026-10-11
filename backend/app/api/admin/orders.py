@@ -53,6 +53,7 @@ from app.schemas.order import (
     OrderUpdate,
 )
 from app.schemas.shipment import ShipmentSummary
+from app.services.order_payment_continuation import summary as payment_followup_summary
 from app.services.order_service import OrderService
 from app.services.order_validation_service import (
     OrderValidationError,
@@ -232,6 +233,8 @@ def _order_to_response(order) -> OrderResponse:
         payment_screenshot_verification_needed=bool(order.payment_screenshot_verification_needed) and order.status not in (OrderStatus.CANCELLED,OrderStatus.REFUNDED),
         payment_proof_attachment_id=getattr(_latest_payment_proof(order), 'id', None),
         payment_proof_received_at=getattr(_latest_payment_proof(order), 'uploaded_at', None),
+        post_payment_followup=payment_followup_summary(
+            order.__dict__.get('payments', [])),
         subtotal=order.subtotal,
         discount=order.discount,
         amount=order.amount,
@@ -1560,6 +1563,14 @@ async def verify_order_payment(
         None,
     )
     if pending is None:
+        proof_id = evidence.proof_attachment_id if evidence else None
+        if proof_id:
+            from app.models.order_attachment import OrderAttachment
+            proof = await db.get(OrderAttachment, proof_id)
+            if (proof and proof.order_id == order.id and proof.is_payment_proof
+                and proof.payment_proof_reviewed_at
+                and any((p.gateway_response or {}).get('post_payment_followup') for p in (order.payments or []))):
+                return _order_to_response(order)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No pending payment to verify for this order",
@@ -1571,7 +1582,13 @@ async def verify_order_payment(
         selected=await db.get(OrderAttachment,selected_id)
         if not selected or selected.order_id!=order.id or not selected.is_payment_proof:
             raise HTTPException(409,'Select a payment screenshot belonging to this order')
-    await PaymentService(db).verify_payment(pending.id, current_agent.id)
+    await PaymentService(db).verify_payment(pending.id, current_agent.id, proof_attachment_id=selected_id)
+    # Wake the durable event after accounting commits. Recovery also polls it.
+    try:
+        from app.queue.client import enqueue
+        await enqueue("continue_verified_payment_task", str(pending.id))
+    except Exception:
+        logger.warning("Verified-payment continuation will use durable recovery", order_id=str(order_id))
     if selected_id:
         from app.services.order_payment_proofs import mark_reviewed
         await mark_reviewed(db,order_id,attachment_id=selected_id)

@@ -388,6 +388,34 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {order.post_payment_followup && (
+            <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-900">
+              <p className="font-medium">After-payment next steps</p>
+              <p className="mt-1">
+                {order.post_payment_followup.status === 'complete'
+                  ? 'Payment confirmation and required next-step messages have been sent.'
+                  : ['queued', 'sending'].includes(order.post_payment_followup.status)
+                    ? 'Payment verified. Sending the confirmation and required next steps automatically.'
+                    : ({
+                        customer_window_closed: 'The chat reply window is closed. A new customer message or an approved template is needed for the next steps.',
+                        customer_human_only_or_stop: 'The customer requested a person or stopped messages. Please handle the next steps manually.',
+                        another_send_pending: 'Another message is sending or needs a delivery check. The next steps will wait.',
+                        required_advance_not_verified: 'Check the required advance and recorded funds before continuing.',
+                        existing_form_delivery_review: 'Check delivery of the existing details form before sending it again.',
+                        delivery_needs_review: 'Check the previous message delivery before retrying.',
+                        provider_rejected: 'WhatsApp rejected the next-step message. Please review the delivery error.',
+                        provider_delivery_failed: 'WhatsApp could not deliver the next-step message. Please review it.',
+                        chat_binding_unavailable: 'Link this order to the correct WhatsApp chat to continue.',
+                        sender_or_recipient_unavailable: 'Check the connected WhatsApp channel and customer contact.',
+                        order_review_required: 'This order needs review before the next steps can be sent.',
+                        form_guard_unavailable: 'The details form is waiting for a delivery check. It will retry automatically.',
+                      }[order.post_payment_followup.reason || ''] || 'Review this order and chat before continuing the next steps.')}
+              </p>
+              {order.pickup_requested && <p className="mt-1 text-xs text-blue-700">
+                Pickup follows customer address confirmation and courier verification. The PDF label and packing instructions are sent after collection is scheduled.
+              </p>}
+            </div>
+          )}
           {order.status === 'advance_received' && !order.card_details_submitted_at && (
             <p className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-sm text-emerald-800">
               Advance received. Awaiting customer card details.
@@ -405,6 +433,7 @@ export default function OrderDetails({ orderId, onClose }: OrderDetailsProps) {
                     <p className="font-semibold text-amber-900">{order.payment_screenshot_verification_needed ? 'Payment screenshot · verification needed' : 'Payment verification needed'}</p>
                     <p className="text-sm text-amber-700 mt-0.5">
                       Check the receipt in your bank before confirming payment.
+                      Verification also starts the payment confirmation and required next steps automatically.
                       {order.advance_amount ? ` Requested advance: ${formatCurrency(parseAmount(order.advance_amount))}.` : ''}
                     </p>
                     <p className="text-xs text-amber-600 mt-1">
