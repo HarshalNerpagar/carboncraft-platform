@@ -616,6 +616,10 @@ async def payment_dispatch_blocker(db, conv, session, run, payload, *, expected_
         or order.shipping_country != 'IN'
         or (not qr and bool(payload.get('_hosted_payment')) != (metadata.get('mechanism') == 'hosted_link'))):
         return 'payment_mechanism_changed'
+    if metadata.get('order_advance'):
+        if order.flagged_for_review: return 'order_requires_review'
+        from app.services.customer_pilot_order_advance import dispatch_blocker
+        return await dispatch_blocker(db, conv, session, payment, order)
     probe = binding.get('receipt_probe') is True
     if probe:
         if (run.proposal.get('_source') != 'founder_receipt_probe' or binding.get('quote_run_id') != str(run.id)

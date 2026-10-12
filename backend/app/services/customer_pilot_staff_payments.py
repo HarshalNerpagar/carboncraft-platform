@@ -59,7 +59,14 @@ async def context(db, conv, session):
         Message.sender_type == SenderType.CUSTOMER, Message.created_at > cutoff,
         Message.created_at <= trigger.created_at).order_by(Message.created_at, Message.id).limit(31)))
     quote = await latest_sent_quote(db, session, before=burst[0].created_at if burst else trigger.created_at)
-    return await evidence_context(db, conv, session, quote, burst, seller)
+    evidence = await evidence_context(db, conv, session, quote, burst, seller)
+    if not quote:
+        from app.services.customer_pilot_order_advance import context as order_context
+        stored = await order_context(db, conv)
+        if stored:
+            evidence = {**evidence, 'decision_allowed': True, 'reason': None,
+                'blocker_message': None, 'existing_order_advance': stored}
+    return evidence
 
 
 async def binding(db, conv, session, decision):
@@ -101,6 +108,10 @@ async def preview(db, conv, action, *, payment_decision=None):
         reject('The native WhatsApp advance connection needs a setup check.')
     if not session or not customer or not customer.phone:
         reject('The customer or conversation is unavailable for this request.')
+    current_context = await context(db, conv, session)
+    if current_context.get('existing_order_advance', {}).get('allowed'):
+        from app.services.customer_pilot_order_advance import preview as order_preview
+        return await order_preview(db, conv, session, cfg, action)
     source, evidence = await binding(db, conv, session, payment_decision)
     quote = compute_quote(QuoteSpec.model_validate(source['spec']))
     if quote.spec.payment_plan not in {'advance', 'cod'}:
@@ -142,9 +153,13 @@ async def execute(db, conv, session, cfg, row, actor, action):
     fresh = await preview(db, conv, action, payment_decision=row.result.get('payment_decision'))
     if fresh != row.result['action_preview']:
         reject('The quote, customer or payment state changed. Ask Mira for a fresh task review.')
-    source = await db.get(Run, UUID(fresh['quote_run_id']))
-    prepared = {'quote': fresh['quote_spec'], 'address': None, 'mechanism': fresh.get('mechanism', 'native')}
-    payload, notice = await payments.create_payment_request(db, cfg, conv, session, source, source, prepared)
+    if fresh.get('source') == 'saved_order_terms':
+        from app.services.customer_pilot_order_advance import reserve
+        payload, notice = await reserve(db, conv, session, cfg, row), None
+    else:
+        source = await db.get(Run, UUID(fresh['quote_run_id']))
+        prepared = {'quote': fresh['quote_spec'], 'address': None, 'mechanism': fresh.get('mechanism', 'native')}
+        payload, notice = await payments.create_payment_request(db, cfg, conv, session, source, source, prepared)
     if not payload:
         reject(notice or 'The advance request needs a fresh review. Nothing was sent.')
     from app.services.customer_pilot_staff_control import begin_action
@@ -189,7 +204,8 @@ async def dispatch(db, cid, actor_id, identifier):
         payload = outgoing[index]
         payment = await db.get(Payment, UUID(row.result['payment_id']), populate_existing=True)
         order = await db.get(Order, payment.order_id, populate_existing=True)
-        source = await db.get(Run, UUID(row.result['action_preview']['quote_run_id']))
+        source_id = row.result['action_preview'].get('quote_run_id')
+        source = await db.get(Run, UUID(source_id)) if source_id else None
         if (not await allowed(db, conv, session, cfg, row, actor, payment, order)
             or await payments.payment_dispatch_blocker(db, conv, session, source, payload, expected_state='prepared')):
             return await finish(db, conv, row, payload, step, 'blocked', index=index)
@@ -286,11 +302,11 @@ async def allowed(db, conv, session, cfg, row, actor, payment, order):
         and session.revision == row.result['executed_revision'] and conv.status != ConversationStatus.CLOSED
         and staff.window_open(conv) and await staff.current(db, row, conv, session, cfg)
         and await pilot.scoped(db, cfg, conv) and payments.payment_dispatch_enabled(cfg, row.result['_payment_payload'])
-        and channel and channel.is_active and str(channel.id) == reviewed['channel_id']
+        and channel and channel.is_active and str(channel.id) == reviewed.get('channel_id')
         and (reviewed.get('mechanism', 'native') != 'native' or (
             (cfg.get('native_payment') or {}).get('phone_number_id') == channel.phone_number_id
             and (cfg.get('native_payment') or {}).get('configuration_name') == reviewed['configuration_name']))
-        and customer and customer.phone and to_wa_send_number(customer.phone) == reviewed['recipient']
+        and customer and customer.phone and to_wa_send_number(customer.phone) == reviewed.get('recipient')
         and payment.status == TransactionStatus.PENDING and not payment.verified_at and order.total_paid == 0
         and payment.amount == Decimal(reviewed['amount_inr']) and payment.currency == 'INR'
         and payment.order_id == order.id and str(payment.id) == row.result['_payment_payload']['_payment_id']

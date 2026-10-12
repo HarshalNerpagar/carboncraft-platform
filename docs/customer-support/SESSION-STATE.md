@@ -1,3 +1,5 @@
+Latest payment repair: [saved-order advance authority](STORED-ORDER-ADVANCE-2026-10-13.md), deployed 13 October. Private QR requests can use approved saved custom-order totals/advances without a standard calculator quote. The reported ₹2,000 QR and separate text both have real delivered receipts; original order retained and bank verification remains pending. Final 66 checks passed.
+
 # Automatic post-payment continuation — 11 October 2026
 
 Implemented `f72f08e`; completed secure-details handoff `7ce476a`; initial

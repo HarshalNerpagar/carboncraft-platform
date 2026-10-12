@@ -20,7 +20,7 @@ from app.models.payment import Payment, TransactionStatus
 
 CAPABILITIES = {
     'link_order': 'Link one existing same-brand order to this WhatsApp customer after admin ownership review. Preserves payments, addresses and all other orders; sends no message.',
-    'send_advance_request': 'Prepare and send the agreed advance using the configured method: QR image then separate text by default, provider alternatives on explicit request.',
+    'send_advance_request': 'Send advance: QR image then separate text. With staff_payment_context.existing_order_advance.allowed, set its order_number, all amount/order_terms/payment_decision fields null; saved order total and advance are authoritative, including custom or website terms. Do not substitute create_order/update_order_terms for a request to send payment. Otherwise use bound quote consent. Provider alternatives require explicit request.',
     'record_qr_advance': 'Record an admin-verified first QR advance on an existing order, confirm it and send its details form.',
     'send_order_details': 'Send the secure card and address form for a verified order.',
     'add_pickup': 'Add one ₹400 pickup to an existing full-service order and notify the customer.',

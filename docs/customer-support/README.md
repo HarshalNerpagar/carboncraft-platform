@@ -1,3 +1,5 @@
+Latest payment repair: [saved-order advance authority](STORED-ORDER-ADVANCE-2026-10-13.md), deployed 13 October. Private QR requests can use approved saved custom-order totals/advances without a standard calculator quote. The reported ₹2,000 QR and separate text both have real delivered receipts; original order retained and bank verification remains pending. Final 66 checks passed.
+
 Latest post-payment release: [automatic bank-verification continuation](POST-PAYMENT-CONTINUATION-2026-10-11.md), deployed 11 October with the complete secure-details handoff at 22:06:59 IST. Verification starts confirmation, required forms and the established pickup/label phases without another Mira prompt.
 
 Latest dashboard repair: [verified advance status display](ORDER-STATUS-DISPLAY-2026-10-11.md), deployed 11 October at 20:00:20 IST. Paid advances awaiting customer details now show their actual Advance received state; shared labels cover every backend fulfillment status.
