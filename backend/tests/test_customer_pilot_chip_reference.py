@@ -70,10 +70,12 @@ def test_customer_and_private_policies_fit_worker_input_limit():
     from app.services.customer_pilot import SYSTEM_PROMPT, business_memory
     from app.services.customer_pilot_collaboration import PRIVATE_POLICY
     from app.services.customer_pilot_learning import prepare_context
-    from app.services.customer_pilot_prompt import inference_payload, CONTEXT_MARKER
+    from app.services.customer_pilot_prompt import inference_payload, CONTEXT_MARKER, private_base_policy
     data=prepare_context({'business_memory':business_memory(), 'conversation':[]})
-    for suffix in ('', PRIVATE_POLICY):
-        job=inference_payload(SYSTEM_PROMPT+suffix+CONTEXT_MARKER+json.dumps(data),[],{},'gpt-6-astra')
+    # Staff jobs send private_base_policy(SYSTEM_PROMPT)+PRIVATE_POLICY, not the
+    # full customer policy plus PRIVATE_POLICY (customer_pilot_collaboration.py).
+    for policy in (SYSTEM_PROMPT, private_base_policy(SYSTEM_PROMPT)+PRIVATE_POLICY):
+        job=inference_payload(policy+CONTEXT_MARKER+json.dumps(data),[],{},'gpt-6-astra')
         # The deployed subscription worker rejects larger developer policies.
         assert len(job['developer_instructions'].encode('utf-8')) <= 60_000
 
