@@ -59,6 +59,13 @@ class WatchdogSettings(BaseSettings):
         description="WhatsApp Business Phone Number ID",
     )
 
+    # Free-form text is only delivered inside the 24-hour service window; every
+    # alert since at least 2026-10-19 failed with 131047 while logged as sent.
+    whatsapp_alert_template: Optional[str] = Field(
+        default="ops_alert_v1",
+        description="Approved UTILITY template for alerts; empty disables",
+    )
+
     admin_phone_numbers: str = Field(
         default="918149804558",
         description="Comma-separated admin phone numbers for alerts",

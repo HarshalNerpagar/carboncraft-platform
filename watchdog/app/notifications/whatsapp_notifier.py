@@ -1,5 +1,6 @@
 """WhatsApp notification system using WhatsApp Cloud API."""
 
+import re
 from typing import List, Optional
 
 import httpx
@@ -25,6 +26,7 @@ class WhatsAppNotifier:
         access_token: str,
         phone_number_id: str,
         admin_phones: List[str],
+        template_name: Optional[str] = None,
     ):
         """
         Initialize WhatsApp notifier.
@@ -38,6 +40,7 @@ class WhatsAppNotifier:
         self.phone_number_id = phone_number_id
         self.admin_phones = admin_phones
         self.base_url = f"{self.API_BASE}/{phone_number_id}/messages"
+        self.template_name = template_name or None
 
     async def send_critical_alert(
         self,
@@ -172,9 +175,50 @@ _CarbonCraft Watchdog - 24h Report_"""
             return await self._send_message(self.admin_phones[0], message)
         return False
 
+    @staticmethod
+    def _flat(value: str, limit: int) -> str:
+        # Template parameters may not contain newlines, tabs or 4+ spaces.
+        value = re.sub(r"\s+", " ", value.replace("*", "").replace("_", " ")).strip()
+        return (value[: limit - 1] + "\u2026") if len(value) > limit else value
+
     async def _send_message(self, to: str, message: str) -> bool:
+        """Deliver via the approved template, falling back to window-bound text."""
+        if self.template_name:
+            lines = [line for line in message.splitlines() if line.strip()]
+            title = self._flat(lines[0] if lines else "Alert", 120)
+            details = self._flat(" ".join(lines[1:]) or title, 700)
+            if await self._send_template(to, title, details):
+                return True
+        return await self._send_text(to, message)
+
+    async def _send_template(self, to: str, title: str, details: str) -> bool:
+        payload = {
+            "messaging_product": "whatsapp", "recipient_type": "individual",
+            "to": to.lstrip("+").strip(), "type": "template",
+            "template": {"name": self.template_name, "language": {"code": "en"},
+                         "components": [{"type": "body", "parameters": [
+                             {"type": "text", "text": title}, {"type": "text", "text": details}]}]},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(self.base_url, json=payload, headers={
+                    "Authorization": f"Bearer {self.access_token}", "Content-Type": "application/json"})
+        except httpx.HTTPError as exc:
+            logger.error("WhatsApp template send failed", error=str(exc))
+            return False
+        if response.status_code == 200:
+            msg_id = response.json().get("messages", [{}])[0].get("id", "unknown")
+            logger.info("WhatsApp alert template accepted", to=to[-4:], message_id=msg_id,
+                        template=self.template_name)
+            return True
+        # Commonly 132001 while the template is still pending approval.
+        logger.warning("WhatsApp template rejected; falling back to text",
+                       status=response.status_code, response=response.text[:200])
+        return False
+
+    async def _send_text(self, to: str, message: str) -> bool:
         """
-        Send a WhatsApp message.
+        Send a WhatsApp text message. Only delivered inside the 24-hour window.
 
         Args:
             to: Recipient phone number
@@ -212,8 +256,10 @@ _CarbonCraft Watchdog - 24h Report_"""
             if response.status_code == 200:
                 data = response.json()
                 msg_id = data.get("messages", [{}])[0].get("id", "unknown")
+                # Accepted is not delivered: outside the 24-hour window Meta
+                # still returns an id, then fails with 131047.
                 logger.info(
-                    "WhatsApp message sent",
+                    "WhatsApp text accepted",
                     to=to_clean[-4:],  # Log only last 4 digits
                     message_id=msg_id,
                 )

@@ -32,7 +32,7 @@ class LevelThreeEscalator:
     - Issues persist despite auto-healing attempts
     """
 
-    def __init__(self, notifier: "WhatsAppNotifier"):
+    def __init__(self, notifier: "WhatsAppNotifier", manager=None):
         """
         Initialize Level 3 escalator.
 
@@ -40,6 +40,9 @@ class LevelThreeEscalator:
             notifier: WhatsApp notifier for sending alerts
         """
         self.notifier = notifier
+        # Escalations used to call the notifier directly, bypassing the
+        # cooldown and hourly cap, so one condition alerted every check.
+        self.manager = manager
 
     async def escalate(
         self,
@@ -68,11 +71,22 @@ class LevelThreeEscalator:
             message = self._build_alert_message(issue, healing_history)
 
             # Send alert via WhatsApp
-            success = await self.notifier.send_critical_alert(
-                title=f"Infrastructure Alert: {issue.component}",
-                message=message,
-                issue=issue,
-            )
+            title = f"Infrastructure Alert: {issue.component}"
+            if self.manager is not None:
+                success = await self.manager.send_escalation(issue, title, message)
+                if success is None:
+                    return LevelThreeResult(
+                        success=True,
+                        action_taken="Escalation already sent; in cooldown",
+                        output="Suppressed duplicate alert",
+                        next_action="Awaiting human intervention",
+                    )
+            else:
+                success = await self.notifier.send_critical_alert(
+                    title=title,
+                    message=message,
+                    issue=issue,
+                )
 
             if success:
                 return LevelThreeResult(

@@ -109,6 +109,7 @@ notifier = WhatsAppNotifier(
     access_token=settings.whatsapp_token or "",
     phone_number_id=settings.whatsapp_phone_number_id or "",
     admin_phones=settings.admin_phones_list,
+    template_name=settings.whatsapp_alert_template,
 )
 notification_manager = NotificationManager(
     notifier=notifier,
@@ -126,7 +127,7 @@ level_two = LevelTwoHealer(
     work_dir=settings.claude_work_dir,
     timeout_seconds=settings.claude_timeout_seconds,
 )
-level_three = LevelThreeEscalator(notifier=notifier)
+level_three = LevelThreeEscalator(notifier=notifier, manager=notification_manager)
 
 healing_engine = HealingEngine(
     level_one=level_one,

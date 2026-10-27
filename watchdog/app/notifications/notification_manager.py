@@ -41,6 +41,10 @@ class NotificationManager:
 
         # Track sent alerts: issue_key -> last_sent_time
         self._sent_alerts: Dict[str, datetime] = {}
+        # A persistent condition backs off 15m, 30m, 1h ... up to 12h rather than
+        # repeating every check: a week at 91% disk sent ~1,400 identical alerts.
+        self._repeats: Dict[str, int] = {}
+        self.max_cooldown = timedelta(hours=12)
 
         # Hourly counter
         self._hour_count: int = 0
@@ -106,8 +110,12 @@ class NotificationManager:
         last_sent = self._sent_alerts.get(issue_key)
         if last_sent:
             elapsed = now - last_sent
-            if elapsed < self.cooldown:
-                remaining = self.cooldown - elapsed
+            if elapsed > timedelta(hours=24):
+                # Quiet for a day: a recurrence is a new episode.
+                self._repeats.pop(issue_key, None)
+            cooldown = min(self.cooldown * (2 ** self._repeats.get(issue_key, 0)), self.max_cooldown)
+            if elapsed < cooldown:
+                remaining = cooldown - elapsed
                 logger.debug(
                     "Alert in cooldown",
                     issue_key=issue_key,
@@ -141,9 +149,7 @@ class NotificationManager:
         )
 
         if success:
-            self._sent_alerts[issue_key] = datetime.now(timezone.utc)
-            self._hour_count += 1
-            self._daily_stats["alerts_sent"] += 1
+            self._record_sent(issue_key)
             logger.info(
                 "Alert sent",
                 issue_key=issue_key,
@@ -152,6 +158,25 @@ class NotificationManager:
         else:
             logger.error("Failed to send alert", issue_key=issue_key)
 
+        return success
+
+    def _record_sent(self, issue_key: str) -> None:
+        if issue_key in self._sent_alerts:
+            self._repeats[issue_key] = self._repeats.get(issue_key, 0) + 1
+        self._sent_alerts[issue_key] = datetime.now(timezone.utc)
+        self._hour_count += 1
+        self._daily_stats["alerts_sent"] += 1
+
+    async def send_escalation(self, issue: Issue, title: str, message: str) -> Optional[bool]:
+        """Level 3 escalation under the same cooldown; None when suppressed."""
+        self._reset_daily_stats()
+        issue_key = self._get_issue_key(issue)
+        if not self._can_send(issue_key):
+            self._daily_stats["alerts_suppressed"] += 1
+            return None
+        success = await self.notifier.send_critical_alert(title=title, message=message, issue=issue)
+        if success:
+            self._record_sent(issue_key)
         return success
 
     async def send_warning(self, issue: Issue) -> bool:
@@ -201,6 +226,7 @@ class NotificationManager:
         issue_key = f"{component}:{issue_type}"
         if issue_key in self._sent_alerts:
             del self._sent_alerts[issue_key]
+        self._repeats.pop(issue_key, None)
 
         success = await self.notifier.send_recovery_notification(
             component=component,
@@ -257,3 +283,4 @@ Dashboard: https://dashboard.carboncraft.in"""
         if issue_key in self._sent_alerts:
             del self._sent_alerts[issue_key]
             logger.debug("Cooldown cleared", issue_key=issue_key)
+        self._repeats.pop(issue_key, None)
