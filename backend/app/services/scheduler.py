@@ -272,6 +272,13 @@ def start_scheduler():
         id='mira_learning_review', name='Mira evidence review (approved cadence)',
         replace_existing=True, max_instances=1)
 
+    # Off until customer_pilot.reengage.enabled; a hard monthly budget is reserved
+    # before every template send, so overlapping runs cannot overspend.
+    from app.services.customer_pilot_reengage import scheduled_send as reengage_due
+    scheduler.add_job(reengage_due, 'interval', minutes=20,
+        id='mira_reengage', name='Mira budgeted re-engagement of quiet leads',
+        replace_existing=True, max_instances=1, coalesce=True)
+
     scheduler.start()
 
     jobs_info = [
