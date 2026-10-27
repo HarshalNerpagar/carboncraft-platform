@@ -44,6 +44,12 @@ LEAD_WINDOW = timedelta(days=7)
 CALLBACK_WINDOW = timedelta(days=7)
 STALE_AFTER = timedelta(days=7)           # backlog: tasks on chats quiet this long
 ACTIVITY_WINDOW = timedelta(hours=24)
+FOLLOWUP_TEXT = {
+    'consideration': 'Followed up on their open choice',
+    'silent_welcome': 'Nudged a new chat that went quiet',
+    'payment_help': 'Offered help with their payment',
+    'will_return_check': 'Checked back after they said they would return',
+}
 WORKER_STALE = timedelta(minutes=10)      # no heartbeat: treat Mira as offline
 WORKER_FRESH = timedelta(seconds=120)     # same freshness as fallback.fresh_ready
 QUOTA_LIMITED_PERCENT = 85
@@ -625,7 +631,7 @@ async def activity(db, cfg, at):
             .join(Session, Session.id == Followup.session_id).join(Conversation, Conversation.id == Session.conversation_id)
             .join(Customer, Customer.id == Conversation.customer_id)
             .where(*scope, Followup.status == 'sent', sent_at >= since).order_by(sent_at.desc()).limit(MAX_ACTIVITY)):
-        push(when, 'followup', cid, name, 'Follow-up sent' + (f" ({purpose.replace('_', ' ')})" if purpose else ''))
+        push(when, 'followup', cid, name, FOLLOWUP_TEXT.get(purpose, 'Followed up'))
     for e, name in await db.execute(select(Event, Customer.name).join(Conversation, Conversation.id == Event.conversation_id)
             .join(Customer, Customer.id == Conversation.customer_id)
             .where(*scope, Event.created_at >= since, or_(
