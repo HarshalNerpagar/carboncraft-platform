@@ -302,6 +302,13 @@ async def _silent_opening(db, session, source):
 
 
 async def _source_delivery(db, f):
+    if f.purpose == WILL_RETURN:
+        anchor = await _will_return_anchor(db, f)
+        if not anchor:
+            return 'source_unavailable'
+        if anchor.failed_at and not (anchor.delivered_at or anchor.read_at):
+            return 'source_delivery_failed'
+        return None if anchor.delivered_at or anchor.read_at else 'awaiting_source_delivery'
     ids = [f.source_run_id]
     if f.purpose == 'silent_welcome':
         guide = await db.scalar(select(Run.id).where(Run.session_id == f.session_id,
@@ -405,7 +412,10 @@ async def eligibility_reason(db, cfg, conv, session, f=None):
         # A genuine later inbound invalidates old deferral, never a sent follow-up.
         at = _time(state.get('last_inbound_at'))
         if state.get('reason') in {'declined', 'not_interested', 'staff_paused'} or not at or session.last_inbound_at <= at:
-            return 'customer_deferred_or_declined'
+            # The single check-in planned for "I'll come back" is the answer to
+            # that deferral, not a breach of it. Declines stay suppressed.
+            if not (f and f.purpose == WILL_RETURN and f.step == 1 and state.get('reason') == 'customer_will_return'):
+                return 'customer_deferred_or_declined'
     lead = session.lead or {}
     latest = lead.get('model_suggestion') or lead
     if latest.get('intent') in {'not_interested', 'support'}:
@@ -445,6 +455,53 @@ async def record_turn_completion(db, session, reason):
         session.outreach_state = {'reason': reason, 'at': pilot.now().isoformat(),
             'last_inbound_at': _iso(session.last_inbound_at)}
     await cancel(db, session)
+
+
+# "I'll confirm later" used to end outreach permanently: the reply was silence,
+# so nothing was planned, and the deferral then vetoed every later check-in. A
+# salesperson checks back once. This plans exactly one check-in inside the free
+# service window; the composer still decides at due time and may defer to a
+# time the customer named, or skip. Declined and not-interested are untouched.
+WILL_RETURN = 'will_return_check'
+WILL_RETURN_DELAY_HOURS = 4
+
+
+async def _will_return_anchor(db, f):
+    """Our latest text before the deferral: the reply the customer answered."""
+    source = await db.get(Run, f.source_run_id)
+    trigger = await db.get(Message, source.message_id) if source else None
+    if not trigger:
+        return None
+    return await db.scalar(select(Message).where(Message.conversation_id == trigger.conversation_id,
+        Message.sender_type == SenderType.AI, Message.message_type == MessageType.TEXT,
+        Message.created_at < trigger.created_at).order_by(Message.created_at.desc()).limit(1))
+
+
+async def plan_will_return(db, cfg, conv, session, run):
+    """Call after recording a customer_will_return turn completion; no commit."""
+    if not _enabled(cfg) or not run or not session.last_inbound_at:
+        return None
+    lead = session.lead or {}
+    latest = lead.get('model_suggestion') or lead
+    if latest.get('heat') not in {'hot', 'warm'} or latest.get('intent') not in {'buying', 'browsing'}:
+        return None
+    if session.owner != 'pilot' or session.status != 'active':
+        return None
+    if await db.scalar(select(Followup.id).where(Followup.source_run_id == run.id)):
+        return None
+    expiry = session.last_inbound_at + timedelta(hours=WINDOW_HOURS)
+    due = delivery_time(pilot.now(), WILL_RETURN_DELAY_HOURS)
+    if due >= expiry:
+        return None
+    key, _, _ = await _identity(db, conv)
+    f = Followup(id=uuid4(), session_id=session.id, source_run_id=run.id, policy_version=VERSION,
+        purpose=WILL_RETURN, episode_id=uuid4(), step=1, recipient_key=key, source_revision=session.revision,
+        due_at=due, expires_at=expiry, status='scheduled',
+        reason='The customer said they would come back. Check in once and make returning easy.')
+    if not await _will_return_anchor(db, f):
+        return None
+    db.add(f)
+    return f
 
 
 async def record_sales_intent(db, session, assessment):
@@ -829,13 +886,18 @@ async def enqueue_due(db, cfg):
         if not reserved:
             f.status, f.terminal_reason = 'skipped', 'recipient_cap'
             continue
-        ack = await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id).where(
-            Message.conversation_id == conv.id, Outbound.run_id == f.source_run_id, Outbound.status == 'sent',
-            or_(Outbound.payload['type'].astext == 'text',
-                and_(f.step > 1, Outbound.payload['_resource'].astext.in_(['design_catalogue', 'self_transfer'])),
-                and_(f.purpose == 'payment_help',
-                Outbound.payload['_payment_id'].astext.is_not(None))), Message.sender_type == SenderType.AI,
-            Message.id.not_in(select(Run.message_id))).order_by(Message.created_at.desc()).limit(1))
+        if f.purpose == WILL_RETURN:
+            ack = await _will_return_anchor(db, f)
+            if ack and await db.scalar(select(Run.id).where(Run.message_id == ack.id).limit(1)):
+                ack = None
+        else:
+            ack = await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id).where(
+                Message.conversation_id == conv.id, Outbound.run_id == f.source_run_id, Outbound.status == 'sent',
+                or_(Outbound.payload['type'].astext == 'text',
+                    and_(f.step > 1, Outbound.payload['_resource'].astext.in_(['design_catalogue', 'self_transfer'])),
+                    and_(f.purpose == 'payment_help',
+                    Outbound.payload['_payment_id'].astext.is_not(None))), Message.sender_type == SenderType.AI,
+                Message.id.not_in(select(Run.message_id))).order_by(Message.created_at.desc()).limit(1))
         if not ack:
             f.status, f.terminal_reason = 'skipped', 'source_trigger_unavailable'
             continue

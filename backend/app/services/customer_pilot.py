@@ -666,8 +666,10 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
                 or proposal.shipping_address or proposal.order_change or proposal.lead
                 or not await may_end_turn(db, session, run, proposal.turn_completion)):
                 raise ValueError("Silence is only allowed for a completed closing acknowledgement")
-            from app.services.customer_pilot_followups import record_turn_completion
+            from app.services.customer_pilot_followups import record_turn_completion, plan_will_return
             await record_turn_completion(db, session, proposal.turn_completion.reason if proposal.turn_completion else 'acknowledgement')
+            if proposal.turn_completion and proposal.turn_completion.reason == 'customer_will_return':
+                await plan_will_return(db, cfg, conv, session, run)
             run.proposal = {**proposal.model_dump(), "_response_mode": "no_reply", **({'_recovery': recovery} if recovery else {}),
                 "_runtime": {"model": model, **(metrics or {})}}
             run.latency_ms, run.status, run.lease_token, run.error = latency_ms, "no_reply", None, None
