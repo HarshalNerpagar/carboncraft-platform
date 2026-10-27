@@ -17,11 +17,11 @@ import httpx
 from app.core.config import settings
 
 GRAPH = "https://graph.facebook.com/v21.0"
-NAME = "ops_alert_v1"
+NAME = "ops_account_alert_v1"
 WABA = settings.whatsapp_business_account_id or "869377562929829"
-BODY = ("CarbonCraft operations alert: {{1}}\n\n"
+BODY = ("Automated update for your CarbonCraft business account.\n\nAccount alert: {{1}}\n"
         "Details: {{2}}\n\n"
-        "Please review it on the CarbonCraft dashboard.")
+        "No reply is needed. Review it in your CarbonCraft dashboard.")
 PAYLOAD = {
     "name": NAME, "language": "en", "category": "UTILITY",
     "components": [{"type": "BODY", "text": BODY, "example": {"body_text": [[

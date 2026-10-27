@@ -55,6 +55,12 @@ admin_router.include_router(qualification.router)
 from app.api.admin.dtdc import router as dtdc_router
 admin_router.include_router(dtdc_router)
 
+# Desk before the broader /customer-pilot router: more specific prefix first.
+from app.api.admin.mira_desk import router as mira_desk_router
+admin_router.include_router(mira_desk_router)
+from app.api.admin.customer_pilot_reengage import router as reengage_router
+admin_router.include_router(reengage_router)
+
 from app.api.admin.customer_pilot import router as customer_pilot_router
 admin_router.include_router(customer_pilot_router)
 
