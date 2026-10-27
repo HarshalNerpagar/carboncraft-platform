@@ -816,13 +816,16 @@ class ShipmentService:
         if new_status is not None:
             shipment.status = new_status
 
+        # Prefer the courier's own scan time so a late poll or a backfill does not
+        # record historical deliveries as "now" and destroy delivery analytics.
+        event_at = _scan_event_time(payload.get("scans") or shipment.tracking_events, status_id_int) or now
         for o in shipment.orders:
             if order_status is not None:
                 o.status = order_status
                 if order_status == OrderStatus.DELIVERED:
-                    o.delivered_at = now
+                    o.delivered_at = event_at
                 elif order_status == OrderStatus.SHIPPED and not o.shipped_at:
-                    o.shipped_at = now
+                    o.shipped_at = event_at
             if flag:
                 o.flagged_for_review = True
             o.updated_at = now
@@ -1134,6 +1137,35 @@ def _parse_sr_datetime(value: Any) -> Optional[datetime]:
         except ValueError:
             continue
     return None
+
+
+def _scan_event_time(scans, status_id):
+    """Return the courier's own timestamp for a status, not our processing time.
+
+    Shiprocket scans carry `date`/`event_time` plus `sr-status`. Prefer the scan
+    matching the status being applied; otherwise fall back to the latest
+    parseable scan. Returning None lets the caller keep its previous behaviour.
+    """
+    if not isinstance(scans, list):
+        return None
+    matched = []
+    parsed = []
+    for scan in scans:
+        if not isinstance(scan, dict):
+            continue
+        when = _parse_sr_datetime(scan.get("date") or scan.get("event_time"))
+        if when is None:
+            continue
+        parsed.append(when)
+        if status_id is not None:
+            try:
+                if int(scan.get("sr-status")) == int(status_id):
+                    matched.append(when)
+            except (TypeError, ValueError):
+                continue
+    if matched:
+        return max(matched)
+    return max(parsed) if parsed else None
 
 
 def _parse_sr_date(value: Any):
