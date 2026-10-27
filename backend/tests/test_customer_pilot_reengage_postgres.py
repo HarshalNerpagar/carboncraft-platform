@@ -235,3 +235,38 @@ async def test_a_refused_send_is_not_billed_but_still_cools_down(pilot, cfg):
     assert (await run(cfg))['sent'] == 0
     async with async_session_maker() as db:
         assert await reengage.spent_paise(db, reengage.month_start()) == 0
+
+
+async def test_tapping_send_payment_qr_reaches_an_authorised_checkout(pilot, cfg):
+    """The button must lead to a payment, not to Mira asking the question again."""
+    from app.services.customer_pilot_payment_intent import checkout_context
+    from app.models.customer_pilot import PilotRun as Run
+    cid, _ = await lead(pilot, quiet=timedelta(days=2))
+    # The quote message must carry the amounts it disclosed, as real quotes do.
+    async with async_session_maker() as db:
+        quote_msg = await db.scalar(select(Message).where(Message.conversation_id == cid,
+            Message.sender_type == SenderType.AI).order_by(Message.created_at.desc()))
+        run = await db.scalar(select(Run).where(Run.message_id == (await db.scalar(select(Message.id).where(
+            Message.conversation_id == cid, Message.sender_type == SenderType.CUSTOMER)))))
+        from app.services.customer_pilot_policy import QuoteSpec, compute_quote
+        from dataclasses import asdict
+        q = compute_quote(QuoteSpec.model_validate(SPEC))
+        run.quote = {**asdict(q), 'spec': SPEC}
+        quote_msg.content = f'Total price is ₹{q.total_paise // 100:,} with self-transfer. ₹{q.pay_now_paise // 100:,} advance to confirm your order. Shall I send the payment QR?'
+        # Production sessions predate their quotes; context_start reads from session start.
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        session.created_at = live.now() - timedelta(days=5)
+        await db.commit()
+    assert (await run(cfg))['sent'] == 1
+    _, mid = await pilot.incoming(cid, 'Send payment QR')
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        conv = await db.get(Conversation, cid)
+        tap_run = await db.scalar(select(Run).where(Run.message_id == mid))
+        if tap_run is None:  # The fixture only queues runs for its allowed recipient.
+            tap_run = Run(id=uuid4(), session_id=session.id, message_id=mid, revision=session.revision, status='running', proposal={})
+            db.add(tap_run)
+            await db.flush()
+        context = await checkout_context(db, conv, session, tap_run)
+    assert context and context['decision_allowed'], context
+    assert [m['text'] for m in context['customer_messages']] == ['Send payment QR']
