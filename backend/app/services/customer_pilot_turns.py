@@ -2,6 +2,27 @@
 import re
 
 
+# Customers answer the same question in English, Hindi, Hinglish and regional
+# languages, and our configured payment interface is a UPI QR rather than a
+# link. The payment noun and the send verb are therefore both open sets. The
+# grammar around them stays conservative: a question, deferral, refusal or
+# changed term is still not consent.
+_PAY_NOUN = (r'(?:(?:whatsapp )?payment (?:link|request|interface|qr(?: code)?|scanner|page)'
+             r'|(?:payment )?(?:qr(?: code)?|scanner)|link|request|it)')
+_SEND_VERB = (r'(?:send(?: me| it| the)?|bhej(?:o|iye|na|de)?|bhej d(?:o|ijiye|ijiyega|ena|ijiye ji)'
+              r'|dal(?:o|do)|daal d(?:o|ijiye)|share karo|send kar(?:o|do|dijiye)|pathao|pathai do)')
+_AFFIRM = (r'(?:ok(?:k+|ay|y)?|yes+|yeah|yep|yup|sure|h(?:a+)n?|ji(?: haan)?'
+           r'|theek(?: hai)?|thik(?: hai)?|done|bilkul|acch?ha|chalo|right)')
+_COURTESY = r'(?:please|pls|plz|sir|maam|madam|ji|bhai|now|abhi|jaldi)'
+
+# A reply that raises a new question, defers, refuses or moves the commercial
+# terms is never an acceptance, however affirmative its opening word.
+_NOT_CONSENT = re.compile(
+    r"\b(?:no|nope|not|nahi+n?|mat|dont|don't|cancel|change|badal|wait|ruk(?:o|iye)?"
+    r"|later|baad|kal|tomorrow|cash|cod|discount|kitna|kitne|kab|kaise|kaha|kahan"
+    r"|why|how|when|where|which|what|but|lekin|magar|agar|full payment)\b")
+
+
 def payment_acceptance(text, *, explicit=False):
     """Only an affirmative/send request; the caller still binds the current offer.
 
@@ -13,14 +34,33 @@ def payment_acceptance(text, *, explicit=False):
     if not explicit and value in {'confirm payment', 'confirm order', 'yes', 'yes please', 'haan', 'ha', 'han'}:
         return True
     patterns = (
-        r'(?:(?:ok|okay|yes|haan|ha|ji)[, ]+)?(?:please )?send (?:me )?(?:the )?(?:(?:whatsapp )?payment (?:link|request|interface)|link|request|it)(?: please)?',
-        r'(?:can|could|would) you (?:please )?send (?:me )?(?:the )?(?:whatsapp )?payment (?:link|request|interface)(?: please)?\??',
-        r'(?:haan[, ]+|ha[, ]+|ji[, ]+)?(?:(?:payment (?:link|request|interface)|link|request) )?(?:bhej(?:o|iye)?|bhej (?:dijiye|dijiyega|do|dijiye ji))(?: please)?',
+        rf'(?:{_AFFIRM}[, ]+)?(?:{_COURTESY} )?send (?:me )?(?:the )?{_PAY_NOUN}(?: {_COURTESY})?',
+        rf'(?:can|could|would) you (?:please )?send (?:me )?(?:the )?(?:whatsapp )?payment (?:link|request|interface|qr(?: code)?|scanner)(?: please)?\??',
+        rf'(?:{_AFFIRM}[, ]+)?(?:{_COURTESY} )?(?:{_PAY_NOUN} )?{_SEND_VERB}(?: {_COURTESY})?',
     )
     # A request can explicitly defer paying without deferring sending the request.
     value = re.sub(r'(?:[, ]+)(?:main|mai|mein) baad (?:main|mein|me) (?:karta|karunga|kar dunga)(?: (?:huu|hu|hoon))?$', '', value)
     value = re.sub(r"(?:[, ]+)(?:i(?:'ll| will) pay (?:it )?later)$", '', value)
     return any(re.fullmatch(pattern, value) for pattern in patterns)
+
+
+def offer_response_acceptance(text):
+    """Consent read against our own formal payment offer, not in isolation.
+
+    Used only when the immediately preceding seller message is the stored
+    payment offer that asked to send it. Answering that question with a plain
+    affirmative is consent in any language or spelling; a bare affirmative with
+    no such question still is not, which is why the caller binds the offer.
+    A question, deferral, refusal or changed term remains a rejection here.
+    """
+    if payment_acceptance(text):
+        return True
+    value = re.sub(r'[.!🙏👍😊✨]+', ' ', text.strip().lower())
+    value = re.sub(r'\s+', ' ', value).strip()
+    if not value or '?' in text or _NOT_CONSENT.search(value):
+        return False
+    token = rf'(?:{_AFFIRM}|{_COURTESY}|{_SEND_VERB}|confirm(?:ed)?|order|payment|booking|the|my|this|karo|kar do|kardo)'
+    return bool(re.fullmatch(rf'(?:{token})(?:[, ]+(?:{token}))*', value))
 
 
 def closing_ack(text):

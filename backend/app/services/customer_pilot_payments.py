@@ -28,7 +28,7 @@ async def requested_quote_evidence(db, conv, run, quote):
     can authorise this path. The native card still displays the payable terms.
     """
     from app.models import Message, MessageType, SenderType
-    from app.services.customer_pilot_turns import payment_acceptance
+    from app.services.customer_pilot_turns import payment_acceptance, offer_response_acceptance
     trigger = await db.get(Message, run.message_id)
     if not trigger or trigger.conversation_id != conv.id or trigger.sender_type != SenderType.CUSTOMER:
         return None
@@ -43,13 +43,23 @@ async def requested_quote_evidence(db, conv, run, quote):
     burst = list(await db.scalars(select(Message).where(Message.conversation_id == conv.id,
         Message.sender_type == SenderType.CUSTOMER, Message.created_at > seller.created_at,
         Message.created_at <= trigger.created_at).order_by(Message.created_at).limit(11)))
-    offered_to_send = bool(re.search(
-        r'\b(?:shall|should|may|can) i send(?: you)? (?:the |a )?(?:whatsapp )?payment (?:request|link|interface)\b[^?]*\?',
+    # Our own formal offer is identified by its stored outbound marker, never by
+    # the wording of its question. "payment QR", "payment request" and a staff
+    # rephrasing are the same act, so prose must not be the authority; the
+    # widened text form only still covers a teammate's hand-typed question.
+    offered_to_send = bool(await db.scalar(select(Outbound.id).where(
+        Outbound.provider_id == seller.whatsapp_message_id, Outbound.status == 'sent',
+        Outbound.payload['_payment_offer'].astext.is_not(None)).limit(1))) or bool(re.search(
+        r'\b(?:shall|should|may|can) i send(?: you)? (?:the |a )?(?:whatsapp )?payment '
+        r'(?:request|link|interface|qr(?: code)?|scanner)\b[^?]*\?',
         seller.content.lower()))
+    # Against a bound offer the customer is answering a specific question, so the
+    # affirmative vocabulary is read in that context rather than in isolation.
+    accepts = offer_response_acceptance if offered_to_send else payment_acceptance
     if not burst or len(burst) > 10 or not (offered_to_send or any(payment_acceptance(m.content, explicit=True) for m in burst)):
         return None
     for m in burst:
-        if (m.message_type != MessageType.TEXT or not payment_acceptance(m.content)
+        if (m.message_type != MessageType.TEXT or not accepts(m.content)
             or (m.provider_sent_at and m.provider_sent_at < seller.created_at.replace(microsecond=0))
             or (m.reply_to_message_id and m.reply_to_message_id != seller.id)
             or (m.reply_to_whatsapp_id and m.reply_to_whatsapp_id != seller.whatsapp_message_id)):
