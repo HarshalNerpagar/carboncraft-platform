@@ -246,12 +246,12 @@ async def test_tapping_send_payment_qr_reaches_an_authorised_checkout(pilot, cfg
     async with async_session_maker() as db:
         quote_msg = await db.scalar(select(Message).where(Message.conversation_id == cid,
             Message.sender_type == SenderType.AI).order_by(Message.created_at.desc()))
-        run = await db.scalar(select(Run).where(Run.message_id == (await db.scalar(select(Message.id).where(
+        quote_run = await db.scalar(select(Run).where(Run.message_id == (await db.scalar(select(Message.id).where(
             Message.conversation_id == cid, Message.sender_type == SenderType.CUSTOMER)))))
         from app.services.customer_pilot_policy import QuoteSpec, compute_quote
         from dataclasses import asdict
         q = compute_quote(QuoteSpec.model_validate(SPEC))
-        run.quote = {**asdict(q), 'spec': SPEC}
+        quote_run.quote = {**asdict(q), 'spec': SPEC}
         quote_msg.content = f'Total price is ₹{q.total_paise // 100:,} with self-transfer. ₹{q.pay_now_paise // 100:,} advance to confirm your order. Shall I send the payment QR?'
         # Production sessions predate their quotes; context_start reads from session start.
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
