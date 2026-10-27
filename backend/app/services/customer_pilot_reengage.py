@@ -116,8 +116,10 @@ WHERE ss.status <> 'stopped' AND lc.at < :quiet_before
                   AND m.agent_id IS NOT NULL AND m.created_at > :human_after)
   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.sender_type = 'customer'
                   AND lower(trim(m.content)) = lower(:stop))
+  -- A refused or capped send (e.g. 131049, Meta's per-user marketing limit) is not
+  -- billed, but retrying it every run would only be refused again: it still cools down.
   AND NOT EXISTS (SELECT 1 FROM customer_pilot_reengagements e WHERE e.customer_id = cv.customer_id
-                  AND e.status IN ('reserved', 'sent', 'unknown') AND e.created_at > :cooldown_after)
+                  AND e.status IN ('reserved', 'sent', 'unknown', 'failed') AND e.created_at > :cooldown_after)
   AND (SELECT count(*) FROM customer_pilot_reengagements e WHERE e.customer_id = cv.customer_id
        AND e.status IN ('reserved', 'sent', 'unknown')) < :max_per_lead
 ORDER BY lc.at DESC

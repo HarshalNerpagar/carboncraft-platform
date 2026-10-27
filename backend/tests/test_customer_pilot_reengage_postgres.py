@@ -194,7 +194,7 @@ async def test_refused_and_undelivered_sends_are_not_counted(pilot, cfg):
         assert await reengage.spent_paise(db, reengage.month_start()) == 0
     FakeClient.fail = False
     _, customer_id = await lead(pilot)
-    assert (await run(cfg))['sent'] >= 1
+    assert (await run(cfg))['sent'] == 1
     async with async_session_maker() as db:
         entry = await db.scalar(select(Reengagement).where(Reengagement.customer_id == customer_id))
         message = await db.get(Message, entry.message_id)
@@ -224,3 +224,14 @@ async def test_stats_report_spend_and_eligibility(pilot, cfg):
     assert s['spent_paise'] == 115 and s['remaining_paise'] == 300000 - 115
     assert s['by_tier'][0]['tier'] == 1 and s['by_tier'][0]['sent'] == 1
     assert {e['tier']: e['count'] for e in s['eligible_now']}[3] == 1
+
+
+async def test_a_refused_send_is_not_billed_but_still_cools_down(pilot, cfg):
+    await lead(pilot)
+    FakeClient.fail = True
+    assert (await run(cfg))['failed'] == 1
+    FakeClient.fail = False
+    # 131049 and similar refusals repeat if retried at once; the lead waits out the cooldown.
+    assert (await run(cfg))['sent'] == 0
+    async with async_session_maker() as db:
+        assert await reengage.spent_paise(db, reengage.month_start()) == 0
