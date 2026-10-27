@@ -1,318 +1,365 @@
-/** Agent desk browser acceptance: synthetic data, no external requests or messages. */
+/** Sales & Support triage console (/agent-pilot): synthetic data only, every API and WebSocket mocked, no external requests. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const base = 'http://127.0.0.1:5194';
-const output = process.env.MIRA_TEST_ARTIFACT_DIR || '/opt/carboncraft/output/customer-support-pilot/agent-desk-2026-09-29';
+const output = process.env.MIRA_TEST_ARTIFACT_DIR || '/opt/carboncraft/output/customer-support-pilot/mira-desk-2026-10-27';
 await mkdir(output, { recursive: true, mode: 0o700 });
 const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '5194', '--strictPort'], { cwd: root, env: { ...process.env, VITE_API_URL: `${base}/api/v1/admin` }, stdio: 'ignore' });
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-let browser;
-const now = new Date().toISOString();
-const pickups = [{ id: 'pickup-one', order_id: 'order-pickup', order_number: 'CC-TEST-PICKUP', customer_name: 'Synthetic pickup customer', phone: '+919000000001', status: 'verify_address', notice_state: null, created_at: now, note: null }];
-const task = { id: 'task-one', session_id: 'session-two', kind: 'order_ready', title: 'Paid order ready for review', summary: 'Advance verified. Review the approved design before engraving.', status: 'open', created_at: now, resolution_note: null };
-function makeSession(id, name, changes = {}) {
-  return { id: `session-${id}`, conversation_id: `conversation-${id}`, status: 'active', owner: 'pilot', updated_at: now,
-    summary: 'Customer wants a black and gold metal card with their initials. Prefers self-transfer and asked how to confirm the order.', last_error: null,
-    last_inbound_at: now, last_reply_at: now, customer_name: name, phone_masked: '•••• 0000', needs_attention: false, open_task_count: 0,
-    lead: { heat: 'hot', intent: 'buying', goal: 'Black and gold metal card with initials', reason: 'Chose a finish and asked for the advance payment link.', next_action: 'Confirm the ₹1,000 advance, then collect delivery and card details.', source: 'model_assessment', updated_at: now },
-    last_action: { status: 'sent', reply: 'You can confirm your order with ₹1,000 advance. The balance is due when your card is ready.', created_at: now },
-    design_jobs: [{ id: 'design-one', status: 'sent', brief: 'A clean gold monogram on a black metal card.', finish_id: 'black_brass', created_at: now, error: null }],
-    orders: [], followups: [
-      { id: 'followup-one', due_at: now, created_at: now, status: 'scheduled', purpose: 'silent_welcome', reason: 'Offer help with the selected design if the customer has questions.', expires_at: new Date(Date.now() + 3600000).toISOString() },
-      { id: 'followup-accepted', due_at: now, created_at: now, status: 'sent', purpose: 'consideration', reason: 'Answer the remaining design question.', accepted_at: now },
-      { id: 'followup-provider-failed', due_at: now, created_at: now, status: 'sent', purpose: 'consideration', reason: 'Answer the remaining design question.', accepted_at: now, terminal_reason: 'provider_delivery_failed' },
-      { id: 'followup-delivered', due_at: now, created_at: now, status: 'sent', purpose: 'consideration', reason: 'Help choose a design.', accepted_at: now, delivered_at: now },
-      { id: 'followup-skipped', due_at: now, created_at: now, status: 'skipped', purpose: 'silent_welcome', reason: 'Offer help after the greeting.', terminal_reason: 'customer_replied' },
-    ], ...changes };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+const ahead = (ms) => new Date(Date.now() + ms).toISOString();
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const mira = { label: 'Mira handling', state: 'mira', assigned_to: null, continue_blocked_reason: null };
+function item(id, lane, name, changes = {}) {
+  return { id, lane, signals: [lane], priority: 50, conversation_id: `conv-${id}`, session_id: `session-${id}`,
+    customer: { name, phone_masked: '•••• 0000' }, title: `Synthetic ${lane} item`, why: 'Synthetic reason.', mira_says: null,
+    waiting_since: ago(30 * MIN), value_inr: null, order_number: null, handler: { ...mira }, task_ids: [], actions: ['open_chat'], ...changes };
 }
-const first = makeSession('one', 'Aarav · test customer');
-const second = makeSession('two', 'Meera · test customer', { needs_attention: true, open_task_count: 1, owner: 'human', status: 'paused', lead: { heat: 'warm', intent: 'support', goal: 'Confirm delivery details for a paid order', reason: 'Advance verified. Asked for help with the details form.', next_action: 'Check submitted details and confirm the next production step.', source: 'staff_review', updated_at: now }, followups: [], orders: [{ id: 'order-two', order_number: 'CC-TEST-1024', status: 'confirmed', payment_status: 'advance_paid', amount_inr: '3499', advance_paid_inr: '1000', balance_paid_inr: '0', payment_verified: true, address_received: true, details_received: false, needs_review: true }] });
-const third = makeSession('three', 'Rohan · test customer', { lead: { heat: 'cold', intent: 'browsing', goal: 'Explore metal card designs', reason: 'Browsing examples with no stated buying timeline.', next_action: 'Wait for the customer to choose a design.', source: 'model_assessment', updated_at: now }, design_jobs: [], followups: [] });
-const data = { enabled: true, configured: true, recipient_masked: '•••• 0000', model: 'gpt-6-astra', subscription_tier: 'pro_20x', mode: 'production', real_payments: true, native_payment_ready: true, payment_ready: true, payment_mechanism: 'hosted_link', sessions: [first, second, third], tasks: [task], recent_runs: [{ id: 'run-one', session_id: first.id, status: 'sent', created_at: now, reply: first.last_action.reply, quote: { currency: 'INR', total_paise: 299900, pay_now_paise: 100000 }, metrics: { input_tokens: 14868, output_tokens: 229 }, designs: [], tasks: [], error: null, latency_ms: 8800 }], total_sessions: 3, offset: 0, limit: 100,
-  learning_review: { enabled: true, cadence: 'Every 3 days for 2 weeks, then weekly', next_due_at: now, runtime_version: 'learning-test-v1', automatic_publication: false, last_review: null },
-  usage_today: { runs: 42, measured_runs: 40, input_tokens: 594720, cached_input_tokens: 438272, output_tokens: 9160, failed_runs: 1, average_latency_ms: 8800, since: now, sample_capped: false },
-  attempt_usage_today: { attempts: 7, measured_attempts: 5, reported_attempts: 6, unreported_attempts: 1,
-    input_tokens: 60000, cached_input_tokens: 35000, output_tokens: 1400, reasoning_output_tokens: 0,
-    image_attachments: 2, since: now, sample_capped: false, scope: 'service_attempts_only',
-    legacy_usage_overlaps: true, subscription_billing_conversion_known: false,
-    by_workload: {
-      chat: { attempts: 4, measured_attempts: 4, input_tokens: 40000, cached_input_tokens: 30000, output_tokens: 1000 },
-      founder: { attempts: 1, measured_attempts: 1, input_tokens: 20000, cached_input_tokens: 5000, output_tokens: 400 },
-      design: { attempts: 2, measured_attempts: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 },
-    }, by_model: { 'gpt-6-astra': { attempts: 7, measured_attempts: 5, input_tokens: 60000, cached_input_tokens: 35000, output_tokens: 1400 } } },
-  runtime_health: { state: 'ready' , updated_at: now, quota: { primary: { used_percent: 24, window_minutes: 300, resets_at: Math.floor(Date.now()/1000) + 7200 }, secondary: { used_percent: 18, window_minutes: 10080, resets_at: Math.floor(Date.now()/1000) + 86400 } } } };
-try {
-  for (let i = 0; i < 160; i++) { try { if ((await fetch(base)).ok) break; } catch {} await wait(100); }
-  browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--remote-debugging-port=9224'] });
-  const page = await browser.newPage({ viewport: { width: 1512, height: 1100 } });
-  const errors = [], posts = [];
-  let fail = false;
-  let failWaiting = false;
-  const waiting = { enabled: true, limit: 100, items: [{ conversation_id: 'waiting-test', customer_name: 'Waiting test customer', owner: 'human', session_status: 'paused', assigned_to: 'Sayali', last_inbound_at: now, needs_attention: true,
-    handling: { enabled: true, mode: 'human_only', reason: 'Customer requested a callback', human_until: null, rescue_due_at: null, activity_until: null, waiting_since: now } }] };
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.routeWebSocket(/.*/, () => {});
-  await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== base) return route.abort();
-    if (!url.pathname.includes('/api/')) return route.continue();
-    const path = url.pathname.split('/admin').pop();
-    const method = route.request().method();
-    let body = {};
-    let status = 200;
-    if (path === '/auth/refresh') body = { agent: { id: 'test-admin', name: 'Test admin', role: 'admin', is_active: true } };
-    else if (path === '/brands') body = { brands: [{ id: 'brand-test', slug: 'carboncraft', name: 'CarbonCraft', color: '#333' }] };
-    else if (path === '/auth/agents') body = { agents: [] };
-    else if (path === '/customer-pilot/pickups' && method === 'GET') body = pickups;
-    else if (path === '/customer-pilot/handback-waiting' && method === 'GET') { body = waiting; if (failWaiting) status = 503; }
-    else if (path === '/customer-pilot' && method === 'GET') { body = data; if (fail) status = 503; }
-    else if (path.startsWith('/customer-pilot/') && method === 'POST') {
-      const payload = route.request().postDataJSON();
-      posts.push({ path, payload });
-      if (path === '/customer-pilot/pickups/pickup-one') { pickups[0].status = payload.action === 'verify_address' ? 'ready_for_booking' : 'completed'; pickups[0].note = payload.note; if (payload.action === 'complete') pickups.length = 0; }
-      if (path.endsWith('/control')) { first.owner = payload.action === 'pause' ? 'human' : 'pilot'; first.status = payload.action === 'pause' ? 'paused' : 'active'; }
-      if (path.endsWith('/lead')) first.lead = { ...first.lead, ...payload, source: 'staff_review' };
-      if (path.endsWith('/resolve')) { task.status = 'resolved'; task.resolution_note = payload.note; second.open_task_count = 0; }
-      if (path.endsWith('/cancel')) first.followups[0].status = 'cancelled';
-    }
-    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-  await page.goto(`${base}/agent-pilot`);
-  await page.getByRole('heading', { name: 'Sales & Support', exact: true }).waitFor();
-  await page.getByRole('heading', { name: 'Aarav · test customer' }).waitFor();
-  const waitingDesk = page.getByRole('region', { name: 'Waiting with team', exact: false });
-  await waitingDesk.getByText('Human only · Customer requested a callback', { exact: true }).waitFor();
-  await waitingDesk.getByText('Team owner: Sayali', { exact: false }).waitFor();
-  assert.equal(await waitingDesk.getByRole('link', { name: 'Open chat with Waiting test customer' }).getAttribute('href'), '/inbox?conversation=waiting-test');
-  assert.equal(posts.length, 0, 'the waiting desk is read-only');
-  failWaiting = true;
-  await waitingDesk.getByRole('button', { name: 'Refresh waiting chats' }).click();
-  await waitingDesk.getByRole('alert').waitFor();
-  assert.equal(await waitingDesk.getByRole('link').count(), 0, 'stale waiting records must not appear current after a failed refresh');
-  failWaiting = false; waiting.enabled = false;
-  await waitingDesk.getByRole('button', { name: 'Refresh waiting chats' }).click();
-  await waitingDesk.getByText('Automatic handback is not enabled. Waiting chats still need team review.', { exact: true }).waitFor();
-  waiting.enabled = true;
-  await waitingDesk.getByRole('button', { name: 'Refresh waiting chats' }).click();
-  assert.equal(await page.getByText('Payment setup incomplete').count(), 0);
-  assert.equal(await page.getByText('Real payments · payment links ready').count(), 1);
-  await page.getByRole('region', { name: 'Capacity & usage today', exact: false }).getByText('Scheduled learning-review tokens are shown separately below.', { exact: false }).waitFor();
-  const learning = page.getByRole('region', { name: 'Learning review', exact: true });
-  await learning.getByText('No review report yet', { exact: true }).waitFor();
-  await learning.getByText('Every 3 days for 2 weeks, then weekly', { exact: true }).waitFor();
-  assert.equal(posts.length, 0);
-  data.learning_review.last_review = { id: 'private-report-id', status: 'review_pending', window_start: now, window_end: now,
-    counts: { sessions_sampled: 24, mira_runs: 48, staff_entries: 8, human_continuations: 3, successful_orders: 4, failed_runs: 1 },
-    candidates: [{ kind: 'staff_correction', label: 'Staff corrections to review', count: 3, evidence: [{ session_id: 'private-evidence-session-id', conversation_id: 'conversation-one', entry_id: 'private-entry-id' }, { conversation_id: 'conversation-one', entry_id: 'another-private-entry' }] }],
-    coverage: { session_cap: 1000, session_sample_capped: true, record_caps: { runs: false, entries: true }, older_history_omitted: true, founder_and_excluded_tests_omitted: true } };
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await learning.getByText('Evidence ready for review', { exact: true }).waitFor();
-  await learning.getByText('Review evidence', { exact: true }).click();
-  await learning.getByText('Conversations sampled', { exact: true }).waitFor();
-  await learning.getByText('Staff corrections to review', { exact: true }).waitFor();
-  await learning.getByText('Sample capped.', { exact: false }).waitFor();await learning.getByText('Older history is not included.', { exact: false }).waitFor();
-  assert.equal(await learning.getByRole('link', { name: 'Staff corrections to review: review chat 1' }).getAttribute('href'), '/inbox?conversation=conversation-one');
-  assert.equal(await learning.getByRole('link').count(), 1, 'duplicate evidence in one chat needs only one link');
-  await learning.getByText('Reports need review; they do not change Mira’s knowledge automatically.', { exact: true }).waitFor();
-  assert.equal(await learning.getByRole('button').count(), 0, 'report review must not expose an automatic publish action');
-  assert.equal((await learning.innerText()).includes('private-evidence-session-id'), false, 'private evidence IDs must not leak into the card');
-  assert.equal(posts.length, 0, 'reading evidence must not mutate knowledge or send messages');
-  await learning.screenshot({ path: `${output}/learning-review.png` });
-  const analysis = learning.getByRole('region', { name: 'Conversation analysis', exact: true }).first();
-  const setAnalysis = async value => {
-    data.learning_review.last_review.analysis = { attempts: 0, attempt_usage: [], automatic_publication: false, ...value };
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  };
-  await setAnalysis({ status: 'queued' });
-  await analysis.getByText('Analysis queued', { exact: true }).waitFor();
-  assert.equal(await analysis.getByText('Read findings and proposed lessons', { exact: true }).count(), 0);
-  await setAnalysis({ status: 'running', attempts: 1 });
-  await analysis.getByText('Review in progress', { exact: true }).waitFor();
-  await analysis.getByText('Token usage not measured', { exact: false }).waitFor();
-  await analysis.getByText('1 attempt has no complete token reading', { exact: false }).waitFor();
-  await setAnalysis({ status: 'retry_wait', attempts: 1, retry_at: now,
-    attempt_usage: [{ attempt: 1, outcome: 'invalid_result', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 4000, output_tokens: 200 } }] });
-  await analysis.getByText('Retry scheduled', { exact: true }).waitFor();
-  await analysis.getByText('Next attempt:', { exact: false }).waitFor();
-  await setAnalysis({ status: 'failed', attempts: 2, attempt_usage: [
-    { attempt: 1, outcome: 'invalid_result', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 4000, output_tokens: 200 } },
-    { attempt: 2, outcome: 'timeout', model: 'gpt-6-astra', reported: false, metrics: {} },
-  ] });
-  await analysis.getByText('Analysis failed', { exact: true }).waitFor();
-  await analysis.getByText('The review could not finish. No lessons were published.', { exact: true }).waitFor();
-  await analysis.getByText('4,000 input / 200 output tokens measured', { exact: false }).waitFor();
-  await analysis.getByText('1 attempt has no complete token reading', { exact: false }).waitFor();
-  await setAnalysis({ status: 'deferred', reason: 'usage_limit' });
-  await analysis.getByText('Analysis deferred', { exact: true }).waitFor();
-  assert.equal(await analysis.getByText('Read findings and proposed lessons', { exact: true }).count(), 0);
-  await setAnalysis({ status: 'no_evidence' });
-  await analysis.getByText('Not enough evidence', { exact: true }).waitFor();
-  await setAnalysis({ status: 'ready', attempts: 2, model: 'gpt-6-astra', finished_at: now,
-    coverage: { eligible_case_pool: 24, cases_sampled: 2, pool_capped: true, max_cases: 12, prompt_chars: 5400,
-      redacted: true, text_only: true, case_char_limit: 3800 },
-    cases: [{ alias: 'C01', conversation_id: 'conversation-one', categories: ['conversation'], truncated: false },
-      { alias: 'C02', conversation_id: 'conversation-two', categories: ['knowledge_gap'], truncated: true }],
-    attempt_usage: [
-      { attempt: 1, outcome: 'invalid_result', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 4000, output_tokens: 200 } },
-      { attempt: 2, outcome: 'ready', model: 'gpt-6-astra', reported: true, metrics: { input_tokens: 5000, output_tokens: 800, cached_input_tokens: 3200 } },
-    ],
-    result: { summary: 'Direct payment requests should move to the reviewed payment action once terms are clear.',
-      findings: [{ category: 'conversation', case_aliases: ['C01'], diagnosis: 'An accepted offer was followed by another confirmation question.', evidence: 'The customer had already asked for the request.' },
-        { category: 'knowledge_gap', case_aliases: ['C02', 'C99'], diagnosis: 'An unusual finish question still needs an approved answer.', evidence: 'The sampled conversation ended with a team question.' }],
-      lesson_candidates: [{ case_aliases: ['C01'], lesson: 'Use the customer’s existing acceptance.', applies_when: 'The current offer and customer request agree.',
-        counterexample: 'The customer changes service or price.', evaluation_scenario: 'Check a payment request with an unchanged quote and a changed quote.' }],
-      questions: [{ case_aliases: ['C02'], question: 'Which finish limitation should the team confirm?' }],
-      limitations: ['A small text sample cannot establish overall conversion performance.'] } });
-  await analysis.getByText('Analysis ready for review', { exact: true }).waitFor();
-  assert.equal(await analysis.getByText('Use the customer’s existing acceptance.', { exact: true }).isVisible(), false, 'written analysis starts collapsed');
-  await learning.getByText('Review evidence', { exact: true }).click();
-  await learning.screenshot({ path: `${output}/learning-analysis-collapsed.png` });
-  await analysis.getByText('Read findings and proposed lessons', { exact: true }).click();
-  await analysis.getByText('Proposed lessons · not published', { exact: true }).waitFor();
-  await analysis.getByText('The customer changes service or price.', { exact: true }).waitFor();
-  await analysis.getByText('Check a payment request with an unchanged quote and a changed quote.', { exact: true }).waitFor();
-  await analysis.getByText('Which finish limitation should the team confirm?', { exact: true }).waitFor();
-  await analysis.getByText('9,000 input / 1,000 output tokens measured', { exact: true }).waitFor();
-  await analysis.getByText('Text only; images were not reviewed.', { exact: false }).waitFor();
-  await analysis.getByText('Some chat excerpts were shortened.', { exact: false }).waitFor();
-  assert.equal(await analysis.getByRole('link', { name: 'Review source C01', exact: true }).first().getAttribute('href'), '/inbox?conversation=conversation-one');
-  assert.equal(await analysis.getByRole('link', { name: 'Review source C99', exact: true }).count(), 0, 'unknown case aliases must not invent source links');
-  await analysis.getByText('Attempt details', { exact: true }).click();
-  await analysis.getByText('3,200 input tokens cached (included in input)', { exact: false }).waitFor();
-  assert.equal(await analysis.getByRole('button').count(), 0, 'no automatic lesson publication or customer action');
-  assert.equal(posts.length, 0, 'analysis review does not call mutation endpoints');
-  await learning.screenshot({ path: `${output}/learning-analysis.png` });
-  data.learning_review.analysis_history = [
-    { id: 'private-old-report', window_start: '2026-09-25T00:00:00Z', window_end: '2026-09-28T00:00:00Z',
-      analysis: { ...structuredClone(data.learning_review.last_review.analysis),
-        cases: [{ alias: 'C01', conversation_id: 'older-conversation', categories: ['conversation'], truncated: false }] } },
-    { id: 'private-failed-report', window_start: '2026-09-22T00:00:00Z', window_end: '2026-09-25T00:00:00Z',
-      analysis: { status: 'failed', attempts: 2, attempt_usage: [], automatic_publication: false } },
+function makeDesk() {
+  const items = [
+    item('priya', 'money', 'Priya Sharma', { priority: 98, signals: ['money', 'leads'], title: 'Payment screenshot after QR · confirm ₹1,000 advance',
+      why: 'Sent a screenshot 4 days after the payment QR. Nobody has checked it against the bank yet.',
+      mira_says: 'Screenshot shows ₹1,000 to carboncraft@upi, ref 4417 8823 9012. Please confirm it in the bank app, then I will create the order and ask for card details.',
+      waiting_since: ago(4 * DAY + 2 * HOUR + 5 * MIN), value_inr: 3499, handler: { state: 'human', label: 'Team handling', assigned_to: 'Sayali', continue_blocked_reason: null },
+      task_ids: ['task-p1', 'task-p2'], actions: ['open_chat', 'resolve_tasks'] }),
+    item('arjun', 'money', 'Arjun Mehta', { priority: 90, title: 'Says paid by GPay · amount not visible', why: 'Screenshot is cropped; the amount and UPI reference are cut off.',
+      mira_says: 'I asked for a clearer screenshot. If the bank shows ₹1,000 from Arjun today, it is his.', waiting_since: ago(7 * HOUR), value_inr: '2999', task_ids: ['task-a1'], actions: ['open_chat', 'resolve_tasks'] }),
+    item('unknown', 'money', null, { priority: 80, customer: { name: null, phone_masked: '•••• 4821' }, title: 'Payment screenshot to check', why: 'Sent after the QR for the Gold finish.', waiting_since: ago(50 * MIN), value_inr: 1000 }),
+    item('kavya', 'waiting', 'Kavya Iyer', { priority: 88, title: 'Bulk order of 12 cards needs a price', why: 'Mira handed over: bulk pricing needs founder approval.',
+      mira_says: 'Quote I would propose: ₹2,799 each for 12 (₹33,588). Needs your approval before I send it.', waiting_since: ago(2 * DAY + 5 * HOUR), value_inr: 33588,
+      handler: { state: 'human', label: 'Waiting on team', assigned_to: null, continue_blocked_reason: null }, task_ids: ['task-k1'], actions: ['open_chat', 'resolve_tasks', 'return_to_mira'] }),
+    item('rahul', 'waiting', 'Rahul Verma', { priority: 70, title: 'Asked to speak to a person', why: 'Wants to discuss a replacement for a scratched card.', waiting_since: ago(3 * HOUR + 10 * MIN),
+      handler: { state: 'human', label: 'Human only', assigned_to: 'Founder', continue_blocked_reason: 'The customer asked for a person. Mira stays out until they say otherwise.' }, actions: ['open_chat', 'return_to_mira'] }),
+    item('neha', 'unanswered', 'Neha Gupta', { priority: 85, title: 'Delivery to Dubai · no reply for a day', why: 'Her message 26 h ago has no reply. Mira was paused by the usage limit.',
+      waiting_since: ago(26 * HOUR), handler: { state: 'paused', label: 'Mira paused', assigned_to: null, continue_blocked_reason: null }, actions: ['open_chat', 'return_to_mira'] }),
+    item('vikram', 'unanswered', 'Vikram Singh', { priority: 60, title: 'Asked if the chip still works after transfer', why: 'No reply from Mira or the team.', waiting_since: ago(80 * MIN) }),
+    item('sneha', 'fulfil', 'Sneha Reddy', { priority: 75, order_number: 'CC-1187', title: 'Paid advance · card details missing', why: 'Advance verified 6 days ago. Card number and engraving name not sent yet.',
+      mira_says: 'I reminded her twice; the last reminder was read yesterday. A short call may help.', waiting_since: ago(6 * DAY), value_inr: 3499, task_ids: ['task-s1'], actions: ['open_chat', 'resolve_tasks'] }),
+    item('aditya', 'fulfil', 'Aditya Rao', { priority: 65, order_number: 'CC-1192', title: 'Paid advance · address missing', why: 'Needs a delivery address before dispatch.', waiting_since: ago(2 * DAY), value_inr: 2999, task_ids: ['task-ad'], actions: ['open_chat', 'resolve_tasks'] }),
+    item('ishaan', 'fulfil', 'Ishaan Kapoor', { priority: 55, order_number: 'CC-1201', title: 'Paid in full · confirm design', why: 'Approved preview needs a production check.', waiting_since: ago(20 * HOUR), value_inr: 4499 }),
+    item('ananya', 'mira_requests', 'Ananya Desai', { priority: 82, signals: ['mira_requests', 'problems'], title: 'Rush delivery by Friday?', why: 'Wants the card before her anniversary on 31 Oct. Standard production is 7 days.',
+      mira_says: 'I can promise Friday only if the workshop starts today. Can I offer express for ₹499?', waiting_since: ago(65 * MIN), value_inr: 3998, task_ids: ['task-an'], actions: ['open_chat', 'resolve_tasks'] }),
+    item('rohan', 'mira_requests', 'Rohan Malhotra', { priority: 50, title: 'Can I use the customer’s own logo?', why: 'Uploaded a brand logo; trademark use is unclear.', mira_says: 'I have not promised anything yet.', waiting_since: ago(40 * MIN) }),
+    item('meera', 'leads', 'Meera Nair', { priority: 45, title: 'Asked for the advance link, then went quiet', why: 'Chose Black Brass and asked for the advance link 3 days ago.',
+      mira_says: 'A follow-up is scheduled for 7 pm. A personal note from the founder may land better.', waiting_since: ago(3 * DAY), value_inr: 3499 }),
+    item('karan', 'leads', 'Karan Joshi', { priority: 40, title: 'Compared prices, no decision', why: 'Asked about Platinum vs Gold.', waiting_since: ago(30 * HOUR), value_inr: 4499 }),
   ];
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  const history = learning.getByRole('region', { name: 'Previous conversation reviews', includeHidden: true });
-  assert.equal(await history.isVisible(), false, 'older reviews start collapsed');
-  await learning.getByText('Previous reviews (2)', { exact: true }).click();
-  const oldReady = history.getByRole('article').first();
-  const oldFailed = history.getByRole('article').nth(1);
-  await oldReady.getByText('Analysis ready for review', { exact: true }).waitFor();
-  await oldFailed.getByText('Analysis failed', { exact: true }).waitFor();
-  await oldFailed.getByText('2 attempts have no complete token reading', { exact: false }).waitFor();
-  assert.match(await oldReady.getByRole('heading').first().innerText(), /25 Sept.*28 Sept.*IST/);
-  await oldReady.getByText('Read findings and proposed lessons', { exact: true }).click();
-  assert.equal(await oldReady.getByRole('link', { name: 'Review source C01', exact: true }).first().getAttribute('href'), '/inbox?conversation=older-conversation', 'case aliases must resolve within their own report');
-  assert.equal(await oldReady.getByRole('link', { name: 'Review source C02', exact: true }).count(), 0, 'older reports must not inherit current case mappings');
-  assert.equal((await history.innerText()).includes('private-old-report'), false, 'private report IDs should not be displayed');
-  assert.equal(posts.length, 0, 'reading older reviews must remain read-only');
-  await history.screenshot({ path: `${output}/learning-analysis-history.png` });
-  await learning.getByText('Previous reviews (2)', { exact: true }).click();
-  data.learning_review.enabled = false;
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();await learning.getByText('Scheduled reviews are paused.', { exact: true }).waitFor();
-  assert.equal(await learning.getByText('Next review:', { exact: false }).count(), 0);
-  data.learning_review.enabled = true;
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();await learning.getByText('Every 3 days for 2 weeks, then weekly', { exact: true }).waitFor();
-  const attemptUsage = page.getByRole('region', { name: 'Where service usage goes' });
-  await attemptUsage.getByText('5 measured of 7 attempts', { exact: true }).waitFor();
-  const customerUsage = attemptUsage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Customer chats', exact: true }) });
-  assert.equal(await customerUsage.getByText('40,000', { exact: true }).count(), 1);
-  assert.equal(await customerUsage.getByText('30,000', { exact: true }).count(), 1);
-  assert.equal(await customerUsage.getByText('1,000', { exact: true }).count(), 1);
-  const founderUsage = attemptUsage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Founder tests', exact: true }) });
-  assert.equal(await founderUsage.getByText('20,000', { exact: true }).count(), 1);
-  const designUsage = attemptUsage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Design generation', exact: true }) });
-  assert.equal(await designUsage.getByText('Not measured', { exact: true }).count(), 3, 'unknown design usage must not appear as zero');
-  assert.equal(await designUsage.getByText('2 without a token reading', { exact: true }).count(), 1);
-  assert.equal(await attemptUsage.getByText('2 attempts have unknown token usage, including 1 awaiting a report. Unknown does not mean zero.', { exact: true }).count(), 1);
-  assert.equal(await attemptUsage.getByText('These figures overlap the totals above; do not add them together.', { exact: false }).count(), 1);
-  assert.equal(await attemptUsage.getByText('Cached input is included in input tokens.', { exact: false }).count(), 1);
-  await attemptUsage.screenshot({ path: `${output}/desktop-attempt-usage.png` });
-  await page.screenshot({ path: `${output}/desktop-overview.png`, fullPage: true });
-  await page.getByRole('button', { name: /^Needs attention/ }).click();
-  await page.getByRole('heading', { name: 'Meera · test customer' }).waitFor();
-  assert.equal(await page.getByRole('link', { name: 'CC-TEST-1024' }).getAttribute('href'), '/orders?order=order-two');
-  await page.screenshot({ path: `${output}/desktop-paid-review.png`, fullPage: true });
-  await page.getByRole('button', { name: 'Staff tasks (1)' }).click();
-  await page.getByText('Record staff outcome', { exact: true }).click();
-  await page.getByLabel('Outcome for Paid order ready for review').fill('Reviewed the submitted details. Ready for design approval.');
-  await page.getByRole('button', { name: 'Mark resolved' }).click();
-  await page.getByText('Outcome: Reviewed the submitted details. Ready for design approval.').waitFor();
-  await page.getByRole('button', { name: /^Conversations/ }).click();
-  await page.getByRole('button', { name: /Aarav · test customer/ }).click();
-  await page.getByText('Review lead assessment', { exact: true }).click();
-  await page.getByLabel('Lead heat', { exact: true }).selectOption('warm');
-  await page.getByLabel('Reason for your review').fill('Customer said they will decide next week.');
-  await page.getByRole('button', { name: 'Save review' }).click();
-  await page.getByText('Staff review saved.').waitFor();
-  const followupPlan = page.getByRole('region', { name: 'Follow-up plan' });
-  await followupPlan.getByText('Reconnect after greeting', { exact: true }).first().waitFor();
-  await followupPlan.getByText('Other follow-ups (4)', { exact: true }).click();
-  await followupPlan.getByText('Accepted · delivery unconfirmed', { exact: true }).waitFor();
-  await followupPlan.locator('[data-followup-id="followup-provider-failed"]').getByText('Not delivered', { exact: true }).waitFor();
-  assert.equal(await followupPlan.locator('[data-followup-id="followup-provider-failed"]').getByText('Accepted · delivery unconfirmed', { exact: true }).count(), 0);
-  await followupPlan.getByText('Delivered', { exact: true }).waitFor();
-  await followupPlan.getByText('Reason: customer replied', { exact: true }).waitFor();
-  assert.equal(await followupPlan.getByRole('button', { name: 'Cancel follow-up' }).count(), 1);
-  await followupPlan.getByRole('button', { name: 'Cancel follow-up' }).click();
-  await followupPlan.getByText('Cancelled', { exact: true }).waitFor();
-  assert.equal(first.owner, 'pilot', 'cancelling a plan must not take over or resume the chat');
-  assert.equal(posts.filter(post => post.path.endsWith('/control')).length, 0);
-  await page.getByRole('button', { name: 'Take over', exact: true }).click();
-  await page.getByRole('button', { name: 'Resume Mira' }).waitFor();
-  assert.equal(posts.length, 4);
-  assert.deepEqual(posts[1].payload, { heat: 'warm', intent: 'buying', reason: 'Customer said they will decide next week.' });
-  const pickupPanel = page.getByRole('region', { name: 'Pickup requests' });
-  await pickupPanel.getByText('Call to verify address', { exact: true }).waitFor();
-  assert.equal(await pickupPanel.getByRole('link', { name: 'CC-TEST-PICKUP' }).getAttribute('href'), '/orders?order=order-pickup');
-  await pickupPanel.getByLabel('Pickup update for CC-TEST-PICKUP').fill('Called and verified the saved pickup address.');
-  await pickupPanel.getByRole('button', { name: 'Address verified', exact: true }).click();
-  await pickupPanel.getByText('Ready for pickup booking', { exact: true }).waitFor();
-  await pickupPanel.screenshot({ path: `${output}/pickup-queue.png` });
-  await pickupPanel.getByLabel('Pickup update for CC-TEST-PICKUP').fill('Booked with synthetic courier reference TEST-123.');
-  await pickupPanel.getByRole('button', { name: 'Record booking', exact: true }).click();
-  await pickupPanel.getByText('No pickup requests need action.').waitFor();
-  await page.getByRole('button', { name: 'Reply history' }).click();
-  await page.getByText('Quote, actions and recorded usage').click();
-  await page.getByText('₹2,999', { exact: true }).waitFor();
-  await page.getByLabel('Search conversations').fill('unmatched');
-  await page.getByText('No matching conversations').waitFor();
-  await page.getByLabel('Search conversations').fill('');
+  const activity = [
+    [3, 'payment_request', 'Aisha Khan', 'Sent a ₹1,000 payment QR'], [9, 'order', 'Dev Patel', 'Created order CC-1210 after the advance'],
+    [22, 'design', 'Tara Bose', 'Shared 2 design previews'], [41, 'quote', 'Om Prakash', 'Quoted ₹3,499 for Black Brass'],
+    [70, 'followup', 'Meera Nair', 'Scheduled a follow-up for 7 pm'], [95, 'handback', 'Kavya Iyer', 'Handed to the team: bulk pricing'],
+    [130, 'returned', 'Farah Ali', 'Took the chat back after the team replied'], [180, 'failure', 'Neha Gupta', 'Reply failed: usage limit reached'],
+    [240, 'payment_request', 'Nikhil Jain', 'Sent a ₹1,000 payment QR'], [300, 'order', 'Ritu Das', 'Created order CC-1205'],
+    [420, 'design', 'Sameer Khan', 'Shared a monogram preview'], [600, 'quote', 'Pooja Rao', 'Quoted ₹2,999 for Silver'],
+    [800, 'followup', 'Ishaan Kapoor', 'Reminded about the design approval'], [1100, 'payment_request', 'Zoya Sheikh', 'Sent a ₹1,000 payment QR'],
+    [26 * 60, 'order', 'Too Old', 'This entry is older than 24 hours'],
+  ].map(([minutes, kind, customer, text], index) => ({ at: ago(minutes * MIN), kind, conversation_id: `activity-${index}`, customer, text }));
+  return {
+    generated_at: new Date().toISOString(),
+    mira: { state: 'live', detail: 'Answering customers normally.', model: 'gpt-6.1-sol', mode: 'production', runtime_updated_at: ago(20_000), cooldown_until: null,
+      quota: { primary: { used_percent: 24, resets_at: ahead(2 * HOUR) }, secondary: { used_percent: 61, resets_at: Math.floor((Date.now() + 3 * DAY) / 1000) } } },
+    today: { conversations: 64, customer_messages: 412, mira_replies: 318, human_replies: 41, mira_median_response_seconds: 18, unanswered_now: 3, orders: 5, advance_collected_inr: 123500, payment_requests_sent: 9, failures: 2 },
+    counts: { money: 3, waiting: 2, unanswered: 2, fulfil: 3, problems: 0, mira_requests: 2, leads: 2 },
+    items, activity,
+    backlog: { stale_tasks: 41, stale_conversations: 23, oldest_task_at: '2026-09-02T10:00:00Z' },
+  };
+}
+const learning = { enabled: true, cadence: 'Every 3 days for 2 weeks, then weekly', next_due_at: new Date().toISOString(), runtime_version: 'learning-test-v1', automatic_publication: false, last_review: null };
+
+let browser;
+const passed = [];
+const check = (label) => passed.push(label);
+try {
+  for (let i = 0; i < 200; i++) { try { if ((await fetch(base)).ok) break; } catch { /* starting */ } await wait(100); }
+  browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+
+  /** One mocked backend per page; returns the mutable state and recorders. */
+  async function openDesk(page, { clock = false } = {}) {
+    const state = { desk: makeDesk(), failDesk: false, hangDesk: false, deskGets: 0, posts: [], legacy: [], hung: [], external: 0, errors: [] };
+    page.on('pageerror', (error) => state.errors.push(`pageerror: ${error.message}`));
+    page.on('console', (message) => { if (message.type() === 'error' && !/Failed to load resource|\[API\] Server error \(503\): \{detail: Synthetic outage\}/.test(message.text())) state.errors.push(`console: ${message.text()}`); });
+    await page.routeWebSocket(/.*/, () => {});
+    await page.route('**/*', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== base) { state.external += 1; return route.abort(); }
+      if (!url.pathname.startsWith('/api/v1/admin/')) return route.continue();
+      const path = url.pathname.slice('/api/v1/admin'.length);
+      const method = request.method();
+      let body = {};
+      if (path === '/auth/refresh') body = { agent: { id: 'test-admin', name: 'Test admin', role: 'admin', is_active: true } };
+      else if (path === '/brands') body = { brands: [{ id: 'brand-test', slug: 'carboncraft', name: 'CarbonCraft', color: '#333' }] };
+      else if (path === '/auth/agents') body = { agents: [] };
+      else if (path === '/customer-pilot/desk' && method === 'GET') {
+        state.deskGets += 1;
+        if (state.hangDesk) { state.hung.push(route); return; }
+        if (state.failDesk) return route.fulfill({ status: 503, json: { detail: 'Synthetic outage' } });
+        body = { ...state.desk, generated_at: new Date().toISOString() };
+      } else if (path === '/customer-pilot/desk/tasks/resolve' && method === 'POST') {
+        const payload = request.postDataJSON();
+        state.posts.push({ path, payload });
+        const before = state.desk.items.length;
+        state.desk.items = state.desk.items.filter((entry) => !entry.task_ids.some((id) => payload.task_ids.includes(id)));
+        for (const lane of Object.keys(state.desk.counts)) state.desk.counts[lane] = state.desk.items.filter((entry) => entry.lane === lane).length;
+        body = { resolved: payload.task_ids.length, skipped: before === state.desk.items.length ? payload.task_ids.length : 0 };
+      } else if (path === '/customer-pilot/desk/backlog/close-stale' && method === 'POST') {
+        const payload = request.postDataJSON();
+        state.posts.push({ path, payload });
+        body = { closed: state.desk.backlog.stale_tasks };
+        state.desk.backlog = { stale_tasks: 0, stale_conversations: 0, oldest_task_at: null };
+      } else if (/^\/conversations\/[^/]+\/mira\/control$/.test(path) && method === 'POST') {
+        const payload = request.postDataJSON();
+        state.posts.push({ path, payload, headers: request.headers() });
+        const id = path.split('/')[2];
+        state.desk.items = state.desk.items.filter((entry) => entry.conversation_id !== id);
+        for (const lane of Object.keys(state.desk.counts)) state.desk.counts[lane] = state.desk.items.filter((entry) => entry.lane === lane).length;
+        body = { status: 'active' };
+      } else if (path === '/customer-pilot' && method === 'GET') {
+        state.legacy.push(`${path}?${url.searchParams}`);
+        body = { learning_review: learning, sessions: [], tasks: [], recent_runs: [] };
+      } else if (path.startsWith('/customer-pilot') || path.startsWith('/forward-pickups')) {
+        state.legacy.push(path);
+      } else if (method !== 'GET') {
+        state.posts.push({ path, payload: request.postDataJSON?.() ?? null, unexpected: true });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    });
+    if (clock) await page.clock.install();
+    await page.goto(`${base}/agent-pilot`);
+    await page.getByRole('heading', { name: 'Sales & Support', exact: true }).waitFor({ timeout: 60_000 });
+    await page.getByRole('region', { name: 'Needs a person' }).getByRole('article').first().waitFor();
+    return state;
+  }
+
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const state = await openDesk(page);
+  const queue = page.getByRole('region', { name: 'Needs a person' });
+  const article = (title) => queue.getByRole('article', { name: title });
+  const refresh = async () => {
+    const before = state.deskGets;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    for (let i = 0; i < 100 && state.deskGets === before; i++) await wait(50);
+  };
+
+  // Screenshots with realistic data before any mutation.
+  await page.getByText('Created order CC-1210 after the advance').waitFor();
+  await page.screenshot({ path: `${output}/mira-desk-desktop.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: /Aarav · test customer/ }).click();
-  await page.screenshot({ path: `${output}/mobile-overview.png`, fullPage: true });
+  await wait(300);
+  await page.screenshot({ path: `${output}/mira-desk-mobile.png`, fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Header.
+  await page.getByText('CarbonCraft · Mira', { exact: true }).waitFor();
+  await page.getByText('What needs a person, and what Mira already handled.', { exact: true }).waitFor();
+  const pill = page.locator('header [data-testid="mira-state"]');
+  assert.match(await pill.innerText(), /^Mira is\s*Live$/);
+  assert.equal(await pill.getAttribute('title'), 'Answering customers normally.');
+  assert.match(await page.locator('header').innerText(), /Updated \d+s ago/);
+  assert.equal(await page.getByTestId('mira-banner').count(), 0, 'no banner while Mira is live');
+  check('header, live state pill with tooltip, updated age, no banner when live');
+
+  // Today strip.
+  const today = page.getByRole('region', { name: 'Today' });
+  const metric = (label) => today.locator(`[data-metric="${label}"]`);
+  assert.match(await metric('Customers talked to').innerText(), /64/);
+  assert.match(await metric('Mira replied').innerText(), /318\s*in 18s/);
+  assert.match(await metric('Human replies').innerText(), /41/);
+  assert.match(await metric('Advance collected').innerText(), /₹1,23,500/);
+  assert.match(await metric('Payment requests sent').innerText(), /9/);
+  assert.match(await metric('Orders').innerText(), /5/);
+  assert.equal(await metric('No reply now').locator('.text-status-urgent').count(), 1, 'unanswered > 0 is red');
+  check('today metrics with en-IN rupee grouping, median response and red unanswered count');
+
+  // Lane filter counts and filtering.
+  const lanes = [['All', 14], ['Confirm payments', 3], ['Waiting on team', 2], ['No reply yet', 2], ['Paid orders', 3], ['Deadlines & problems', 0], ['Mira needs a decision', 2], ['Leads going cold', 2]];
+  for (const [label, count] of lanes) assert.equal(await queue.getByRole('button', { name: `${label} ${count}`, exact: true }).count(), 1, `${label} pill`);
+  assert.equal(await queue.getByRole('button', { name: 'All 14', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.match(await queue.getByRole('button', { name: 'Deadlines & problems 0' }).getAttribute('class'), /text-ink-faint/, 'empty lanes are muted');
+  assert.equal(await queue.getByRole('article').count(), 14);
+  const firstTitles = await queue.getByRole('heading', { level: 3 }).allInnerTexts();
+  assert.equal(firstTitles[0], 'Payment screenshot after QR · confirm ₹1,000 advance', 'All is sorted by priority');
+  assert.equal(firstTitles[1], 'Says paid by GPay · amount not visible');
+  await queue.getByRole('button', { name: 'Confirm payments 3' }).click();
+  assert.equal(await queue.getByRole('article').count(), 3);
+  assert.equal(await queue.getByRole('article', { name: 'Bulk order of 12 cards needs a price' }).count(), 0);
+  await queue.getByRole('button', { name: 'Deadlines & problems 0' }).click();
+  await queue.getByText('No deadlines or problems right now.', { exact: true }).waitFor();
+  await queue.getByRole('button', { name: 'Confirm payments 3' }).click();
+  await queue.getByRole('button', { name: 'All 14' }).click();
+  check('lane pills with counts, muted empty lane, priority sort, lane filtering and per-lane empty state');
+
+  // Item content.
+  const priya = article('Payment screenshot after QR · confirm ₹1,000 advance');
+  const priyaText = await priya.innerText();
+  assert.match(priyaText, /Confirm payments/);
+  assert.match(priyaText, /Priya Sharma/);
+  assert.match(priyaText, /Nobody has checked it against the bank yet\./);
+  const quote = priya.getByTestId('mira-says');
+  assert.match(await quote.locator('figcaption').innerText(), /^Mira$/i);
+  assert.match(await quote.locator('blockquote').innerText(), /ref 4417 8823 9012/);
+  assert.equal(await priya.locator('[data-tone]').getAttribute('data-tone'), 'urgent');
+  assert.match(await priya.locator('[data-tone]').innerText(), /waiting 4 d 2 h/);
+  assert.match(priyaText, /₹3,499/);
+  assert.match(priyaText, /Team handling · Sayali/);
+  assert.equal(await priya.getByTitle('Leads going cold').count(), 1, 'other signals render as chips');
+  assert.equal(await priya.getByRole('link', { name: 'Open chat with Priya Sharma' }).getAttribute('href'), '/inbox?conversation=conv-priya');
+  assert.equal(await priya.getByRole('button', { name: 'Return to Mira' }).count(), 0, 'no return action unless offered');
+  const arjun = article('Says paid by GPay · amount not visible');
+  assert.equal(await arjun.locator('[data-tone]').getAttribute('data-tone'), 'warn');
+  assert.match(await arjun.innerText(), /₹2,999/);
+  const unknown = article('Payment screenshot to check');
+  assert.equal(await unknown.getByRole('link', { name: 'Open chat with •••• 4821' }).getAttribute('href'), '/inbox?conversation=conv-unknown');
+  assert.equal(await unknown.locator('[data-tone]').getAttribute('data-tone'), 'calm');
+  assert.equal(await unknown.getByTestId('mira-says').count(), 0);
+  assert.equal(await unknown.getByRole('button', { name: 'Mark done' }).count(), 0, 'no Mark done without tasks');
+  check('item content: customer, title, why, Mira quote, waiting tone, rupee value, handler, signal chips, phone fallback, Open chat href');
+
+  // Mark done: cancel, validation, exact body, refresh.
+  await priya.getByRole('button', { name: 'Mark done' }).click();
+  await priya.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await priya.getByLabel('What did you do?').count(), 0);
+  await priya.getByRole('button', { name: 'Mark done' }).click();
+  await priya.getByLabel('What did you do?').fill('ok');
+  assert(await priya.getByRole('button', { name: 'Save' }).isDisabled(), 'notes under 5 characters are rejected');
+  const note = 'Confirmed ₹1,000 from Priya in the bank app (ref 4417).';
+  await priya.getByLabel('What did you do?').fill(note);
+  const getsBeforeResolve = state.deskGets;
+  await priya.getByRole('button', { name: 'Save' }).click();
+  await queue.getByRole('button', { name: 'Confirm payments 2' }).waitFor();
+  assert.equal(await queue.getByRole('article', { name: 'Payment screenshot after QR · confirm ₹1,000 advance' }).count(), 0);
+  assert.deepEqual(state.posts.at(-1), { path: '/customer-pilot/desk/tasks/resolve', payload: { task_ids: ['task-p1', 'task-p2'], note } });
+  assert(state.deskGets > getsBeforeResolve, 'desk refetched after the write');
+  check('Mark done: inline note, cancel, 5-char minimum, exact POST body and refreshed queue');
+
+  // Return to Mira, and the blocked reason instead of the button.
+  const kavya = article('Bulk order of 12 cards needs a price');
+  await kavya.getByRole('button', { name: 'Return to Mira' }).click();
+  await queue.getByRole('button', { name: 'Waiting on team 1' }).waitFor();
+  const control = state.posts.at(-1);
+  assert.equal(control.path, '/conversations/conv-kavya/mira/control');
+  assert.equal(control.payload.action, 'continue');
+  assert.match(control.payload.request_key, uuid);
+  const rahul = article('Asked to speak to a person');
+  assert.equal(await rahul.getByRole('button', { name: 'Return to Mira' }).count(), 0, 'blocked reason replaces the button');
+  assert.match(await rahul.getByTestId('continue-blocked').innerText(), /The customer asked for a person\. Mira stays out until they say otherwise\./);
+  assert.equal(await article('Delivery to Dubai · no reply for a day').getByRole('button', { name: 'Return to Mira' }).count(), 1);
+  check('Return to Mira posts continue with a UUID request key; blocked reason shown instead of the button');
+
+  // Activity, health and learning review.
+  const activity = page.getByRole('region', { name: 'What Mira did' });
+  await activity.getByText('Last hour', { exact: true }).waitFor();
+  assert.equal(await activity.getByText('This entry is older than 24 hours').count(), 0, 'entries older than 24 h are hidden');
+  assert.equal(await activity.getByRole('link').first().getAttribute('href'), '/inbox?conversation=activity-0');
+  assert.equal(await activity.getByRole('link').count(), 12, 'first 12 entries');
+  await activity.getByRole('button', { name: 'Show all 14' }).click();
+  assert.equal(await activity.getByRole('link').count(), 14);
+  const health = page.getByRole('region', { name: 'Mira health' });
+  const healthText = await health.innerText();
+  assert.match(healthText, /gpt-6\.1-sol/);
+  assert.match(healthText, /5-hour window\s*24% used/);
+  assert.match(healthText, /Weekly window\s*61% used/);
+  assert.match(healthText, /Failures today\s*2/);
+  assert.equal(await health.getByRole('progressbar').count(), 2);
+  assert.equal((healthText.match(/Resets /g) || []).length, 2, 'ISO and epoch-second reset times both render');
+  await page.getByRole('button', { name: /Learning review/ }).click();
+  await page.getByRole('region', { name: 'Learning review', exact: true }).getByText('No review report yet', { exact: true }).waitFor();
+  assert.deepEqual(state.legacy, ['/customer-pilot?offset=0&limit=1'], 'only the opened learning review touches the legacy overview');
+  check('activity timeline grouping, 24 h window, chat links and show all; health model, quota bars and failures; collapsed learning review');
+
+  // Close stale tasks: two-step confirm.
+  const backlog = page.getByRole('region', { name: 'Backlog' });
+  assert.match(await backlog.innerText(), /41 old tasks on 23 quiet chats \(oldest 2 Sept\)/);
+  await backlog.getByRole('button', { name: 'Close stale tasks' }).click();
+  await backlog.getByText('Close 41 tasks older than 7 days?', { exact: true }).waitFor();
+  await backlog.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await backlog.getByText('Close 41 tasks older than 7 days?').count(), 0);
+  assert.equal(state.posts.filter((post) => post.path.endsWith('/close-stale')).length, 0, 'cancel does not write');
+  await backlog.getByRole('button', { name: 'Close stale tasks' }).click();
+  await backlog.getByRole('button', { name: 'Close 41 tasks' }).click();
+  await backlog.getByText('Closed 41 tasks.', { exact: true }).waitFor();
+  assert.deepEqual(state.posts.at(-1), { path: '/customer-pilot/desk/backlog/close-stale', payload: { older_than_days: 7, note: 'Closed tasks older than 7 days from the Sales & Support backlog.' } });
+  assert.equal(await backlog.getByRole('button', { name: 'Close stale tasks' }).count(), 0);
+  check('close-stale two-step confirm, cancel without write, exact POST body and result');
+
+  // Limited banner.
+  state.desk.mira = { ...state.desk.mira, state: 'limited', detail: 'Usage limit reached on the 5-hour window.', cooldown_until: ahead(90 * MIN) };
+  await refresh();
+  const banner = page.getByTestId('mira-banner');
+  await banner.waitFor();
+  assert.match(await banner.innerText(), /Mira is paused by the usage limit until .+\. Customers are not being answered automatically\./);
+  assert.match(await pill.innerText(), /^Mira is\s*Limited$/);
+  state.desk.mira = { ...state.desk.mira, state: 'offline', detail: 'Worker has not checked in for 12 minutes.', cooldown_until: null };
+  await refresh();
+  await page.getByText('Mira is offline. Customers are not being answered automatically.', { exact: true }).waitFor();
+  state.desk.mira = { ...state.desk.mira, state: 'live', detail: 'Answering customers normally.' };
+  await refresh();
+  await page.getByTestId('mira-banner').waitFor({ state: 'detached' });
+  check('limited and offline banners with impact line; banner removed when live again');
+
+  // Failed refresh pauses every write but keeps Open chat.
+  state.failDesk = true;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByText('Updates are failing.', { exact: true }).waitFor({ timeout: 15_000 });
+  for (const button of await queue.getByRole('button', { name: 'Mark done' }).all()) assert(await button.isDisabled(), 'Mark done disabled while stale');
+  for (const button of await queue.getByRole('button', { name: 'Return to Mira' }).all()) assert(await button.isDisabled(), 'Return to Mira disabled while stale');
+  assert(await queue.getByRole('link', { name: 'Open chat with Arjun Mehta' }).isVisible());
+  state.failDesk = false;
+  await refresh();
+  await page.getByText('Updates are failing.', { exact: true }).waitFor({ state: 'detached' });
+  assert(await article('Says paid by GPay · amount not visible').getByRole('button', { name: 'Mark done' }).isEnabled());
+  check('failed refresh shows stale notice and disables writes; recovery re-enables them');
+
+  // Empty states.
+  const saved = structuredClone(state.desk);
+  state.desk.items = []; state.desk.activity = [];
+  for (const lane of Object.keys(state.desk.counts)) state.desk.counts[lane] = 0;
+  await refresh();
+  await queue.getByText('Nothing needs a person right now.', { exact: true }).waitFor();
+  await page.getByRole('region', { name: 'What Mira did' }).getByText('Quiet so far today.', { exact: true }).waitFor();
+  await queue.getByRole('button', { name: 'Confirm payments 0' }).click();
+  await queue.getByText('No payments waiting. Mira is collecting them.', { exact: true }).waitFor();
+  await queue.getByRole('button', { name: 'All 0' }).click();
+  state.desk = saved;
+  await refresh();
+  await queue.getByRole('article').first().waitFor();
+  check('empty queue, empty lane and quiet activity states');
+
+  // Mobile: no horizontal overflow, including an open note form.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await wait(300);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'mobile horizontal overflow');
-  await attemptUsage.screenshot({ path: `${output}/mobile-attempt-usage.png` });
-  assert(await attemptUsage.evaluate((element) => element.scrollWidth <= element.clientWidth), 'attempt accounting mobile overflow');
-  await learning.screenshot({ path: `${output}/learning-review-mobile.png` });
-  assert(await learning.evaluate(element => element.scrollWidth <= element.clientWidth), 'learning review mobile overflow');
-  await page.setViewportSize({ width: 1512, height: 1100 });
-  const fallback = makeSession('fallback', 'Existing flow · test customer', { owner: 'legacy', status: 'fallback', last_error: 'subscription_usage_fallback', followups: [], design_jobs: [] });
-  data.sessions.push(fallback);
-  data.total_sessions = 4;
-  data.runtime_health.state = 'usage_limit';
-  data.runtime_health.cooldown_until = Math.floor(Date.now() / 1000) + 1800;
-  data.runtime_health.quota.primary.used_percent = 100;
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await page.getByRole('button', { name: /Existing flow · test customer/ }).click();
-  await page.getByText('Existing flow active', { exact: true }).waitFor();
-  await page.getByText('Pro · 20× confirmed', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('alert').count(), 0, 'normal quota fallback is informational, not a scary error');
-  assert.equal(await page.getByRole('button', { name: 'Resume Mira' }).count(), 0, 'legacy ownership must not permit a manual AI resume');
-  assert(await page.getByRole('button', { name: 'Take over', exact: true }).isEnabled(), 'staff can take over fallback chat');
-  await page.screenshot({ path: `${output}/desktop-quota-fallback.png`, fullPage: true });
-  await page.getByRole('button', { name: /^Needs attention/ }).click();
-  assert.equal(await page.getByRole('button', { name: /Existing flow · test customer/ }).count(), 0, 'normal fallback does not count as staff attention');
-  await page.getByRole('button', { name: /^Conversations/ }).click();
-  await page.getByRole('button', { name: /Aarav · test customer/ }).click();
-  assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'quota-blocked human chat cannot resume AI');
-  fail = true;
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await page.getByText('Updates are unavailable.', { exact: false }).waitFor({ timeout: 15000 });
-  assert(await page.getByRole('button', { name: 'Resume Mira' }).isDisabled(), 'stale state must disable ownership action');
-  assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: ['learning review cadence, empty report, evidence links, coverage limits and no implicit publication', 'learning review paused scheduling and mobile layout', 'analysis queued, running, retry, failed, deferred and no-evidence states', 'analysis findings, unpublished lessons, questions and scoped source links', 'analysis measured token subtotal and incomplete attempt readings', 'analysis text-only coverage and desktop/mobile no overflow', 'pickup address verification and booking distinction', 'pickup order navigation and recorded staff outcome', 'desktop and mobile layout', 'separate workload usage and cached subset', 'unknown image usage never displayed as zero', 'overlap and attribution disclaimers', 'attempt accounting mobile no overflow', 'hosted readiness', 'attention queue and order link', 'task resolution', 'staff lead review', 'follow-up acceptance vs delivery and skip reason', 'follow-up cancellation preserves ownership', 'ownership controls', 'reply audit', 'search empty state', 'stale data disables controls', 'quota fallback ownership and attention', 'confirmed 20x tier independent of quota', 'quota blocks manual AI resume', 'no page errors or external requests'], screenshots: output }));
-  if (process.env.MIRA_KEEP_OPEN === '1') { console.log('Agent desk ready for inspection on CDP 9224'); await new Promise(resolve => process.on('SIGTERM', resolve)); }
+  await article('Says paid by GPay · amount not visible').getByRole('button', { name: 'Mark done' }).click();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'mobile overflow with note form');
+  await page.screenshot({ path: `${output}/mira-desk-mobile-375.png`, fullPage: true });
+  check('375 px mobile layout without horizontal overflow');
+
+  assert.equal(state.posts.filter((post) => post.unexpected).length, 0, 'no unexpected writes');
+  assert.equal(state.external, 0, 'no external requests');
+  assert.deepEqual(state.errors, []);
+  await page.close();
+
+  // Data older than 60 s disables writes even without an error (request hung).
+  const slow = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const slowState = await openDesk(slow, { clock: true });
+  const slowQueue = slow.getByRole('region', { name: 'Needs a person' });
+  assert(await slowQueue.getByRole('button', { name: 'Mark done' }).first().isEnabled());
+  slowState.hangDesk = true;
+  await slow.clock.fastForward(65_000);
+  await slow.getByText('This view is out of date.', { exact: true }).waitFor({ timeout: 10_000 });
+  assert(await slowQueue.getByRole('button', { name: 'Mark done' }).first().isDisabled(), 'writes disabled after 60 s without fresh data');
+  assert(await slow.getByRole('region', { name: 'Backlog' }).getByRole('button', { name: 'Close stale tasks' }).isDisabled());
+  for (const route of slowState.hung) await route.fulfill({ json: slowState.desk }).catch(() => {});
+  assert.deepEqual(slowState.errors, []);
+  await slow.close();
+  check('data older than 60 s disables writes');
+
+  console.log(JSON.stringify({ result: 'passed', checks: passed.length, passed, screenshots: output }, null, 1));
 } finally { await browser?.close(); server.kill('SIGTERM'); }
