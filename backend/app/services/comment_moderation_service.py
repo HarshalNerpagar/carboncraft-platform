@@ -16,9 +16,13 @@ sweeper. Given a comment, it:
                 gated by COMMENT_LLM_ENABLED;
   4. acts: deletes / hides via the Instagram API and records the verdict.
 
-Confidence policy (LLM): delete-class >=0.85 auto-deletes; abuse >=0.80 hides;
-lead/fan keeps; everything else (UNSURE / low-confidence / LLM error) goes to the
-human REVIEW queue rather than being auto-removed.
+LLM verdicts only LABEL by default (COMMENT_LLM_AUTO_ACTIONS off): lead/fan are
+kept; every delete-class, abuse or unsure verdict goes to the human REVIEW queue.
+Auto-deleting a sincere "is this illegal?" would silence a lead, and deleting
+criticism looks worse than answering it. With auto-actions on, the old policy
+applies: delete-class >=0.85 deletes, abuse >=0.80 hides. The deterministic rules
+(brand @-tags, spam, slurs) still act on their own. A per-run LLM budget bounds
+the cost of a backlog, and a comment the LLM has labelled is not labelled again.
 """
 
 import asyncio
@@ -46,8 +50,23 @@ _LLM_DELETE_MIN_CONFIDENCE = 0.85
 _LLM_ABUSE_MIN_CONFIDENCE = 0.80
 
 
+def _flag(name: str) -> bool:
+    return os.getenv(name, "false").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _llm_enabled() -> bool:
-    return os.getenv("COMMENT_LLM_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    return _flag("COMMENT_LLM_ENABLED")
+
+
+def _llm_auto_actions() -> bool:
+    return _flag("COMMENT_LLM_AUTO_ACTIONS")
+
+
+def _llm_budget() -> int:
+    try:
+        return max(0, int(os.getenv("COMMENT_LLM_MAX_PER_RUN", "150")))
+    except ValueError:
+        return 150
 
 
 def _parse_ig_timestamp(value: Optional[str]) -> Optional[datetime]:
@@ -67,6 +86,7 @@ class CommentModerationService:
         self.db = db
         self._clf = None  # lazily built CommentClassifier
         self._denylist_cache = None  # lazily loaded editable brand denylist
+        self._llm_left = _llm_budget()  # LLM calls this instance may still make
 
     async def _get_existing(self, ig_comment_id: str) -> Optional[Comment]:
         result = await self.db.execute(
@@ -160,6 +180,9 @@ class CommentModerationService:
         existing = await self._get_existing(ig_comment_id)
         if existing is not None and existing.status in _TERMINAL_STATUSES:
             return existing  # already handled — skip cheaply
+        if (existing is not None and existing.classified_by == "llm"
+                and existing.action_taken != "llm_failed" and (text or "") == (existing.text or "")):
+            return existing  # labelled already and waiting for a human
 
         comment = existing or Comment(
             channel_id=channel.id,
@@ -194,8 +217,8 @@ class CommentModerationService:
             await self.db.refresh(comment)
             return comment
 
-        # --- Stage 1: LLM smart-lane (only if enabled) ---------------------------
-        if not _llm_enabled():
+        # --- Stage 1: LLM smart-lane (only if enabled and within budget) ---------
+        if not _llm_enabled() or self._llm_left <= 0:
             # This process has no Vertex creds (e.g. the internet-facing web tier).
             # Leave the nuanced comment as PENDING (non-terminal) so the
             # LLM-enabled sweeper adjudicates it on its next pass.
@@ -208,6 +231,7 @@ class CommentModerationService:
             return comment
 
         # Run the (sync) Vertex call off the event loop.
+        self._llm_left -= 1
         decision = await asyncio.to_thread(
             self._classifier().classify, comment.text, "", comment.is_reply
         )
@@ -232,15 +256,17 @@ class CommentModerationService:
         except ValueError:
             comment.risk_category = None
 
-        if category in _LLM_DELETE_CATEGORIES and confidence >= _LLM_DELETE_MIN_CONFIDENCE:
+        auto = _llm_auto_actions()
+        if auto and category in _LLM_DELETE_CATEGORIES and confidence >= _LLM_DELETE_MIN_CONFIDENCE:
             await self._execute_action(comment, channel, "delete", ig_comment_id)
-        elif category == "ABUSE" and confidence >= _LLM_ABUSE_MIN_CONFIDENCE:
+        elif auto and category == "ABUSE" and confidence >= _LLM_ABUSE_MIN_CONFIDENCE:
             await self._execute_action(comment, channel, "hide", ig_comment_id)
         elif category in ("LEAD", "FAN"):
             comment.status = CommentStatus.KEPT
             comment.action_taken = "kept"
         else:
-            # UNSURE, or a delete-class verdict below the confidence bar.
+            # UNSURE, a delete-class or abuse label (label-only mode), or a verdict
+            # below the confidence bar: a human decides.
             comment.status = CommentStatus.REVIEW
             comment.action_taken = "review"
 

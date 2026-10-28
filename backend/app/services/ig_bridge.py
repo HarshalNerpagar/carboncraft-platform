@@ -1,0 +1,615 @@
+"""
+IG Lead Bridge — Instagram listens and points; WhatsApp talks.
+
+When someone on Instagram asks for something (comments the reel's keyword or a
+buying question, or DMs us), the bridge answers ONCE, privately, in founder-
+approved words, with a carboncraft link that opens WhatsApp with the context
+typed in. Mira continues there. Everything sensitive goes to a person; junk is
+closed silently; praise is left alone.
+
+Safety, by construction rather than by care:
+  * It only answers what a person started. Comments get at most one private
+    reply per person per reel; DMs are answered only inside Meta's 24h window.
+  * It only says approved texts (ig_bridge_texts), linted at render and at send.
+  * It yields to people: any human reply (dashboard or Instagram app) in a chat
+    silences it there for 7 days, and a queued send re-checks before it goes.
+  * Its caps are a small fraction of Meta's limits, with human-like delays.
+  * Any sign of Meta enforcement pauses EVERYTHING until the founder resumes.
+  * Modes: off | shadow (decide + log only) | assist (a person approves each
+    send) | auto. Comment replies have their own switch on top of the mode.
+
+Every decision is a row in ig_bridge_actions with its reason, so "why did it do
+that?" always has an answer.
+"""
+from __future__ import annotations
+
+import random
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+from urllib.parse import quote
+
+import structlog
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import insert
+
+from app.core.config import settings
+from app.models import Conversation, Customer, Message, SenderType, MessageType
+from app.models.comment import Comment, CommentStatus
+from app.models.conversation import ConversationStatus
+from app.models.ig_bridge import IgBridgeAction, IgBridgeState, IgHandoff, IgReel
+from app.services import ig_bridge_intent as I
+from app.services import ig_bridge_texts as T
+
+logger = structlog.get_logger(__name__)
+
+WA_NUMBER = "918999010753"  # CarbonCraft WhatsApp (Mira)
+# Deliberately slow to start (founder expects Meta to be strict at first); raise
+# via ig_bridge_state.settings once weeks pass without a warning.
+DEFAULT_CAPS = {
+    "private_replies_per_hour": 10,
+    "private_replies_per_day": 60,
+    "dms_per_hour": 30,
+    "per_author_per_day": 3,
+}
+PRIVATE_REPLY_DELAY = (60, 240)       # seconds after the comment: human-like, lets a person answer first
+DM_DELAY = (20, 60)
+PRIVATE_REPLY_MAX_AGE = timedelta(days=6, hours=20)   # Meta: 7 days; keep a margin
+DM_WINDOW = timedelta(hours=23)                        # Meta: 24 hours; keep a margin
+HUMAN_QUIET = timedelta(days=7)
+RATE_LIMIT_BACKOFF = timedelta(hours=1)
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+# Meta errors that signal enforcement: stop everything until the founder resumes.
+ENFORCEMENT_CODES = {"368", "10", "200", "190", "2534029"}
+RATE_LIMIT_CODES = {"4", "17", "32", "613", "80002", "2534040"}
+ENFORCEMENT_WORDS = ("restrict", "blocked from", "spam", "violat", "suspend")
+# Per-person outcomes that are NOT account trouble (window closed, user unavailable).
+PER_PERSON_CODES = {"2534022", "2018001", "2018108", "551", "1545041"}
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# --- state ---------------------------------------------------------------------
+
+async def get_state(db, *, lock: bool = False) -> IgBridgeState:
+    q = select(IgBridgeState).where(IgBridgeState.id == 1)
+    if lock:
+        q = q.with_for_update()
+    state = await db.scalar(q)
+    if state is None:  # first boot on a fresh database: start safe
+        await db.execute(insert(IgBridgeState).values(id=1, mode="shadow").on_conflict_do_nothing())
+        await db.flush()
+        state = await db.scalar(q)
+    return state
+
+
+def caps(state) -> dict:
+    return {**DEFAULT_CAPS, **{k: v for k, v in (state.settings or {}).items() if k in DEFAULT_CAPS}}
+
+
+def initial_status(state, kind: str) -> str:
+    """Where a planned send starts, given the founder's switches."""
+    if kind not in ("private_reply", "dm"):
+        return "done"
+    mode = state.mode
+    if mode == "off":
+        return "skipped"
+    if mode == "shadow" or state.paused:
+        return "shadow"
+    if kind == "private_reply" and not state.comments_enabled:
+        return "shadow"
+    return "awaiting_approval" if mode == "assist" else "planned"
+
+
+async def pause(db, reason: str, *, actor: str = "system") -> None:
+    """Stop all sends now. Only a person can resume (resume())."""
+    state = await get_state(db, lock=True)
+    if not state.paused:
+        state.paused, state.pause_reason, state.paused_at = True, reason[:300], now()
+        state.updated_by, state.updated_at = actor, now()
+    await db.execute(update(IgBridgeAction).where(IgBridgeAction.status.in_(["planned", "awaiting_approval"]))
+                     .values(status="cancelled", error_detail=f"paused: {reason}"[:300], updated_at=now()))
+    from app.models.error_log import ErrorLog
+    db.add(ErrorLog(operation="instagram_bridge", error_type="IG_BRIDGE_PAUSED", error_code="IG_BRIDGE_PAUSED",
+                    error_message=f"Instagram automation paused: {reason}"[:500], retry_able=False))
+    await db.commit()
+    logger.error("IG bridge PAUSED — founder must resume", reason=reason)
+
+
+async def resume(db, *, actor: str) -> None:
+    state = await get_state(db, lock=True)
+    state.paused, state.pause_reason, state.paused_at, state.backoff_until = False, None, None, None
+    state.updated_by, state.updated_at = actor, now()
+    await db.commit()
+
+
+# --- registry and helpers -----------------------------------------------------------
+
+async def active_reels(db) -> dict:
+    rows = (await db.execute(select(IgReel).where(IgReel.active.is_(True)))).scalars().all()
+    return {r.media_id: r for r in rows}
+
+
+def reel_keywords(reel) -> list:
+    return [k for k in ([reel.keyword] + list(reel.aliases or [])) if k] if reel else []
+
+
+def keyword_reel(text_: str, reels: dict):
+    for reel in reels.values():
+        if I.matches_keyword(text_, reel_keywords(reel)):
+            return reel
+    return None
+
+
+async def human_owned(db, conversation_id, since: Optional[datetime] = None) -> bool:
+    """A person (dashboard or Instagram app) replied in this chat recently."""
+    if conversation_id is None:
+        return False
+    since = since or now() - HUMAN_QUIET
+    return bool(await db.scalar(select(func.count(Message.id)).where(
+        Message.conversation_id == conversation_id, Message.sender_type == SenderType.AGENT,
+        Message.created_at >= since)))
+
+
+async def _author_load(db, author_id: Optional[str]) -> int:
+    if not author_id:
+        return 0
+    return await db.scalar(select(func.count(IgBridgeAction.id)).where(
+        IgBridgeAction.author_id == author_id, IgBridgeAction.kind.in_(["private_reply", "dm"]),
+        IgBridgeAction.status.in_(["sent", "planned", "awaiting_approval"]),
+        IgBridgeAction.created_at >= now() - timedelta(hours=24))) or 0
+
+
+async def _opted_out(db, author_id: Optional[str]) -> bool:
+    if not author_id:
+        return False
+    return bool(await db.scalar(select(func.count(IgBridgeAction.id)).where(
+        IgBridgeAction.author_id == author_id, IgBridgeAction.intent == I.OPT_OUT)))
+
+
+async def mint_handoff(db, *, channel_id, author_id, conversation_id, media_id, card, intent, question) -> str:
+    for _ in range(8):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(5))
+        res = await db.execute(insert(IgHandoff).values(
+            code=code, channel_id=channel_id, author_id=author_id, ig_conversation_id=conversation_id,
+            media_id=media_id, card_name=card, intent=intent, question=(question or "")[:300],
+        ).on_conflict_do_nothing())
+        if res.rowcount:
+            return code
+    raise RuntimeError("could not mint a unique handoff code")
+
+
+def handoff_url(code: str) -> str:
+    base = (settings.public_base_url or "https://api-dashboard.carboncraft.in").rstrip("/")
+    return f"{base}/w/{code}"
+
+
+def _seed(key: str) -> int:
+    return int.from_bytes(key.encode()[-4:].rjust(4, b"\0"), "big")
+
+
+async def _record(db, **values) -> Optional[IgBridgeAction]:
+    """Insert once per idem_key; a replay of the same event is a no-op."""
+    res = await db.execute(insert(IgBridgeAction).values(**values).on_conflict_do_nothing(
+        index_elements=[IgBridgeAction.idem_key]).returning(IgBridgeAction.id))
+    row_id = res.scalar_one_or_none()
+    await db.commit()
+    return await db.get(IgBridgeAction, row_id) if row_id else None
+
+
+# --- comments -----------------------------------------------------------------
+
+async def plan_comment(db, channel, comment: Comment) -> Optional[IgBridgeAction]:
+    """Decide what (if anything) to say privately to a new top-level comment."""
+    if comment is None or comment.is_reply or not comment.author_ig_id:
+        return None
+    if comment.author_ig_id == channel.phone_number_id:
+        return None  # our own comment
+    if comment.status in (CommentStatus.DELETED, CommentStatus.HIDDEN):
+        return None
+    born = comment.comment_created_time or comment.created_at or now()
+    if now() - born > PRIVATE_REPLY_MAX_AGE:
+        return None  # the one-shot private-reply right has (nearly) expired
+    idem = f"comment:{comment.ig_comment_id}"
+    if await db.scalar(select(IgBridgeAction.id).where(IgBridgeAction.idem_key == idem)):
+        return None
+
+    state = await get_state(db)
+    reels = await active_reels(db)
+    reel = reels.get(comment.ig_media_id)
+    intent = I.classify(comment.text, keywords=reel_keywords(reel))
+    base = dict(idem_key=idem, channel_id=channel.id, source="comment", intent=intent.name,
+                author_id=comment.author_ig_id, comment_id=comment.ig_comment_id, media_id=comment.ig_media_id,
+                mode=state.mode)
+
+    if intent.name in I.BUYING or intent.name in I.FACTUAL:
+        already = await db.scalar(select(func.count(IgBridgeAction.id)).where(
+            IgBridgeAction.author_id == comment.author_ig_id, IgBridgeAction.media_id == comment.ig_media_id,
+            IgBridgeAction.kind == "private_reply", IgBridgeAction.status.in_(["sent", "planned", "awaiting_approval", "shadow"])))
+        if already:
+            return await _record(db, **base, kind="none", status="done", reason="already replied to this person on this reel")
+        if await _opted_out(db, comment.author_ig_id):
+            return await _record(db, **base, kind="none", status="done", reason="person opted out")
+        if await _author_load(db, comment.author_ig_id) >= caps(state)["per_author_per_day"]:
+            return await _record(db, **base, kind="none", status="done", reason="per-person daily limit reached")
+        card = reel.card_name if reel else None
+        code, link, key = None, None, "pr_two_step"
+        if state.comment_flow == "one_step":
+            key = "pr_one_step"
+            code = await mint_handoff(db, channel_id=channel.id, author_id=comment.author_ig_id, conversation_id=None,
+                                      media_id=comment.ig_media_id, card=card, intent=intent.name, question=comment.text)
+            link = handoff_url(code)
+        body = T.render(key, seed=_seed(idem), card=card, link=link)
+        status = initial_status(state, "private_reply")
+        delay = random.randint(*PRIVATE_REPLY_DELAY)
+        return await _record(db, **base, kind="private_reply", status=status, reason=intent.reason,
+                             text_key=key, text=body, handoff_code=code,
+                             scheduled_at=now() + timedelta(seconds=delay))
+    if intent.name in (I.LEGAL, I.DUPLICATE, I.COMPLAINT, I.NEGATIVE, I.PHONE, I.TEAM):
+        return await _record(db, **base, kind="human", status="done", reason=f"{intent.reason}: no public or automated answer")
+    if intent.name == I.JUNK:
+        # Hide (reversible; the author still sees it, nobody else does). Never delete here.
+        status = "shadow" if state.mode in ("shadow", "off") or state.paused else "planned"
+        return await _record(db, **base, kind="hide_comment", status=status, reason=intent.reason, scheduled_at=now())
+    return await _record(db, **base, kind="none", status="done", reason=intent.reason)
+
+
+# --- DMs ---------------------------------------------------------------------------
+
+_DM_TEXT = {
+    I.GREETING: "dm_hello", I.SHARED_REEL: "dm_shared_reel", I.SHARED_POST: "dm_shared_reel", I.PHOTO: "dm_photo",
+    I.KEYWORD: "dm_bridge", I.PRICE: "dm_bridge", I.WANT: "dm_bridge", I.NETWORK: "dm_bridge",
+    I.ATM_NFC: "dm_atm_nfc", I.LOCATION: "dm_location", I.INTERNATIONAL: "dm_international",
+}
+
+
+async def plan_dm(db, channel, conversation, customer, message, *, attachment: Optional[str] = None) -> Optional[IgBridgeAction]:
+    """Decide what to do with one inbound DM (the 24h window is open: they wrote to us)."""
+    if message is None or not message.instagram_message_id:
+        return None
+    idem = f"dm:{message.instagram_message_id}"
+    if await db.scalar(select(IgBridgeAction.id).where(IgBridgeAction.idem_key == idem)):
+        return None
+    state = await get_state(db)
+    reels = await active_reels(db)
+    keywords = [k for r in reels.values() for k in reel_keywords(r)]
+    intent = I.classify(message.content, attachment=attachment, keywords=keywords)
+    author = customer.instagram_id
+    base = dict(idem_key=idem, channel_id=channel.id, source="dm", intent=intent.name, author_id=author,
+                message_mid=message.instagram_message_id, conversation_id=conversation.id, mode=state.mode)
+
+    if intent.name == I.OPT_OUT:
+        return await _record(db, **base, kind="none", status="done", reason="asked us to stop: no more automation")
+    if intent.name in (I.JUNK, I.ID_REQUEST):
+        return await _record(db, **base, kind="junk", status="shadow" if state.mode in ("shadow", "off") else "planned",
+                             reason=intent.reason, scheduled_at=now())
+    if await human_owned(db, conversation.id):
+        return await _record(db, **base, kind="none", status="done", reason="a person is handling this chat")
+    if await _opted_out(db, author):
+        return await _record(db, **base, kind="none", status="done", reason="person opted out")
+
+    # The person replied to our two-step private reply: now the window is open, send the link.
+    awaiting = await db.scalar(select(IgBridgeAction).where(
+        IgBridgeAction.author_id == author, IgBridgeAction.kind == "private_reply",
+        IgBridgeAction.text_key == "pr_two_step", IgBridgeAction.status == "sent",
+        IgBridgeAction.sent_at >= now() - timedelta(days=7)).order_by(IgBridgeAction.sent_at.desc()).limit(1))
+    sensitive = {I.DUPLICATE, I.LEGAL, I.COMPLAINT, I.NEGATIVE, I.PHONE, I.TEAM, I.EMPTY}
+    if awaiting is not None and intent.name not in sensitive and not await db.scalar(
+            select(func.count(IgBridgeAction.id)).where(
+                IgBridgeAction.author_id == author, IgBridgeAction.kind == "dm",
+                IgBridgeAction.created_at >= awaiting.sent_at)):
+        reel = reels.get(awaiting.media_id)
+        return await _plan_dm_send(db, state, base, "dm_bridge", "replied to our private reply",
+                                   reel=reel, intent=intent.name, question=message.content, conversation=conversation)
+    if intent.name == I.DUPLICATE:
+        return await _record(db, **base, kind="human", status="done", reason=f"{intent.reason}: never automated")
+    if intent.name not in _DM_TEXT and intent.name not in I.HUMAN_ONLY:
+        return await _record(db, **base, kind="none", status="done", reason=intent.reason)
+    bridged = await db.scalar(select(func.count(IgBridgeAction.id)).where(
+        IgBridgeAction.conversation_id == conversation.id, IgBridgeAction.kind == "dm",
+        IgBridgeAction.status.in_(["sent", "planned", "awaiting_approval", "shadow"]),
+        IgBridgeAction.created_at >= now() - timedelta(hours=24)))
+    if bridged:
+        return await _record(db, **base, kind="none", status="done", reason="WhatsApp link already sent today")
+    if await _author_load(db, author) >= caps(state)["per_author_per_day"]:
+        return await _record(db, **base, kind="none", status="done", reason="per-person daily limit reached")
+    reel = keyword_reel(message.content or "", reels) if intent.name == I.KEYWORD else None
+    if intent.name in I.HUMAN_ONLY:
+        # Nobody answers Instagram by hand: point them to the team on WhatsApp,
+        # without answering the sensitive question here. An unrecognised first
+        # message gets the plain hello instead.
+        first = intent.name == I.OTHER and not await _bot_spoke(db, conversation.id)
+        key = "dm_hello" if first else "dm_team"
+    else:
+        key = _DM_TEXT[intent.name]
+        if reel and reel.fact_line and intent.name == I.KEYWORD:
+            key = "dm_reel_fact"
+    return await _plan_dm_send(db, state, base, key, intent.reason, reel=reel, intent=intent.name,
+                               question=message.content, conversation=conversation)
+
+
+async def _bot_spoke(db, conversation_id) -> bool:
+    return bool(await db.scalar(select(func.count(Message.id)).where(
+        Message.conversation_id == conversation_id, Message.sender_type == SenderType.AI)))
+
+
+async def _plan_dm_send(db, state, base, key, reason, *, reel, intent, question, conversation):
+    card = reel.card_name if reel else None
+    code = await mint_handoff(db, channel_id=base["channel_id"], author_id=base["author_id"],
+                              conversation_id=conversation.id, media_id=reel.media_id if reel else None,
+                              card=card, intent=intent, question=question)
+    first = not await _bot_spoke(db, conversation.id)
+    # First automated message is English; afterwards follow the person's language.
+    lang = "hi" if (not first and I.is_hinglish(question)) else "en"
+    body = T.render(key, seed=_seed(base["idem_key"]), lang=lang, card=card,
+                    fact=reel.fact_line if reel else None, disclose=first)
+    buttons = [{"type": "web_url", "url": handoff_url(code), "title": T.WA_BUTTON},
+               {"type": "postback", "title": T.TEAM_REPLY, "payload": "TEAM"}]
+    return await _record(db, **{**base, "intent": intent}, kind="dm", status=initial_status(state, "dm"),
+                         reason=reason, text_key=key, text=body, payload={"buttons": buttons}, handoff_code=code,
+                         scheduled_at=now() + timedelta(seconds=random.randint(*DM_DELAY)))
+
+
+async def on_human_reply(db, conversation_id) -> int:
+    """A person answered: cancel anything the bridge had queued in that chat."""
+    res = await db.execute(update(IgBridgeAction).where(
+        IgBridgeAction.conversation_id == conversation_id,
+        IgBridgeAction.status.in_(["planned", "awaiting_approval"])).values(
+        status="cancelled", error_detail="a person replied", updated_at=now()))
+    await db.commit()
+    return res.rowcount or 0
+
+
+# --- sending -----------------------------------------------------------------------
+
+def _error_code(exc) -> str:
+    code = getattr(exc, "error_code", None)
+    sub = ((getattr(exc, "details", None) or {}).get("error") or {}).get("error_subcode")
+    return str(sub or code or type(exc).__name__)[:32]
+
+
+def _is_enforcement(exc) -> bool:
+    code = str(getattr(exc, "error_code", "") or "")
+    sub = str(((getattr(exc, "details", None) or {}).get("error") or {}).get("error_subcode") or "")
+    if code in PER_PERSON_CODES or sub in PER_PERSON_CODES:
+        return False
+    msg = str(exc).lower()
+    return code in ENFORCEMENT_CODES or sub in ENFORCEMENT_CODES or any(w in msg for w in ENFORCEMENT_WORDS)
+
+
+def _is_rate_limit(exc) -> bool:
+    code = str(getattr(exc, "error_code", "") or "")
+    sub = str(((getattr(exc, "details", None) or {}).get("error") or {}).get("error_subcode") or "")
+    return code in RATE_LIMIT_CODES or sub in RATE_LIMIT_CODES
+
+
+async def _sent_count(db, kind: str, since: datetime) -> int:
+    return await db.scalar(select(func.count(IgBridgeAction.id)).where(
+        IgBridgeAction.kind == kind, IgBridgeAction.status == "sent", IgBridgeAction.sent_at >= since)) or 0
+
+
+async def _skip(db, action, status, detail):
+    action.status, action.error_detail, action.updated_at = status, detail[:300], now()
+    await db.commit()
+
+
+async def _store_outbound(db, channel, action, mid: Optional[str]) -> None:
+    """Record the bot's message in the inbox thread (so its echo is recognised as ours)."""
+    from app.services.whatsapp_service import WhatsAppService
+    service = WhatsAppService()
+    conv_id = action.conversation_id
+    if conv_id is None and action.author_id:
+        customer, _ = await service.get_or_create_customer_by_instagram(db, action.author_id)
+        conv = await service.get_or_create_conversation(db=db, customer_id=customer.id, channel_account=channel)
+        conv_id = action.conversation_id = conv.id
+    if conv_id is None:
+        return
+    await service.save_message(db=db, conversation_id=conv_id, content=action.text or "", sender_type=SenderType.AI,
+                               message_type=MessageType.TEXT, instagram_message_id=mid, commit=False)
+    if action.kind == "dm":
+        conv = await db.get(Conversation, conv_id)
+        if conv is not None:
+            conv.needs_attention = False  # answered and pointed to WhatsApp; a new message re-flags it
+
+
+async def _close_junk(db, action) -> None:
+    conv = await db.get(Conversation, action.conversation_id) if action.conversation_id else None
+    if conv is not None:
+        conv.needs_attention = False
+        conv.status = ConversationStatus.CLOSED
+    action.status, action.sent_at, action.updated_at = "done", now(), now()
+    await db.commit()
+
+
+async def _hide_junk_comment(db, action, client_for) -> None:
+    from app.models import Channel
+    comment = await db.scalar(select(Comment).where(Comment.ig_comment_id == action.comment_id))
+    channel = await db.get(Channel, action.channel_id)
+    if comment is None or channel is None or comment.status in (CommentStatus.DELETED, CommentStatus.HIDDEN):
+        await _skip(db, action, "skipped", "comment already gone or hidden")
+        return
+    try:
+        await client_for(channel).hide_comment(action.comment_id, hide=True)
+    except Exception as exc:
+        action.status, action.error_code, action.error_detail = "failed", _error_code(exc), str(exc)[:300]
+        await db.commit()
+        if _is_enforcement(exc):
+            await pause(db, f"Meta error {action.error_code} while hiding a junk comment")
+        return
+    comment.status, comment.action_taken = CommentStatus.HIDDEN, "hidden_junk"
+    comment.moderated_at = now()
+    action.status, action.sent_at, action.updated_at = "done", now(), now()
+    await db.commit()
+
+
+async def tick(client_for=None, limit: int = 10) -> dict:
+    """Send what is due. Called every 20 s by the queue worker. Safe to overlap."""
+    from app.core.database import async_session_maker
+    from app.integrations.instagram_client import instagram_client_for
+    from app.models import Channel
+    client_for = client_for or instagram_client_for
+    out = {"sent": 0, "skipped": 0, "failed": 0, "junk_closed": 0}
+    async with async_session_maker() as db:
+        state = await get_state(db)
+        if state.mode in ("off", "shadow") or state.paused:
+            return out
+        if state.backoff_until and state.backoff_until > now():
+            return out
+        limits = caps(state)
+        due = (await db.execute(select(IgBridgeAction).where(
+            IgBridgeAction.status == "planned", IgBridgeAction.scheduled_at <= now())
+            .order_by(IgBridgeAction.scheduled_at).limit(limit).with_for_update(skip_locked=True))).scalars().all()
+        for action in due:
+            if action.kind == "junk":
+                await _close_junk(db, action)
+                out["junk_closed"] += 1
+                continue
+            if action.kind == "hide_comment":
+                await _hide_junk_comment(db, action, client_for)
+                out["junk_closed"] += 1
+                continue
+            channel = await db.get(Channel, action.channel_id)
+            if channel is None or not channel.is_active:
+                await _skip(db, action, "skipped", "channel inactive"); out["skipped"] += 1; continue
+            # Re-check everything at send time: the world may have changed since planning.
+            if await human_owned(db, action.conversation_id):
+                await _skip(db, action, "cancelled", "a person is handling this chat"); out["skipped"] += 1; continue
+            if T.text_hash(action.text_key) != (state.approved_texts or {}).get(action.text_key):
+                await _skip(db, action, "skipped", "text not approved by the founder"); out["skipped"] += 1; continue
+            problems = T.lint(action.text or "")
+            if problems:
+                await _skip(db, action, "failed", "lint: " + "; ".join(problems)); out["failed"] += 1; continue
+            if action.kind == "private_reply":
+                if not state.comments_enabled:
+                    await _skip(db, action, "skipped", "comment replies switched off"); out["skipped"] += 1; continue
+                comment = await db.scalar(select(Comment).where(Comment.ig_comment_id == action.comment_id))
+                born = (comment.comment_created_time or comment.created_at) if comment else None
+                if comment is None or comment.status in (CommentStatus.DELETED, CommentStatus.HIDDEN) or \
+                        born is None or now() - born > PRIVATE_REPLY_MAX_AGE:
+                    await _skip(db, action, "skipped", "comment gone or too old"); out["skipped"] += 1; continue
+                if await _sent_count(db, "private_reply", now() - timedelta(hours=1)) >= limits["private_replies_per_hour"] or \
+                        await _sent_count(db, "private_reply", now() - timedelta(days=1)) >= limits["private_replies_per_day"]:
+                    action.scheduled_at = now() + timedelta(minutes=10); await db.commit(); continue
+            else:
+                conv = await db.get(Conversation, action.conversation_id)
+                if conv is None or conv.last_customer_message_at is None or now() - conv.last_customer_message_at > DM_WINDOW:
+                    await _skip(db, action, "skipped", "24h window closed"); out["skipped"] += 1; continue
+                if await _sent_count(db, "dm", now() - timedelta(hours=1)) >= limits["dms_per_hour"]:
+                    action.scheduled_at = now() + timedelta(minutes=5); await db.commit(); continue
+
+            client = client_for(channel)
+            try:
+                if action.kind == "private_reply":
+                    resp = await client.send_private_reply(action.comment_id, action.text)
+                else:
+                    resp = await client.send_button_template(action.author_id, action.text,
+                                                             (action.payload or {}).get("buttons") or [])
+            except Exception as exc:
+                action.status, action.error_code = "failed", _error_code(exc)
+                action.error_detail, action.updated_at = str(exc)[:300], now()
+                await db.commit()
+                out["failed"] += 1
+                if _is_enforcement(exc):
+                    await pause(db, f"Meta error {action.error_code} on {action.kind}: {str(exc)[:160]}")
+                    return out
+                if _is_rate_limit(exc):
+                    st = await get_state(db, lock=True)
+                    st.backoff_until = now() + RATE_LIMIT_BACKOFF
+                    await db.commit()
+                    return out
+                continue
+            mid = resp.get("message_id") or resp.get("mid")
+            action.status, action.sent_at, action.provider_message_id, action.updated_at = "sent", now(), mid, now()
+            await _store_outbound(db, channel, action, mid)
+            await db.commit()
+            out["sent"] += 1
+
+        # A run of failures is itself a warning sign.
+        recent = await db.execute(select(IgBridgeAction.status, func.count()).where(
+            IgBridgeAction.kind.in_(["private_reply", "dm"]), IgBridgeAction.status.in_(["sent", "failed"]),
+            IgBridgeAction.updated_at >= now() - timedelta(hours=1)).group_by(IgBridgeAction.status))
+        counts = dict(recent.all())
+        total = sum(counts.values())
+        if total >= 5 and counts.get("failed", 0) / total > 0.2:
+            await pause(db, f"{counts.get('failed', 0)} of {total} Instagram sends failed in the last hour")
+    if any(out.values()):
+        logger.info("IG bridge tick", **out)
+    return out
+
+
+async def tick_task(ctx) -> None:
+    await tick()
+
+
+# --- WhatsApp side -----------------------------------------------------------------
+
+REF_RE = re.compile(r"\(ref ([A-Z0-9]{4,8})\)")
+
+
+async def link_whatsapp_ref(db, content: Optional[str], customer, conversation) -> Optional[str]:
+    """A WhatsApp message carrying '(ref XXXXX)' came over the bridge: link it once."""
+    m = REF_RE.search(content or "")
+    if not m:
+        return None
+    res = await db.execute(update(IgHandoff).where(IgHandoff.code == m.group(1), IgHandoff.wa_customer_id.is_(None))
+                           .values(wa_customer_id=customer.id, wa_conversation_id=conversation.id, wa_started_at=now()))
+    return m.group(1) if res.rowcount else None
+
+
+async def record_click(db, code: str) -> Optional[str]:
+    """Count a click on carboncraft.in/w/<code>; return the WhatsApp URL to open."""
+    handoff = await db.scalar(select(IgHandoff).where(IgHandoff.code == code).with_for_update())
+    if handoff is None:
+        return None
+    handoff.clicks = (handoff.clicks or 0) + 1
+    handoff.first_clicked_at = handoff.first_clicked_at or now()
+    await db.commit()
+    return f"https://api.whatsapp.com/send?phone={WA_NUMBER}&text={quote(T.prefill(handoff.card_name, handoff.intent, code))}"
+
+
+# --- measurement -------------------------------------------------------------------
+
+async def funnel(db, since: datetime) -> list[dict]:
+    """Per reel: comments → replies → clicks → WhatsApp → orders → ₹. For ContentStudio."""
+    rows = (await db.execute(text("""
+        WITH c AS (SELECT ig_media_id AS media_id, count(*) AS comments FROM comments
+                   WHERE created_at >= :since AND NOT is_reply GROUP BY 1),
+        a AS (SELECT media_id,
+                count(*) FILTER (WHERE source='comment' AND intent IN ('keyword','price','want','network','atm_nfc','location','international')) AS lead_comments,
+                count(*) FILTER (WHERE kind='private_reply' AND status='sent') AS private_replies,
+                count(*) FILTER (WHERE kind='dm' AND status='sent') AS dms,
+                count(*) FILTER (WHERE kind='human') AS for_team
+              FROM ig_bridge_actions WHERE created_at >= :since AND media_id IS NOT NULL GROUP BY 1),
+        h AS (SELECT media_id, count(*) AS links, count(*) FILTER (WHERE clicks > 0) AS clicked,
+                count(*) FILTER (WHERE wa_customer_id IS NOT NULL) AS whatsapp_starts
+              FROM ig_handoffs WHERE created_at >= :since AND media_id IS NOT NULL GROUP BY 1),
+        o AS (SELECT h.media_id, count(DISTINCT o.id) AS orders, coalesce(sum(o.amount), 0) AS order_value
+              FROM ig_handoffs h JOIN orders o ON o.customer_id = h.wa_customer_id AND o.created_at >= h.wa_started_at
+              WHERE h.created_at >= :since AND h.media_id IS NOT NULL GROUP BY 1)
+        SELECT coalesce(c.media_id, a.media_id, h.media_id) AS media_id, r.card_name, r.keyword,
+               coalesce(c.comments,0) comments, coalesce(a.lead_comments,0) lead_comments,
+               coalesce(a.private_replies,0) private_replies, coalesce(a.dms,0) dms, coalesce(a.for_team,0) for_team,
+               coalesce(h.links,0) links, coalesce(h.clicked,0) clicked, coalesce(h.whatsapp_starts,0) whatsapp_starts,
+               coalesce(o.orders,0) orders, coalesce(o.order_value,0) order_value
+        FROM c FULL JOIN a ON a.media_id = c.media_id
+               FULL JOIN h ON h.media_id = coalesce(c.media_id, a.media_id)
+               LEFT JOIN o ON o.media_id = coalesce(c.media_id, a.media_id, h.media_id)
+               LEFT JOIN ig_reels r ON r.media_id = coalesce(c.media_id, a.media_id, h.media_id)
+        ORDER BY comments DESC"""), {"since": since})).mappings().all()
+    return [dict(r) for r in rows]
+
+
+async def junk_senders(db, days: int = 30, minimum: int = 2) -> list[dict]:
+    """Repeat junk senders, for a person to block by hand in the Instagram app."""
+    rows = (await db.execute(text("""
+        SELECT a.author_id, max(cu.instagram_username) AS username, count(*) AS junk_messages,
+               max(a.created_at) AS last_seen
+        FROM ig_bridge_actions a LEFT JOIN customers cu ON cu.instagram_id = a.author_id
+        WHERE a.kind = 'junk' AND a.created_at >= now() - make_interval(days => :days)
+        GROUP BY a.author_id HAVING count(*) >= :minimum ORDER BY count(*) DESC LIMIT 100"""),
+        {"days": days, "minimum": minimum})).mappings().all()
+    return [dict(r) for r in rows]

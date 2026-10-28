@@ -29,6 +29,9 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
+from app.core.log_redaction import install as _install_log_redaction  # noqa: E402
+_install_log_redaction()
+
 
 async def main():
     """

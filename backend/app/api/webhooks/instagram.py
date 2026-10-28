@@ -5,6 +5,11 @@ Handles incoming Instagram Direct Messages via Meta's webhooks. Manual-only inbo
 messages are saved and broadcast to agents; no AI auto-reply. Mirrors the WhatsApp
 handler and reuses the channel-agnostic services (conversation, save, broadcast,
 lead scoring); only customer identity (IGSID) and the message-id field differ.
+
+Every signed delivery is stored in instagram_webhook_inbox before the 200, so a
+crash between ACK and processing cannot lose a comment's one-shot private-reply
+right. Echoes (our account's own outgoing messages) are recorded too: an echo we
+did not send ourselves is a person replying from the Instagram app.
 """
 
 import json
@@ -24,6 +29,7 @@ from app.core.security import verify_meta_webhook_signature
 from app.core.database import async_session_maker
 from app.models import SenderType, MessageType, Brand
 from app.models.conversation import Conversation, ConversationStatus
+from app.services import instagram_webhook_inbox as inbox
 from app.models.message import Message
 from app.integrations.instagram_client import instagram_client_for
 from app.services.profile_picture_service import fetch_instagram_profile_picture
@@ -117,93 +123,164 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks) -
         logger.error("Failed to parse IG webhook body", error=str(e))
         return {"status": "error", "message": "Invalid JSON"}
 
-    # Extract (igsid, ig_account_id, mid, text) tuples, pairing each message with
-    # the IG account it arrived on (entry[].messaging[]).
-    events = []
+    messages, echoes, comments = extract_events(body)
+    if not (messages or echoes or comments):
+        return {"status": "ok"}  # reads, reactions: nothing worth keeping
+
+    # Echoes settle first, so a dashboard send that is still saving its message id
+    # is not mistaken for a reply typed in the Instagram app. They are stored as
+    # their own delayed receipt, which the recovery cron wakes once settled.
+    rest, echo_part = split_echoes(body)
+    try:
+        if echo_part is not None:
+            await inbox.receive(echo_part, delay_seconds=ECHO_SETTLE_SECONDS)
+        receipt_id = await inbox.receive(rest) if (messages or comments) else None
+    except Exception as exc:
+        logger.error("Instagram webhook persistence unavailable", error_type=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Webhook storage unavailable")
+    if receipt_id is None:
+        return {"status": "ok"}
+
+    queued = False
+    if settings.webhook_queue_enabled:
+        try:
+            from app.queue.client import enqueue
+            queued = await enqueue("process_instagram_receipt_task", receipt_id) is not None
+            if queued:
+                logger.info("=== IG WEBHOOK ENQUEUED ===", receipt_id=receipt_id)
+        except Exception as exc:
+            logger.error("IG webhook enqueue failed; using durable fallback",
+                         receipt_id=receipt_id, error_type=type(exc).__name__)
+    if not queued:
+        from app.queue.tasks import process_instagram_receipt_task
+        background_tasks.add_task(process_instagram_receipt_task, {}, receipt_id)
+    return {"status": "ok"}
+
+
+# How long an echo-only delivery waits before it is compared with our own sends.
+ECHO_SETTLE_SECONDS = 45
+
+
+class InstagramEventsFailed(Exception):
+    """Some events in a stored delivery failed; the receipt is retried (idempotent)."""
+
+
+def _attachments(msg: dict) -> list:
+    # Inbound attachments: [{type: image|video|audio|ig_reel|ig_post|..., payload: {url}}]
+    return [
+        {"type": a.get("type"), "url": (a.get("payload") or {}).get("url")}
+        for a in (msg.get("attachments") or [])
+        if (a.get("payload") or {}).get("url")
+    ]
+
+
+def _is_echo(m: dict) -> bool:
+    return bool((m.get("message") or {}).get("is_echo"))
+
+
+def split_echoes(body: dict) -> tuple:
+    """Return (body without echoes, echo-only body or None), preserving entry ids."""
+    rest_entries, echo_entries = [], []
+    for entry in body.get("entry", []):
+        messaging = entry.get("messaging") or []
+        echoes = [m for m in messaging if _is_echo(m)]
+        rest_entries.append({**entry, "messaging": [m for m in messaging if not _is_echo(m)]}
+                            if "messaging" in entry else entry)
+        if echoes:
+            echo_entries.append({"id": entry.get("id"), "time": entry.get("time"), "messaging": echoes})
+    rest = {**body, "entry": rest_entries}
+    return rest, ({"object": body.get("object"), "entry": echo_entries} if echo_entries else None)
+
+
+def extract_events(body: dict) -> tuple:
+    """
+    Split a delivery into (messages, echoes, comments).
+
+    Messages pair each customer message (or button tap) with the IG account it
+    arrived on. Echoes are our account's own outgoing messages: from the API
+    (already recorded under their mid) or typed by a person in the Instagram app.
+    Reads and reactions are ignored.
+    """
+    messages, echoes, comments = [], [], []
     for entry in body.get("entry", []):
         for m in entry.get("messaging", []):
-            msg = m.get("message")
-            if not msg or msg.get("is_echo"):
-                continue  # skip our own echoes, reactions, reads, postbacks
             sender = (m.get("sender") or {}).get("id")
             recipient = (m.get("recipient") or {}).get("id")
-            text = msg.get("text")
-            mid = msg.get("mid")
-            # Inbound attachments: [{type: image|video|audio|..., payload: {url}}]
-            attachments = [
-                {"type": a.get("type"), "url": (a.get("payload") or {}).get("url")}
-                for a in (msg.get("attachments") or [])
-                if (a.get("payload") or {}).get("url")
-            ]
+            msg = m.get("message")
+            postback = m.get("postback")
+            if msg and msg.get("is_echo"):
+                if sender and recipient and msg.get("mid"):
+                    # Echo: sender is our account, recipient is the customer.
+                    echoes.append({
+                        "ig_account_id": sender,
+                        "igsid": recipient,
+                        "mid": msg.get("mid"),
+                        "text": msg.get("text"),
+                        "attachment_types": [a.get("type") for a in (msg.get("attachments") or [])],
+                    })
+                continue
+            if msg:
+                text, mid, attachments = msg.get("text"), msg.get("mid"), _attachments(msg)
+            elif postback:
+                # A button tap: keep the label the customer saw as the message text.
+                text, mid, attachments = postback.get("title") or postback.get("payload"), postback.get("mid"), []
+            else:
+                continue
             # Click-to-Direct ads: Meta hangs the same referral object off the
             # messaging event (and, on the very first message, off the message
-            # itself). Carried through to the worker so ad attribution survives
-            # the queue hop; absent on organic DMs, where the [ad:<slug>] prefill
-            # is still the fallback signal.
-            referral = m.get("referral") or msg.get("referral")
+            # itself). Carried through so ad attribution survives the queue hop;
+            # absent on organic DMs, where the [ad:<slug>] prefill is the fallback.
+            referral = m.get("referral") or (msg or {}).get("referral")
             if sender and recipient and mid:
-                events.append(
-                    {
-                        "igsid": sender,
-                        "ig_account_id": recipient,
-                        "mid": mid,
-                        "text": text,
-                        "attachments": attachments,
-                        "referral": referral,
-                    }
-                )
+                messages.append({
+                    "igsid": sender,
+                    "ig_account_id": recipient,
+                    "mid": mid,
+                    "text": text,
+                    "attachments": attachments,
+                    "referral": referral,
+                })
 
-    if events:
-        # Prefer the arq queue (off the request loop) when enabled; fall back to
-        # in-process BackgroundTasks if off OR enqueue fails (never drop a webhook).
-        queued = False
-        if settings.webhook_queue_enabled:
-            try:
-                from app.queue.client import enqueue
-                await enqueue("process_instagram_webhook_task", events)
-                queued = True
-                logger.info("=== IG WEBHOOK ENQUEUED ===", count=len(events))
-            except Exception as e:
-                logger.error("IG webhook enqueue failed; processing in-process", error=str(e))
-        if not queued:
-            logger.info("=== PROCESSING IG MESSAGES IN BACKGROUND ===", count=len(events))
-            background_tasks.add_task(process_incoming_instagram_messages, events=events)
-
-    # Comment events (entry[].changes[] with field == "comments") — Comment Sentinel.
-    comment_events = []
-    for entry in body.get("entry", []):
+        # Comment events (entry[].changes[] with field == "comments") — Comment Sentinel.
         ig_account_id = entry.get("id")
         for change in entry.get("changes", []):
             if change.get("field") != "comments":
                 continue
             value = change.get("value") or {}
-            comment_id = value.get("id")
-            if not comment_id:
+            if not value.get("id"):
                 continue
             frm = value.get("from") or {}
-            comment_events.append(
-                {
-                    "ig_account_id": ig_account_id,
-                    "comment_id": comment_id,
-                    "media_id": (value.get("media") or {}).get("id"),
-                    "text": value.get("text") or "",
-                    "from_id": frm.get("id"),
-                    "from_username": frm.get("username"),
-                    "parent_id": value.get("parent_id"),
-                }
-            )
-
-    if comment_events:
-        logger.info("=== PROCESSING IG COMMENTS IN BACKGROUND ===", count=len(comment_events))
-        background_tasks.add_task(process_incoming_instagram_comments, events=comment_events)
-
-    return {"status": "ok"}
+            comments.append({
+                "ig_account_id": ig_account_id,
+                "comment_id": value.get("id"),
+                "media_id": (value.get("media") or {}).get("id"),
+                "text": value.get("text") or "",
+                "from_id": frm.get("id"),
+                "from_username": frm.get("username"),
+                "parent_id": value.get("parent_id"),
+            })
+    return messages, echoes, comments
 
 
-async def process_incoming_instagram_messages(events: list) -> None:
-    """Persist incoming Instagram messages and broadcast to the dashboard."""
+async def process_instagram_body(body: dict) -> None:
+    """Process one stored delivery. Raises if any event failed, so it is retried."""
+    messages, echoes, comments = extract_events(body)
+    failed = 0
+    if messages:
+        failed += await process_incoming_instagram_messages(events=messages)
+    if comments:
+        failed += await process_incoming_instagram_comments(events=comments)
+    if echoes:
+        failed += await process_instagram_echoes(events=echoes)
+    if failed:
+        raise InstagramEventsFailed(f"{failed} event(s) failed")
+
+
+async def process_incoming_instagram_messages(events: list) -> int:
+    """Persist incoming Instagram messages and broadcast. Returns the failure count."""
     logger.info("=== STARTING IG MESSAGE PROCESSING ===", count=len(events))
     service = WhatsAppService()
+    failed = 0
 
     for ev in events:
         try:
@@ -381,6 +458,16 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 except Exception as e:
                     logger.error("Lead scoring failed (IG)", error=str(e))
 
+                # IG Lead Bridge: decide (and, outside shadow mode, queue) the reply.
+                # Never allowed to break ingestion: the message is already stored.
+                try:
+                    from app.services import ig_bridge
+                    await ig_bridge.plan_dm(db, channel, conversation, customer, incoming_msg,
+                                            attachment=attachments[0]["type"] if attachments else None)
+                except Exception as e:
+                    await db.rollback()
+                    logger.error("IG bridge DM planning failed", mid=mid, error_type=type(e).__name__, error=str(e)[:200])
+
                 # First-touch auto-response (best-effort) — catalogue welcome for
                 # MetalExpress IG, else the per-channel text greeting. Never a human reply.
                 if greet_ctx is not None:
@@ -391,15 +478,17 @@ async def process_incoming_instagram_messages(events: list) -> None:
                 await maybe_schedule_wa_redirect(conversation.id, sched_channel_type, sched_brand_slug)
 
         except Exception as e:
+            failed += 1
             logger.error(
                 "=== FAILED TO PROCESS IG MESSAGE ===",
                 mid=ev.get("mid"),
                 error=str(e),
                 traceback=traceback.format_exc(),
             )
+    return failed
 
 
-async def process_incoming_instagram_comments(events: list) -> None:
+async def process_incoming_instagram_comments(events: list) -> int:
     """
     Moderate incoming Instagram comments in real time (Comment Sentinel).
 
@@ -413,6 +502,7 @@ async def process_incoming_instagram_comments(events: list) -> None:
 
     logger.info("=== STARTING IG COMMENT PROCESSING ===", count=len(events))
     service = WhatsAppService()
+    failed = 0
 
     for ev in events:
         try:
@@ -429,7 +519,7 @@ async def process_incoming_instagram_comments(events: list) -> None:
                         comment_id=ev.get("comment_id"),
                     )
                     continue
-                await CommentModerationService(db).ingest_and_moderate(
+                comment = await CommentModerationService(db).ingest_and_moderate(
                     channel,
                     ig_comment_id=ev.get("comment_id"),
                     ig_media_id=ev.get("media_id") or "",
@@ -439,10 +529,114 @@ async def process_incoming_instagram_comments(events: list) -> None:
                     parent_ig_comment_id=ev.get("parent_id"),
                     is_reply=bool(ev.get("parent_id")),
                 )
+                try:
+                    from app.services import ig_bridge
+                    await ig_bridge.plan_comment(db, channel, comment)
+                except Exception as e:
+                    await db.rollback()
+                    logger.error("IG bridge comment planning failed", comment_id=ev.get("comment_id"),
+                                 error_type=type(e).__name__, error=str(e)[:200])
         except Exception as e:
+            failed += 1
             logger.error(
                 "=== FAILED TO PROCESS IG COMMENT ===",
                 comment_id=ev.get("comment_id"),
                 error=str(e),
                 traceback=traceback.format_exc(),
             )
+    return failed
+
+
+async def process_instagram_echoes(events: list) -> int:
+    """
+    Record echoes that we did not send: a person replying from the Instagram app.
+
+    An echo whose mid is already stored is our own API send (dashboard reply or
+    automation) and is skipped. Anything else is saved as a human reply with no
+    dashboard agent, and the conversation is marked as handled, exactly as a
+    dashboard reply would. Returns the failure count.
+    """
+    service = WhatsAppService()
+    failed = 0
+    for ev in events:
+        try:
+            async with async_session_maker() as db:
+                channel = await service.get_channel_by_phone_number_id(db, ev["ig_account_id"])
+                if channel is None or channel.channel_type.value != "instagram":
+                    continue
+                known = (
+                    await db.execute(
+                        select(Message.id).where(Message.instagram_message_id == ev["mid"]).limit(1)
+                    )
+                ).first()
+                if known is not None:
+                    continue
+
+                types = [t for t in (ev.get("attachment_types") or []) if t]
+                content = ev.get("text") or (f"[{types[0]}]" if types else "[message]")
+                customer, _ = await service.get_or_create_customer_by_instagram(db, ev["igsid"])
+                conversation = await service.get_or_create_conversation(
+                    db=db, customer_id=customer.id, channel_account=channel
+                )
+                conv_locked = (
+                    await db.execute(
+                        select(Conversation).where(Conversation.id == conversation.id).with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if conv_locked is None:
+                    continue
+                now = datetime.now(timezone.utc)
+                conv_locked.last_agent_reply_at = now
+                if conv_locked.first_agent_response_at is None:
+                    conv_locked.first_agent_response_at = now
+                conv_locked.status = ConversationStatus.ACTIVE
+                conv_locked.needs_attention = False
+                reply = await service.save_message(
+                    db=db,
+                    conversation_id=conversation.id,
+                    content=content,
+                    sender_type=SenderType.AGENT,
+                    message_type=MessageType.TEXT,
+                    instagram_message_id=ev["mid"],
+                    commit=False,
+                )
+                await db.commit()
+                logger.info("IG app reply recorded", conversation_id=str(conversation.id))
+                from app.services import ig_bridge
+                await ig_bridge.on_human_reply(db, conversation.id)
+
+                try:
+                    created = reply.created_at.isoformat() if reply.created_at else now.isoformat()
+                    await connection_manager.broadcast_new_message(
+                        conversation_id=conversation.id,
+                        full_event=NewMessageEvent.create(
+                            message_id=str(reply.id),
+                            conversation_id=str(conversation.id),
+                            customer_id=str(customer.id),
+                            content=content,
+                            message_type=MessageType.TEXT.value,
+                            direction="outbound",
+                            sender_name=IG_APP_SENDER,
+                            created_at=created,
+                            is_ai_generated=False,
+                        ),
+                        list_event=ConversationListUpdateEvent.create(
+                            conversation_id=str(conversation.id),
+                            last_message_preview=content[:80],
+                            last_message_at=created,
+                            direction="outbound",
+                            sender_name=IG_APP_SENDER,
+                            is_ai_generated=False,
+                        ),
+                        assigned_agent_id=conversation.assigned_to_id,
+                    )
+                except Exception as e:
+                    logger.warning("Failed to broadcast IG app reply", error=str(e))
+        except Exception as e:
+            failed += 1
+            logger.error("=== FAILED TO RECORD IG ECHO ===", mid=ev.get("mid"), error_type=type(e).__name__)
+    return failed
+
+
+# How a reply typed in the Instagram app shows up as the sender in the inbox.
+IG_APP_SENDER = "Instagram app"

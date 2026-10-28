@@ -56,6 +56,8 @@ def setup_logging() -> None:
 
 # Initialize logging
 setup_logging()
+from app.core.log_redaction import install as _install_log_redaction
+_install_log_redaction()
 logger = structlog.get_logger(__name__)
 
 

@@ -51,3 +51,7 @@ api_router.include_router(customer_pilot_worker_router)
 from app.api.upi import admin_router as upi_admin_router, public_router as upi_public_router
 api_router.include_router(upi_admin_router)
 api_router.include_router(upi_public_router)
+
+# IG Lead Bridge public handoff link (/w/<code> → WhatsApp)
+from app.api.ig_handoff import router as ig_handoff_router
+api_router.include_router(ig_handoff_router)

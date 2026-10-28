@@ -170,6 +170,12 @@ async def sweep_instagram_comments():
                                 ch, c, media_id=media_id, media_permalink=permalink
                             )
                             seen += 1
+                            try:
+                                from app.services import ig_bridge
+                                await ig_bridge.plan_comment(db, ch, cm)
+                            except Exception as e:
+                                await db.rollback()
+                                logger.error(f"IG bridge comment planning failed: {type(e).__name__}: {str(e)[:200]}")
                             if cm is not None and cm.action_taken == "deleted":
                                 deleted += 1
                             for r in (c.get("replies", {}) or {}).get("data", []):
@@ -249,6 +255,20 @@ def start_scheduler():
         name="Instagram Comment Sweep (safety net)",
         replace_existing=True,
         max_instances=1,
+    )
+
+    # Instagram-Login tokens die after 60 days unless refreshed while valid; the
+    # first run is shortly after start so a deploy never skips a day.
+    from datetime import datetime, timedelta
+    from app.services.instagram_token_service import refresh_instagram_tokens
+    scheduler.add_job(
+        refresh_instagram_tokens,
+        CronTrigger(hour=3, minute=45, timezone="Asia/Kolkata"),
+        id="refresh_instagram_tokens",
+        name="Instagram token refresh",
+        replace_existing=True,
+        max_instances=1,
+        next_run_time=datetime.now().astimezone() + timedelta(minutes=2),
     )
 
     from app.services.order_pickup_workflow import reconcile as reconcile_pickups

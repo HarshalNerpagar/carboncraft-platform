@@ -167,7 +167,7 @@ class Settings(BaseSettings):
         "falls back to whatsapp_app_secret if empty",
     )
     instagram_api_base: str = Field(
-        default="https://graph.facebook.com/v21.0",
+        default="https://graph.instagram.com/v21.0",
         description="Base URL for the Instagram messaging Graph API",
     )
     public_base_url: str = Field(

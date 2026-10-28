@@ -14,6 +14,8 @@ from app.services.qualification_live import process_qualification_session_task, 
 
 from app.core.config import settings
 from app.services.whatsapp_webhook_inbox import recover_whatsapp_webhooks_task
+from app.services.instagram_webhook_inbox import recover_instagram_webhooks_task
+from app.services.ig_bridge import tick_task as ig_bridge_tick_task
 from app.services.dtdc_service import process_dtdc_task
 from app.services.greeting_sequence import send_greeting_designs_task
 from app.queue.tasks import (
@@ -21,6 +23,7 @@ from app.queue.tasks import (
     continue_verified_payment_task,
     process_whatsapp_webhook_task,
     process_instagram_webhook_task,
+    process_instagram_receipt_task,
     process_logistics_tracking_task,
     send_ig_whatsapp_redirect_task,
     send_card_details_request_task,
@@ -28,6 +31,9 @@ from app.queue.tasks import (
 )
 
 logger = structlog.get_logger(__name__)
+
+from app.core.log_redaction import install as _install_log_redaction  # noqa: E402
+_install_log_redaction()
 
 
 async def on_startup(ctx) -> None:
@@ -72,7 +78,10 @@ async def on_shutdown(ctx) -> None:
 class WorkerSettings:
     cron_jobs = [cron(recover_qualification_task, second=15, unique=True),
                  cron(process_dtdc_task, second={0, 20, 40}, unique=True, timeout=300),
-                 cron(recover_whatsapp_webhooks_task, second={10, 30, 50}, unique=True)]
+                 cron(recover_whatsapp_webhooks_task, second={10, 30, 50}, unique=True),
+                 cron(recover_instagram_webhooks_task, second={5, 25, 45}, unique=True),
+                 # IG Lead Bridge sender: a no-op unless mode is assist/auto and not paused.
+                 cron(ig_bridge_tick_task, second={15, 35, 55}, unique=True, timeout=120)]
     functions = [
         process_qualification_session_task,
         recover_qualification_task,
@@ -81,6 +90,7 @@ class WorkerSettings:
         continue_verified_payment_task,
         process_whatsapp_webhook_task,
         process_instagram_webhook_task,
+        process_instagram_receipt_task,
         process_logistics_tracking_task,
         send_ig_whatsapp_redirect_task,
         send_card_details_request_task,

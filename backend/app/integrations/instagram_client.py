@@ -21,7 +21,13 @@ from app.core.config import settings
 logger = structlog.get_logger(__name__)
 
 # Default Graph API base for Instagram messaging (overridable via settings).
-DEFAULT_INSTAGRAM_API_BASE = "https://graph.facebook.com/v21.0"
+# Our accounts are connected with Instagram Login (IGAA tokens), which only
+# graph.instagram.com accepts; graph.facebook.com answers "Cannot parse access token".
+DEFAULT_INSTAGRAM_API_BASE = "https://graph.instagram.com/v21.0"
+
+# Some calls carry the token in the query string; keep it out of httpx's request log.
+from app.core.log_redaction import install as _install_log_redaction  # noqa: E402
+_install_log_redaction()
 
 
 class InstagramAPIError(Exception):
@@ -258,6 +264,37 @@ class InstagramClient:
             message_id=message_id,
             cards=len(elements),
         )
+        return result
+
+    async def send_private_reply(self, comment_id: str, message: str) -> Dict[str, Any]:
+        """
+        Send ONE private reply (a DM) to the author of a comment on our media.
+
+        Meta allows exactly one per comment, within 7 days of it. It lands in the
+        person's Requests folder if they don't follow us, and does NOT open the
+        24h window (their reply does). Plain text only: buttons to non-followers
+        are reported to fail AND burn the one-shot right.
+        """
+        payload = {"recipient": {"comment_id": comment_id}, "message": {"text": message}}
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.post(f"{self.api_base}/me/messages", headers=self._get_headers(), json=payload)
+        result = await self._handle_response(response)
+        logger.info("Instagram private reply sent", message_id=result.get("message_id") or result.get("mid"))
+        return result
+
+    async def send_button_template(self, to_igsid: str, text: str, buttons: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """In-window DM: up to 640 chars of text with 1-3 web_url/postback buttons."""
+        payload = {
+            "recipient": {"id": to_igsid},
+            "message": {"attachment": {"type": "template", "payload": {
+                "template_type": "button", "text": text, "buttons": buttons}}},
+            "messaging_type": "RESPONSE",
+        }
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.post(f"{self.api_base}/me/messages", headers=self._get_headers(), json=payload)
+        result = await self._handle_response(response)
+        logger.info("Instagram button message sent", to=to_igsid[-6:] if to_igsid else None,
+                    message_id=result.get("message_id") or result.get("mid"))
         return result
 
     # ------------------------------------------------------------------

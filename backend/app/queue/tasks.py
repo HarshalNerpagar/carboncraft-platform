@@ -104,9 +104,31 @@ async def _process_whatsapp_webhook_body(ctx, body: dict) -> None:
 
 
 async def process_instagram_webhook_task(ctx, events: list) -> None:
-    """Run the same Instagram processing as in-process, off the request loop."""
+    """Legacy: drains jobs queued before durable Instagram receipts existed."""
     from app.api.webhooks.instagram import process_incoming_instagram_messages
     await process_incoming_instagram_messages(events=events)
+
+
+async def process_instagram_receipt_task(ctx, receipt_id: str) -> None:
+    """Database receipt is authoritative; Redis is a wake-up mechanism."""
+    import asyncio
+    from arq import Retry
+    from app.services import instagram_webhook_inbox as inbox
+    from app.api.webhooks.instagram import process_instagram_body
+    claimed = await inbox.claim(receipt_id)
+    if claimed is None:
+        return
+    body, attempt = claimed
+    try:
+        # Bound in-process fallback too, so its lease cannot outlive processing.
+        async with asyncio.timeout(170):
+            await process_instagram_body(body)
+    except Exception as exc:
+        await inbox.finish(receipt_id, error=exc, attempt=attempt)
+        if not ctx:
+            return  # in-process fallback: the recovery cron retries the receipt
+        raise Retry(defer=30 * max(1, ctx.get("job_try", 1))) from exc
+    await inbox.finish(receipt_id, attempt=attempt)
 
 
 async def process_logistics_tracking_task(ctx, body: dict, verified: bool = False) -> None:

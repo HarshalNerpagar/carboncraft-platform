@@ -109,6 +109,11 @@ class Channel(Base):
         comment="Greeting text sent to new customers (per channel; WhatsApp may use *bold*)",
     )
 
+    # Instagram-Login tokens live 60 days and must be refreshed while still valid
+    # (instagram_token_service). Null for WhatsApp rows and for unknown history.
+    token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    token_refreshed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Audit fields
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

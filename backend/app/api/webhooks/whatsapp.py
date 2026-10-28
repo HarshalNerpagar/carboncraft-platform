@@ -548,6 +548,15 @@ async def process_incoming_messages(
                         error=str(e),
                     )
 
+                # IG Lead Bridge: a chat that arrived over an Instagram handoff link
+                # carries "(ref XXXXX)"; link it so the order traces to its reel.
+                try:
+                    from app.services.ig_bridge import link_whatsapp_ref
+                    await link_whatsapp_ref(db, content, customer, conversation)
+                except Exception as e:
+                    await db.rollback()
+                    logger.error("IG handoff link failed", wamid=message.id, error_type=type(e).__name__)
+
                 if qualification_session_id is not None:
                     from app.services.qualification_live import finalize_enrollment_cohort
                     await finalize_enrollment_cohort(db, qualification_session_id, conversation_id)
