@@ -62,6 +62,28 @@ def _llm_auto_actions() -> bool:
     return _flag("COMMENT_LLM_AUTO_ACTIONS")
 
 
+# Circuit breaker: when the LLM keeps failing (e.g. expired Google credentials),
+# stop calling it for a while instead of retrying on every sweep.
+_LLM_FAILS = {"streak": 0, "off_until": 0.0}
+_LLM_TRIP_AFTER, _LLM_OFF_SECONDS = 3, 6 * 3600
+
+
+def _llm_available() -> bool:
+    import time
+    return time.time() >= _LLM_FAILS["off_until"]
+
+
+def _llm_result(ok: bool) -> None:
+    import time
+    if ok:
+        _LLM_FAILS["streak"] = 0
+        return
+    _LLM_FAILS["streak"] += 1
+    if _LLM_FAILS["streak"] >= _LLM_TRIP_AFTER and _llm_available():
+        _LLM_FAILS["off_until"] = time.time() + _LLM_OFF_SECONDS
+        logger.error("comment LLM failing repeatedly; paused for 6 hours", streak=_LLM_FAILS["streak"])
+
+
 def _llm_budget() -> int:
     try:
         return max(0, int(os.getenv("COMMENT_LLM_MAX_PER_RUN", "150")))
@@ -218,7 +240,7 @@ class CommentModerationService:
             return comment
 
         # --- Stage 1: LLM smart-lane (only if enabled and within budget) ---------
-        if not _llm_enabled() or self._llm_left <= 0:
+        if not _llm_enabled() or self._llm_left <= 0 or not _llm_available():
             # This process has no Vertex creds (e.g. the internet-facing web tier).
             # Leave the nuanced comment as PENDING (non-terminal) so the
             # LLM-enabled sweeper adjudicates it on its next pass.
@@ -235,6 +257,7 @@ class CommentModerationService:
         decision = await asyncio.to_thread(
             self._classifier().classify, comment.text, "", comment.is_reply
         )
+        _llm_result(decision is not None)
         if decision is None:
             # LLM unavailable/unparseable — fail safe to human review; retried later.
             comment.classified_by = "llm"

@@ -198,6 +198,8 @@ async def test_shadow_mode_decides_but_never_sends(bridge):
 
 async def test_comment_decisions_follow_the_rules(bridge):
     assert (await bridge.comment("❤️❤️"))[0].kind == "none"
+    assert (await bridge.comment("RIP NFC😂"))[0].kind == "none"
+    assert (await bridge.comment("will NFC WORK??🛜"))[0].kind == "private_reply"
     assert (await bridge.comment("Bro ye chiz legal hai"))[0].kind == "human"
     assert (await bridge.comment("Aadhar card ban jayega"))[0].kind == "none"
     assert (await bridge.comment("Price", age=timedelta(days=8)))[0] is None  # private-reply right expired

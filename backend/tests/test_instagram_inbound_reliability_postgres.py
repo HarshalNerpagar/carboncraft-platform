@@ -283,6 +283,16 @@ async def test_llm_auto_actions_restore_the_old_policy(ig, monkeypatch):
     delete.assert_awaited_once()
 
 
+async def test_failing_llm_is_paused_after_three_failures(ig, monkeypatch):
+    calls = _llm(monkeypatch, None)
+    monkeypatch.setattr(moderation, "_LLM_FAILS", {"streak": 0, "off_until": 0.0})
+    async with async_session_maker() as db:
+        svc = moderation.CommentModerationService(db)
+        for _ in range(5):
+            await svc.ingest_and_moderate(ig.channel, ig_comment_id=str(uuid4().int)[:17], ig_media_id="m", text="hmm")
+    assert len(calls) == 3
+
+
 async def test_llm_budget_bounds_a_backlog(ig, monkeypatch):
     calls = _llm(monkeypatch, {"category": "LEAD", "confidence": 0.9})
     monkeypatch.setenv("COMMENT_LLM_MAX_PER_RUN", "1")

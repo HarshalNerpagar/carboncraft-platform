@@ -222,6 +222,8 @@ async def plan_comment(db, channel, comment: Comment) -> Optional[IgBridgeAction
     reels = await active_reels(db)
     reel = reels.get(comment.ig_media_id)
     intent = I.classify(comment.text, keywords=reel_keywords(reel))
+    if intent.name == I.ATM_NFC and not I.is_question(comment.text):
+        intent = I.Intent(I.OTHER, "mentions ATM/tap but asks nothing (e.g. 'RIP NFC😂')")
     base = dict(idem_key=idem, channel_id=channel.id, source="comment", intent=intent.name,
                 author_id=comment.author_ig_id, comment_id=comment.ig_comment_id, media_id=comment.ig_media_id,
                 mode=state.mode)

@@ -225,3 +225,11 @@ def is_hinglish(text: Optional[str]) -> bool:
     strong = sum(w in _HI_STRONG for w in words)
     weak = sum(w in _HI_WEAK for w in words)
     return strong >= 1 or weak >= 2
+
+
+_QUESTION = [r"\?", r"\bkya\b", r"\bchal(ega|egi|ta)\b", r"\bwill\b", r"\bdoes\b", r"\bdo\s+(you|they|it)\b", r"\bcan\b",
+             r"\bwork", r"\bkaam\b", r"\bhoga\b", r"\bhogi\b", r"\bpossible\b", r"\bmilega\b", r"\bhai\s*$", r"\bkaise\b"]
+
+
+def is_question(text: Optional[str]) -> bool:
+    return _any(_QUESTION, normalize(text or ""))

@@ -31,7 +31,7 @@ TEXTS: dict[str, dict[str, list[str]]] = {
     "pr_two_step": {"en": [
         "Hi! 🙂 Would you like the details of {card}? Just reply 'details' here and we'll send everything. " + SIGNATURE,
         "Hey, thanks for the comment! Reply 'details' and we'll share photos and info on {card}. " + SIGNATURE,
-        "Hi! Glad you liked {card} 😊 Reply here with 'details' and we'll send it all over. " + SIGNATURE,
+        "Hi there! 😊 We can send you the details of {card}. Just reply 'details' to this message. " + SIGNATURE,
     ]},
     # Comment → private reply, one-step: the link is in the first message.
     "pr_one_step": {"en": [
