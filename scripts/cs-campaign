@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# cs-campaign — register ContentStudio reels as IG Lead Bridge campaigns (root only).
+#
+# Call it right after a successful publish. Idempotent on --media: calling twice is safe,
+# and the second call returns the same campaign_id. Prints one JSON object on stdout.
+# Exit 0 = ok, 2 = refused (the "error" says why), 1 = unexpected failure.
+#
+#   cs-campaign register --media <ig media id> --keyword PHOTO --design "Billionaires Club" \
+#               [--slug billionaire_v2_A] [--posted-at 2026-10-30T02:30:00+0000] [--trial] [--catch-up-hours 48]
+#   cs-campaign deactivate --media <id>
+#   cs-campaign list
+#
+# The bridge sends only founder-approved texts; a campaign supplies the keyword and the design
+# name that fills {card}, and the design name is linted inside every text before it is accepted.
+# Funnel per reel (join key media_id): /opt/contentstudio/bin/cs-read funnel [days]
+# Diagnostics: /var/log/cs-campaign.log
+set -euo pipefail
+[[ ${EUID} -eq 0 ]] || { echo '{"ok":false,"error":"cs-campaign is root only"}'; exit 2; }
+exec docker exec -i carboncraft_backend python /app/scripts/ig_campaign.py "$@" 2>>/var/log/cs-campaign.log

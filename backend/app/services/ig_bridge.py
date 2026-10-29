@@ -143,10 +143,9 @@ def reel_keywords(reel) -> list:
 
 
 def keyword_reel(text_: str, reels: dict):
-    for reel in reels.values():
-        if I.matches_keyword(text_, reel_keywords(reel)):
-            return reel
-    return None
+    """The reel a DM's keyword points to; None when the keyword is shared by different designs."""
+    hits = [r for r in reels.values() if I.matches_keyword(text_, reel_keywords(r))]
+    return hits[0] if hits and len({r.card_name for r in hits}) == 1 else None
 
 
 async def human_owned(db, conversation_id, since: Optional[datetime] = None) -> bool:
@@ -326,8 +325,9 @@ async def plan_dm(db, channel, conversation, customer, message, *, attachment: O
                 IgBridgeAction.author_id == author, IgBridgeAction.kind == "dm",
                 IgBridgeAction.created_at >= awaiting.sent_at)):
         reel = reels.get(awaiting.media_id)
-        return await _plan_dm_send(db, state, base, "dm_bridge", "replied to our private reply",
-                                   reel=reel, intent=intent.name, question=message.content, conversation=conversation)
+        return await _plan_dm_send(db, state, {**base, "media_id": awaiting.media_id}, "dm_bridge",
+                                   "replied to our private reply", reel=reel, intent=intent.name,
+                                   question=message.content, conversation=conversation)
     if intent.name == I.DUPLICATE:
         return await _record(db, **base, kind="human", status="done", reason=f"{intent.reason}: never automated")
     if intent.name not in _DM_TEXT and intent.name not in I.HUMAN_ONLY:
@@ -363,7 +363,8 @@ async def _bot_spoke(db, conversation_id) -> bool:
 async def _plan_dm_send(db, state, base, key, reason, *, reel, intent, question, conversation):
     card = reel.card_name if reel else None
     code = await mint_handoff(db, channel_id=base["channel_id"], author_id=base["author_id"],
-                              conversation_id=conversation.id, media_id=reel.media_id if reel else None,
+                              conversation_id=conversation.id,
+                              media_id=base.get("media_id") or (reel.media_id if reel else None),
                               card=card, intent=intent, question=question)
     first = not await _bot_spoke(db, conversation.id)
     # First automated message is English; afterwards follow the person's language.

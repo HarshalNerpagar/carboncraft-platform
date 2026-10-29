@@ -18,7 +18,7 @@ from app.models import Brand, Channel, Conversation, Customer, Message, SenderTy
 from app.models.comment import Comment, CommentStatus
 from app.models.conversation import ConversationChannel, ConversationStatus
 from app.models.ig_bridge import IgBridgeAction, IgBridgeState, IgHandoff, IgReel
-from app.services import ig_bridge as B, ig_bridge_intent as I, ig_bridge_texts as T
+from app.services import ig_bridge as B, ig_bridge_campaigns as C, ig_bridge_intent as I, ig_bridge_texts as T
 
 _ISOLATED = bool(engine.url.database and engine.url.database.endswith("_customer_pilot_test"))
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason="Disposable PostgreSQL required")]
@@ -49,7 +49,7 @@ LONG_MID = lambda: "aWdfZAG1faXRlbToxOklHTWVzc2FnZAUlEOjE3ODQx" + str(uuid4().in
     ("9876543210", I.PHONE), ("stop", I.OPT_OUT), ("ye fraud hai", I.NEGATIVE),
     ("Muje bi", I.WANT), ("Ye bna dega", I.WANT), ("Bhai mera card ban jayega", I.WANT), ("Hollo", I.GREETING),
     ("[message]", I.EMPTY), ("https://www.instagram.com/channel/AbalG1IetlQxuZNT/", I.JUNK), ("Like pls 🙏", I.JUNK),
-    ("only", I.OTHER), ("Soverign", I.KEYWORD),
+    ("only", I.OTHER), ("Soverign", I.KEYWORD), ("Onxy", I.KEYWORD),
 ])
 async def test_real_messages_are_understood(text, intent):
     assert I.classify(text, keywords=["ONYX", "SOVEREIGN"]).name == intent
@@ -455,3 +455,59 @@ async def test_click_and_whatsapp_ref_close_the_loop(bridge):
         assert code == action.handoff_code and h.clicks == 1 and h.wa_customer_id == wa_cust.id
         rows = await B.funnel(db, NOW() - timedelta(days=1))
         assert isinstance(rows, list)
+
+
+# --- campaigns (ContentStudio registers each reel it posts) -------------------------------
+
+@pytest.mark.parametrize("text", ["PHOTO", "Photo", "photos", "foto", "Photoo 🔥", "photo bhejo", "photu", "Fhoto"])
+async def test_campaign_keyword_variants_match(text):
+    assert I.matches_keyword(text, ["PHOTO"]) == "PHOTO"
+
+
+@pytest.mark.parametrize("text", ["Nice", "wow", "beautiful work", "hot"])
+async def test_campaign_keyword_does_not_match_everything(text):
+    assert I.matches_keyword(text, ["PHOTO"]) is None
+
+
+@pytest.mark.parametrize("media,keyword,design", [
+    ("abc", "PHOTO", "Billionaires Club"), ("18000000000000001", "PRICE", "Billionaires Club"),
+    ("18000000000000001", "PH0TO", "Billionaires Club"), ("18000000000000001", "PHOTO", "Amex Black"),
+    ("18000000000000001", "PHOTO", "Duplicate card"), ("18000000000000001", "PHOTO", "x"),
+])
+async def test_campaign_registration_refuses_unsafe_input(media, keyword, design):
+    with pytest.raises(C.CampaignError):
+        C.validate(media, keyword, design, None)
+
+
+async def _meta(channel, media_id):
+    return {"id": media_id, "permalink": f"https://www.instagram.com/reel/{media_id}/", "timestamp": "2026-10-30T02:30:00+0000"}
+
+
+async def test_register_is_idempotent_and_catches_up_early_comments(bridge):
+    await bridge.go_live()
+    media = "18" + str(uuid4().int)[:15]
+    early, _ = await bridge.comment("Photo 🔥", media_id=media)  # arrived before the reel was registered
+    assert early.kind == "none"
+    old, _ = await bridge.comment("photo", media_id=media, age=timedelta(hours=60))  # outside the catch-up window
+    async with async_session_maker() as db:
+        first = await C.register(db, media_id=media, keyword="photo", design="Billionaires  Club",
+                                 slug="billionaire_v2_A", trial=True, verify=_meta)
+    assert first["created"] and first["keyword"] == "PHOTO" and first["design"] == "Billionaires Club"
+    assert first["comments_caught_up"] == 1 and first["trial"] and first["posted_at"].startswith("2026-10-30")
+    async with async_session_maker() as db:
+        again = await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta)
+        planned = (await db.execute(select(IgBridgeAction).where(
+            IgBridgeAction.media_id == media, IgBridgeAction.kind == "private_reply"))).scalars().all()
+        assert (await db.get(IgBridgeAction, old.id)).kind == "none"
+    assert again["campaign_id"] == first["campaign_id"] and not again["created"] and not again["changed"]
+    assert len(planned) == 1 and "Billionaires Club" in planned[0].text and planned[0].status == "planned"
+    late, _ = await bridge.comment("Fotu", media_id=media)
+    assert late.kind == "private_reply" and late.intent == I.KEYWORD
+
+
+async def test_a_keyword_shared_by_different_designs_names_no_design_in_dms(bridge):
+    async with async_session_maker() as db:
+        await C.register(db, media_id="18" + str(uuid4().int)[:15], keyword="PHOTO", design="Billionaires Club", verify=_meta)
+        await C.register(db, media_id="18" + str(uuid4().int)[:15], keyword="PHOTO", design="Royal Portrait", verify=_meta)
+        assert B.keyword_reel("photo please", await B.active_reels(db)) is None
+        assert B.keyword_reel("Onyx", await B.active_reels(db)).card_name == "Premier Onyx"
