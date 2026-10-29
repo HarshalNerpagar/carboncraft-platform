@@ -580,6 +580,15 @@ async def process_instagram_echoes(events: list) -> int:
                 conversation = await service.get_or_create_conversation(
                     db=db, customer_id=customer.id, channel_account=channel
                 )
+                if ig_bridge.is_automation_echo(ev.get("text"), types):
+                    # A Meta Business Suite automation, not a person: keep it in the
+                    # thread, but it neither answers the customer nor silences the bridge.
+                    await service.save_message(db=db, conversation_id=conversation.id, content=content,
+                                               sender_type=SenderType.AI, message_type=MessageType.TEXT,
+                                               instagram_message_id=ev["mid"], commit=False)
+                    await db.commit()
+                    logger.info("IG automation message recorded", conversation_id=str(conversation.id))
+                    continue
                 conv_locked = (
                     await db.execute(
                         select(Conversation).where(Conversation.id == conversation.id).with_for_update()

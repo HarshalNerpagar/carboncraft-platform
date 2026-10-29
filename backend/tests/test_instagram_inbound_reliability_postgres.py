@@ -209,6 +209,23 @@ async def test_phone_app_reply_is_recorded_as_human_after_settling(ig):
         assert conv.needs_attention is False and conv.last_agent_reply_at is not None
 
 
+async def test_business_suite_automation_is_not_mistaken_for_a_person(ig):
+    assert (await ig.post(ig.body([ig.dm("Price?")]))).status_code == 200
+    await tasks.process_instagram_receipt_task(WORKER, ig.jobs[-1][1])
+    auto = ig.echo("⚡ FOR INSTANT REPLIES - TEXT US ON WHATSAPP\n\n👉 +91 8999010753")
+    card = ig.echo(None)
+    card["message"]["attachments"] = [{"type": "template", "payload": {}}]
+    assert (await ig.post(ig.body([auto, card]))).status_code == 200
+    for r in await ig.receipts():
+        await ig.due(r.id)
+        await tasks.process_instagram_receipt_task(WORKER, r.id)
+    rows = await ig.stored()
+    assert [m.sender_type for m in rows] == [SenderType.CUSTOMER, SenderType.AI, SenderType.AI]
+    async with async_session_maker() as db:
+        conv = await db.get(Conversation, rows[0].conversation_id)
+        assert conv.needs_attention is True and conv.last_agent_reply_at is None
+
+
 async def test_echo_of_our_own_send_is_not_duplicated(ig):
     assert (await ig.post(ig.body([ig.dm()]))).status_code == 200
     await tasks.process_instagram_receipt_task(WORKER, ig.jobs[-1][1])

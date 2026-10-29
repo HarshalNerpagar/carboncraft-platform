@@ -419,6 +419,19 @@ async def is_own_echo(db, mid: str, igsid: Optional[str]) -> bool:
         IgBridgeAction.updated_at >= now() - timedelta(minutes=15)).limit(1)))
 
 
+# Messages our own Meta Business Suite automations send (founder's "instant reply"
+# pointing to WhatsApp). They echo to us like a reply typed in the app, but no
+# person wrote them, so they must not silence the bridge.
+AUTOMATION_ECHO_PREFIXES = ("⚡ FOR INSTANT REPLIES",)
+
+
+def is_automation_echo(text_: Optional[str], attachment_types=()) -> bool:
+    """A person in the Instagram app cannot send templates or cards; automations can."""
+    if any(t in ("template", "generic", "button") for t in (attachment_types or ())):
+        return True
+    return bool(text_) and text_.strip().upper().startswith(tuple(p.upper() for p in AUTOMATION_ECHO_PREFIXES))
+
+
 async def on_human_reply(db, conversation_id) -> int:
     """A person answered: cancel anything the bridge had queued in that chat."""
     res = await db.execute(update(IgBridgeAction).where(
