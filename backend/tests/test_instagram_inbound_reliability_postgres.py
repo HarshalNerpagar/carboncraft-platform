@@ -76,15 +76,15 @@ async def ig(monkeypatch):
 
     def dm(text="Price?", mid=None):
         return {"sender": {"id": state.igsid}, "recipient": {"id": account}, "timestamp": 1,
-                "message": {"mid": mid or "mid." + uuid4().hex, "text": text}}
+                "message": {"mid": mid or ("aWdfZAG1faXRlbToxOklHTWVzc2FnZAUlEOjE3ODQx" + str(uuid4().int) * 3 + "NgZDZD"), "text": text}}
 
     def echo(text="Hi from the phone", mid=None):
         return {"sender": {"id": account}, "recipient": {"id": state.igsid}, "timestamp": 1,
-                "message": {"mid": mid or "mid." + uuid4().hex, "text": text, "is_echo": True}}
+                "message": {"mid": mid or ("aWdfZAG1faXRlbToxOklHTWVzc2FnZAUlEOjE3ODQx" + str(uuid4().int) * 3 + "NgZDZD"), "text": text, "is_echo": True}}
 
     def tap(title="Details"):
         return {"sender": {"id": state.igsid}, "recipient": {"id": account}, "timestamp": 1,
-                "postback": {"mid": "mid." + uuid4().hex, "title": title, "payload": "DETAILS"}}
+                "postback": {"mid": ("aWdfZAG1faXRlbToxOklHTWVzc2FnZAUlEOjE3ODQx" + str(uuid4().int) * 3 + "NgZDZD"), "title": title, "payload": "DETAILS"}}
 
     def comment(text="Onix🔥"):
         return {"field": "comments", "value": {"id": str(uuid4().int)[:17], "text": text,
@@ -212,7 +212,7 @@ async def test_phone_app_reply_is_recorded_as_human_after_settling(ig):
 async def test_echo_of_our_own_send_is_not_duplicated(ig):
     assert (await ig.post(ig.body([ig.dm()]))).status_code == 200
     await tasks.process_instagram_receipt_task(WORKER, ig.jobs[-1][1])
-    sent_mid = "mid." + uuid4().hex
+    sent_mid = ("aWdfZAG1faXRlbToxOklHTWVzc2FnZAUlEOjE3ODQx" + str(uuid4().int) * 3 + "NgZDZD")
     conv_id = (await ig.stored())[0].conversation_id
     async with async_session_maker() as db:  # a dashboard reply already saved under its mid
         db.add(Message(id=uuid4(), conversation_id=conv_id, content="From dashboard",

@@ -23,6 +23,9 @@ from app.services import ig_bridge as B, ig_bridge_intent as I, ig_bridge_texts 
 _ISOLATED = bool(engine.url.database and engine.url.database.endswith("_customer_pilot_test"))
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason="Disposable PostgreSQL required")]
 NOW = lambda: datetime.now(timezone.utc)
+# Real Instagram ids are long: a message id is ~170 characters (the first live
+# send failed on exactly this). Every synthetic id here has the real shape.
+LONG_MID = lambda: "aWdfZAG1faXRlbToxOklHTWVzc2FnZAUlEOjE3ODQx" + str(uuid4().int) * 3 + "NgZDZD"
 
 
 # --- understanding (pure) -----------------------------------------------------
@@ -79,23 +82,36 @@ async def test_lint_blocks_the_metalexpress_failure_modes(bad):
     assert T.lint(bad)
 
 
-async def test_first_messages_are_english_and_disclose_automation():
-    assert T.render("dm_hello", seed=0, disclose=True).endswith(T.SIGNATURE)
-    assert "Premier Onyx" in T.render("pr_two_step", seed=1, card="Premier Onyx")
+async def test_messages_read_like_a_brand():
+    for key, langs in T.TEXTS.items():
+        for v in (v for vs in langs.values() for v in vs):
+            assert "auto-reply" not in v.lower(), key
+    assert "Premier Onyx" in T.render("pr_opener", seed=1, card="Premier Onyx")
+    assert "'details'" not in T.render("pr_opener", seed=2, card="Sovereign")
+    assert len(T.DETAILS_BUTTON) <= 20 and len(T.WA_BUTTON) <= 15
+    title, subtitle = T.card_lines(T.render("dm_card", seed=0, card="Premier Onyx"))
+    assert title.startswith("Premier Onyx") and 0 < len(subtitle) <= 80 and "WhatsApp" in subtitle
     assert T.prefill("Premier Onyx", "price", "K7F2Q").endswith("(ref K7F2Q)")
+    assert B.card_image_url("Premier Onyx").endswith("/w/card/premier-onyx.jpg")
+    assert B.card_image_url("Sovereign").endswith("/w/card/sovereign.jpg") and B.card_image_url("Nope") is None
 
 
 # --- database fixtures ------------------------------------------------------------------
 
 class FakeIG:
     def __init__(self):
-        self.calls, self.fail = [], None
+        self.calls, self.fail, self.refuse_buttons = [], None, False
 
-    async def send_private_reply(self, comment_id, message):
-        return self._go("private_reply", comment_id, message)
+    async def send_private_reply(self, comment_id, message, buttons=None):
+        if buttons and self.refuse_buttons:
+            raise InstagramAPIError("Invalid parameter", error_code=100)
+        return self._go("private_reply", comment_id, message, buttons)
 
     async def send_button_template(self, to_igsid, text_, buttons):
         return self._go("dm", to_igsid, text_, buttons)
+
+    async def send_generic_template(self, to_igsid, elements):
+        return self._go("card", to_igsid, elements)
 
     async def hide_comment(self, comment_id, hide=True):
         return self._go("hide", comment_id, hide)
@@ -104,7 +120,7 @@ class FakeIG:
         if self.fail:
             raise self.fail
         self.calls.append(call)
-        return {"message_id": "mid." + uuid4().hex}
+        return {"message_id": LONG_MID()}
 
 
 @pytest_asyncio.fixture
@@ -142,7 +158,7 @@ async def bridge():
 
     async def comment(text_, *, author=None, age=timedelta(0), media_id=None):
         async with async_session_maker() as db:
-            c = Comment(channel_id=channel.id, ig_comment_id=str(uuid4().int)[:17], ig_media_id=media_id or media,
+            c = Comment(channel_id=channel.id, ig_comment_id="1" + str(uuid4().int)[:17], ig_media_id=media_id or media,
                         text=text_, author_ig_id=author or str(uuid4().int)[:16], author_username="synthetic",
                         status=CommentStatus.KEPT, is_reply=False, comment_created_time=NOW() - age)
             db.add(c); await db.commit()
@@ -162,7 +178,7 @@ async def bridge():
                 db.add(conv)
             conv.last_customer_message_at = NOW() - timedelta(minutes=minutes_ago)
             msg = Message(id=uuid4(), conversation_id=conv.id, content=text_, sender_type=SenderType.CUSTOMER,
-                          instagram_message_id="mid." + uuid4().hex)
+                          instagram_message_id=LONG_MID())
             db.add(msg); await db.commit()
             ch = await db.get(Channel, channel.id)
             return await B.plan_dm(db, ch, conv, cust, msg, attachment=attachment), conv, igsid
@@ -191,7 +207,8 @@ async def bridge():
 async def test_shadow_mode_decides_but_never_sends(bridge):
     action, _ = await bridge.comment("Onix🔥")
     assert action.kind == "private_reply" and action.status == "shadow" and action.intent == I.KEYWORD
-    assert "Premier Onyx" in action.text and action.text.endswith(T.SIGNATURE) and action.text.startswith("H")
+    assert "Premier Onyx" in action.text and action.text.startswith("H") and action.text_key == "pr_opener"
+    assert action.payload["buttons"] == [{"type": "postback", "title": "Send me the details", "payload": B.DETAILS_PAYLOAD}]
     await bridge.tick()
     assert bridge.fake.calls == []
 
@@ -212,6 +229,8 @@ async def test_live_private_reply_once_per_person_per_reel(bridge):
     assert first.status == "planned"
     assert (await bridge.tick())["sent"] == 1
     assert bridge.fake.calls[0][:2] == ("private_reply", c.ig_comment_id)
+    assert bridge.fake.calls[0][3][0]["title"] == "Send me the details"
+    assert len((await bridge.get(first.id)).provider_message_id) > 160
     again, _ = await bridge.comment("Price?", author=author)
     assert again.kind == "none" and "already replied" in again.reason
 
@@ -292,11 +311,12 @@ async def test_per_person_window_error_does_not_pause(bridge):
 async def test_first_dm_reply_is_english_with_whatsapp_button(bridge):
     await bridge.go_live()
     action, conv, igsid = await bridge.dm("Kitna padega bhai")
-    assert action.kind == "dm" and action.text_key == "dm_bridge" and action.text.endswith(T.SIGNATURE)
+    assert action.kind == "dm" and action.text_key == "dm_bridge" and "auto-reply" not in action.text
     assert "WhatsApp" in action.text and "padega" not in action.text  # English first
     assert (await bridge.tick())["sent"] == 1
     buttons = bridge.fake.calls[0][3]
-    assert buttons[0]["url"].endswith("/w/" + action.handoff_code) and buttons[1]["payload"] == "TEAM"
+    assert buttons == [{"type": "web_url", "url": buttons[0]["url"], "title": "Open WhatsApp"}]
+    assert buttons[0]["url"].endswith("/w/" + action.handoff_code)
     async with async_session_maker() as db:
         conv = await db.get(Conversation, conv.id)
         assert conv.needs_attention is False
@@ -310,7 +330,61 @@ async def test_two_step_reply_gets_the_link_in_their_language(bridge):
     await bridge.comment("Onyx", author=author)
     await bridge.tick()
     action, _, _ = await bridge.dm("haan bhai bhejo", igsid=author)
-    assert action.kind == "dm" and action.text_key == "dm_bridge" and "WhatsApp pe" in action.text
+    assert action.kind == "dm" and action.text_key == "dm_card" and "WhatsApp pe" in action.text
+    assert action.payload["elements"][0]["buttons"][0]["title"] == "Open WhatsApp"
+
+
+async def test_tapping_send_me_the_details_gets_the_design_card(bridge):
+    await bridge.go_live()
+    author = str(uuid4().int)[:16]
+    await bridge.comment("Onyx", author=author)
+    await bridge.tick()
+    action, _, _ = await bridge.dm(T.DETAILS_BUTTON, igsid=author)
+    assert action.kind == "dm" and action.text_key == "dm_card" and action.text.startswith("Premier Onyx")
+    el = action.payload["elements"][0]
+    assert el["image_url"].endswith("/w/card/premier-onyx.jpg") and len(el["subtitle"]) <= 80
+    assert el["buttons"] == [{"type": "web_url", "url": el["buttons"][0]["url"], "title": "Open WhatsApp"}]
+    assert (await bridge.tick())["sent"] == 1
+    assert bridge.fake.calls[-1][0] == "card" and bridge.fake.calls[-1][1] == author
+
+
+async def test_a_refused_button_falls_back_to_one_plain_reply(bridge):
+    await bridge.go_live()
+    bridge.fake.refuse_buttons = True
+    action, c = await bridge.comment("Onyx")
+    await bridge.tick()
+    after = await bridge.get(action.id)
+    assert after.status == "sent" and after.text_key == "pr_two_step" and "'details'" in after.text
+    assert len(bridge.fake.calls) == 1 and bridge.fake.calls[0][3] is None
+
+
+async def test_a_message_is_never_sent_twice(bridge, monkeypatch):
+    await bridge.go_live()
+    action, _ = await bridge.comment("Onyx")
+
+    async def broken_inbox(*a, **k):
+        raise RuntimeError("inbox write failed")
+    monkeypatch.setattr(B, "_store_outbound", broken_inbox)
+    await bridge.tick(); await bridge.tick(); await bridge.tick()
+    assert len(bridge.fake.calls) == 1 and (await bridge.get(action.id)).status == "sent"
+    # A send that never reported back is not retried either.
+    other, _ = await bridge.comment("Price")
+    async with async_session_maker() as db:
+        await db.execute(update(IgBridgeAction).where(IgBridgeAction.id == other.id).values(
+            status="sending", updated_at=NOW() - timedelta(minutes=30)))
+        await db.commit()
+    await bridge.tick()
+    assert (await bridge.get(other.id)).status == "unknown" and len(bridge.fake.calls) == 1
+
+
+async def test_our_own_echo_is_not_mistaken_for_a_person(bridge):
+    await bridge.go_live()
+    action, _ = await bridge.comment("Onyx")
+    await bridge.tick()
+    sent = await bridge.get(action.id)
+    async with async_session_maker() as db:
+        assert await B.is_own_echo(db, sent.provider_message_id, sent.author_id)
+        assert not await B.is_own_echo(db, LONG_MID(), "999")
 
 
 async def test_sensitive_dm_is_pointed_to_the_team_without_answering(bridge):

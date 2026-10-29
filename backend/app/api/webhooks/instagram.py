@@ -462,10 +462,9 @@ async def process_incoming_instagram_messages(events: list) -> int:
                 # Never allowed to break ingestion: the message is already stored.
                 try:
                     from app.services import ig_bridge
-                    await ig_bridge.plan_dm(db, channel, conversation, customer, incoming_msg,
-                                            attachment=attachments[0]["type"] if attachments else None)
+                    await ig_bridge.plan_dm_isolated(channel.id, conversation.id, customer.id, incoming_msg.id,
+                                                     attachment=attachments[0]["type"] if attachments else None)
                 except Exception as e:
-                    await db.rollback()
                     logger.error("IG bridge DM planning failed", mid=mid, error_type=type(e).__name__, error=str(e)[:200])
 
                 # First-touch auto-response (best-effort) — catalogue welcome for
@@ -531,9 +530,9 @@ async def process_incoming_instagram_comments(events: list) -> int:
                 )
                 try:
                     from app.services import ig_bridge
-                    await ig_bridge.plan_comment(db, channel, comment)
+                    if comment is not None:
+                        await ig_bridge.plan_comment_isolated(channel.id, comment.ig_comment_id)
                 except Exception as e:
-                    await db.rollback()
                     logger.error("IG bridge comment planning failed", comment_id=ev.get("comment_id"),
                                  error_type=type(e).__name__, error=str(e)[:200])
         except Exception as e:
@@ -570,6 +569,9 @@ async def process_instagram_echoes(events: list) -> int:
                     )
                 ).first()
                 if known is not None:
+                    continue
+                from app.services import ig_bridge
+                if await ig_bridge.is_own_echo(db, ev["mid"], ev.get("igsid")):
                     continue
 
                 types = [t for t in (ev.get("attachment_types") or []) if t]

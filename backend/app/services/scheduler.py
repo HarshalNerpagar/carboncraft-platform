@@ -172,9 +172,9 @@ async def sweep_instagram_comments():
                             seen += 1
                             try:
                                 from app.services import ig_bridge
-                                await ig_bridge.plan_comment(db, ch, cm)
+                                if cm is not None:
+                                    await ig_bridge.plan_comment_isolated(ch.id, cm.ig_comment_id)
                             except Exception as e:
-                                await db.rollback()
                                 logger.error(f"IG bridge comment planning failed: {type(e).__name__}: {str(e)[:200]}")
                             if cm is not None and cm.action_taken == "deleted":
                                 deleted += 1

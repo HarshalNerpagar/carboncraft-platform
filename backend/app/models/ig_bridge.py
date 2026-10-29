@@ -41,16 +41,16 @@ class IgBridgeAction(Base):
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    idem_key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    idem_key: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     channel_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
     source: Mapped[str] = mapped_column(String(16), nullable=False)          # comment | dm
     kind: Mapped[str] = mapped_column(String(24), nullable=False)  # private_reply | dm | junk | hide_comment | human | none
     intent: Mapped[str] = mapped_column(String(32), nullable=False)
     reason: Mapped[str] = mapped_column(String(240), nullable=False)
-    author_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)   # IG-scoped user id
-    comment_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    message_mid: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
-    media_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    author_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # IG-scoped user id
+    comment_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    message_mid: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    media_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     conversation_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     text_key: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
     text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -62,7 +62,7 @@ class IgBridgeAction(Base):
     scheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
-    provider_message_id: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    provider_message_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     error_detail: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -75,9 +75,9 @@ class IgHandoff(Base):
 
     code: Mapped[str] = mapped_column(String(12), primary_key=True)
     channel_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
-    author_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    author_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     ig_conversation_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
-    media_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    media_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     card_name: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     intent: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     question: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)

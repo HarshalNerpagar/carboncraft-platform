@@ -266,16 +266,22 @@ class InstagramClient:
         )
         return result
 
-    async def send_private_reply(self, comment_id: str, message: str) -> Dict[str, Any]:
+    async def send_private_reply(self, comment_id: str, message: str,
+                                 buttons: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """
         Send ONE private reply (a DM) to the author of a comment on our media.
 
         Meta allows exactly one per comment, within 7 days of it. It lands in the
         person's Requests folder if they don't follow us, and does NOT open the
-        24h window (their reply does). Plain text only: buttons to non-followers
-        are reported to fail AND burn the one-shot right.
+        24h window: their reply, or a tap on a postback button, does. With
+        `buttons` it is sent as a button template (text above 1-3 buttons).
         """
-        payload = {"recipient": {"comment_id": comment_id}, "message": {"text": message}}
+        if buttons:
+            message_obj = {"attachment": {"type": "template", "payload": {
+                "template_type": "button", "text": message, "buttons": buttons}}}
+        else:
+            message_obj = {"text": message}
+        payload = {"recipient": {"comment_id": comment_id}, "message": message_obj}
         async with pooled_client(timeout=30.0) as client:
             response = await client.post(f"{self.api_base}/me/messages", headers=self._get_headers(), json=payload)
         result = await self._handle_response(response)
@@ -294,6 +300,21 @@ class InstagramClient:
             response = await client.post(f"{self.api_base}/me/messages", headers=self._get_headers(), json=payload)
         result = await self._handle_response(response)
         logger.info("Instagram button message sent", to=to_igsid[-6:] if to_igsid else None,
+                    message_id=result.get("message_id") or result.get("mid"))
+        return result
+
+    async def send_generic_template(self, to_igsid: str, elements: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """In-window DM: a card (image, title, subtitle) with up to 3 buttons."""
+        payload = {
+            "recipient": {"id": to_igsid},
+            "message": {"attachment": {"type": "template", "payload": {
+                "template_type": "generic", "elements": elements}}},
+            "messaging_type": "RESPONSE",
+        }
+        async with pooled_client(timeout=30.0) as client:
+            response = await client.post(f"{self.api_base}/me/messages", headers=self._get_headers(), json=payload)
+        result = await self._handle_response(response)
+        logger.info("Instagram card message sent", to=to_igsid[-6:] if to_igsid else None,
                     message_id=result.get("message_id") or result.get("mid"))
         return result
 

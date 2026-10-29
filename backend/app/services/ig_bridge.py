@@ -27,6 +27,7 @@ import random
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
@@ -53,13 +54,16 @@ DEFAULT_CAPS = {
     "dms_per_hour": 30,
     "per_author_per_day": 3,
 }
-PRIVATE_REPLY_DELAY = (60, 240)       # seconds after the comment: human-like, lets a person answer first
-DM_DELAY = (20, 60)
+PRIVATE_REPLY_DELAY = (15, 45)        # seconds after the comment (the 20 s tick adds up to 20 more)
+DM_DELAY = (2, 8)                     # they just wrote or tapped: answer promptly
 PRIVATE_REPLY_MAX_AGE = timedelta(days=6, hours=20)   # Meta: 7 days; keep a margin
 DM_WINDOW = timedelta(hours=23)                        # Meta: 24 hours; keep a margin
 HUMAN_QUIET = timedelta(days=7)
 RATE_LIMIT_BACKOFF = timedelta(hours=1)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+SENDING_STALE = timedelta(minutes=10)  # a send that never reported back is NOT retried
+CARD_IMAGES = Path(__file__).resolve().parent.parent / "static" / "ig_cards"
+DETAILS_PAYLOAD = "IGB_DETAILS"
 
 # Meta errors that signal enforcement: stop everything until the founder resumes.
 ENFORCEMENT_CODES = {"368", "10", "200", "190", "2534029"}
@@ -160,7 +164,7 @@ async def _author_load(db, author_id: Optional[str]) -> int:
         return 0
     return await db.scalar(select(func.count(IgBridgeAction.id)).where(
         IgBridgeAction.author_id == author_id, IgBridgeAction.kind.in_(["private_reply", "dm"]),
-        IgBridgeAction.status.in_(["sent", "planned", "awaiting_approval"]),
+        IgBridgeAction.status.in_(["sent", "sending", "planned", "awaiting_approval"]),
         IgBridgeAction.created_at >= now() - timedelta(hours=24))) or 0
 
 
@@ -183,9 +187,23 @@ async def mint_handoff(db, *, channel_id, author_id, conversation_id, media_id, 
     raise RuntimeError("could not mint a unique handoff code")
 
 
+def _public_base() -> str:
+    return (settings.public_base_url or "https://api-dashboard.carboncraft.in").rstrip("/")
+
+
 def handoff_url(code: str) -> str:
-    base = (settings.public_base_url or "https://api-dashboard.carboncraft.in").rstrip("/")
-    return f"{base}/w/{code}"
+    return f"{_public_base()}/w/{code}"
+
+
+def card_slug(card: Optional[str]) -> Optional[str]:
+    slug = re.sub(r"[^a-z0-9]+", "-", (card or "").lower()).strip("-")
+    return slug if slug and (CARD_IMAGES / f"{slug}.jpg").is_file() else None
+
+
+def card_image_url(card: Optional[str]) -> Optional[str]:
+    """Our own picture of the design (never a reel frame: those can show a customer's bank card)."""
+    slug = card_slug(card)
+    return f"{_public_base()}/w/card/{slug}.jpg" if slug else None
 
 
 def _seed(key: str) -> int:
@@ -239,8 +257,11 @@ async def plan_comment(db, channel, comment: Comment) -> Optional[IgBridgeAction
         if await _author_load(db, comment.author_ig_id) >= caps(state)["per_author_per_day"]:
             return await _record(db, **base, kind="none", status="done", reason="per-person daily limit reached")
         card = reel.card_name if reel else None
-        code, link, key = None, None, "pr_two_step"
+        code, link, key, payload = None, None, "pr_opener", {
+            "buttons": [{"type": "postback", "title": T.DETAILS_BUTTON, "payload": DETAILS_PAYLOAD}],
+            "fallback_key": "pr_two_step", "card": card}
         if state.comment_flow == "one_step":
+            payload = None
             key = "pr_one_step"
             code = await mint_handoff(db, channel_id=channel.id, author_id=comment.author_ig_id, conversation_id=None,
                                       media_id=comment.ig_media_id, card=card, intent=intent.name, question=comment.text)
@@ -249,7 +270,7 @@ async def plan_comment(db, channel, comment: Comment) -> Optional[IgBridgeAction
         status = initial_status(state, "private_reply")
         delay = random.randint(*PRIVATE_REPLY_DELAY)
         return await _record(db, **base, kind="private_reply", status=status, reason=intent.reason,
-                             text_key=key, text=body, handoff_code=code,
+                             text_key=key, text=body, handoff_code=code, payload=payload,
                              scheduled_at=now() + timedelta(seconds=delay))
     if intent.name in (I.LEGAL, I.DUPLICATE, I.COMPLAINT, I.NEGATIVE, I.PHONE, I.TEAM):
         return await _record(db, **base, kind="human", status="done", reason=f"{intent.reason}: no public or automated answer")
@@ -297,7 +318,7 @@ async def plan_dm(db, channel, conversation, customer, message, *, attachment: O
     # The person replied to our two-step private reply: now the window is open, send the link.
     awaiting = await db.scalar(select(IgBridgeAction).where(
         IgBridgeAction.author_id == author, IgBridgeAction.kind == "private_reply",
-        IgBridgeAction.text_key == "pr_two_step", IgBridgeAction.status == "sent",
+        IgBridgeAction.text_key.in_(["pr_opener", "pr_two_step"]), IgBridgeAction.status == "sent",
         IgBridgeAction.sent_at >= now() - timedelta(days=7)).order_by(IgBridgeAction.sent_at.desc()).limit(1))
     sensitive = {I.DUPLICATE, I.LEGAL, I.COMPLAINT, I.NEGATIVE, I.PHONE, I.TEAM, I.EMPTY}
     if awaiting is not None and intent.name not in sensitive and not await db.scalar(
@@ -347,13 +368,55 @@ async def _plan_dm_send(db, state, base, key, reason, *, reel, intent, question,
     first = not await _bot_spoke(db, conversation.id)
     # First automated message is English; afterwards follow the person's language.
     lang = "hi" if (not first and I.is_hinglish(question)) else "en"
-    body = T.render(key, seed=_seed(base["idem_key"]), lang=lang, card=card,
-                    fact=reel.fact_line if reel else None, disclose=first)
-    buttons = [{"type": "web_url", "url": handoff_url(code), "title": T.WA_BUTTON},
-               {"type": "postback", "title": T.TEAM_REPLY, "payload": "TEAM"}]
+    buttons = [{"type": "web_url", "url": handoff_url(code), "title": T.WA_BUTTON}]
+    image = card_image_url(card) if key in ("dm_bridge", "dm_reel_fact", "dm_shared_reel") else None
+    if image:
+        # The design itself, with one button: what a customer expects from a brand.
+        key = "dm_card"
+        body = T.render(key, seed=_seed(base["idem_key"]), lang=lang, card=card)
+        title, subtitle = T.card_lines(body)
+        payload = {"template": "generic", "elements": [
+            {"title": title, "subtitle": subtitle, "image_url": image, "buttons": buttons}]}
+    else:
+        body = T.render(key, seed=_seed(base["idem_key"]), lang=lang, card=card,
+                        fact=reel.fact_line if reel else None)
+        payload = {"buttons": buttons}
     return await _record(db, **{**base, "intent": intent}, kind="dm", status=initial_status(state, "dm"),
-                         reason=reason, text_key=key, text=body, payload={"buttons": buttons}, handoff_code=code,
+                         reason=reason, text_key=key, text=body, payload=payload, handoff_code=code,
                          scheduled_at=now() + timedelta(seconds=random.randint(*DM_DELAY)))
+
+
+async def plan_dm_isolated(channel_id, conversation_id, customer_id, message_id, *, attachment=None):
+    """plan_dm in a session of its own: a planning error can never touch the caller's work."""
+    from app.core.database import async_session_maker
+    from app.models import Channel
+    async with async_session_maker() as db:
+        channel, conversation = await db.get(Channel, channel_id), await db.get(Conversation, conversation_id)
+        customer, message = await db.get(Customer, customer_id), await db.get(Message, message_id)
+        if None in (channel, conversation, customer, message):
+            return None
+        return await plan_dm(db, channel, conversation, customer, message, attachment=attachment)
+
+
+async def plan_comment_isolated(channel_id, ig_comment_id):
+    """plan_comment in a session of its own (see plan_dm_isolated)."""
+    from app.core.database import async_session_maker
+    from app.models import Channel
+    async with async_session_maker() as db:
+        channel = await db.get(Channel, channel_id)
+        comment = await db.scalar(select(Comment).where(Comment.ig_comment_id == ig_comment_id))
+        if channel is None or comment is None:
+            return None
+        return await plan_comment(db, channel, comment)
+
+
+async def is_own_echo(db, mid: str, igsid: Optional[str]) -> bool:
+    """An echo of a bridge send: by its message id, or a send still in flight to that person."""
+    if await db.scalar(select(IgBridgeAction.id).where(IgBridgeAction.provider_message_id == mid).limit(1)):
+        return True
+    return bool(igsid and await db.scalar(select(IgBridgeAction.id).where(
+        IgBridgeAction.author_id == igsid, IgBridgeAction.status.in_(["sending", "unknown"]),
+        IgBridgeAction.updated_at >= now() - timedelta(minutes=15)).limit(1)))
 
 
 async def on_human_reply(db, conversation_id) -> int:
@@ -448,6 +511,31 @@ async def _hide_junk_comment(db, action, client_for) -> None:
     await db.commit()
 
 
+async def _deliver(client, action, approved: dict) -> dict:
+    """One call to Meta for one action. A private reply whose button Meta refuses
+    (a validation error, so nothing was delivered) goes out once as plain text."""
+    payload = action.payload or {}
+    if action.kind == "private_reply":
+        if not payload.get("buttons"):
+            return await client.send_private_reply(action.comment_id, action.text)
+        try:
+            return await client.send_private_reply(action.comment_id, action.text, buttons=payload["buttons"])
+        except Exception as exc:
+            if str(getattr(exc, "error_code", "")) != "100" or _is_enforcement(exc):
+                raise
+            key = payload.get("fallback_key") or "pr_two_step"
+            text_ = T.render(key, seed=_seed(action.idem_key), card=payload.get("card"))
+            if T.lint(text_) or approved.get(key) != T.text_hash(key):
+                raise
+            logger.warning("IG bridge: button refused, sending the plain private reply", error=str(exc)[:160])
+            resp = await client.send_private_reply(action.comment_id, text_)
+            action.text, action.text_key = text_, key
+            return resp
+    if payload.get("template") == "generic":
+        return await client.send_generic_template(action.author_id, payload["elements"])
+    return await client.send_button_template(action.author_id, action.text, payload.get("buttons") or [])
+
+
 async def tick(client_for=None, limit: int = 10) -> dict:
     """Send what is due. Called every 20 s by the queue worker. Safe to overlap."""
     from app.core.database import async_session_maker
@@ -462,6 +550,12 @@ async def tick(client_for=None, limit: int = 10) -> dict:
         if state.backoff_until and state.backoff_until > now():
             return out
         limits = caps(state)
+        # Plain values: a rollback below must not leave us reading expired ORM state.
+        approved, comments_on = dict(state.approved_texts or {}), bool(state.comments_enabled)
+        await db.execute(update(IgBridgeAction).where(
+            IgBridgeAction.status == "sending", IgBridgeAction.updated_at < now() - SENDING_STALE).values(
+            status="unknown", error_detail="no answer from the send; not retried", updated_at=now()))
+        await db.commit()
         due = (await db.execute(select(IgBridgeAction).where(
             IgBridgeAction.status == "planned", IgBridgeAction.scheduled_at <= now())
             .order_by(IgBridgeAction.scheduled_at).limit(limit).with_for_update(skip_locked=True))).scalars().all()
@@ -480,13 +574,13 @@ async def tick(client_for=None, limit: int = 10) -> dict:
             # Re-check everything at send time: the world may have changed since planning.
             if await human_owned(db, action.conversation_id):
                 await _skip(db, action, "cancelled", "a person is handling this chat"); out["skipped"] += 1; continue
-            if T.text_hash(action.text_key) != (state.approved_texts or {}).get(action.text_key):
+            if T.text_hash(action.text_key) != approved.get(action.text_key):
                 await _skip(db, action, "skipped", "text not approved by the founder"); out["skipped"] += 1; continue
             problems = T.lint(action.text or "")
             if problems:
                 await _skip(db, action, "failed", "lint: " + "; ".join(problems)); out["failed"] += 1; continue
             if action.kind == "private_reply":
-                if not state.comments_enabled:
+                if not comments_on:
                     await _skip(db, action, "skipped", "comment replies switched off"); out["skipped"] += 1; continue
                 comment = await db.scalar(select(Comment).where(Comment.ig_comment_id == action.comment_id))
                 born = (comment.comment_created_time or comment.created_at) if comment else None
@@ -503,13 +597,20 @@ async def tick(client_for=None, limit: int = 10) -> dict:
                 if await _sent_count(db, "dm", now() - timedelta(hours=1)) >= limits["dms_per_hour"]:
                     action.scheduled_at = now() + timedelta(minutes=5); await db.commit(); continue
 
-            client = client_for(channel)
+            # At most once: mark the row before calling Meta. If anything dies after the
+            # call (a crash, a database error), the row stays "sending" and is never
+            # retried; a message lost is better than the same message twice.
+            # The claim is conditional, so two overlapping ticks can never both send it.
+            claimed = await db.execute(update(IgBridgeAction).where(
+                IgBridgeAction.id == action.id, IgBridgeAction.status == "planned").values(
+                status="sending", updated_at=now()))
+            await db.commit()
+            if not claimed.rowcount:
+                continue
+            await db.refresh(action)
+            action_id = action.id
             try:
-                if action.kind == "private_reply":
-                    resp = await client.send_private_reply(action.comment_id, action.text)
-                else:
-                    resp = await client.send_button_template(action.author_id, action.text,
-                                                             (action.payload or {}).get("buttons") or [])
+                resp = await _deliver(client_for(channel), action, approved)
             except Exception as exc:
                 action.status, action.error_code = "failed", _error_code(exc)
                 action.error_detail, action.updated_at = str(exc)[:300], now()
@@ -526,9 +627,15 @@ async def tick(client_for=None, limit: int = 10) -> dict:
                 continue
             mid = resp.get("message_id") or resp.get("mid")
             action.status, action.sent_at, action.provider_message_id, action.updated_at = "sent", now(), mid, now()
-            await _store_outbound(db, channel, action, mid)
             await db.commit()
             out["sent"] += 1
+            try:
+                await _store_outbound(db, channel, action, mid)
+                await db.commit()
+            except Exception as exc:  # the send happened; only the inbox copy is missing
+                await db.rollback()
+                logger.error("IG bridge: sent but not stored in the inbox", action_id=str(action_id),
+                             error_type=type(exc).__name__, error=str(exc)[:200])
 
         # A run of failures is itself a warning sign.
         recent = await db.execute(select(IgBridgeAction.status, func.count()).where(
