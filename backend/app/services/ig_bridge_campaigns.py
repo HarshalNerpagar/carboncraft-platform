@@ -81,19 +81,32 @@ async def _channel(db) -> Channel:
     return channel
 
 
+TRANSIENT_CODES = {1, 2, 4, 17, 341}
+
+
 async def fetch_media(channel, media_id: str) -> dict:
-    """Meta's view of the media, which also proves it is on our account."""
+    """Meta's view of the media, which also proves it is on our account.
+
+    A media id Meta rejects outright (code 100: no such object for this token) is
+    refused. A temporary Meta error (seen right after publishing) is retried, then
+    accepted as unverified, so a fresh reel is never left unregistered."""
+    import asyncio
     from app.integrations.instagram_client import pooled_client
     base = B.settings.instagram_api_base or "https://graph.instagram.com/v21.0"
-    async with pooled_client(timeout=20.0) as client:
-        resp = await client.get(f"{base.rstrip('/')}/{media_id}", params={
-            "fields": "id,permalink,timestamp,media_product_type", "access_token": channel.access_token})
-    data = resp.json() if resp.content else {}
-    if resp.status_code >= 400 or not data.get("id"):
+    err = {}
+    for attempt in range(3):
+        async with pooled_client(timeout=20.0) as client:
+            resp = await client.get(f"{base.rstrip('/')}/{media_id}", params={
+                "fields": "id,permalink,timestamp,media_product_type", "access_token": channel.access_token})
+        data = resp.json() if resp.content else {}
+        if resp.status_code < 400 and data.get("id"):
+            return {**data, "verified": True}
         err = (data or {}).get("error") or {}
-        raise CampaignError(f"Instagram does not know media {media_id} on our account "
-                            f"(code {err.get('code')}, subcode {err.get('error_subcode')})")
-    return data
+        if err.get("code") not in TRANSIENT_CODES:
+            raise CampaignError(f"Instagram does not know media {media_id} on our account "
+                                f"(code {err.get('code')}, subcode {err.get('error_subcode')})")
+        await asyncio.sleep(3 * (attempt + 1))
+    return {"verified": False, "warning": f"Instagram did not confirm the media yet (code {err.get('code')})"}
 
 
 def _parse_time(value: Optional[str]) -> Optional[datetime]:
@@ -137,7 +150,8 @@ async def register(db, *, media_id: str, keyword: str, design: str, slug: Option
     return {"ok": True, "campaign_id": str(reel.id), "media_id": media_id, "keyword": keyword, "design": design,
             "slug": reel.reel_slug, "trial": reel.is_trial, "posted_at": reel.posted_at.isoformat() if reel.posted_at else None,
             "permalink": reel.permalink, "created": created, "changed": changed,
-            "card_image": bool(B.card_image_url(design)), "comments_caught_up": caught_up}
+            "card_image": bool(B.card_image_url(design)), "comments_caught_up": caught_up,
+            "verified": meta.get("verified", verify is None), **({"warning": meta["warning"]} if meta.get("warning") else {})}
 
 
 async def _catch_up(db, media_id: str, window: timedelta) -> int:
