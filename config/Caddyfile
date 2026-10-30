@@ -255,11 +255,23 @@
         request_body {
             max_size 2MB
         }
-        reverse_proxy 172.18.0.1:3010 {
-            header_up Host {host}
-            transport http {
-                dial_timeout 10s
-                response_header_timeout 60s
+        @remora_cockpit path /cockpit /cockpit/*
+        handle @remora_cockpit {
+            reverse_proxy 172.18.0.1:3035 {
+                header_up Host {host}
+                transport http {
+                    dial_timeout 10s
+                    response_header_timeout 60s
+                }
+            }
+        }
+        handle {
+            reverse_proxy 172.18.0.1:3010 {
+                header_up Host {host}
+                transport http {
+                    dial_timeout 10s
+                    response_header_timeout 60s
+                }
             }
         }
     }
