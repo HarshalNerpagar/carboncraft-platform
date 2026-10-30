@@ -1,7 +1,8 @@
 """Sales & Support "what needs a human" desk. GET is read-only; writes reuse collaboration resolve."""
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import require_admin
@@ -31,8 +32,14 @@ def outcome(note):
 
 
 @router.get("")
-async def feed(db=Depends(get_db)):
-    return await desk.build(db)
+async def feed(
+    lane: str = Query("needs", max_length=120, description="all, needs (every lane but leads), or comma-separated lane keys"),
+    sort: Literal["recent", "waiting", "value", "priority"] = "recent",
+    within: Literal["1h", "6h", "24h", "3d", "7d", "all"] = "all",
+    limit: int = Query(desk.DEFAULT_LIMIT, ge=1, le=desk.MAX_LIMIT),
+    db=Depends(get_db),
+):
+    return await desk.build(db, lane=lane, sort=sort, within=within, limit=limit)
 
 
 @router.post("/tasks/resolve")

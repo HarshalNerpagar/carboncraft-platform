@@ -25,7 +25,7 @@ from app.models.customer_pilot import (PilotSession as Session, PilotRun as Run,
     PilotOutbound as Outbound, PilotDesignJob as DesignJob, PilotFollowup as Followup,
     PilotControlEvent as Event)
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
-from app.models.order import Order, OrderStatus
+from app.models.order import Order, OrderStatus, PaymentStatus
 from app.models.payment import Payment, PaymentType, TransactionStatus
 from app.services import customer_pilot as pilot
 
@@ -35,14 +35,16 @@ QR_WINDOW = timedelta(days=30)            # money: pending direct-QR payments
 PROBLEM_WINDOW = timedelta(days=14)       # money (payment_review) and problems
 WAITING_WINDOW = timedelta(days=7)        # human-held chats with an unanswered customer
 UNANSWERED_AFTER = timedelta(minutes=15)  # Mira normally answers well inside this
-UNANSWERED_WINDOW = timedelta(hours=24)
+UNANSWERED_WINDOW = timedelta(days=7)     # legacy-owned chats (the WhatsApp flow answered, Mira did not)
+UNANSWERED_NOW = timedelta(hours=24)      # Mira-owned chats, and the "No reply now" tile
+REPLY_WINDOW = timedelta(hours=23)        # free-form reply possible: same margin as the pilot's replay checks
 FULFIL_WINDOW = timedelta(days=45)
-REQUEST_WINDOW = timedelta(hours=48)      # mira_requests: customer spoke recently
 DRAFT_WINDOW = timedelta(days=3)
 LEAD_QUIET = timedelta(hours=6)           # we answered, they went quiet at least this long
 LEAD_WINDOW = timedelta(days=7)
 CALLBACK_WINDOW = timedelta(days=7)
 STALE_AFTER = timedelta(days=7)           # backlog: tasks on chats quiet this long
+REQUEST_WINDOW = STALE_AFTER              # mira_requests: no gap between the lane and the backlog
 ACTIVITY_WINDOW = timedelta(hours=24)
 FOLLOWUP_TEXT = {
     'consideration': 'Followed up on their open choice',
@@ -53,11 +55,16 @@ FOLLOWUP_TEXT = {
 WORKER_STALE = timedelta(minutes=10)      # no heartbeat: treat Mira as offline
 WORKER_FRESH = timedelta(seconds=120)     # same freshness as fallback.fresh_ready
 QUOTA_LIMITED_PERCENT = 85
-MAX_ITEMS, MAX_ACTIVITY, MAX_CLOSE = 200, 50, 500
+DEFAULT_LIMIT, MAX_LIMIT, MAX_PINNED, MAX_HYGIENE = 50, 200, 20, 50
+MAX_ACTIVITY, MAX_CLOSE = 50, 500
+SORTS = ('recent', 'waiting', 'value', 'priority')
+WITHIN = {'1h': timedelta(hours=1), '6h': timedelta(hours=6), '24h': timedelta(hours=24),
+    '3d': timedelta(days=3), '7d': timedelta(days=7), 'all': None}
 
 BASE = {'money': 90, 'unanswered': 80, 'waiting': 75, 'fulfil': 65, 'problems': 60,
         'mira_requests': 45, 'leads': 35}
 LANES = ('money', 'unanswered', 'waiting', 'problems', 'fulfil', 'mira_requests', 'leads')
+NEEDS = tuple(lane for lane in LANES if lane != 'leads')  # the "needs a person" alias: everything but re-engagement
 OPEN = ('open', 'in_progress')  # the statuses collaboration.resolve accepts
 PROBLEM_KINDS = {'urgent_delivery': 70, 'pickup': 60, 'damage_loss': 60}
 LANE_TASK_KINDS = {'payment_review', *PROBLEM_KINDS}  # surfaced up to PROBLEM_WINDOW, so never backlog
@@ -241,6 +248,10 @@ def scope_filters(cfg):
     return [Conversation.brand_id == cfg.get('brand_id'), Conversation.channel_id == cfg.get('channel_id')]
 
 
+def delivered_filter():
+    return Message.failed_at.is_(None) | Message.delivered_at.is_not(None) | Message.read_at.is_not(None)
+
+
 async def message_state(db, cids, since):
     """Per conversation: latest customer message and the last real answer.
 
@@ -251,7 +262,7 @@ async def message_state(db, cids, since):
         return {}
     ts = func.coalesce(Message.provider_sent_at, Message.created_at)
     bot = (Message.sender_type == SenderType.AGENT) & Message.agent_id.is_(None)
-    delivered = Message.failed_at.is_(None) | Message.delivered_at.is_not(None) | Message.read_at.is_not(None)
+    delivered = delivered_filter()
     m = (select(Message.conversation_id.label('cid'), Message.id.label('mid'), Message.sender_type.label('sender'),
             Message.message_type.label('kind'), ts.label('ts'))
         .where(Message.conversation_id.in_(cids), Message.created_at >= since, ~bot,
@@ -268,7 +279,48 @@ async def message_state(db, cids, since):
         for cid, a, c, ids, f in rows}
 
 
-async def build(db, *, now_at=None):
+def parse_lane(lane):
+    """(lane keys, pinned strip applies). ``all`` and ``needs`` are the two views that show the strip."""
+    value = (lane or 'all').strip().lower()
+    if value == 'all':
+        return set(LANES), True
+    if value == 'needs':
+        return set(NEEDS), True
+    keys = {part.strip() for part in value.split(',') if part.strip()}
+    if not keys or not keys <= set(LANES):
+        raise HTTPException(422, 'Unknown lane')
+    return keys, False
+
+
+def recency(item):
+    at = item['last_customer_at']
+    return (at is None, -at.timestamp() if at else 0)
+
+
+SORT_KEYS = {
+    'recent': lambda i: (*recency(i), -i['priority'], i['waiting_since'], i['id']),
+    'waiting': lambda i: (i['waiting_since'], -i['priority'], i['id']),
+    'value': lambda i: (-(i['value_inr'] or 0), *recency(i), i['id']),
+    'priority': lambda i: (-i['priority'], i['waiting_since'], i['id']),
+}
+
+
+async def team_replies(db, cids, since):
+    """Latest delivered message from a real teammate per conversation (scripted menu messages have no agent_id)."""
+    if not cids:
+        return {}
+    ts = func.coalesce(Message.provider_sent_at, Message.created_at)
+    return dict((await db.execute(select(Message.conversation_id, func.max(ts))
+        .where(Message.conversation_id.in_(cids), Message.sender_type == SenderType.AGENT, Message.agent_id.is_not(None),
+            Message.created_at >= since, delivered_filter()).group_by(Message.conversation_id))).all())
+
+
+async def build(db, *, now_at=None, lane='needs', sort='recent', within='all', limit=DEFAULT_LIMIT):
+    """The desk. ``lane``: all, needs (all but leads), or comma-separated lane keys. Counts are taken before any cut."""
+    lanes_wanted, strip = parse_lane(lane)
+    if sort not in SORTS or within not in WITHIN:
+        raise HTTPException(422, 'Unknown sort or time window')
+    limit = max(1, min(int(limit), MAX_LIMIT))
     at = now_at or pilot.now()
     cfg = await pilot.config(db)
     scope = scope_filters(cfg)
@@ -276,19 +328,21 @@ async def build(db, *, now_at=None):
     signals: dict[UUID, dict[str, dict]] = {}
     used_tasks: set[UUID] = set()
 
-    def add(cid, lane, since, title, why, *, base=None, value=None, order=None, says=None, tasks=()):
+    def add(cid, lane, since, title, why, *, base=None, value=None, order=None, says=None, tasks=(), order_id=None, needs_check=False):
         since = since or at
         hours = max(0, int((at - since).total_seconds() // 3600))
         base = base or BASE[lane]
         entry = {'lane': lane, 'base': base, 'priority': min(100, base + min(10, hours // 6) + (3 if value else 0)),
             'title': title, 'why': why, 'mira_says': says, 'waiting_since': since, 'value_inr': value,
-            'order_number': order, 'task_ids': set(tasks)}
+            'order_number': order, 'task_ids': set(tasks), 'order_id': order_id, 'needs_check': needs_check}
         used_tasks.update(tasks)
         lanes = signals.setdefault(cid, {})
         previous = lanes.get(lane)
         if previous:  # One signal per lane: keep the stronger evidence, close every task.
             keep = previous if previous['priority'] >= entry['priority'] else entry
             keep['task_ids'] = previous['task_ids'] | entry['task_ids']
+            keep['order_id'] = keep['order_id'] or previous['order_id'] or entry['order_id']
+            keep['needs_check'] = previous['needs_check'] or entry['needs_check']
             entry = keep
         lanes[lane] = entry
 
@@ -312,7 +366,8 @@ async def build(db, *, now_at=None):
 
     # --- money -----------------------------------------------------------------
     qr_at = func.coalesce(Payment.gateway_response['direct_qr']['created_at'].astext.cast(Payment.created_at.type), Payment.created_at)
-    pending = (await db.execute(select(Payment.id, Payment.amount, qr_at, Order.conversation_id, Order.order_number)
+    pending = (await db.execute(select(Payment.id, Payment.amount, qr_at, Order.conversation_id, Order.order_number,
+            Order.id, Order.payment_status)
         .join(Order, Order.id == Payment.order_id).join(Conversation, Conversation.id == Order.conversation_id)
         .where(*scope, Payment.status == TransactionStatus.PENDING, Payment.created_at >= at - QR_WINDOW,
             Payment.gateway_response['direct_qr'].is_not(None))
@@ -326,24 +381,36 @@ async def build(db, *, now_at=None):
                 .order_by(ts)):
             images.setdefault(cid, []).append(when)
     latest_pending = {}
-    for pid, amount, sent_at, cid, number in pending:
-        latest_pending.setdefault(cid, (amount, number))
+    for pid, amount, sent_at, cid, number, order_id, pay_status in pending:
+        latest_pending.setdefault(cid, (amount, number, order_id, pay_status))
         after = [i for i in images.get(cid, []) if i > sent_at]
         if after:
             value = rupees_int(amount)
             add(cid, 'money', after[0], f'Confirm {rupees(value)} advance for {number}' if value and number else 'Check payment claim',
                 'Customer sent an image after the payment QR, likely a payment screenshot. Not confirmed yet.',
-                value=value, order=number)
+                value=value, order=number, order_id=order_id)
+    review_cids = {cid for t, cid, last in active_tasks if t.kind == 'payment_review'}
+    verified = dict((await db.execute(select(Order.conversation_id, func.max(Payment.verified_at))
+        .join(Payment, Payment.order_id == Order.id).where(Order.conversation_id.in_(review_cids),
+            Payment.status == TransactionStatus.SUCCESS, Payment.payment_type != PaymentType.REFUND, Payment.verified_at.is_not(None))
+        .group_by(Order.conversation_id))).all()) if review_cids else {}
+    paid_tasks, paid_chats = [], set()  # hygiene: payment checks on chats whose payment was verified after the claim
     for t, cid, last in active_tasks:
         if t.kind == 'payment_review':
-            amount, number = latest_pending.get(cid, (None, None))
+            amount, number, order_id, pay_status = latest_pending.get(cid, (None, None, None, None))
+            paid_after = bool(verified.get(cid) and verified[cid] > t.created_at)
+            if paid_after and (cid not in latest_pending or pay_status == PaymentStatus.FULLY_PAID):
+                paid_tasks.append(t.id)
+                paid_chats.add(cid)
+                continue
             value = rupees_int(amount)
             add(cid, 'money', t.created_at, f'Confirm {rupees(value)} advance for {number}' if value and number else 'Check payment claim',
-                'Mira flagged a payment to check: ' + (safe(t.title, 120) or 'payment review') + '.',
-                value=value, order=number, says=safe(t.summary, 600), tasks=[t.id])
+                'Mira flagged a payment to check: ' + (safe(t.title, 120) or 'payment review') + '.'
+                + (' A payment on this chat was verified after the claim; check whether this is a balance claim.' if paid_after else ''),
+                value=value, order=number, says=safe(t.summary, 600), tasks=[t.id], order_id=order_id, needs_check=paid_after)
 
     # --- waiting / unanswered ------------------------------------------------
-    unanswered_ids = {}
+    unanswered_ids, recent_unanswered = {}, set()
     for cid, session in sessions.items():
         state = messages.get(cid)
         if not state or not state['customer_at'] or (state['answered_at'] and state['answered_at'] >= state['customer_at']):
@@ -358,8 +425,10 @@ async def build(db, *, now_at=None):
                 + (': asked for a person' if code == 'customer_requested_human' else ''),
                 f'Customer waiting {span(at - since)} for the team. ' + reason_text(code, current.get('mode')),
                 base=BASE['waiting'] + (8 if code == 'customer_requested_human' else 0))
-        elif at - UNANSWERED_WINDOW <= state['customer_at'] <= at - UNANSWERED_AFTER:
+        elif at - (UNANSWERED_WINDOW if session.owner == 'legacy' else UNANSWERED_NOW) <= state['customer_at'] <= at - UNANSWERED_AFTER:
             unanswered_ids[cid] = (state['customer_id'], since)
+            if state['customer_at'] >= at - UNANSWERED_NOW:
+                recent_unanswered.add(cid)
     runs = {r.message_id: r for r in await db.scalars(select(Run).where(Run.message_id.in_([m for m, _ in unanswered_ids.values()])))} if unanswered_ids else {}
     for cid, (mid, since) in unanswered_ids.items():
         run = runs.get(mid)
@@ -459,27 +528,47 @@ async def build(db, *, now_at=None):
     agents = dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(
         {convs[c].assigned_to_id for c in signals if convs[c].assigned_to_id})))).all()) if signals else {}
 
+    replies = await team_replies(db, list(signals), min((e['waiting_since'] for lanes in signals.values() for e in lanes.values()), default=at) - timedelta(hours=1))
     items = []
     for cid, lanes in signals.items():
         top = max(lanes.values(), key=lambda e: (e['base'], e['priority'], -LANES.index(e['lane'])))
         conv, session, customer = convs[cid], sessions.get(cid), customers[cid]
         tasks = set().union(*(e['task_ids'] for e in lanes.values()))
+        last_customer = conv.last_customer_message_at
+        money = lanes.get('money') or {}
         items.append({'id': f"{top['lane']}:{cid}", 'lane': top['lane'],
             'signals': [e['lane'] for e in sorted(lanes.values(), key=lambda e: (-e['base'], -e['priority']))],
             'priority': top['priority'], 'conversation_id': str(cid), 'session_id': str(session.id) if session else None,
             'customer': {'name': safe(customer.name, 80), 'phone_masked': masked(customer.phone)},
             'title': top['title'], 'why': top['why'],
             'mira_says': top['mira_says'] or next((e['mira_says'] for e in lanes.values() if e['mira_says']), None),
-            'waiting_since': top['waiting_since'],
+            'waiting_since': top['waiting_since'], 'last_customer_at': last_customer,
+            'team_replied_after': bool(replies.get(cid) and replies[cid] > top['waiting_since']),
+            'window_open': bool(last_customer and last_customer >= at - REPLY_WINDOW),
             'value_inr': top['value_inr'] or next((e['value_inr'] for e in lanes.values() if e['value_inr']), None),
             'order_number': top['order_number'] or next((e['order_number'] for e in lanes.values() if e['order_number']), None),
+            'order_id': str(money['order_id']) if money.get('order_id') else None, 'needs_check': bool(money.get('needs_check')),
+            'payment_task_ids': sorted(str(t) for t in money.get('task_ids', ())),
             'handler': handler_view(conv, session, cfg, agents.get(conv.assigned_to_id)),
             'task_ids': sorted(str(t) for t in tasks), '_conv': conv, '_session': session})
-    items.sort(key=lambda i: (-i['priority'], i['waiting_since']))
-    items = items[:MAX_ITEMS]
-    held = [(i['_conv'], i['_session'], customers[i['_conv'].id]) for i in items if i['_session'] and i['_session'].owner == 'human']
-    blockers = await continue_blockers(db, cfg, held, messages, at)
+
+    # Counts come before any cut: per lane over the time window, and over everything for "N older".
+    windowed = [i for i in items if within == 'all' or (i['last_customer_at'] and i['last_customer_at'] >= at - WITHIN[within])]
+    counts, counts_all = {lane: 0 for lane in LANES}, {lane: 0 for lane in LANES}
     for item in items:
+        counts_all[item['lane']] += 1
+    for item in windowed:
+        counts[item['lane']] += 1
+    # Payments to confirm stay pinned above the list, whatever their age; the list never repeats them.
+    pool = sorted((i for i in items if strip and i['lane'] == 'money'), key=SORT_KEYS['recent'])
+    pinned = pool[:MAX_PINNED]
+    pinned_ids = {i['id'] for i in pinned}
+    matching = sorted((i for i in windowed if i['lane'] in lanes_wanted and i['id'] not in pinned_ids), key=SORT_KEYS[sort])
+    page = matching[:limit]
+    held = [(i['_conv'], i['_session'], customers[i['_conv'].id]) for i in page + pinned if i['_session']
+        and (i['_session'].owner == 'human' or (i['_session'].owner == 'legacy' and i['window_open']))]
+    blockers = await continue_blockers(db, cfg, held, messages, at)
+    for item in page + pinned:
         conv, session = item.pop('_conv'), item.pop('_session')
         actions = ['open_chat'] + (['resolve_tasks'] if item['task_ids'] else [])
         if conv.id in blockers:
@@ -487,16 +576,22 @@ async def build(db, *, now_at=None):
             item['handler']['continue_blocked_reason'] = blockers[conv.id]
             if not blockers[conv.id]:
                 actions.append('return_to_mira')
+        if item['task_ids'] and item['team_replied_after']:
+            actions.append('close_answered')
+        if item['lane'] == 'money' and item['order_id']:
+            actions.append('verify_payment')
         item['actions'] = actions
         item['waiting_since'] = iso(item['waiting_since'])
+        item['last_customer_at'] = iso(item['last_customer_at'])
 
-    counts = {lane: 0 for lane in LANES}
-    for item in items:
-        counts[item['lane']] += 1
-    unanswered_now = sum(1 for lanes in signals.values() if 'unanswered' in lanes
-        or ('waiting' in lanes and lanes['waiting']['waiting_since'] >= at - UNANSWERED_WINDOW))
+    unanswered_now = sum(1 for cid, lanes in signals.items() if ('unanswered' in lanes and cid in recent_unanswered)
+        or ('waiting' in lanes and lanes['waiting']['waiting_since'] >= at - UNANSWERED_NOW))
     return {'generated_at': iso(at), 'mira': mira_status(cfg, at),
-        'today': await today(db, cfg, at, unanswered_now), 'counts': counts, 'items': items,
+        'today': await today(db, cfg, at, unanswered_now), 'counts': counts, 'counts_all': counts_all,
+        'total': len(matching), 'items': page, 'pinned': pinned, 'pinned_count': len(pool),
+        'pinned_total_inr': sum(i['value_inr'] or 0 for i in pool),
+        'hygiene': {'paid_money_tasks': [str(t) for t in paid_tasks[:MAX_HYGIENE]], 'paid_money_tasks_total': len(paid_tasks),
+            'paid_money_chats': len(paid_chats)},
         'activity': await activity(db, cfg, at), 'backlog': await backlog(db, cfg, at)}
 
 
