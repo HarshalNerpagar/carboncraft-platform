@@ -1,6 +1,6 @@
 import { BadgeIndianRupee, CalendarClock, Flame, Hourglass, MessageCircleWarning, PackageCheck, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { DeskItem, DeskLane } from '../../services/miraDeskApi';
+import type { DeskLane } from '../../services/miraDeskApi';
 
 export interface LaneMeta {
   key: DeskLane;
@@ -28,15 +28,13 @@ export const LANES: LaneMeta[] = [
 
 const fallback: LaneMeta = { ...LANES[1], key: 'waiting' };
 export const laneMeta = (lane: string) => LANES.find((item) => item.key === lane) ?? fallback;
-export const laneRank = (lane: string) => {
-  const index = LANES.findIndex((item) => item.key === lane);
-  return index < 0 ? LANES.length : index;
-};
 
-/** Higher priority first; then lane order; then the longest wait. */
-export function byPriority(a: DeskItem, b: DeskItem) {
-  return (b.priority ?? 0) - (a.priority ?? 0)
-    || laneRank(a.lane) - laneRank(b.lane)
-    || (a.waiting_since ?? '9999').localeCompare(b.waiting_since ?? '9999')
-    || a.id.localeCompare(b.id);
+/** Every lane except re-engagement leads: the default "Needs a person" view. */
+export const NEEDS_LANES: DeskLane[] = LANES.filter((item) => item.key !== 'leads').map((item) => item.key);
+export const ALL_LANES: DeskLane[] = LANES.map((item) => item.key);
+/** Lane keys behind a view's `lane` value: all, needs, one key, or a comma list. */
+export function lanesOf(lane: string): DeskLane[] {
+  if (lane === 'all') return ALL_LANES;
+  if (lane === 'needs') return NEEDS_LANES;
+  return lane.split(',').filter((key): key is DeskLane => ALL_LANES.includes(key as DeskLane));
 }

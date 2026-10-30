@@ -1,14 +1,19 @@
 import clsx from 'clsx';
 import type { DeskLane } from '../../services/miraDeskApi';
-import { LANES } from './lanes';
+import { ALL_LANES, LANES, NEEDS_LANES } from './lanes';
 import { focusRing } from './styles';
 
-export type LaneFilterValue = DeskLane | 'all';
+/** `needs` and `all` are the two alias views; anything else is a lane key or a comma list of them. */
+export type LaneFilterValue = string;
 
-export default function LaneFilter({ value, total, counts, onChange }: {
-  value: LaneFilterValue; total: number; counts: Partial<Record<DeskLane, number>>; onChange: (value: LaneFilterValue) => void;
+export default function LaneFilter({ value, counts, onChange }: {
+  value: LaneFilterValue; counts: Partial<Record<DeskLane, number>>; onChange: (value: LaneFilterValue) => void;
 }) {
-  const options = [{ key: 'all' as const, label: 'All', count: total, dot: '' }, ...LANES.map((lane) => ({ key: lane.key, label: lane.label, count: counts[lane.key] ?? 0, dot: lane.dot }))];
+  const sum = (keys: DeskLane[]) => keys.reduce((total, key) => total + (counts[key] ?? 0), 0);
+  const options: { key: string; label: string; count: number; dot: string }[] = [
+    { key: 'needs', label: 'Needs a person', count: sum(NEEDS_LANES), dot: '' },
+    { key: 'all', label: 'All', count: sum(ALL_LANES), dot: '' },
+    ...LANES.map((lane) => ({ key: lane.key as string, label: lane.label, count: counts[lane.key] ?? 0, dot: lane.dot }))];
   return <div role="group" aria-label="Filter by lane" className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
     {options.map((option) => {
       const active = option.key === value;

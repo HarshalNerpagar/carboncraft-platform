@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { getMiraDesk, miraDeskQueryKey } from '../services/miraDeskApi';
@@ -9,6 +9,8 @@ import DeskQueue from '../components/mira-desk/DeskQueue';
 import ActivityFeed from '../components/mira-desk/ActivityFeed';
 import MiraHealth from '../components/mira-desk/MiraHealth';
 import BacklogCard from '../components/mira-desk/BacklogCard';
+import HygieneCard from '../components/mira-desk/HygieneCard';
+import { useDeskView } from '../components/mira-desk/useDeskView';
 import LearningReviewSection from '../components/mira-desk/LearningReviewSection';
 import { istTime } from '../components/mira-desk/format';
 import { useNow } from '../components/mira-desk/useNow';
@@ -22,7 +24,10 @@ const STALE_AFTER_MS = 60_000;
  */
 export default function AgentPilot() {
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey: miraDeskQueryKey, queryFn: ({ signal }) => getMiraDesk(signal), refetchInterval: POLL_MS, placeholderData: keepPreviousData });
+  const [view, setView] = useDeskView();
+  // The view is part of the key; the shared prefix keeps invalidateQueries({ queryKey: miraDeskQueryKey }) working.
+  const queryKey = useMemo(() => [...miraDeskQueryKey, view] as const, [view]);
+  const query = useQuery({ queryKey, queryFn: ({ signal }) => getMiraDesk(view, signal), refetchInterval: POLL_MS, placeholderData: keepPreviousData });
   const now = useNow(5_000);
   const data = query.data;
   const updatedAt = query.dataUpdatedAt;
@@ -48,12 +53,13 @@ export default function AgentPilot() {
         <p><span className="font-semibold">{query.isError ? 'Updates are failing.' : 'This view is out of date.'}</span> Showing what was true at {istTime(new Date(updatedAt))} IST. Actions are paused until the desk refreshes; Open chat still works.</p>
       </div>}
       <MiraStatusBanner mira={data.mira} now={now} />
-      <TodayStrip today={data.today} />
+      <TodayStrip today={data.today} onShowUnanswered={() => setView({ lane: 'unanswered,waiting', within: '24h' })} />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
-        <DeskQueue items={data.items ?? []} counts={data.counts} now={now} disabled={stale} onChanged={refresh} />
+        <DeskQueue desk={data} view={view} onView={setView} now={now} disabled={stale} loading={query.isPlaceholderData} onChanged={refresh} />
         <aside className="min-w-0 space-y-4" aria-label="Mira overview">
           <ActivityFeed activity={data.activity ?? []} now={now} />
           <MiraHealth mira={data.mira} failures={data.today?.failures ?? 0} now={now} />
+          {data.hygiene && <HygieneCard hygiene={data.hygiene} disabled={stale} onChanged={refresh} />}
           {data.backlog && <BacklogCard backlog={data.backlog} disabled={stale} onChanged={refresh} />}
         </aside>
       </div>
