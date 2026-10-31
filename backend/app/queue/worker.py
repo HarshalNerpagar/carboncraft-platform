@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.services.whatsapp_webhook_inbox import recover_whatsapp_webhooks_task
 from app.services.instagram_webhook_inbox import recover_instagram_webhooks_task
 from app.services.ig_bridge import tick_task as ig_bridge_tick_task
+from app.services.payment_approval import payment_approval_tick_task
 from app.services.dtdc_service import process_dtdc_task
 from app.services.greeting_sequence import send_greeting_designs_task
 from app.queue.tasks import (
@@ -81,7 +82,9 @@ class WorkerSettings:
                  cron(recover_whatsapp_webhooks_task, second={10, 30, 50}, unique=True),
                  cron(recover_instagram_webhooks_task, second={5, 25, 45}, unique=True),
                  # IG Lead Bridge sender: a no-op unless mode is assist/auto and not paused.
-                 cron(ig_bridge_tick_task, second={15, 35, 55}, unique=True, timeout=120)]
+                 cron(ig_bridge_tick_task, second={15, 35, 55}, unique=True, timeout=120),
+                 # WhatsApp payment approval: a no-op unless mode is shadow or live.
+                 cron(payment_approval_tick_task, second=20, unique=True, timeout=60)]
     functions = [
         process_qualification_session_task,
         recover_qualification_task,

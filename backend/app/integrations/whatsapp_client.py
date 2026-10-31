@@ -947,6 +947,7 @@ class WhatsAppClient:
         buttons: List[Dict[str, str]],
         header_text: Optional[str] = None,
         footer_text: Optional[str] = None,
+        header_image_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Send an interactive message with buttons.
@@ -957,6 +958,7 @@ class WhatsAppClient:
             buttons: List of buttons (max 3), each with 'id' and 'title'
             header_text: Optional header text
             footer_text: Optional footer text
+            header_image_id: Optional uploaded media id shown as an image header
 
         Returns:
             API response with message ID
@@ -976,6 +978,8 @@ class WhatsAppClient:
 
         if header_text:
             interactive_payload["header"] = {"type": "text", "text": header_text}
+        if header_image_id:
+            interactive_payload["header"] = {"type": "image", "image": {"id": header_image_id}}
         if footer_text:
             interactive_payload["footer"] = {"text": footer_text}
 

@@ -7,6 +7,7 @@ Export all models for easy importing throughout the application.
 from app.models.whatsapp_webhook import WhatsAppWebhookInbox
 from app.models.instagram_webhook import InstagramWebhookInbox
 from app.models.ig_bridge import IgReel, IgBridgeAction, IgHandoff, IgBridgeState
+from app.models.payment_approval import PaymentApproval
 from app.models.journey_checkout import JourneyCheckoutIntent
 from app.models.ad_referral import AdReferral
 from app.models.agent import Agent, AgentRole
@@ -107,6 +108,7 @@ __all__ = [
     # Payment
     "Payment",
     "PaymentType",
+    "PaymentApproval",
     "PaymentMethod",
     "TransactionStatus",
     # Settings

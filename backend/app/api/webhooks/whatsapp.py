@@ -282,6 +282,12 @@ async def process_incoming_messages(
                 )
                 raise RuntimeError("inbound_channel_unknown")
 
+            # Payment approval: the approver's taps and texts are consumed here and never
+            # reach customer, conversation, media or Mira handling.
+            from app.services.payment_approval import intercept
+            if await intercept(message, parsed, channel):
+                continue
+
             # A saved sibling/retransmission must not need another CDN download.
             # The second dedup check below runs under the conversation lock.
             async with async_session_maker() as db:
