@@ -10,8 +10,9 @@ from fastapi import HTTPException
 import httpx
 from PIL import Image
 from sqlalchemy import select, update
+from sqlalchemy.orm import aliased
 
-from app.models import Message, MessageType
+from app.models import Message, MessageType, SenderType
 from app.models.customer_pilot import PilotDesignJob as Job, PilotRun as Run, PilotOutbound as Outbound, PilotTask as Task
 from app.models.conversation import ConversationStatus
 from app.services import customer_pilot as pilot
@@ -122,8 +123,75 @@ async def fail_locked(db, conv, session, job, code, *, review=None):
         "Continue normal design/quote help; do not claim the requested preview is ready. Brief: " + job.brief)
 
 
+PREVIEW_TURN_DELAY_SECONDS = 20  # let the picture land and be seen before Mira writes
+TAKEOVER_REQUEUE_WINDOW = timedelta(hours=1)
+FAILURE_NOTICE = ("Your preview needs a correction before I can share it. I\u2019ve saved the request for our team; "
+    "you don\u2019t need to send the photo or details again.")
+# The owner brain does not promise the team: the task is not pushed to anyone yet, and Mira carries on herself.
+OWNER_FAILURE_NOTICE = ("I couldn\u2019t get your preview ready this time. You don\u2019t need to send the photo or "
+    "details again, and I\u2019m still here to help with your card.")
+
+
+async def enqueue_preview_turn(db, cfg, conv, session, delivery):
+    """Owner brain: a delivered preview starts a turn, so it ends in a total and one next step.
+
+    Copies the intro run in customer_pilot_onboarding. Skipped when the customer has written since (that message
+    has its own run), when another run is active, or when this preview message already has one. A newer message
+    cancels it as newer_inbound, which is right.
+    """
+    from app.services import customer_pilot_brain as brain
+    if brain.brain_for(cfg, conv.id) != 'owner' or session.owner != 'pilot' or session.status != 'active':
+        return False
+    message = await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id)
+        .where(Outbound.run_id == delivery.id, Outbound.status == 'sent', Message.conversation_id == conv.id)
+        .order_by(Outbound.ordinal).limit(1))
+    if (not message
+        or await db.scalar(select(Message.id).where(Message.conversation_id == conv.id,
+            Message.sender_type == SenderType.CUSTOMER, Message.created_at > message.created_at).limit(1))
+        or await db.scalar(select(Run.id).where(Run.session_id == session.id,
+            Run.status.in_(['queued', 'running', 'sending'])).limit(1))
+        or await db.scalar(select(Run.id).where(Run.message_id == message.id))):
+        return False
+    db.add(Run(id=uuid4(), session_id=session.id, message_id=message.id, revision=session.revision, status='queued',
+        proposal={'_preview_turn': True,
+            '_turn_due_at': (pilot.now() + timedelta(seconds=PREVIEW_TURN_DELAY_SECONDS)).isoformat()}))
+    return True
+
+
+async def requeue_after_takeover(db, cfg, limit=5):
+    """Owner brain: a preview cancelled because a person took over is prepared once, when Mira is back.
+
+    Hooked to the design claim rather than to the hand-back, so ownership code stays untouched. Within the hour,
+    with no later preview, and never twice.
+    """
+    from app.models.customer_pilot import PilotSession
+    from app.services import customer_pilot_brain as brain
+    later = aliased(Job)
+    rows = (await db.execute(select(Job.id, Job.session_id).join(Run, Run.id == Job.run_id)
+        .join(PilotSession, PilotSession.id == Job.session_id).where(
+            Job.status == 'cancelled', Job.error == 'human_takeover',
+            Job.created_at >= pilot.now() - TAKEOVER_REQUEUE_WINDOW,
+            PilotSession.owner == 'pilot', PilotSession.status == 'active',
+            Run.proposal['_design_execution']['requeued_after_takeover'].astext.is_distinct_from('true'),
+            ~select(later.id).where(later.session_id == Job.session_id, later.created_at > Job.created_at).exists())
+        .order_by(Job.created_at).limit(limit))).all()
+    for jid, sid in rows:
+        await db.commit()
+        conv, session = await pilot.lock_session(db, sid)
+        job = await db.get(Job, jid, populate_existing=True)
+        source = await db.get(Run, job.run_id)
+        state = execution(source)
+        if (job.status != 'cancelled' or job.error != 'human_takeover' or state.get('requeued_after_takeover')
+            or session.owner != 'pilot' or session.status != 'active' or brain.brain_for(cfg, conv.id) != 'owner'):
+            continue
+        save_execution(source, {**state, 'requeued_after_takeover': True, 'retry_at': None})
+        job.status, job.error, job.lease_token, job.leased_until = 'queued', None, None, None
+    await db.commit()
+
+
 async def claim(db):
     cfg = await pilot.config(db)
+    await requeue_after_takeover(db, cfg)
     candidates = (await db.execute(select(Job.id, Job.session_id).where(Job.status.in_((*ACTIVE, "sending", 'failure_notice_pending')))
         .order_by(Job.created_at).limit(20))).all()
     for jid, sid in candidates:
@@ -137,6 +205,8 @@ async def claim(db):
             if delivery.status in {"sent", "cancelled", "failed", "unknown"}:
                 job.status = ('failed' if (delivery.proposal or {}).get('_design_failure_notice')
                     and delivery.status == 'sent' else delivery.status)
+                if job.status == 'sent':
+                    await enqueue_preview_turn(db, cfg, conv, session, delivery)
             elif delivery.status == 'sending':
                 await db.commit()
                 await pilot.dispatch(db, delivery.id)
@@ -179,9 +249,9 @@ async def claim(db):
                     '_design_job_id': str(job.id), '_design_failure_notice': failure_notice})
             db.add(delivery)
             await db.flush()
-            payload = (pilot.reply_payload(
-                "Your preview needs a correction before I can share it. I’ve saved the request for our team; "
-                "you don’t need to send the photo or details again.", []) if failure_notice else
+            from app.services import customer_pilot_brain as brain
+            payload = (pilot.reply_payload(OWNER_FAILURE_NOTICE if brain.brain_for(cfg, conv.id) == 'owner'
+                else FAILURE_NOTICE, []) if failure_notice else
                 {"_local_media": job.filename, "type": "image", "image": {
                     "caption": "🎨 *Your customised design: preview*\n\nGenerated concept for your metal card. We prepare the final layout for your approval before engraving."}})
             db.add(Outbound(id=uuid4(), run_id=delivery.id, ordinal=0, status="pending", payload=payload))
