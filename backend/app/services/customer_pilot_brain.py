@@ -10,14 +10,17 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from app.services.customer_pilot_turns import closing_ack, payment_acceptance
+from app.services.customer_pilot_flow import STARVED_RUNS
 
-VERSION = 'owner-brain-20261102'
+VERSION = 'owner-brain-20261102b'
 
 # Every threshold the owner brain uses lives here.
 MEMORY_CHARS = 2400  # base brain keeps 1200
 CONVERSATION_LIMIT = 40  # base brain keeps 24
 RETURN_AFTER_HOURS = 24  # a returner with memory deserves the deepest thought
 TIMEOUT_BY_EFFORT = {'medium': 60, 'high': 90, 'xhigh': 120}  # seconds; the chat lease is 150 and the worker ceiling 125
+EFFORT_ORDER = ('medium', 'high', 'xhigh')  # cfg owner_brain.max_effort clamps down to one of these
+DEFAULT_MAX_EFFORT = 'xhigh'
 IST = timezone(timedelta(hours=5, minutes=30))
 GREETING = re.compile(
     r"(?:hi+|hello+|hey+|helo|hlo|namaste|namaskar|pranam|salam|good (?:morning|afternoon|evening)|gm"
@@ -106,7 +109,18 @@ DIRECT_CLOSE = (
     'message_ids:ALL direct_close_context.message_ids,payment_question_message_id:null} and ask nothing first: the '
     'server sends the QR together with product, service, total, advance and balance. Otherwise never use direct_close. '
     'When you still need an offer turn (payment_offer=true, payment_decision=null), write reply as only your short '
-    'closing ask in their language, because the server puts the exact terms above it.')
+    'closing ask in their language, because the server puts the exact terms above it. '
+    'An explicit ask to pay, or for the QR or scanner, while the card, service and price are already known to both '
+    'of you, sets payment_offer=true in that same turn, whatever else you write. Answering with only the price '
+    'strands a customer who has already said yes.')
+
+# One short block, appended only on the turn that follows a delivered design preview.
+PREVIEW_TURN = (
+    'PREVIEW TURN: preview_turn=true means the design preview you asked for has just landed in the chat and the customer '
+    'has not replied yet. There is no new customer message, so you must reply. Give the total for what they chose in one '
+    'line with the quote placeholders (if the service is not chosen, pick what their words point to and say so), then ask '
+    'exactly one next step. Do not describe the picture back to them: they can see it. A concept is not the approved '
+    'production file.')
 
 # Exact (old, new) edits to the base policy. A missing `old` fails at import, so
 # the owner policy can never silently keep a rule we meant to change.
@@ -180,7 +194,7 @@ def build(base):
         else:
             stable.append(line)
     policy = '\n'.join([OWNER_HEAD, CRAFT, render_examples(), *stable])
-    return policy, {kind: '\n'.join(lines) for kind, lines in situational.items()}
+    return policy, {**{kind: '\n'.join(lines) for kind, lines in situational.items()}, 'preview': PREVIEW_TURN}
 
 
 def adapt_business(business):
@@ -221,6 +235,8 @@ def situational_kinds(context):
         kinds.append('order')
     if context.get('is_followup'):
         kinds.append('followup')
+    if context.get('preview_turn'):
+        kinds.append('preview')
     return kinds
 
 
@@ -269,11 +285,20 @@ def nothing_open(data):
         or order_needed(data.get('order_support')) or data.get('verified_payment_state'))
 
 
-def reasoning_effort_for(data):
+def clamp_effort(depth, max_effort=DEFAULT_MAX_EFFORT):
+    """Never above the configured ceiling; an unknown ceiling means the default one."""
+    ceiling = max_effort if max_effort in EFFORT_ORDER else DEFAULT_MAX_EFFORT
+    return EFFORT_ORDER[min(EFFORT_ORDER.index(depth), EFFORT_ORDER.index(ceiling))]
+
+
+def reasoning_effort_for(data, max_effort=DEFAULT_MAX_EFFORT):
     """Thinking depth and time budget for one owner-brain turn: (effort, timeout_seconds).
 
     xhigh when money or a decision is close, medium for a bare greeting or closing
-    acknowledgement with nothing open, high for everything else.
+    acknowledgement with nothing open, high for everything else. A customer who keeps
+    writing (two or more of this session's runs cancelled by a newer message in the last
+    three minutes) gets medium so an answer lands before they write again. max_effort
+    (cfg owner_brain.max_effort) is a ceiling on all of it.
     """
     burst = unanswered_burst(data.get('conversation') or [])
     texts = [t.get('text') or '' for t in burst]
@@ -289,4 +314,7 @@ def reasoning_effort_for(data):
         depth = 'medium'
     else:
         depth = 'high'
+    if (data.get('_newer_inbound_cancels') or 0) >= STARVED_RUNS:
+        depth = 'medium'
+    depth = clamp_effort(depth, max_effort)
     return depth, TIMEOUT_BY_EFFORT[depth]

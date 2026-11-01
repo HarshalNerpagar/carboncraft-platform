@@ -465,17 +465,25 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
     data['turn_completion_context'] = await completion_context(db, session, current)
     from app.services.customer_pilot_payment_intent import checkout_context
     data['checkout_context'] = await checkout_context(db, conv, session, current)
-    data['reply_recovery'] = feedback(current)
+    from app.services import customer_pilot_flow as flow
+    data['reply_recovery'] = flow.refusal_detail(feedback(current))
     if owner:
         data['now_ist'] = customer_pilot_brain.now_ist()
         data['hours_since_customer_before_this_message'] = customer_pilot_brain.hours_before_burst(turns)
+        data['latest_customer_script'] = flow.latest_customer_script(turns)
+        if current and (current.proposal or {}).get('_preview_turn'):
+            data['preview_turn'] = True
         from app.services.customer_pilot_direct_close import context as direct_close_context
         if direct := await direct_close_context(db, cfg, conv, session, current):
             data['direct_close_context'] = direct
     from app.services.customer_pilot_learning import prepare_context
     data = prepare_context(data, owner=owner)
     if owner:
-        effort, timeout = customer_pilot_brain.reasoning_effort_for(data)
+        brain_cfg = cfg.get('owner_brain') or {}
+        data['_newer_inbound_cancels'] = await flow.recent_newer_inbound_cancels(db, session, now())
+        effort, timeout = customer_pilot_brain.reasoning_effort_for(data,
+            max_effort=brain_cfg.get('max_effort', customer_pilot_brain.DEFAULT_MAX_EFFORT))
+        data.pop('_newer_inbound_cancels')
         data['_owner_control'] = {'effort': effort, 'timeout': timeout}
         from app.services.customer_pilot_lessons import owner_context
         data['_owner_lessons'] = await owner_context(db)
@@ -529,6 +537,8 @@ async def claim(db):
     candidates = (await db.execute(select(Run.id, Run.session_id).where(Run.status == "queued",
         Run.proposal['_onboarding_due_at'].astext.is_(None)
         | (cast(Run.proposal['_onboarding_due_at'].astext, DateTime(timezone=True)) <= now()),
+        Run.proposal['_turn_due_at'].astext.is_(None)
+        | (cast(Run.proposal['_turn_due_at'].astext, DateTime(timezone=True)) <= now()),
         Run.proposal['_retry_due_at'].astext.is_(None)
         | (cast(Run.proposal['_retry_due_at'].astext, DateTime(timezone=True)) <= now()))
         .order_by(case((Run.proposal['_followup_id'].astext.is_(None), 0), else_=1), Run.created_at).limit(100))).all()
@@ -552,8 +562,11 @@ async def claim(db):
                 # send a whole candidate page during a single claim request.
                 return None
             continue
-        if run.created_at > now() - timedelta(seconds=cfg.get("debounce_seconds", 0)):
+        from app.services import customer_pilot_flow as flow
+        if run.created_at > now() - timedelta(seconds=await flow.debounce_seconds(db, cfg, run, now())):
             continue
+        if await flow.deterministic_ack(db, cfg, conv, session, run):
+            continue  # A bare ok/thanks the gateway would only accept as silence needs no inference.
         run.status, run.lease_token, run.leased_until = "running", uuid4().hex, now() + timedelta(seconds=150)
         if (run.proposal or {}).get("_payment_confirmation"):
             from app.services.customer_pilot_followups import dispatch_allowed as followup_allowed
