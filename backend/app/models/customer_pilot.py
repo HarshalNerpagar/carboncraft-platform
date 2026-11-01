@@ -74,6 +74,13 @@ class PilotTask(Base):
     status: Mapped[str] = mapped_column(String(24), default="open")
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Owed-item fields (additive, null on rows that predate them; nothing is backfilled).
+    owner: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
 
 class PilotOutbound(Base):

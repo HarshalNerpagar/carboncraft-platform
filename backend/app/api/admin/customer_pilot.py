@@ -254,8 +254,9 @@ async def review_lead(session_id: UUID, body: LeadReview, db=Depends(get_db), ag
         for plan in plans:
             await cancel_one(db, plan)
     # Durable internal audit evidence. Resolving a lead review sends no customer message.
-    db.add(Task(session_id=session.id, run_id=latest_run.id, kind="lead_review", title="Lead assessment reviewed", summary=f"Staff {agent.id} changed {previous.get('heat', 'unknown')}/{previous.get('intent', 'other')} to {body.heat}/{body.intent}.",
-                status="resolved", resolution_note=safe_text(body.reason.strip())))
+    from app.services.customer_pilot_tasks import record_task
+    await record_task(db, session, latest_run, kind="lead_review", title="Lead assessment reviewed", summary=f"Staff {agent.id} changed {previous.get('heat', 'unknown')}/{previous.get('intent', 'other')} to {body.heat}/{body.intent}.",
+                status="resolved", resolution_note=safe_text(body.reason.strip()))
     await db.commit()
     return {"lead": safe_lead(session.lead)}
 
@@ -320,8 +321,16 @@ async def resolve(task_id: UUID, body: Resolution, db=Depends(get_db)):
     if not body.note.strip():
         raise HTTPException(422, "A staff outcome is required")
     task.status, task.resolution_note = "resolved", pilot.redact_sensitive_text(body.note.strip())
+    task.closed_at, task.closed_by = datetime.now(timezone.utc), "staff"
     await db.commit()
     return {"status": "resolved"}
+
+
+@router.get("/stuck")
+async def stuck(db=Depends(get_db)):
+    """Counts of chats nobody is responsible for. No customer data."""
+    from app.services.customer_pilot_owed import stuck_snapshot
+    return await stuck_snapshot(db, await pilot.config(db))
 
 
 @router.get("/lessons")

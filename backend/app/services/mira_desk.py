@@ -432,17 +432,21 @@ async def build(db, *, now_at=None, lane='needs', sort='recent', within='all', l
     runs = {r.message_id: r for r in await db.scalars(select(Run).where(Run.message_id.in_([m for m, _ in unanswered_ids.values()])))} if unanswered_ids else {}
     for cid, (mid, since) in unanswered_ids.items():
         run = runs.get(mid)
-        if run and (run.status in {'no_reply', 'queued', 'running', 'sending'}
+        # Silence we owe the customer for is a debt, not a closed turn: it stays on the desk.
+        silent_owed = bool(run and run.status == 'no_reply' and (run.proposal or {}).get('_silent_owed'))
+        if run and not silent_owed and (run.status in {'no_reply', 'queued', 'running', 'sending'}
                 or (run.status not in {'failed', 'unknown'} and (not run.error or run.error == 'newer_inbound'))):
             continue  # Deliberately ended, still in flight, or superseded by a newer turn.
-        if run:
+        if silent_owed:
+            cause = ' Mira stayed quiet on purpose, but the team still owes this customer an answer.'
+        elif run:
             cause = " Mira's reply failed: " + RUN_ERRORS.get(run.error, (run.error or run.status).replace('_', ' ')) + '.'
         elif sessions[cid].owner == 'legacy':
             cause = ' Only the automated WhatsApp menu answered; Mira did not reply.'
         else:
             cause = ' Mira has not picked this message up.'
         add(cid, 'unanswered', since, f"Answer {first_name(customers[cid].name) or 'the customer'}"
-            + (": Mira's reply failed" if run else ': no reply yet'), f'No reply for {span(at - since)}.' + cause)
+            + (": Mira's reply failed" if run and not silent_owed else ': no reply yet'), f'No reply for {span(at - since)}.' + cause)
 
     # --- fulfil ------------------------------------------------------------------
     orders = (await db.execute(select(Order.id, Order.conversation_id, Order.order_number, Order.amount,
@@ -586,13 +590,30 @@ async def build(db, *, now_at=None, lane='needs', sort='recent', within='all', l
 
     unanswered_now = sum(1 for cid, lanes in signals.items() if ('unanswered' in lanes and cid in recent_unanswered)
         or ('waiting' in lanes and lanes['waiting']['waiting_since'] >= at - UNANSWERED_NOW))
-    return {'generated_at': iso(at), 'mira': mira_status(cfg, at),
+    return {'generated_at': iso(at), 'mira': mira_status(cfg, at), 'stuck': await desk_stuck(db, cfg, now_at),
         'today': await today(db, cfg, at, unanswered_now), 'counts': counts, 'counts_all': counts_all,
         'total': len(matching), 'items': page, 'pinned': pinned, 'pinned_count': len(pool),
         'pinned_total_inr': sum(i['value_inr'] or 0 for i in pool),
         'hygiene': {'paid_money_tasks': [str(t) for t in paid_tasks[:MAX_HYGIENE]], 'paid_money_tasks_total': len(paid_tasks),
             'paid_money_chats': len(paid_chats)},
         'activity': await activity(db, cfg, at), 'backlog': await backlog(db, cfg, at)}
+
+
+_stuck_cache = {}
+
+
+async def desk_stuck(db, cfg, now_at):
+    """The one number at the top of the desk: intent chats with nobody responsible. Cached for a minute."""
+    from time import monotonic
+    from app.services.customer_pilot_owed import stuck_snapshot
+    if now_at is not None:  # A fixed clock (tests) never reads or fills the cache.
+        return await stuck_snapshot(db, cfg, now_at)
+    key = (cfg.get('channel_id'), cfg.get('brand_id'))
+    stamp, value = _stuck_cache.get(key, (0.0, None))
+    if value is None or monotonic() - stamp > 60:
+        value = await stuck_snapshot(db, cfg)
+        _stuck_cache[key] = (monotonic(), value)
+    return value
 
 
 async def continue_blockers(db, cfg, held, messages, at):

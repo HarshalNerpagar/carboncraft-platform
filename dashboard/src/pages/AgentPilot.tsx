@@ -40,7 +40,7 @@ export default function AgentPilot() {
   ]), [queryClient]);
 
   return <div className="mx-auto max-w-[1600px] space-y-4 p-4 sm:p-6 lg:p-8">
-    <DeskHeader mira={data?.mira} updatedAt={updatedAt} stale={!!data && stale} fetching={query.isFetching} onRefresh={() => void query.refetch()} />
+    <DeskHeader mira={data?.mira} stuck={data?.stuck} updatedAt={updatedAt} stale={!!data && stale} fetching={query.isFetching} onRefresh={() => void query.refetch()} />
     {query.isPending && <div role="status" className="flex items-center gap-2 rounded-2xl border border-hairline bg-surface p-10 text-sm text-ink-muted">
       <LoaderCircle aria-hidden="true" className="h-5 w-5 motion-safe:animate-spin" />Loading what needs a person…
     </div>}

@@ -311,8 +311,9 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
             status="failed", error="runtime_unavailable")
         db.add(run)
         await db.flush()
-        db.add(Task(id=uuid4(), session_id=session.id, run_id=run.id, kind="other", status="open",
-            title="Customer needs a staff reply", summary="Assistant capacity/authentication is unavailable. Please answer the latest customer message."))
+        from app.services.customer_pilot_tasks import record_task
+        await record_task(db, session, run, kind="other", title="Customer needs a staff reply",
+            summary="Assistant capacity/authentication is unavailable. Please answer the latest customer message.")
         session.status, session.owner, conv.needs_attention = "paused", "human", True
         if handback.enabled(cfg):
             await handback.block(db, conv, session, cfg, reason='runtime_unavailable')
@@ -615,8 +616,9 @@ async def complete_payment_confirmation(db, cfg, conv, session, run, *, runtime,
     for index, item in enumerate(expand(payload) if payload else [reply_payload(body, [])]):
         db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=index, status="pending", payload=item))
     if not payload or cfg.get("mode") != "production":
-        db.add(Task(id=uuid4(), session_id=session.id, run_id=run.id, kind="payment_review",
-            title="Payment request review", summary="Real payment request prepared; fulfilment held for staff review." if payload else notice, status="open"))
+        from app.services.customer_pilot_tasks import record_task
+        await record_task(db, session, run, kind="payment_review", title="Payment request review",
+            summary="Real payment request prepared; fulfilment held for staff review." if payload else notice)
         conv.needs_attention = True
     await db.commit()
     await dispatch(db, run.id)
@@ -710,7 +712,11 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             if proposal.turn_completion and proposal.turn_completion.reason == 'customer_will_return':
                 await plan_will_return(db, cfg, conv, session, run)
             await count_lessons_used(db, owner_run, proposal)
-            run.proposal = {**proposal.model_dump(), "_response_mode": "no_reply", **({'_recovery': recovery} if recovery else {}),
+            from app.services.customer_pilot_owed import silent_owed
+            # Silence keeps its rules, but a debt we owe stays on the books and on the desk.
+            owed = await silent_owed(db, conv, session, run)
+            run.proposal = {**proposal.model_dump(), "_response_mode": "no_reply", **({'_silent_owed': True} if owed else {}),
+                **({'_recovery': recovery} if recovery else {}),
                 "_runtime": {"model": model, **(metrics or {})}, **trace}
             run.latency_ms, run.status, run.lease_token, run.error = latency_ms, "no_reply", None, None
             session.summary, session.last_error = proposal.memory_summary, None
@@ -794,9 +800,9 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
         run.proposal = {**run.proposal, '_order_change_result': result}
         body = customer_reply(result)
         if result['status'] == 'review':
-            db.add(Task(id=uuid4(), session_id=session.id, run_id=run.id, kind='other', status='open',
-                title='Review service change: ' + proposal.order_change.order_number,
-                summary='Mira could not safely apply the request: ' + result['reason'] + '. Check the current customer request and order.'))
+            from app.services.customer_pilot_tasks import record_task
+            await record_task(db, session, run, kind='other', title='Review service change: ' + proposal.order_change.order_number,
+                summary='Mira could not safely apply the request: ' + result['reason'] + '. Check the current customer request and order.')
             conv.needs_attention = True
     payment_payload = None
     if proposal.payment_offer and not proposal.request_human:
@@ -1097,6 +1103,8 @@ async def dispatch(db, rid):
             await on_answer(db, conv, session, await config(db), source_message_id=run.message_id)
             from app.services.customer_pilot_followups import plan_after_sent
             await plan_after_sent(db, await config(db), conv, session, run)
+            from app.services.customer_pilot_owed import enforce_deferral
+            await enforce_deferral(db, conv, session, run)  # A promise to the customer must be a row.
         if run.status == "sent" and run.proposal.get("request_human"):
             session.status, session.owner = "paused", "human"
             from app.services import customer_pilot_handback as handback

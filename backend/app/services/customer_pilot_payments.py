@@ -249,10 +249,12 @@ async def apply_verified_order_workflow(db, payment, order, conversation):
         run_id = binding.get('quote_run_id') or await db.scalar(select(Run.id)
             .where(Run.session_id == UUID(binding['session_id'])).order_by(Run.created_at.desc()).limit(1))
         if run_id:
-            db.add(PilotTask(session_id=UUID(binding['session_id']), run_id=UUID(str(run_id)),
+            from app.models.customer_pilot import PilotSession
+            from app.services.customer_pilot_tasks import record_task
+            await record_task(db, await db.get(PilotSession, UUID(binding['session_id'])), await db.get(Run, UUID(str(run_id))),
                 kind='order_ready', title='Paid order: ' + order.order_number,
                 summary='Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
-                    + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''), status='open'))
+                    + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''))
         conversation.needs_attention = True
 
 
@@ -378,8 +380,10 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote, *, ask=None):
         from app.models.customer_pilot import PilotTask
         if not await db.scalar(select(PilotTask.id).where(PilotTask.session_id == run.session_id,
             PilotTask.kind == 'payment_review', PilotTask.status == 'open').limit(1)):
-            db.add(PilotTask(session_id=run.session_id, run_id=run.id, kind='payment_review', status='open',
-                title='Customer requested full payment', summary='Native advance-first checkout supports the deposit. Help the customer with their full-payment request without collecting banking details in chat.'))
+            from app.models.customer_pilot import PilotSession
+            from app.services.customer_pilot_tasks import record_task
+            await record_task(db, await db.get(PilotSession, run.session_id), run, kind='payment_review',
+                title='Customer requested full payment', summary='Native advance-first checkout supports the deposit. Help the customer with their full-payment request without collecting banking details in chat.')
             conv.needs_attention = True
         return None, (f"We can confirm your order with {_inr(quote.deposit_paise + quote.pickup_fee_paise)} advance first,"
             " with the remaining amount once your card is ready. Our team can help if you prefer full payment.")

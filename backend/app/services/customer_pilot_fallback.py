@@ -80,9 +80,9 @@ async def staff_review(db, conv, session, message, reason):
             status="failed", error="quota_fallback_staff_review")
         db.add(run)
         await db.flush()
-    db.add(Task(id=uuid4(), session_id=session.id, run_id=run.id, kind="other", status="open",
-        title="Customer needs help during the usage limit",
-        summary="The existing flow was not restarted because " + reason + ". Please answer the latest customer message."))
+    from app.services.customer_pilot_tasks import record_task
+    await record_task(db, session, run, kind="other", title="Customer needs help during the usage limit",
+        summary="The existing flow was not restarted because " + reason + ". Please answer the latest customer message.")
 
 
 async def activate(db, cfg, conv, session, message=None, *, replay=True):

@@ -76,9 +76,12 @@ export interface DeskActivity {
 export interface DeskBacklog { stale_tasks: number; stale_conversations: number; oldest_task_at: string | null }
 /** Payment checks on chats whose payment was already verified after the claim. */
 export interface DeskHygiene { paid_money_tasks: string[]; paid_money_tasks_total?: number; paid_money_chats: number }
+/** Invariant watcher: customers with nobody responsible. `intent_unowned` is the one number to keep at zero. */
+export interface DeskStuck { intent_unowned: number; inv1_unanswered: number; inv2_no_end: number }
 export interface MiraDesk {
   generated_at: string;
   mira: DeskMira;
+  stuck?: DeskStuck;
   today: DeskToday;
   /** Per lane, inside the chosen time window, before any cut. */
   counts: DeskCounts;

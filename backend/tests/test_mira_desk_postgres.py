@@ -539,3 +539,32 @@ async def test_mira_status_and_reason_text_are_plain_english(pilot):
     assert desk.reason_text('asdasd', 'human_only') == 'Team hold: asdasd'
     assert desk.reason_text('weird_code', 'blocked') == 'Paused for a team check (weird code).'
     assert desk.rupees(100000) == '₹1,00,000' and desk.rupees(999) == '₹999'
+
+
+async def test_silence_we_owe_for_stays_on_the_desk_with_its_own_reason(pilot):
+    owed_silence, _, _ = await chat(pilot)
+    await say(owed_silence, SenderType.AI, M(45))
+    mid = await say(owed_silence, SenderType.CUSTOMER, M(40), run='no_reply')
+    plain, _, _ = await chat(pilot)
+    await say(plain, SenderType.AI, M(45))
+    await say(plain, SenderType.CUSTOMER, M(40), run='no_reply')
+    async with async_session_maker() as db:
+        run = await db.scalar(select(Run).where(Run.message_id == mid))
+        run.proposal = {'_response_mode': 'no_reply', '_silent_owed': True}
+        await db.commit()
+    items = by_conv(await build())
+    assert items[str(owed_silence)]['lane'] == 'unanswered'
+    assert 'stayed quiet on purpose' in items[str(owed_silence)]['why'] and 'No reply for' in items[str(owed_silence)]['why']
+    assert str(plain) not in items, 'a silence nobody owes anything for is still accepted'
+
+
+async def test_desk_carries_the_one_stuck_number(pilot):
+    stuck_lead, _, _ = await chat(pilot, owner='human', status='paused', lead=HOT, handback={'mode': 'human_only'})
+    async with async_session_maker() as db:
+        await db.execute(Session.__table__.update().where(Session.conversation_id == stuck_lead).values(last_inbound_at=live.now() - M(10)))
+        await db.commit()
+    data = await build()
+    assert data['stuck']['intent_unowned'] == 1 and data['stuck']['inv2_no_end'] == 1
+    from app.api.admin.customer_pilot import stuck
+    async with async_session_maker() as db:
+        assert (await stuck(db=db))['intent_unowned'] == 1

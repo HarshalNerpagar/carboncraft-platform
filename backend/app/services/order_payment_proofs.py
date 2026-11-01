@@ -180,8 +180,10 @@ async def complete(db,identifier,token,raw,model):
                 job.status='needs_link'
                 from app.models.customer_pilot import PilotRun,PilotTask
                 run=await db.scalar(select(PilotRun).where(PilotRun.session_id==job.session_id).order_by(PilotRun.created_at.desc()).limit(1))
-                if run:db.add(PilotTask(id=uuid4(),session_id=job.session_id,run_id=run.id,kind='payment_review',
-                    title='Link payment screenshot to its order',summary='Receipt received without a single active owned order binding. Select the correct owned order in this chat; no funds were recorded.',status='open'))
+                if run:
+                    from app.services.customer_pilot_tasks import record_task
+                    await record_task(db,await db.get(PilotSession,job.session_id),run,kind='payment_review',
+                        title='Link payment screenshot to its order',summary='Receipt received without a single active owned order binding. Select the correct owned order in this chat; no funds were recorded.')
         job.error,job.lease_token,job.leased_until=None,None,None
         await db.commit()
     except (*IMAGE_ERRORS,HTTPException) as error:

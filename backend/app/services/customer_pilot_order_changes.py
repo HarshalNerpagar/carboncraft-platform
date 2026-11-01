@@ -1,4 +1,5 @@
 """Small, audited order commands. No arbitrary fields or model-supplied prices."""
+from datetime import datetime, timezone
 from decimal import Decimal
 import re
 from uuid import uuid4
@@ -94,11 +95,11 @@ async def apply_full_service(db, conv, session, run, reference):
     await order_audit_service.log_action(db, order.id, OrderAuditAction.DETAILS_UPDATED,
         description='Mira: customer requested self-transfer to full service; INR 500 added, receipts preserved.',
         old_value=old, new_value=new)
-    db.add(Task(id=uuid4(), session_id=session.id, run_id=run.id, kind='order_change_notice', status='open',
-        title='Mira updated ' + reference,
-        summary=f'Completed service change: self-transfer → full service. Total INR {old["amount"]} → {order.amount}; paid INR {order.total_paid}; balance INR {order.balance_due}. No pickup booked or payment marked received. Source message {source.id}. Please acknowledge and arrange original-card intake.'))
+    from app.services.customer_pilot_tasks import record_task
+    await record_task(db, session, run, kind='order_change_notice', title='Mira updated ' + reference,
+        summary=f'Completed service change: self-transfer → full service. Total INR {old["amount"]} → {order.amount}; paid INR {order.total_paid}; balance INR {order.balance_due}. No pickup booked or payment marked received. Source message {source.id}. Please acknowledge and arrange original-card intake.')
     for task in await db.scalars(select(Task).where(Task.session_id == session.id, Task.status.in_(['open', 'in_progress']), Task.title == 'Review full-service switch for ' + reference)):
-        task.status = 'resolved'
+        task.status, task.closed_at, task.closed_by = 'resolved', datetime.now(timezone.utc), 'system'
         task.resolution_note = 'Service change completed by Mira. See order audit and completed-change notice; receipts preserved.'
     conv.needs_attention = True
     return result

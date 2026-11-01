@@ -324,6 +324,7 @@ async def resolve(db, cid, actor, task_id, outcome, key):
     if not task or task.status not in {'open', 'in_progress'}:
         raise HTTPException(409, 'Task already resolved or unavailable')
     task.status, task.resolution_note = 'resolved', outcome
+    task.closed_at, task.closed_by = pilot.now(), 'staff'
     db.add(Entry(session_id=session.id, actor_id=actor.id, request_key=key, kind='task_outcome', content=content, status='recorded'))
     # Outcomes inform Mira without changing the customer-facing handler.
     from app.services.customer_pilot_staff_control import refresh_context

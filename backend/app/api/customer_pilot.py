@@ -241,8 +241,9 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
                 continue
             await pilot.cancel_pending(db, session, "runtime_unavailable")
             session.status, session.owner, conv.needs_attention = "paused", "human", True
-            db.add(Task(id=uuid4(), session_id=sid, run_id=rid, kind="other", status="open",
-                title="Customer needs a staff reply", summary="Assistant capacity/authentication is unavailable. Please answer the queued customer message."))
+            from app.services.customer_pilot_tasks import record_task
+            await record_task(db, session, run, kind="other", title="Customer needs a staff reply",
+                summary="Assistant capacity/authentication is unavailable. Please answer the queued customer message.")
         await db.commit()
     return {"status": "recorded"}
 

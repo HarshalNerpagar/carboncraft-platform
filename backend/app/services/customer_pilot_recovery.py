@@ -1,5 +1,6 @@
 """Durable, bounded recovery of inference only. Never replay business effects."""
-from datetime import timedelta
+import re
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -56,6 +57,7 @@ async def resolve_reply_incidents(db, session, note):
         run = await db.get(PilotRun, task.run_id)
         if run and await clean_failed_reply(db, run):
             task.status, task.resolution_note = 'resolved', note
+            task.closed_at, task.closed_by = datetime.now(timezone.utc), 'recovery'
 
 
 async def handoff(db, conv, session, run, code, *, status='failed', pause=True):
@@ -74,12 +76,12 @@ async def handoff(db, conv, session, run, code, *, status='failed', pause=True):
     exists = await db.scalar(select(PilotTask.id).where(PilotTask.run_id == run.id,
         PilotTask.title == 'Reply needs team attention').limit(1))
     if not exists:
-        db.add(PilotTask(id=uuid4(), session_id=session.id, run_id=run.id, kind='other', status='open',
-            title='Reply needs team attention',
+        from app.services.customer_pilot_tasks import record_task
+        await record_task(db, session, run, kind='other', title='Reply needs team attention',
             summary='Automatic reply could not finish (' + code + '). '
                 + ('Mira is paused. ' if pause else 'Nothing was sent or changed. Mira remains available for new customer messages. ')
                 + 'Review the latest customer messages and any delivery or payment records before replying. '
-                'No automatic resend will be attempted.'))
+                'No automatic resend will be attempted.')
 
 
 async def recover_or_handoff(db, conv, session, run, code, metrics):

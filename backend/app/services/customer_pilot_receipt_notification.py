@@ -287,9 +287,9 @@ async def notify_verified_payment(db, payment_id):
         else:
             from app.models.customer_pilot import PilotTask
             conv.needs_attention = True
-            db.add(PilotTask(session_id=session.id, run_id=run.id, kind='payment_review',
-                title='Check order-details form delivery', status='open',
-                summary='Advance verified. Secure form send guard was already claimed or unavailable. Check delivery before resending the existing form.'))
+            from app.services.customer_pilot_tasks import record_task
+            await record_task(db, session, run, kind='payment_review', title='Check order-details form delivery',
+                summary='Advance verified. Secure form send guard was already claimed or unavailable. Check delivery before resending the existing form.')
     payment.gateway_response = {**metadata, 'receipt_notification': {'status': 'queued', 'run_id': str(run.id)}}
     await db.commit()  # Durable trigger/outbox before any provider operation.
     await finish_dispatch(db, pilot, payment_id, run)

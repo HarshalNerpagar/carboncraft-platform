@@ -118,7 +118,8 @@ async def ensure_verification_task(db, conv, session, cutoff):
         run_id = await db.scalar(select(Run.id).where(Run.session_id == session.id).order_by(Run.created_at.desc()).limit(1))
         if not run_id:
             continue
-        db.add(Task(id=uuid4(), session_id=session.id, run_id=run_id, kind='other', status='open',
-            title=title, summary=f'Customer asked about {ref}. {finding}'))
+        from app.services.customer_pilot_tasks import record_task
+        await record_task(db, session, await db.get(Run, run_id), kind='other', title=title,
+            summary=f'Customer asked about {ref}. {finding}')
         conv.needs_attention = True
     return info

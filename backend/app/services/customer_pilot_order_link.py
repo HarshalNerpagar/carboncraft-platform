@@ -5,6 +5,7 @@ can move one same-brand order; it never merges customers or verifies funds.
 """
 import hashlib
 import json
+from datetime import datetime, timezone
 from sqlalchemy import select
 from fastapi import HTTPException
 
@@ -99,6 +100,7 @@ async def execute(db, conv, session, row, actor, action):
     tasks = list(await db.scalars(select(Task).where(Task.session_id == session.id,
         Task.title == 'Verify order ownership: ' + order.order_number, Task.status.in_(['open', 'in_progress'])).with_for_update()))
     for task in tasks:
+        task.closed_at, task.closed_by = datetime.now(timezone.utc), 'staff'
         task.status, task.resolution_note = 'resolved', f'Admin verified ownership and linked order through Mira. Staff entry {row.id}; approved by {actor.id}.'
     row.status, row.leased_until, row.lease_token = 'completed', None, None
     row.result = {**row.result, 'order_linked': True, 'executed_by': str(actor.id), 'executed_at': pilot.now().isoformat(),
