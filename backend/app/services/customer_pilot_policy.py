@@ -8,7 +8,7 @@ single-card quotes, not authority to collect payment or release production.
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -262,15 +262,28 @@ class TurnCompletion(_StrictModel):
         description='Every message ID from turn_completion_context.messages, without omissions')
 
 
+Stage = Literal['open', 'fit', 'see', 'number', 'confidence', 'close', 'bridge', 'support']
+STAGES = get_args(Stage)
+
+
 class Thinking(_StrictModel):
     """Private reasoning record for the owner brain. Stored for audit, never sent."""
 
     person: str = Field(max_length=400)
-    stage: Literal['open', 'fit', 'see', 'number', 'confidence', 'close', 'bridge', 'support']
+    stage: Stage
     blocker: str = Field(max_length=300)
     options: list[Annotated[str, Field(max_length=200)]] = Field(max_length=3)
     decision: str = Field(max_length=400)
     if_no: str = Field(max_length=240)
+    # Older in-flight workers may omit it; the model schema still requires it.
+    lessons_applied: list[Annotated[str, Field(pattern=r'^[0-9a-z_]{1,40}$')]] = Field(default_factory=list, max_length=3)
+
+    @staticmethod
+    def _schema(schema):
+        schema['required'] = list(schema['properties'])
+        schema['properties']['lessons_applied'].pop('default', None)
+
+    model_config = ConfigDict(json_schema_extra=_schema)
 
     @field_validator('person', 'blocker', 'decision', 'if_no')
     @classmethod
