@@ -115,15 +115,8 @@ async def evidence_context(db, conv, session, quote, burst, seller):
         'decision_allowed': True, 'reason': None, 'blocker_message': None}
 
 
-async def checkout_context(db, conv, session, run):
-    if not run:
-        return None
-    trigger = await db.get(Message, run.message_id)
-    if not trigger or trigger.sender_type != SenderType.CUSTOMER or trigger.conversation_id != conv.id:
-        return None
-    quote = await latest_sent_quote(db, session, trigger.created_at)
-    if not quote:
-        return None
+async def unanswered_burst(db, conv, session, trigger):
+    """(cutoff, customer messages since Mira last answered or ended a turn, ending at the trigger)."""
     cutoff = session.last_reply_at or session.created_at
     silent = await db.scalar(select(Message.created_at).join(Run, Run.message_id == Message.id).where(
         Run.session_id == session.id, Run.status == 'no_reply', Message.created_at < trigger.created_at)
@@ -133,6 +126,19 @@ async def checkout_context(db, conv, session, run):
     burst = list(await db.scalars(select(Message).where(Message.conversation_id == conv.id,
         Message.sender_type == SenderType.CUSTOMER, Message.created_at > cutoff,
         Message.created_at <= trigger.created_at).order_by(Message.created_at, Message.id).limit(31)))
+    return cutoff, burst
+
+
+async def checkout_context(db, conv, session, run):
+    if not run:
+        return None
+    trigger = await db.get(Message, run.message_id)
+    if not trigger or trigger.sender_type != SenderType.CUSTOMER or trigger.conversation_id != conv.id:
+        return None
+    quote = await latest_sent_quote(db, session, trigger.created_at)
+    if not quote:
+        return None
+    burst = (await unanswered_burst(db, conv, session, trigger))[1]
     # Explicit WhatsApp replies identify the actual question being accepted.
     # An older offer remains usable only if its terms still equal the newest
     # structured commercial terms; a changed quote is never resurrected.
@@ -156,6 +162,8 @@ async def checkout_context(db, conv, session, run):
 
 async def validate_payment_decision(db, conv, session, run, decision, proposed_quote, *, context=None):
     """Return trusted source/preparation/evidence or a stable rejection reason."""
+    if decision.kind == 'direct_close':
+        return None, 'direct_close_has_its_own_gateway'  # validated only by customer_pilot_direct_close
     context = context if context is not None else await checkout_context(db, conv, session, run)
     if not context or not context['decision_allowed']:
         return None, 'no_current_disclosed_quote'

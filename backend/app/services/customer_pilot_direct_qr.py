@@ -19,7 +19,7 @@ from app.models.upi_request import UpiProfile
 from app.models.order import Order, OrderStatus, PaymentStatus
 from app.models.payment import Payment, TransactionStatus, PaymentType
 from app.services.customer_pilot_qr import direct_upi_uri, render_direct_upi_test
-from app.services.customer_pilot_policy import _inr, compute_quote, QuoteSpec, same_quote_spec
+from app.services.customer_pilot_policy import _inr, compute_quote, QuoteSpec, same_quote_spec, product_name
 
 
 async def profile_for(db, conv):
@@ -61,6 +61,11 @@ def explanation(payment, order, recipient):
     text = f'*{label}: {_inr(amount)}*'
     if quote.get('pickup_fee_paise'):
         text += f" (includes {_inr(quote['pickup_fee_paise'])} pickup)"
+    if (payment.gateway_response.get('pilot') or {}).get('direct_close'):
+        # No quote preceded this QR, so the customer meets the product and service here.
+        spec = QuoteSpec.model_validate(quote['spec'])
+        text += (f"\n{product_name(spec)}{' · custom design' if spec.custom and spec.tier != 'tapnpay' else ''}"
+                 f" · {'Self-transfer' if spec.service == 'self' else 'Full service'}")
     text += f'\nOrder: {order.order_number} · Total: {_inr(int(order.amount * 100))}'
     if remaining:
         timing = 'on delivery' if quote.get('spec', {}).get('payment_plan') == 'cod' else 'once your card is ready, before dispatch'

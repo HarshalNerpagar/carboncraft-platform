@@ -44,6 +44,64 @@ def payment_acceptance(text, *, explicit=False):
     return any(re.fullmatch(pattern, value) for pattern in patterns)
 
 
+# A clear wish to buy or pay, in English, Hinglish and Devanagari. Searched inside a
+# message, so "Black Centurion self transfer, order karna hai" counts. Still never
+# consent on its own: direct_close_ready() also rejects questions and changed terms.
+_READY_TO_BUY = re.compile(
+    r"(?<![a-z])(?:order (?:karna|karni|karunga|karungi|kar (?:do|dijiye|dena)|kardo|place|confirm|dena|de do)"
+    r"|(?:place|confirm|make) (?:the |my |this )?order"
+    r"|book (?:kar|karna|karni|karo|kardo|it|this|now|my)|booking (?:kar|karna|karo|kardo)"
+    r"|(?:le|lelo|le lo) (?:lunga|lungi|leta|lete)|(?:main |mai |hum )?(?:isko|ise|ye|yeh) le (?:lunga|lungi)"
+    r"|proceed|go ahead|let'?s (?:do it|go|proceed)"
+    r"|(?:i )?(?:want|wanna|would like|need) to (?:buy|order|book|purchase)"
+    r"|i(?:'ll| will) (?:take|buy|order|book|go for)(?: it| this| the \w+)?"
+    r"|(?:pay|payment) kar(?:unga|ungi|dunga|dungi|na hai|ta hu|ta hoon| dunga| dungi| do| dijiye)"
+    r"|advance (?:de|dena|bhej|pay)|send (?:me )?(?:the )?payment details|payment details (?:bhej|send|do|dijiye)"
+    r"|confirm kar (?:do|dijiye)|order confirm)(?![a-z])"
+    r"|ऑर्डर कर(?:ना|नी| दो| दीजिए)|बुक कर|ले लूं[गा]|ले लूँ[गा]|पेमेंट कैसे")
+_HOW_TO_PAY = re.compile(
+    r"(?<![a-z])(?:how (?:do i|to|can i|should i|shall i) pay"
+    r"|(?:payment|pay) kaise(?: (?:karu|karun|karna|karoon|karein|kare|kru|dun|du))?"
+    r"|kaise (?:pay|payment) (?:karu|karun|karna|karoon|karein|kare)"
+    r"|पेमेंट कैसे(?: करूं| करूँ| करना| करें)?)(?![a-z])\??")
+
+
+def ready_to_buy(text):
+    """A strict wish to buy or pay. A question about price, delivery or terms is not one."""
+    value = _normal(text)
+    return bool(_READY_TO_BUY.search(value) or _HOW_TO_PAY.search(value))
+
+
+def _normal(text):
+    return re.sub(r'\s+', ' ', re.sub(r'[.!\U0001F64F\U0001F44D\U0001F60A\u2728]+$', '', (text or '').strip().lower())).strip()
+
+
+def direct_close_ready(texts):
+    """True only when the WHOLE unanswered burst asks to buy or pay and moves nothing else.
+
+    At least one message must be an explicit payment request or a ready-to-buy phrase.
+    Any question, deferral, refusal, cash/COD/discount/full-payment mention or other
+    changed term anywhere in the burst fails it, except the how-to-pay form itself.
+    """
+    buying = False
+    for text in texts:
+        value = _normal(text)
+        if not value:
+            return False
+        how = _HOW_TO_PAY.search(value)
+        if how:
+            rest = value[:how.start()] + ' ' + value[how.end():]
+            if '?' in rest or _NOT_CONSENT.search(rest):
+                return False
+            buying = True
+            continue
+        if '?' in value or _NOT_CONSENT.search(value):
+            return False
+        if payment_acceptance(text, explicit=True) or ready_to_buy(text):
+            buying = True
+    return buying
+
+
 def offer_response_acceptance(text):
     """Consent read against our own formal payment offer, not in isolation.
 

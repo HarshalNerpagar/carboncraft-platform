@@ -68,7 +68,7 @@ def first_name(name):
 def product_phrase(spec):
     spec = spec or {}
     if spec.get('tier') == 'tapnpay':
-        return 'TapNpay metal card'
+        return 'custom TapNpay metal card' if spec.get('custom') else 'TapNpay metal card'
     return 'custom metal card' if spec.get('custom') else 'metal card'
 
 

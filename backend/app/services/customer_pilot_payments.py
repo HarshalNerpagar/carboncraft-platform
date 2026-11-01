@@ -330,10 +330,15 @@ async def switch_qr_alternative(db, cfg, conv, session, run, payment, quote, pre
     return {**payload, '_payment_id': str(payment.id)}, None
 
 
-def review_payload(run, quote, address, *, native=False, direct=False):
+ASK_MAX_CHARS = 500
+
+
+def review_payload(run, quote, address, *, native=False, direct=False, ask=None):
+    """Terms block from code. For a direct QR the closing ask may be the owner brain's own words."""
     spec = quote.spec
     service = 'Self-transfer' if spec.service == 'self' else 'Full service'
-    design = product_name(spec) if spec.mx_variant else 'Your customised design' if spec.custom else 'Our design with your details'
+    design = (product_name(spec) if spec.mx_variant else 'Your customised TapNpay design' if spec.custom and spec.tier == 'tapnpay'
+        else 'Your customised design' if spec.custom else 'Our design with your details')
     body = (f"*{'Pay in full' if spec.payment_plan == 'full' else 'Advance to confirm your order'}: {_inr(quote.pay_now_paise)}*"
             + (f" (includes {_inr(quote.pickup_fee_paise)} pickup)" if quote.pickup_fee_paise else "")
             + f"\nBalance: *{_inr(quote.balance_paise)}*"
@@ -343,11 +348,12 @@ def review_payload(run, quote, address, *, native=False, direct=False):
         body += (f"\n\nDeliver to: {address.name}, {address.address_line1}, "
                  + (f"{address.address_line2}, " if address.address_line2 else "")
                  + f"{address.city}, {address.state} {address.postal_code}.")
-    body += ("\n\nShall I send the payment QR?" if direct else "\n\nShall I send the WhatsApp payment request?" if native else "\n\nShall I send the payment link?") if not address else "\n\nReply *Confirm payment* to receive a real payment request."
+    closing = ask.strip() if direct and not address and isinstance(ask, str) else ''
+    body += (f"\n\n{closing}" if 0 < len(closing) <= ASK_MAX_CHARS else "\n\nShall I send the payment QR?" if direct else "\n\nShall I send the WhatsApp payment request?" if native else "\n\nShall I send the payment link?") if not address else "\n\nReply *Confirm payment* to receive a real payment request."
     return {'type': 'text', '_payment_offer': str(run.id), 'text': {'body': body, 'preview_url': False}}
 
 
-async def prepare_offer(db, cfg, conv, run, proposal, quote):
+async def prepare_offer(db, cfg, conv, run, proposal, quote, *, ask=None):
     if not cfg.get('real_payments'):
         return None, 'Payments are simulated in this pilot; no payable request has been created.'
     previous = await prior_payment(db, conv)
@@ -380,7 +386,7 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote):
     if cfg.get('payment_mechanism', 'native') == 'native' and not proposal.shipping_address and not cfg.get('native_payment', {}).get('deferred_address_ready'):
         return None, 'The WhatsApp payment setup is being checked. No payment request has been sent.'
     address = None if cfg.get('payment_mechanism') in {'hosted_link', 'direct_upi_qr'} else proposal.shipping_address
-    payload = review_payload(run, quote, address, native=not hosted_enabled(cfg), direct=cfg.get('payment_mechanism') == 'direct_upi_qr')
+    payload = review_payload(run, quote, address, native=not hosted_enabled(cfg), direct=cfg.get('payment_mechanism') == 'direct_upi_qr', ask=ask)
     run.proposal = {**run.proposal, '_payment_offer': {'address': address.model_dump() if address else None, 'quote': quote.spec.model_dump(), 'mechanism': cfg.get('payment_mechanism', 'native')}}
     return payload, None
 
@@ -567,7 +573,8 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
         bank_reference=reference, status=TransactionStatus.PENDING,
         gateway_response={'pilot': {'session_id':str(session.id), 'conversation_id':str(conv.id),
             'channel_id':str(conv.channel_id), 'customer_id':str(conv.customer_id),
-            'quote_run_id':str(offer.id), 'fulfilment_hold':not production, 'production_order':production},
+            'quote_run_id':str(offer.id), 'fulfilment_hold':not production, 'production_order':production,
+            **({'direct_close': True} if prepared.get('direct_close') else {})},
             'quote': {**asdict(quote), 'spec':quote.spec.model_dump()}, 'dispatch_state':'prepared',
             'mechanism': 'direct_upi_qr' if direct else 'hosted_link' if hosted else 'native',
             **({'hosted': {'creation_state': 'prepared', 'expires_at': int((current + timedelta(hours=24)).timestamp())}} if hosted else {})},

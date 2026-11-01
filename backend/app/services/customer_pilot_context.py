@@ -117,11 +117,11 @@ async def read_message_image(message):
     return content
 
 
-async def conversation_context(db, session, cutoff, cfg, *, preserve_unanswered=False):
+async def conversation_context(db, session, cutoff, cfg, *, preserve_unanswered=False, limit=24):
     from app.services.customer_pilot import clean_context_text
     rows = list(await db.scalars(select(Message).where(Message.conversation_id == session.conversation_id,
         Message.created_at >= cutoff).order_by(func.coalesce(Message.provider_sent_at, Message.created_at).desc(),
-        Message.created_at.desc(), Message.id.desc()).limit(24)))
+        Message.created_at.desc(), Message.id.desc()).limit(limit)))
     current = await db.scalar(select(Run).where(Run.session_id == session.id, Run.revision == session.revision)
         .order_by(Run.created_at.desc()).limit(1))
     if current and current.message_id not in {m.id for m in rows}:

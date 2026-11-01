@@ -103,7 +103,8 @@ class QuotePolicyTests(unittest.TestCase):
                          (739900, 240000, 499900))
 
     def test_invalid_combinations_do_not_silently_change_customer_choice(self):
-        for values in [dict(tier="tapnpay"), dict(tier="tapnpay", service="full", custom=True),
+        for values in [dict(tier="tapnpay"), dict(tier="tapnpay", service="full", custom=True, discount=1),
+                       dict(tier="tapnpay", service="self", custom=True),
                        dict(tier="tapnpay", service="full", discount=1), dict(pickup=True),
                        dict(discount=-1), dict(discount=501), dict(discount="500"),
                        dict(discount=True), dict(discount=10.5), dict(custom="false"),
@@ -114,7 +115,7 @@ class QuotePolicyTests(unittest.TestCase):
     def test_every_supported_quote_reconciles(self):
         for tier, service, custom in [("classic", "self", False), ("classic", "self", True),
                                       ("classic", "full", False), ("classic", "full", True),
-                                      ("tapnpay", "full", False)]:
+                                      ("tapnpay", "full", False), ("tapnpay", "full", True)]:
             for plan in ["advance", "cod", "full"]:
                 for discount in ([0] if tier == "tapnpay" else [0, 1, 499, 500]):
                     for pickup in ([False, True] if service == "full" else [False]):

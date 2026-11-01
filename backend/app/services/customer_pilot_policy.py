@@ -8,7 +8,7 @@ single-card quotes, not authority to collect payment or release production.
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -46,7 +46,7 @@ _MONEY = re.compile(
     re.IGNORECASE,
 )
 _SLOT = re.compile(r"\{\{([a-z_]+)\}\}")
-PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay",
+PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay", "custom_tapnpay",
     "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
     "quote_balance", "quote_discount", "quote_cod_fee", "mx_standard_self", "mx_standard_full",
     "mx_premium_self", "mx_premium_full"})
@@ -163,8 +163,6 @@ class QuoteSpec(_StrictModel):
         if self.tier == "tapnpay":
             if self.service != "full":
                 raise ValueError("TapNpay requires full service")
-            if self.custom:
-                raise ValueError("Custom designs require Classic and design review")
             if self.discount:
                 raise ValueError("TapNpay concessions require a human offer review")
         if self.pickup and self.service != "full":
@@ -181,7 +179,9 @@ def same_quote_spec(raw, spec):
 
 
 def product_name(spec):
-    return MX_PRODUCTS[spec.mx_variant][0] if spec.mx_variant else ('TapNpay metal card' if spec.tier == 'tapnpay' else 'Metal card')
+    if spec.mx_variant:
+        return MX_PRODUCTS[spec.mx_variant][0]
+    return ('Custom TapNpay metal card' if spec.custom else 'TapNpay metal card') if spec.tier == 'tapnpay' else 'Metal card'
 
 
 TaskKind = Literal[
@@ -262,11 +262,32 @@ class TurnCompletion(_StrictModel):
         description='Every message ID from turn_completion_context.messages, without omissions')
 
 
+class Thinking(_StrictModel):
+    """Private reasoning record for the owner brain. Stored for audit, never sent."""
+
+    person: str = Field(max_length=400)
+    stage: Literal['open', 'fit', 'see', 'number', 'confidence', 'close', 'bridge', 'support']
+    blocker: str = Field(max_length=300)
+    options: list[Annotated[str, Field(max_length=200)]] = Field(max_length=3)
+    decision: str = Field(max_length=400)
+    if_no: str = Field(max_length=240)
+
+    @field_validator('person', 'blocker', 'decision', 'if_no')
+    @classmethod
+    def safe_text(cls, value):
+        return redact_sensitive_text(value)
+
+    @field_validator('options')
+    @classmethod
+    def safe_options(cls, values):
+        return [redact_sensitive_text(item) for item in values]
+
+
 class PaymentDecision(_StrictModel):
-    kind: Literal['explicit_request', 'accept_offer']
+    kind: Literal['explicit_request', 'accept_offer', 'direct_close']
     quote_run_id: str = Field(pattern=r'^[0-9a-f-]{36}$')
     message_ids: list[str] = Field(min_length=1, max_length=30,
-        description='Every ID in checkout_context.customer_messages; never omit a changed term or question')
+        description='Every ID in checkout_context.customer_messages (direct_close: direct_close_context.message_ids); never omit a changed term or question')
 
     payment_question_message_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$',
         description='For accept_offer, the actual seller payment-send question accepted by the customer, including a staff-sent question in review_messages. Null for explicit_request.')
@@ -298,6 +319,7 @@ class PilotProposal(_StrictModel):
     turn_completion: TurnCompletion | None = None
     payment_decision: PaymentDecision | None = None
     payment_method: Literal['direct_upi_qr', 'hosted_link', 'native'] | None = None
+    thinking: Thinking | None = None
 
     @classmethod
     def model_json_schema(cls, **kwargs):
@@ -309,6 +331,7 @@ class PilotProposal(_StrictModel):
         schema['properties']['turn_completion'].pop('default', None)
         schema['properties']['payment_decision'].pop('default', None)
         schema['properties']['payment_method'].pop('default', None)
+        schema['properties']['thinking'].pop('default', None)
         return schema
 
     @field_validator("shipping_address")
@@ -423,7 +446,7 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
     for key, tier, service, custom in (
         ("classic_self", "classic", "self", False), ("classic_full", "classic", "full", False),
         ("custom_self", "classic", "self", True), ("custom_full", "classic", "full", True),
-        ("tapnpay", "tapnpay", "full", False),
+        ("tapnpay", "tapnpay", "full", False), ("custom_tapnpay", "tapnpay", "full", True),
     ):
         q = compute_quote(QuoteSpec(tier=tier, service=service, custom=custom, pickup=False, discount=0, payment_plan="advance"))
         values[key] = _inr(q.card_total_paise)
@@ -465,7 +488,7 @@ def format_quote(quote: QuoteBreakdown) -> str:
     if quote != compute_quote(quote.spec):
         raise ValueError("Quote breakdown does not match its validated specification")
     spec = quote.spec
-    product = MX_PRODUCTS[spec.mx_variant][0] if spec.mx_variant else ('TapNpay' if spec.tier == 'tapnpay' else 'Classic')
+    product = MX_PRODUCTS[spec.mx_variant][0] if spec.mx_variant else (('Custom TapNpay' if spec.custom else 'TapNpay') if spec.tier == 'tapnpay' else 'Classic')
     service = "self-transfer" if spec.service == "self" else "full service"
     lines = [f"TEST QUOTE · 1 {product} card · {service}"]
     lines.append(f"Card: {_inr(quote.base_price_paise)}")
