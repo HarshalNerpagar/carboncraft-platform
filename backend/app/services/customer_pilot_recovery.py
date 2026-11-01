@@ -144,13 +144,18 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     return {'status': 'retry_queued' if retry else run.status}
 
 
+def roman_language(texts):
+    """'english' only when the texts are plainly English; 'hinglish' otherwise."""
+    joined = ' '.join(texts)
+    return 'english' if len(ENGLISH.findall(joined)) >= 2 and not HINGLISH.search(joined) else 'hinglish'
+
+
 async def notice_language(db, session):
     """English only when the customer's recent messages are plainly English; Hinglish otherwise."""
     texts = list(await db.scalars(select(Message.content).where(Message.conversation_id == session.conversation_id,
         Message.sender_type == SenderType.CUSTOMER, Message.message_type == MessageType.TEXT)
         .order_by(Message.created_at.desc()).limit(3)))
-    joined = ' '.join(t or '' for t in texts)
-    return 'english' if len(ENGLISH.findall(joined)) >= 2 and not HINGLISH.search(joined) else 'hinglish'
+    return roman_language([t or '' for t in texts])
 
 
 async def queue_notice(db, session, run):

@@ -179,7 +179,8 @@ async def test_first_message_that_is_a_real_question_is_answered_after_the_guide
 # --- F6 and F12: effort ----------------------------------------------------------------------------
 
 def money_close():
-    return {'conversation': [turn('Amex gold price? order karna hai')], 'checkout_context': {'quote': {'x': 1}}}
+    # an objection on a card they already chose, with no ask to pay: the one case (besides a returner) that buys xhigh
+    return {'conversation': [turn('Amex gold bahut costly hai')], 'checkout_context': {'quote': {'x': 1}}}
 
 
 def test_a_customer_who_keeps_writing_gets_medium_even_when_money_is_close():
@@ -231,22 +232,22 @@ async def test_old_cancellations_and_other_chats_do_not_count(pilot):
     async with async_session_maker() as db:
         await db.execute(update(Run).where(Run.error == 'newer_inbound').values(created_at=live.now() - timedelta(minutes=4)))
         await db.commit()
-    assert (await pilot.claim())['reasoning_effort'] == 'xhigh'
+    assert (await pilot.claim())['reasoning_effort'] == 'high'                  # not medium: those cancellations are 4 minutes old
     other = await pilot.conversation()
     await pilot.incoming(other, 'Amex gold price?')
-    assert (await pilot.claim())['reasoning_effort'] == 'xhigh'
+    assert (await pilot.claim())['reasoning_effort'] == 'high'
 
 
 @needs_db
 @pytest.mark.asyncio
 async def test_configured_ceiling_applies_to_the_live_job(pilot):
-    pilot.cfg['owner_brain'] = {**OWNER, 'max_effort': 'high'}
+    pilot.cfg['owner_brain'] = {**OWNER, 'max_effort': 'medium'}
     cid = await pilot.conversation()
     await pilot.incoming(cid, 'Amex gold price?')
     job = await pilot.claim()
-    assert (job['reasoning_effort'], job['timeout_seconds']) == ('high', 90)
+    assert (job['reasoning_effort'], job['timeout_seconds']) == ('medium', 60)   # the default is high, so this is the ceiling at work
     async with async_session_maker() as db:
-        assert (await db.scalar(select(Run).where(Run.id == UUID(job['id'])))).proposal['_effort'] == 'high'
+        assert (await db.scalar(select(Run).where(Run.id == UUID(job['id'])))).proposal['_effort'] == 'medium'
 
 
 # --- F10: script ------------------------------------------------------------------------------------
@@ -291,12 +292,15 @@ def owner_prompt(data):
 
 def test_owner_index_sits_in_the_developer_message_after_the_links_and_before_the_lessons(monkeypatch):
     names = {item['id']: item['name'] for item in live.catalogue()}
-    taught = {'block': 'L' * 12_000, 'entries': []}
+    # The owner policy is 52 KB now, so about 8.9 KB is left for lessons, not 12 KB: the block is trimmed, oldest first.
+    entries = [{'id': f'{i:08x}', 'founder': False, 'at': f'2026-10-{i + 1:02d}', 'line': f'- [{i:08x}] ' + 'L' * 380} for i in range(30)]
+    taught = {'block': 'L' * 12_000, 'entries': entries}
     job = inference_payload(owner_prompt({'design_name_index': names, '_owner_lessons': taught}), [], {}, 'm')
     developer = job['developer_instructions']
     assert json.dumps(names, ensure_ascii=False, separators=(',', ':')) in developer
     assert (developer.index('APPROVED PUBLIC LINKS') < developer.index('DESIGN NAME INDEX') < developer.index('L' * 100))
-    assert 'L' * 12_000 in developer                                            # lessons at full size
+    kept = developer.count('L' * 380)
+    assert 15 <= kept < 30 and f'- [{29:08x}]' in developer and f'- [{0:08x}]' not in developer   # newest kept, oldest dropped
     assert len(developer.encode('utf-8')) <= DEVELOPER_BYTE_BUDGET
     assert 'design_name_index' not in job['prompt']                             # gone from the per-call context
 

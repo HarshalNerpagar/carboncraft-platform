@@ -48,7 +48,7 @@ def payment_acceptance(text, *, explicit=False):
 # message, so "Black Centurion self transfer, order karna hai" counts. Still never
 # consent on its own: direct_close_ready() also rejects questions and changed terms.
 _READY_TO_BUY = re.compile(
-    r"(?<![a-z])(?:order (?:karna|karni|karunga|karungi|kar (?:do|dijiye|dena)|kardo|place|confirm|dena|de do)"
+    r"(?<![a-z])(?:order (?:karna|karni|karunga|karungi|kar (?:do|dijiye|dena|de)|kardo|krdo|kr (?:do|de)|kre|kare|karo|kru|karu|krna|krni|krde|place|confirm|dena|de do)"
     r"|(?:place|confirm|make) (?:the |my |this )?order"
     r"|book (?:kar|karna|karni|karo|kardo|it|this|now|my)|booking (?:kar|karna|karo|kardo)"
     r"|(?:le|lelo|le lo) (?:lunga|lungi|leta|lete)|(?:main |mai |hum )?(?:isko|ise|ye|yeh) le (?:lunga|lungi)"
@@ -76,12 +76,70 @@ def _normal(text):
     return re.sub(r'\s+', ' ', re.sub(r'[.!\U0001F64F\U0001F44D\U0001F60A\u2728]+$', '', (text or '').strip().lower())).strip()
 
 
+# Payment, send and block words in the scripts customers write in (Latin, Devanagari, Bengali, Urdu, Gujarati),
+# matched as whole tokens: \b is unreliable next to combining vowel signs. A QR charges nobody and the model must
+# also choose direct_close, so this is a cheap net, not a classifier: a payment word with a send word, or a bare
+# short ask such as "Qr vago", counts; a question, refusal, deferral, payment claim or other method does not.
+_TOKEN_SPLIT = re.compile(r"[\s.,;:!?\"'()\[\]{}<>/\\|\-_*~`^+=@#$%&\u0964\u0965\u061f\u060c\u06d4\u20b9]+")
+_PAY_WORDS = frozenset((
+    'qr', 'qrcode', 'scanner', 'scaner', 'scan', 'upi', 'payment', 'pay', 'link', 'gpay', 'phonepe',
+    'क्यूआर', 'क्यू', 'स्कैनर', 'स्कैन', 'पेमेंट', 'पेमेन्ट', 'पे', 'यूपीआई',
+    'কিউআর', 'স্ক্যানার', 'স্ক্যান', 'পেমেন্ট', 'পে', 'ইউপিআই',
+    'کیو', 'کیوآر', 'اسکینر', 'پیمنٹ', 'ادائیگی', 'پے', 'یوپیآئی',
+    'ક્યુઆર', 'સ્કેનર', 'પેમેન્ટ'))
+_SEND_WORDS = frozenset((
+    'send', 'share', 'give', 'bhej', 'bhejo', 'bhejiye', 'bhejiyega', 'bhejna', 'bhejdo', 'bhejde', 'bhijwa', 'bhijwao',
+    'dalo', 'daalo', 'dal', 'daal', 'de', 'do', 'dena', 'dedo', 'dijiye', 'deejiye', 'dijiyega', 'pathao', 'pathai', 'pathan',
+    'mokalo', 'moklo',
+    'भेज', 'भेजो', 'भेजिए', 'भेजिये', 'भेजें', 'भेजना', 'भेजदो', 'दो', 'दीजिए', 'दीजिये', 'दे', 'देना', 'डालो', 'डाल', 'शेयर',
+    'পাঠান', 'পাঠাও', 'পাঠিয়ে', 'পাঠাবেন', 'পাঠাই', 'দিন', 'দাও', 'দেন', 'দিয়ে', 'দেবেন',
+    'بھیجیں', 'بھیجو', 'بھیج', 'بھیجیے', 'دیں', 'دو', 'دیجیے', 'دے', 'ڈالیں', 'شیئر',
+    'મોકલો', 'મોકલ', 'આપો'))
+_BLOCK_WORDS = frozenset((
+    # question words, refusal, deferral, a claim that payment already happened, another payment method
+    'kyu', 'kyun', 'kyon', 'kya', 'kiska', 'kiski', 'kiske', 'kisko', 'kisne', 'kaun', 'kaunsa', 'kaunse', 'kon', 'konsa',
+    'nhi', 'nai', 'later', 'sochta', 'sochte', 'sochungi', 'sochunga', 'soch', 'dekhta', 'dekhte', 'dekhunga', 'dekhenge',
+    'rukiye', 'hold', 'paid', 'received', 'screenshot', 'transferred', 'sent', 'emi', 'cheque', 'netbanking', 'paypal', 'razorpay',
+    'क्या', 'क्यों', 'क्यूं', 'कौन', 'किसका', 'किसकी', 'किसके', 'कब', 'कहां', 'कहाँ', 'कैसे', 'कितना', 'कितने', 'नहीं', 'नही',
+    'मत', 'बाद', 'कल', 'सोच', 'सोचता', 'सोचूंगा', 'रुको', 'रुकिए', 'लेकिन', 'मगर',
+    'কি', 'কী', 'কেন', 'কোথায়', 'কখন', 'কীভাবে', 'কিভাবে', 'কত', 'কার', 'কোন', 'না', 'নাহ', 'পরে', 'কাল', 'কিন্তু', 'তবে',
+    'ডিসকাউন্ট', 'করেছি', 'দিয়েছি', 'পাঠিয়েছি',
+    'کیا', 'کیوں', 'کب', 'کہاں', 'کیسے', 'کتنا', 'کتنی', 'کس', 'کون', 'نہیں', 'نہ', 'مت', 'بعد', 'کل', 'لیکن', 'مگر', 'سوچ', 'رکو', 'رکیں',
+    'શું', 'કેમ', 'ક્યારે', 'કેટલા', 'નહીં', 'નથી', 'પછી', 'કાલે'))
+_BLOCK_PHRASES = (' bad me ', ' bad mein ', ' ho gaya ', ' ho gya ', ' hogaya ', ' hogya ', ' kar diya ', ' kardiya ', ' kr diya ',
+    ' kar di ', ' kar liya ', ' payment done ', ' pay later ', ' हो गया ', ' कर दिया ', ' हो गई ', ' হয়ে গেছে ', ' ہو گیا ', ' کر دیا ', ' کر دی ', ' بعد میں ')
+
+
+def _tokens(value):
+    return [token for token in _TOKEN_SPLIT.split(value) if token]
+
+
+_QUESTION_OPENERS = frozenset(('do', 'does', 'is', 'are', 'am', 'was', 'should', 'shall', 'will'))
+
+
+def _blocked(value):
+    """A question, refusal, deferral, payment claim or other method in any script."""
+    tokens = _tokens(value)
+    padded = ' ' + ' '.join(tokens) + ' '
+    return (bool(tokens) and tokens[0] in _QUESTION_OPENERS or any(token in _BLOCK_WORDS for token in tokens)
+        or any(phrase in padded for phrase in _BLOCK_PHRASES))
+
+
+def _pay_request(value):
+    """A payment word with a send word, or a bare short ask. Callers have already ruled out blocks."""
+    tokens = _tokens(value)
+    if not any(token in _PAY_WORDS for token in tokens):
+        return False
+    return len(tokens) <= 4 or any(token in _SEND_WORDS for token in tokens)
+
+
 def direct_close_ready(texts):
     """True only when the WHOLE unanswered burst asks to buy or pay and moves nothing else.
 
-    At least one message must be an explicit payment request or a ready-to-buy phrase.
-    Any question, deferral, refusal, cash/COD/discount/full-payment mention or other
-    changed term anywhere in the burst fails it, except the how-to-pay form itself.
+    At least one message must be an explicit payment request, a ready-to-buy phrase or a payment
+    word in any script with a send word. Any question, deferral, refusal, cash/COD/discount/
+    full-payment mention, payment claim or other changed term anywhere in the burst fails it,
+    except the how-to-pay form itself.
     """
     buying = False
     for text in texts:
@@ -91,13 +149,13 @@ def direct_close_ready(texts):
         how = _HOW_TO_PAY.search(value)
         if how:
             rest = value[:how.start()] + ' ' + value[how.end():]
-            if '?' in rest or _NOT_CONSENT.search(rest):
+            if '?' in rest or '\u061f' in rest or _NOT_CONSENT.search(rest) or _blocked(rest):
                 return False
             buying = True
             continue
-        if '?' in value or _NOT_CONSENT.search(value):
+        if '?' in value or '\u061f' in value or _NOT_CONSENT.search(value) or _blocked(value):
             return False
-        if payment_acceptance(text, explicit=True) or ready_to_buy(text):
+        if payment_acceptance(text, explicit=True) or ready_to_buy(text) or _pay_request(value):
             buying = True
     return buying
 

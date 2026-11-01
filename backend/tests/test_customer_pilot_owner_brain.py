@@ -117,29 +117,45 @@ def _effort(burst, **data):
         _turn('Namaste', 'ai', at='2026-11-07T10:01:00+00:00')] + [_turn(t) if isinstance(t, str) else t for t in burst]} | data)
 
 
+QUOTED = {'last_quote_spec': {'tier': 'classic'}}
+OPEN_QUOTE = {'checkout_context': {'quote': {'quote_run_id': 'r'}}}
+
+
 @pytest.mark.parametrize('burst,data,expected', [
     (['Hi'], {}, ('medium', 60)),
     (['hello ji 🙏'], {}, ('medium', 60)),
     (['Ok', 'thanks'], {}, ('medium', 60)),
     (['Hi'], {'staff_tasks': [{'status': 'open'}]}, ('high', 90)),
-    (['Hi'], {'last_quote_spec': {'tier': 'classic'}}, ('high', 90)),
+    (['Hi'], QUOTED, ('high', 90)),
+    (['Hi'], OPEN_QUOTE, ('high', 90)),
     (['Hi'], {'order_support': {'orders': [{'x': 1}]}}, ('high', 90)),
     (['Hi', 'Mujhe card banwana hai'], {}, ('high', 90)),
     (['Delivery kitne din me hoti hai'], {}, ('high', 90)),
-    (['Yeh kitna ka hai'], {}, ('xhigh', 120)),
     (['Kya design milega'], {}, ('high', 90)),
     ([{'speaker': 'customer', 'text': '', 'type': 'image', 'sent_at': 'x'}], {}, ('high', 90)),
-    (['Hi'], {'checkout_context': {'quote': {'quote_run_id': 'r'}}}, ('xhigh', 120)),
-    (['Hi'], {'lead_assessment': {'heat': 'hot'}}, ('xhigh', 120)),
+    # price, QR, order and pay words no longer buy the deepest thought; neither do a hot lead, an open quote or a ready preview
+    (['Yeh kitna ka hai'], {}, ('high', 90)),
+    (['Amex gold price?'], {}, ('high', 90)),
+    (['Order karna hai'], {}, ('high', 90)),
+    (['Tap and pay chalega?'], {}, ('high', 90)),
+    (['QR bhejo'], {}, ('high', 90)),
+    (['QR bhejo'], OPEN_QUOTE, ('high', 90)),
+    (['Hi'], {'lead_assessment': {'heat': 'hot'}}, ('medium', 60)),
     (['Hi'], {'lead_assessment': {'heat': 'warm'}}, ('medium', 60)),
-    (['Hmm ok'], {'design_previews': [{'status': 'ready'}]}, ('xhigh', 120)),
+    (['Hmm ok'], {'design_previews': [{'status': 'ready'}]}, ('high', 90)),
+    # a returner with memory still gets the deepest thought, and only with memory
     (['Hi'], {'hours_since_customer_before_this_message': 30, 'memory': 'AMEX Gold self-transfer'}, ('xhigh', 120)),
     (['Hi'], {'hours_since_customer_before_this_message': 30, 'memory': ''}, ('medium', 60)),
     (['Hi'], {'hours_since_customer_before_this_message': 5, 'memory': 'AMEX Gold'}, ('medium', 60)),
-    (['Bahut costly hai'], {}, ('xhigh', 120)),
-    (['Mehenga hai'], {}, ('xhigh', 120)),
-    (['QR bhejo'], {}, ('xhigh', 120)),
-    (['COD hai kya'], {}, ('xhigh', 120)),
+    # an objection on a chosen card, with no ask to pay in the same burst
+    (['Bahut costly hai'], QUOTED, ('xhigh', 120)),
+    (['Mehenga hai'], OPEN_QUOTE, ('xhigh', 120)),
+    (['COD hai kya'], QUOTED, ('xhigh', 120)),
+    (['Any discount?'], QUOTED, ('xhigh', 120)),
+    (['Advance kyu chahiye'], OPEN_QUOTE, ('xhigh', 120)),
+    (['Costly hai', 'QR bhejo'], QUOTED, ('high', 90)),
+    (['Bahut costly hai'], {}, ('high', 90)),
+    (['COD hai kya'], {}, ('high', 90)),
 ])
 def test_reasoning_effort_routing(burst, data, expected):
     assert _effort(burst, **data) == expected
@@ -260,6 +276,125 @@ def test_a_buying_word_among_plain_statements_passes_only_when_nothing_else_move
     assert direct_close_ready(['Amex gold', 'self transfer', 'order karna hai'])
     assert not direct_close_ready(['Amex gold', 'self transfer'])
     assert ready_to_buy('proceed') and not ready_to_buy('price kya hai')
+
+
+# The widened net (C1). Every real ask the review quoted passes, in any script; the questions and refusals around them do not.
+J1_ASKS = [
+    'Bhaiya, Aap Apna QR code Bhej Do please',         # m48
+    'Qr vago',                                          # m49
+    'ঠিক আছে আপনি QR পাঠান',                              # m50, Bengali with a Latin QR
+    'Send me scanner so I can pay advance',
+    'Ok order kre',
+    '1400 scanner please',
+    'Order kare', 'order karo', 'ok order kr do', 'qr bhej do', 'Scanner bhejo', 'payment karna hai', 'Send QR',
+    'আমাকে QR কোডটা পাঠান',                              # Bengali: send me the QR code
+    'براہ کرم QR کوڈ بھیج دیں',                          # Urdu: please send the QR code
+    'मुझे क्यूआर भेज दो', 'पेमेंट लिंक भेजिए',            # Hindi
+]
+NOT_ASKS = [
+    'QR mein naam kiska hai', 'QR কার নামে আছে', 'এই QR কি সত্যি',          # who owns the QR: the two the review said slip through
+    'QR kyu chahiye', 'scanner kaise use karun', 'QR code scan kaise karte hain',
+    'QR kal bhejna', 'qr baad mein bhejo', 'Sochta hun, QR baad mein', 'QR nhi chahiye', 'QR भेजना मत', 'مجھے QR نہیں چاہیے', 'क्यूआर क्यों चाहिए',
+    'Do I need to pay advance', 'Is QR available', "Don't send QR", 'COD hai?', 'order cod karna hai', 'Discount milega kya', 'pay later',
+    'pay by emi', 'Payment ho gaya', 'paid, screenshot sent', 'QR بھیج دیں؟', 'cancel order', 'Hi', 'ok', 'Price kya hai',
+]
+
+
+@pytest.mark.parametrize('text', J1_ASKS)
+def test_payment_words_in_any_script_and_order_kre_pass(text):
+    assert direct_close_ready([text]), text
+
+
+@pytest.mark.parametrize('text', NOT_ASKS)
+def test_questions_refusals_deferrals_and_claims_around_the_qr_never_pass(text):
+    assert not direct_close_ready([text]), text
+
+
+def test_one_blocking_message_anywhere_in_the_burst_fails_the_whole_burst():
+    assert direct_close_ready(['Black Centurion self transfer', 'Qr vago'])
+    assert not direct_close_ready(['Qr vago', 'QR mein naam kiska hai'])
+    assert not direct_close_ready(['Order kre', 'baad mein'])
+
+
+def test_tap_line_exists_in_three_variants_and_only_for_classic():
+    from app.services.customer_pilot_payments import TAP_LIMIT, tap_limit_line
+    assert TAP_LIMIT == {'english': 'Works at ATMs and by chip insert. Tap-to-pay not included.',
+        'hinglish': 'Yeh ATM aur chip se chalega, tap se nahi.', 'hindi': 'यह ATM और चिप से चलेगा, टैप से नहीं।'}
+    assert tap_limit_line('classic', 'hindi') == TAP_LIMIT['hindi'] and tap_limit_line('classic', 'bogus') == TAP_LIMIT['english']
+    assert tap_limit_line('tapnpay', 'english') is None
+
+
+def test_review_card_carries_the_tap_line_for_classic_and_amex_but_not_tapnpay():
+    from app.services.customer_pilot_payments import TAP_LIMIT, tap_limit_line
+    run = type('R', (), {'id': uuid4()})()
+    for changes in ({}, {'mx_variant': 'amex-gold'}):
+        quote = policy.compute_quote(spec(service='self', **changes))
+        body = review_payload(run, quote, None, direct=True, tap=tap_limit_line('classic', 'english'))['text']['body']
+        assert TAP_LIMIT['english'] in body and body.index('Total:') < body.index(TAP_LIMIT['english']) < body.index('Shall I send')
+    quote = policy.compute_quote(spec(tier='tapnpay', custom=True))
+    assert 'Tap-to-pay' not in review_payload(run, quote, None, direct=True, tap=tap_limit_line('tapnpay', 'english'))['text']['body']
+
+
+def test_terms_in_the_reply_skip_the_english_block_but_keep_the_marking_and_the_tap_line():
+    from app.services.customer_pilot_payments import reply_carries_terms, tap_limit_line
+    run = type('R', (), {'id': uuid4()})()
+    advance = policy.compute_quote(spec(service='self'))
+    hindi = 'कुल {{quote_total}}, अभी {{quote_upfront}} और बाकी {{quote_balance}} कार्ड तैयार होने पर। बस ok लिखिए।'
+    assert reply_carries_terms(hindi, advance)
+    assert not reply_carries_terms('कुल {{quote_total}}, अभी {{quote_upfront}}।', advance)          # a balance exists and is missing
+    assert not reply_carries_terms('{{quote_total}} {{quote_balance}}', advance)
+    full = policy.compute_quote(spec(service='self', payment_plan='full'))
+    assert full.balance_paise == 0 and reply_carries_terms('{{quote_total}} {{quote_upfront}}', full)  # no balance, none needed
+    cod = policy.compute_quote(spec(service='self', payment_plan='cod'))
+    assert not reply_carries_terms(hindi, cod) and reply_carries_terms(hindi + ' {{quote_cod_fee}}', cod)  # a surcharge is never left out
+    rendered = policy.render_reply(hindi, advance)
+    payload = review_payload(run, advance, None, direct=True, ask=rendered, terms_in_ask=True, tap=tap_limit_line('classic', 'hindi'))
+    assert payload['_payment_offer'] == str(run.id)
+    assert payload['text']['body'] == rendered + '\n\nयह ATM और चिप से चलेगा, टैप से नहीं।'
+    assert 'Advance to confirm' not in payload['text']['body'] and '₹1,000' in rendered
+    # not direct, or no ask: the English block stays
+    assert 'Advance to confirm' in review_payload(run, advance, None, native=True, ask=rendered, terms_in_ask=True)['text']['body']
+    assert 'Advance to confirm' in review_payload(run, advance, None, direct=True, terms_in_ask=True)['text']['body']
+
+
+def test_cod_total_slot_shows_the_same_card_on_cod_while_the_stored_quote_stays_advance():
+    advance = policy.compute_quote(spec(service='self'))
+    cod = policy.compute_quote(spec(service='self', payment_plan='cod'))
+    out = policy.render_reply('Prepaid {{quote_total}}, COD {{quote_cod_total}}', advance)
+    assert out == f'Prepaid {policy._inr(advance.total_paise)}, COD {policy._inr(cod.total_paise)}' and cod.total_paise > advance.total_paise
+    assert 'quote_cod_total' in policy.PRICE_SLOTS
+    with pytest.raises(ValueError):
+        policy.render_reply('COD {{quote_cod_total}}', None)                  # a slot needs a validated quote, like its neighbours
+    tap = policy.compute_quote(spec(tier='tapnpay', custom=True))
+    assert policy.render_reply('{{quote_cod_total}}', tap) == policy._inr(policy.compute_quote(spec(tier='tapnpay', custom=True, payment_plan='cod')).total_paise)
+
+
+def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
+    text = live.OWNER_POLICY
+    for fragment in ('Tap is a fact to state, not a question for everyone', 'this reply is the close: payment_offer=true with the quote',
+        'you chose the safe move, not the best one', 'First read what they already told you', 'AMEX look on a second card while the daily card keeps tap',
+        '"Sochta hun" or "dekhta hun" with no date', 'a Nashik workshop, around three years, more than 5,000 cards', 'never hang "ji" on a sentence',
+        'Reply in the language and script of their latest message; if they asked for a language, it holds until they change it.',
+        'write reply as one short line in their language', 'tell them one word gets it',
+        'keep payment_plan=advance unless they chose COD, and show {{quote_total}} beside {{quote_cod_total}}',
+        'write the terms yourself in their language, with {{quote_total}}, {{quote_upfront}} and, when there is a balance, {{quote_balance}}',
+        'TapNpay money comes after the chip check: ask for a clear chip photo with the quote, not after',
+        "(chose a card by naming its price, tap never mentioned) 3499", "It's a bit expensive. Thanks anyway",
+        'In Hindi or Hinglish default to ji and aap'):
+        assert fragment in text, fragment
+    for gone in ('Papa ke birthday pe surprise', 'Aap tap karke pay karte hain kya?', 'Ask "must it tap?"', 'write reply as only your short',
+                 'If you do not know whether they tap, ask once', 'offer a second card or a gift'):
+        assert gone not in text, gone
+    assert len(brain.EXAMPLES) == 15 and brain.PROOF_LINES == ('About half our customers choose self-transfer.',
+        'Platinum/Silver is the most ordered AMEX look.')
+    assert brain.adapt_business(live.business_memory())['true_popularity_lines'] == list(brain.PROOF_LINES)
+    assert 'quote_cod_total' not in live.SYSTEM_PROMPT and 'TapNpay money comes after' not in live.SYSTEM_PROMPT   # base brain unchanged
+
+
+def test_tapnpay_chip_refusal_has_plain_feedback_for_the_model():
+    from app.services import customer_pilot_flow as flow
+    text = flow.REFUSALS['tapnpay_chip_check_first']
+    assert 'chip' in text and 'same message' in text and 'payment_decision' in text
 
 
 # --- worker-facing job and gateway --------------------------------------------------------------
@@ -492,21 +627,94 @@ async def test_direct_close_sends_the_qr_in_the_same_turn_with_code_owned_terms(
 
 @needs_db
 @pytest.mark.asyncio
-async def test_direct_close_for_custom_tapnpay_prices_order_and_qr(pilot, monkeypatch):
+async def test_direct_close_is_refused_for_tapnpay_until_the_chip_is_checked(pilot, monkeypatch):
     cid = await arrange(pilot, monkeypatch)
     _, mid = await pilot.incoming(cid, 'Custom design tapnpay full service, book kar do')
     job = await pilot.claim()
+    assert context_of(job)['direct_close_context']['allowed'] is True       # the model is offered it; the gateway decides
     value = close(job, [mid])
     value['quote'] = SPEC_B
-    assert (await pilot.complete(job, value))['status'] == 'sent'
+    await refused(pilot, cid, job, value, 'tapnpay_chip_check_first')
+    async with async_session_maker() as db:
+        run = await db.get(Run, UUID(job['id']))
+        assert run.proposal['_recovery']['failures'][0]['metrics']['validation_reason'] == 'checkout_tapnpay_chip_check_first'
+    # the retry the refusal asks for: the quote and the chip-photo ask in one text, no payment decision, nothing charged
+    from test_customer_pilot_recovery_postgres import retry_due
+    await retry_due(job)
+    retry = await pilot.claim()
+    assert 'tapnpay_chip_check_first' in json.dumps(context_of(retry)['reply_recovery'])
+    ask = 'Custom TapNpay {{custom_tapnpay}}, advance {{tapnpay_deposit}}. Pehle chip ki saaf photo bhej dijiye, chip theek nikli toh QR bhej dungi.'
+    assert (await pilot.complete(retry, proposal(reply=ask, quote=SPEC_B)))['status'] == 'sent'
+    assert 'chip ki saaf photo' in pilot.sent[-1]['text']['body'] and not any(p['type'] == 'image' for p in pilot.sent)
+    assert not (await orders_and_payments(cid))[0]
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_a_tapnpay_offer_turn_goes_through_normally_without_a_tap_line(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    await pilot.incoming(cid, 'Custom tapnpay ka total batao')
+    job = await pilot.claim()
+    assert (await pilot.complete(job, proposal(reply='Bas ek haan likh dijiye.', quote=SPEC_B, payment_offer=True)))['status'] == 'sent'
     body = pilot.sent[-1]['text']['body']
-    for expected in ('Advance: ₹2,000', 'Custom TapNpay metal card · Full service', 'Total: ₹7,999', 'Remaining ₹5,999'):
-        assert expected in body, expected
-    orders, payments = await orders_and_payments(cid)
-    from app.models.order import CardType, ServiceType
-    assert int(orders[0].amount) == 7999 and int(orders[0].advance_amount) == 2000
-    assert orders[0].card_type == CardType.NFC and orders[0].service_type == ServiceType.FULL_SERVICE
-    assert orders[0].card_design == 'Your customised metal card'
+    assert 'Advance to confirm your order: ₹2,000' in body and 'Your customised TapNpay design' in body and 'chalega' not in body and 'Tap-to-pay' not in body
+
+
+@needs_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('texts,line', [
+    (['Amex gold self transfer', 'Order karna hai'], 'Yeh ATM aur chip se chalega, tap se nahi.'),
+    (['Please send the QR for the gold card'], 'Works at ATMs and by chip insert. Tap-to-pay not included.'),
+    (['सोने का कार्ड चाहिए', 'ऑर्डर करना है'], 'यह ATM और चिप से चलेगा, टैप से नहीं।'),
+])
+async def test_every_classic_qr_carries_the_tap_limit_in_the_customers_language(pilot, monkeypatch, texts, line):
+    cid = await arrange(pilot, monkeypatch)
+    for text in texts:
+        await pilot.incoming(cid, text)
+    job = await pilot.claim()
+    offered = context_of(job)['direct_close_context']
+    assert (await pilot.complete(job, close(job, offered['message_ids'])))['status'] == 'sent'
+    body = pilot.sent[-1]['text']['body']
+    assert line in body and body.index('Total: ₹2,999') < body.index(line) < body.index('The UPI app should show')
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_amex_classic_gets_the_tap_limit_on_the_offer_turn_and_a_hindi_reply_is_the_terms_message(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    await pilot.incoming(cid, 'Amex gold self transfer ka total batao')
+    job = await pilot.claim()
+    terms = 'कुल {{quote_total}}, अभी {{quote_upfront}} और बाकी {{quote_balance}} कार्ड तैयार होने पर। बस ok लिख दीजिए, QR आ जाएगा।'
+    mx = SPEC | {'mx_variant': 'amex-gold'}
+    assert (await pilot.complete(job, proposal(reply=terms, quote=mx, payment_offer=True)))['status'] == 'sent'
+    body = pilot.sent[-1]['text']['body']
+    assert body.startswith('कुल ₹2,999, अभी ₹1,000 और बाकी ₹1,999') and 'Advance to confirm' not in body
+    assert body.endswith('Yeh ATM aur chip se chalega, tap se nahi.')                    # the customer wrote Roman Hinglish
+    async with async_session_maker() as db:
+        run = await db.get(Run, UUID(job['id']))
+        assert run.proposal['_payment_offer']['quote']['mx_variant'] == 'amex-gold'
+    # consent still binds: the marking is on the sent message, so a plain ok accepts it and the QR goes out
+    await pilot.incoming(cid, 'ok')
+    nxt = await pilot.claim()
+    checkout = context_of(nxt)['checkout_context']
+    assert checkout['decision_allowed'] and checkout['quote']['payment_question'] and checkout['quote']['disclosed']
+    decision = {'kind': 'accept_offer', 'quote_run_id': checkout['quote']['quote_run_id'],
+                'message_ids': [m['id'] for m in checkout['customer_messages']], 'payment_question_message_id': None}
+    assert (await pilot.complete(nxt, proposal(reply='Done.', quote=mx, payment_offer=True, payment_decision=decision)))['status'] == 'sent'
+    image, text = pilot.sent[-2:]
+    assert image['type'] == 'image' and 'Yeh ATM aur chip se chalega, tap se nahi.' in text['text']['body']
+    assert len((await orders_and_payments(cid))[1]) == 1
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_a_reply_missing_the_balance_keeps_todays_english_block(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    await pilot.incoming(cid, 'Self transfer ka total batao')
+    job = await pilot.claim()
+    assert (await pilot.complete(job, proposal(reply='कुल {{quote_total}}, अभी {{quote_upfront}}। ok लिख दीजिए।', quote=SPEC, payment_offer=True)))['status'] == 'sent'
+    body = pilot.sent[-1]['text']['body']
+    assert 'Advance to confirm your order: ₹1,000' in body and 'Total: ₹2,999 · Self-transfer' in body and body.endswith('ok लिख दीजिए।')
 
 
 @needs_db

@@ -333,10 +333,64 @@ async def switch_qr_alternative(db, cfg, conv, session, run, payment, quote, pre
 
 
 ASK_MAX_CHARS = 500
+# Said in code, in the customer's script, to every Classic buyer before a QR: whatever the model wrote, nobody
+# pays for a card without tap and learns it afterwards. Founder wording: change it here, all three variants.
+TAP_LIMIT = {
+    'english': 'Works at ATMs and by chip insert. Tap-to-pay not included.',
+    'hinglish': 'Yeh ATM aur chip se chalega, tap se nahi.',
+    'hindi': 'यह ATM और चिप से चलेगा, टैप से नहीं।'}
 
 
-def review_payload(run, quote, address, *, native=False, direct=False, ask=None):
-    """Terms block from code. For a direct QR the closing ask may be the owner brain's own words."""
+def tap_limit_line(tier, language):
+    """The tap limit for a Classic card (any AMEX look included), else None. TapNpay taps."""
+    return TAP_LIMIT.get(language, TAP_LIMIT['english']) if tier == 'classic' else None
+
+
+def language_of(texts):
+    """'hindi' for Devanagari, 'english' or 'hinglish' for Roman script by the recovery-notice word test, else 'english'.
+
+    texts are the customer's text messages, newest first.
+    """
+    from app.services.customer_pilot_flow import latest_customer_script
+    from app.services.customer_pilot_recovery import roman_language
+    script = latest_customer_script([{'speaker': 'customer', 'text': t} for t in reversed(texts)])
+    return 'hindi' if script == 'devanagari' else roman_language(texts[:3]) if script == 'latin' else 'english'
+
+
+async def customer_language(db, conv):
+    from app.models import Message, MessageType, SenderType
+    return language_of([t or '' for t in await db.scalars(select(Message.content).where(Message.conversation_id == conv.id,
+        Message.sender_type == SenderType.CUSTOMER, Message.message_type == MessageType.TEXT)
+        .order_by(Message.created_at.desc()).limit(6))])
+
+
+async def tap_line_for(db, conv, tier):
+    """The tap limit in the customer's language for a Classic card; no query for any other tier."""
+    return tap_limit_line(tier, await customer_language(db, conv)) if tier == 'classic' else None
+
+
+def reply_carries_terms(reply, quote):
+    """True when the owner brain's own reply states the money terms through server-filled slots."""
+    slots = set(re.findall(r'\{\{([a-z_]+)\}\}', reply or ''))
+    need = {'quote_total', 'quote_upfront'}
+    if quote.balance_paise:
+        need.add('quote_balance')
+    if quote.cod_surcharge_paise:  # a surcharge or a pickup fee is never left out of the terms the customer reads
+        need.add('quote_cod_fee')
+    if quote.pickup_fee_paise:
+        need.add('pickup_fee')
+    return need <= slots
+
+
+def review_payload(run, quote, address, *, native=False, direct=False, ask=None, tap=None, terms_in_ask=False):
+    """Terms block from code. For a direct QR the closing ask may be the owner brain's own words.
+
+    terms_in_ask: the owner brain's reply already carries the terms in the customer's language, so the English
+    block is skipped and that reply is the terms message. The offer marking and the tap line stay either way.
+    """
+    tap_text = f"\n\n{tap}" if tap else ''
+    if terms_in_ask and direct and not address and isinstance(ask, str) and ask.strip():
+        return {'type': 'text', '_payment_offer': str(run.id), 'text': {'body': ask.strip() + tap_text, 'preview_url': False}}
     spec = quote.spec
     service = 'Self-transfer' if spec.service == 'self' else 'Full service'
     design = (product_name(spec) if spec.mx_variant else 'Your customised TapNpay design' if spec.custom and spec.tier == 'tapnpay'
@@ -345,7 +399,8 @@ def review_payload(run, quote, address, *, native=False, direct=False, ask=None)
             + (f" (includes {_inr(quote.pickup_fee_paise)} pickup)" if quote.pickup_fee_paise else "")
             + f"\nBalance: *{_inr(quote.balance_paise)}*"
             + (f" on delivery (includes {_inr(quote.cod_surcharge_paise)} COD charge)." if spec.payment_plan == 'cod' else " once your card is ready, before dispatch." if quote.balance_paise else ".")
-            + f"\nTotal: {_inr(quote.total_paise)} · {service} · {design}")
+            + f"\nTotal: {_inr(quote.total_paise)} · {service} · {design}"
+            + tap_text)
     if address:
         body += (f"\n\nDeliver to: {address.name}, {address.address_line1}, "
                  + (f"{address.address_line2}, " if address.address_line2 else "")
@@ -390,7 +445,8 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote, *, ask=None):
     if cfg.get('payment_mechanism', 'native') == 'native' and not proposal.shipping_address and not cfg.get('native_payment', {}).get('deferred_address_ready'):
         return None, 'The WhatsApp payment setup is being checked. No payment request has been sent.'
     address = None if cfg.get('payment_mechanism') in {'hosted_link', 'direct_upi_qr'} else proposal.shipping_address
-    payload = review_payload(run, quote, address, native=not hosted_enabled(cfg), direct=cfg.get('payment_mechanism') == 'direct_upi_qr', ask=ask)
+    payload = review_payload(run, quote, address, native=not hosted_enabled(cfg), direct=cfg.get('payment_mechanism') == 'direct_upi_qr', ask=ask,
+        tap=await tap_line_for(db, conv, quote.spec.tier), terms_in_ask=isinstance(ask, str) and reply_carries_terms(proposal.reply, quote))
     run.proposal = {**run.proposal, '_payment_offer': {'address': address.model_dump() if address else None, 'quote': quote.spec.model_dump(), 'mechanism': cfg.get('payment_mechanism', 'native')}}
     return payload, None
 

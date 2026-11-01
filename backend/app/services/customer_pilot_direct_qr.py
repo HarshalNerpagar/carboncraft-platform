@@ -53,7 +53,7 @@ def expand(payload):
         '_payment_id': payload['_payment_id'], '_qr_text': True, '_qr_attempt': payload['_qr_attempt']}]
 
 
-def explanation(payment, order, recipient):
+def explanation(payment, order, recipient, tap=None):
     amount = int(payment.amount * 100)
     remaining = int((order.amount - order.total_paid - payment.amount) * 100)
     label = 'Payment' if payment.payment_type == PaymentType.FULL else 'Advance'
@@ -70,13 +70,15 @@ def explanation(payment, order, recipient):
     if remaining:
         timing = 'on delivery' if quote.get('spec', {}).get('payment_plan') == 'cod' else 'once your card is ready, before dispatch'
         text += f'\nRemaining {_inr(remaining)} {timing}.'
+    if tap:
+        text += f'\n\n{tap}'
     text += f'\n\nThe UPI app should show *{recipient}*. Please check the name and amount before paying.'
     text += '\nAfter paying, share the payment screenshot here. Once our team confirms receipt, we’ll send your card and delivery details form.'
     return text
 
 
 async def prepare(db, cfg, conv, session, run, payment, quote):
-    from app.services.customer_pilot_payments import verified_payment_notice
+    from app.services.customer_pilot_payments import verified_payment_notice, tap_line_for
     if not cfg.get('real_payments') or not cfg.get('direct_qr', {}).get('ready'):
         return None, 'The receiving QR needs a setup check. Our team will help with payment.'
     order = await db.scalar(select(Order).where(Order.id == payment.order_id).with_for_update().execution_options(populate_existing=True))
@@ -115,7 +117,7 @@ async def prepare(db, cfg, conv, session, run, payment, quote):
         'qr_history': [*meta.get('qr_history', []), previous][-10:] if previous else meta.get('qr_history', [])}
     return {'type': 'image', 'image': {}, '_direct_qr': True,
         '_payment_id': str(payment.id), '_qr_attempt': attempt,
-        '_qr_explanation': explanation(payment, order, profile['recipient'])}, None
+        '_qr_explanation': explanation(payment, order, profile['recipient'], await tap_line_for(db, conv, quote.spec.tier))}, None
 
 
 async def blocker(db, conv, session, payload, payment, order, expected_state):

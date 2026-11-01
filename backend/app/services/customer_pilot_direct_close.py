@@ -101,6 +101,10 @@ async def validate(db, cfg, conv, session, run, proposal, quote):
                 Run.quote.is_not(None)).limit(1))
             if other and not same_quote_spec(other.quote.get('spec'), quote.spec):
                 return None, 'customer_quoted_other_offer'
+    if quote.spec.tier == 'tapnpay':
+        # Last, so a real terms or consent problem keeps its own reason. About 1 in 10 chips cannot carry TapNpay
+        # and there is no refund rule, so the chip photo comes before any TapNpay money.
+        return None, 'tapnpay_chip_check_first'
     deadline = conv.last_customer_message_at + timedelta(hours=23)
     return {'source': run, 'prepared': {'quote': quote.spec.model_dump(), 'address': None,
             'mechanism': 'direct_upi_qr', 'direct_close': True},

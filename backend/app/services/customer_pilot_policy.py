@@ -48,7 +48,7 @@ _MONEY = re.compile(
 _SLOT = re.compile(r"\{\{([a-z_]+)\}\}")
 PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay", "custom_tapnpay",
     "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
-    "quote_balance", "quote_discount", "quote_cod_fee", "mx_standard_self", "mx_standard_full",
+    "quote_balance", "quote_discount", "quote_cod_fee", "quote_cod_total", "mx_standard_self", "mx_standard_full",
     "mx_premium_self", "mx_premium_full"})
 LINK_SLOTS = {"website": "https://carboncraft.in", "order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
               "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
@@ -488,6 +488,9 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
             "quote_upfront": "pay_now_paise", "quote_balance": "balance_paise",
             "quote_discount": "discount_paise", "quote_cod_fee": "cod_surcharge_paise"}.items():
             values[slot] = _inr(getattr(quote, field))
+        # The same card on COD, so prepaid and COD can be shown side by side while the stored quote stays advance.
+        values["quote_cod_total"] = _inr(compute_quote(QuoteSpec.model_validate(
+            {**quote.spec.model_dump(), "payment_plan": "cod"})).total_paise)
     def replace(match):
         if match[1] not in values:
             raise ValueError("A calculated quote is required for this price")
