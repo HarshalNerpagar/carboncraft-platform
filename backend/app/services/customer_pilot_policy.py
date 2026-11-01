@@ -285,6 +285,13 @@ class Thinking(_StrictModel):
 
     model_config = ConfigDict(json_schema_extra=_schema)
 
+    @field_validator('lessons_applied', mode='before')
+    @classmethod
+    def tidy_lessons(cls, value):
+        # A mis-cited id must never cost the customer a reply: keep what is well formed, at most three.
+        ids = [re.sub(r'[\[\]\s]', '', item) for item in value if isinstance(item, str)] if isinstance(value, list) else []
+        return list(dict.fromkeys(i for i in ids if re.fullmatch(r'[0-9a-z_]{1,40}', i)))[:3]
+
     @field_validator('person', 'blocker', 'decision', 'if_no')
     @classmethod
     def safe_text(cls, value):

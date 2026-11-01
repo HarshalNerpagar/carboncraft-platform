@@ -394,8 +394,8 @@ async def test_lessons_the_model_cites_are_counted_once_and_unknown_ids_are_igno
     assert (await pilot.complete(job, proposal(thinking=cited)))['status'] == 'sent'
     (row,) = await rows()
     assert row.uses == 1 and row.last_used_at is not None
-    with pytest.raises(Exception):
-        policy.Thinking(**(THINKING | {'lessons_applied': ['a', 'b', 'c', 'd']}))
+    messy = THINKING | {'lessons_applied': ['[ab12cd34]', 'X y', 5, 'a', 'b', 'c']}
+    assert policy.Thinking(**messy).lessons_applied == ['ab12cd34', 'a', 'b']  # a mis-cited id never fails the reply
 
 
 # --- admin lifecycle ---------------------------------------------------------------------------
