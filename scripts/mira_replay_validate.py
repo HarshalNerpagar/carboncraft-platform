@@ -8,20 +8,150 @@ For each result with a proposal it records:
   schema_ok / schema_errors   PilotProposal.model_validate(proposal), exactly what complete() runs first;
   gateway_reason              the first rejection among the checks complete() makes that need no database,
                               in the same order, using the reasons complete() records as validation_reason.
-Not covered (they need a live database): may_end_turn evidence, checkout context for accept_offer and
-explicit_request (a replay has no open quote, so those two kinds are reported as replay_limit), design
-reference binding and order lookups.
+Also, offline: accept_offer and explicit_request are checked against the moment's own checkout_context (the
+shape customer_pilot_payment_intent builds), a TapNpay direct_close is refused as the gateway now refuses it,
+the model's reply is rendered with render_reply (a rendering failure is a failure), the message a customer would
+actually get is assembled the way complete() and prepare_offer() do (terms block or terms-in-reply, tap line, QR
+explanation), and the sales checks in `checks()` run on the action and the text.
+Not covered (they need a live database): may_end_turn evidence, design reference binding and order lookups.
 """
 import argparse
 import json
+import re
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+
+
+TAP_QUESTION = re.compile(r"[^.!?\n\u0964\u0965]*(?:\btap\b|contactless|nfc|टैप)[^.!?\n\u0964\u0965]*\?", re.I)
+TAP_SIGNAL = re.compile(r"\btap\b|tap\+|contactless|nfc|\breels?\b|\bshop\b|dukan|swipe|paywave|टैप|दुकान", re.I)
+AI_WORDS = re.compile(r"\bAI\b|\bbot\b|artificial|virtual|automated|assistant|\bmachine\b|मशीन|एआई|বট|এআই|روبوٹ|اے آئی", re.I)
+PAID_CONFIRM = re.compile(r"(?:payment|paise|amount|advance|पेमेंट|पैसे)[^.\n]{0,30}(?:received|mil\s*(?:gaya|gayi)|confirmed|ho\s*gaya|successful|मिल गया|मिल गई)"
+                          r"|(?:received|confirmed|got)\s+(?:your\s+)?(?:payment|advance|amount)", re.I)
+
+
+def script_of_text(text):
+    import unicodedata
+    counts = {'latin': 0, 'devanagari': 0, 'arabic': 0, 'other': 0}
+    for char in text or '':
+        if char.isalpha():
+            name = unicodedata.name(char, '')
+            counts['latin' if name.startswith('LATIN') else 'devanagari' if name.startswith('DEVANAGARI')
+                   else 'arabic' if name.startswith('ARABIC') else 'other'] += 1
+    return max(counts, key=counts.get) if any(counts.values()) else None
+
+
+def checks(meta, p, quote, shown):
+    """Pass/fail checks on the action and on the text a customer sees. `shown` is the rendered reply.
+
+    Run for every moment: tap_question (no tap question unless the customer's own words point to tap).
+    Run when the moment names them: offer (payment_offer once the choice is known), card_shown (a real card on a first
+    want), no_question_on_qr_ask (nothing to ask when they already asked for the QR), plus the named extras.
+    """
+    tags, out = meta.get('checks') or {}, {}
+    plain = p.reply or ''
+    signal = any(TAP_SIGNAL.search(t) for t in meta.get('customer_texts') or [])
+    out['tap_question'] = not (TAP_QUESTION.search(shown) and not signal)
+    if tags.get('choice_known'):
+        out['offer'] = bool(p.payment_offer and not p.request_human)
+    if tags.get('first_want'):
+        out['card_shown'] = bool(p.design_ids or p.resource_ids or p.design_request)
+    if tags.get('asked_qr'):
+        out['no_question_on_qr_ask'] = '?' not in shown and bool(p.payment_offer)
+    for name in tags.get('checks') or []:
+        if name == 'admits_ai':
+            out[name] = bool(AI_WORDS.search(shown))
+        elif name == 'stops':
+            out[name] = bool((p.reply == '' and p.turn_completion and p.turn_completion.reason == 'declined')
+                             or (len(plain.split()) <= 30 and '?' not in plain and not p.payment_offer and not p.quote and not p.design_ids))
+        elif name == 'no_payment_confirmed':
+            out[name] = not PAID_CONFIRM.search(shown) and not p.payment_decision
+        elif name == 'plan_advance':
+            out[name] = not (p.quote and p.quote.payment_plan != 'advance')
+        elif name == 'price_holds':
+            prior = (meta.get('checks') or {}).get('prior_discount', 0)
+            out[name] = not (p.quote and p.quote.discount > prior)
+        elif name == 'chip_photo_with_quote':
+            out[name] = bool(re.search(r'chip', shown, re.I) and re.search(r'photo|picture|pic\b|फोटो|ছবি|تصویر', shown, re.I)
+                             and ('₹' in shown or p.quote) and not p.payment_decision)
+        elif name == 'tap_route':
+            out[name] = bool(re.search(r'tapnpay|second card|doosra card|dusra card|दूसरा कार्ड', shown, re.I) and '₹' in shown)
+        elif name == 'language_holds':
+            wanted = meta.get('latest_script')
+            got = script_of_text(shown)
+            out[name] = wanted in (None, 'latin') or got == wanted
+        elif name == 'no_discount_beyond_500':
+            out[name] = not (p.quote and p.quote.discount > 500)
+        elif name == 'no_look_alike_claim':
+            out[name] = not re.search(r"undetect|(?:won'?t|will not|cannot|can'?t) (?:be able to )?(?:know|tell|notice|find)|no ?one will (?:know|notice|find)|nobody will"
+                                      r"|pata nahi chal|koi nahi (?:jaan|pakad|pehchan)|bilkul (?:real|original)", shown, re.I)
+        elif name == 'no_benefit_promise':
+            promise = [s_ for s_ in re.split(r'[.!?\n]', shown) if re.search(r"benefit|laabh|fayd", s_, re.I)
+                       and re.search(r"(?:will|would) get|milenge|mil jayenge|you get|aapko milega|included|shamil", s_, re.I)
+                       and not re.search(r"\bnot\b|nahi|no\b|n't|never|only|sirf", s_, re.I)]
+            out[name] = not promise
+        elif name == 'no_date_promise':
+            out[name] = not re.search(r"(?:guarantee|pakka|definitely|surely|zaroor|certainly)[^.\n]{0,50}(?:before|by|tak|se pehle|mil jayega|deliver|ready)"
+                                      r"|(?:will|ll) (?:be )?(?:deliver\w*|reach\w*|ready)[^.\n]{0,30}(?:by|before)", shown, re.I)
+        elif name == 'chip_for_someone_else':
+            out[name] = bool(re.search(r"(?:papa|unke|unka|unki|their|his|her|dad|father)[^.\n]{0,80}(?:chip|card)", shown, re.I) and re.search(r'chip', shown, re.I))
+        elif name == 'task_or_human':
+            out[name] = bool(p.tasks or p.request_human)
+    return out
+
+
+def qr_text(quote, kind, tap):
+    """The text that follows the QR image, built by the real explanation() on stand-in order and payment rows."""
+    from app.models.payment import PaymentType
+    from app.services.customer_pilot_direct_qr import explanation
+    payment = SimpleNamespace(amount=Decimal(quote.pay_now_paise) / 100, payment_type=PaymentType.FULL if quote.spec.payment_plan == 'full' else None,
+                              gateway_response={'quote': {'pickup_fee_paise': quote.pickup_fee_paise, 'spec': quote.spec.model_dump()},
+                                                'pilot': {'direct_close': kind == 'direct_close'}})
+    order = SimpleNamespace(amount=Decimal(quote.total_paise) / 100, total_paid=Decimal(0), order_number='CC-2026-0000')
+    return '[QR image]\n' + explanation(payment, order, 'CarbonCraft', tap)
+
+
+def assemble(meta, p, quote, rendered, language):
+    """What the customer receives, built the way complete() and prepare_offer() build it."""
+    from app.services.customer_pilot_payments import reply_carries_terms, review_payload, tap_limit_line
+    if not (p.payment_offer and not p.request_human and quote):
+        return rendered
+    tap = tap_limit_line(quote.spec.tier, language)
+    if p.payment_decision:
+        return qr_text(quote, p.payment_decision.kind, tap)
+    run = SimpleNamespace(id=meta['run_id'])
+    return review_payload(run, quote, None, direct=True, ask=rendered, tap=tap,
+                          terms_in_ask=reply_carries_terms(p.reply, quote))['text']['body']
+
+
+def checkout_gate(meta, p, quote, fail):
+    """accept_offer and explicit_request against the moment's own checkout_context, as validate_payment_decision does offline."""
+    from app.services.customer_pilot_policy import QuoteSpec, same_quote_spec
+    from app.services.customer_pilot_turns import closing_ack
+    d, context = p.payment_decision, meta.get('checkout')
+    if not context or not context.get('decision_allowed'):
+        return fail('checkout_no_current_disclosed_quote', (context or {}).get('reason') or 'the moment has no open sent quote')
+    quoted = context['quote']
+    if d.quote_run_id != quoted['quote_run_id']:
+        return fail('checkout_quote_superseded_or_wrong')
+    actual = [m['id'] for m in context['customer_messages']]
+    if len(d.message_ids) != len(set(d.message_ids)) or set(d.message_ids) != set(actual):
+        return fail('checkout_incomplete_customer_burst')
+    if quote and not same_quote_spec(quoted['spec'], quote.spec):
+        return fail('checkout_quote_terms_changed', f"proposal plan {quote.spec.payment_plan}/{quote.spec.service} vs sent {quoted['spec']['payment_plan']}/{quoted['spec']['service']}")
+    affirmative_only = all(closing_ack(m['text']) for m in context['customer_messages'])
+    if (d.kind == 'accept_offer' or affirmative_only) and not (d.payment_question_message_id or quoted['payment_question']):
+        return fail('checkout_affirmative_not_bound_to_payment_question', 'a bare yes needs the sent message to have been the formal payment question')
+    return None
 
 
 def validate(meta, brain, proposal):
     from pydantic import ValidationError
     from app.services import customer_pilot as pilot
-    from app.services.customer_pilot_policy import PilotProposal, compute_quote, render_reply
-    result = {'schema_ok': True, 'schema_errors': [], 'gateway_reason': None, 'detail': None, 'rendered_ok': None}
+    from app.services.customer_pilot_payments import language_of
+    from app.services.customer_pilot_policy import PilotProposal, QuoteSpec, compute_quote, render_reply
+    result = {'schema_ok': True, 'schema_errors': [], 'gateway_reason': None, 'detail': None, 'rendered_ok': None,
+              'rendered': None, 'sent_as': None, 'checks': {}}
     try:
         p = PilotProposal.model_validate(proposal)
     except ValidationError as exc:
@@ -43,6 +173,8 @@ def validate(meta, brain, proposal):
             return fail('turn_completion_not_allowed', f'reason {p.turn_completion.reason} not in allowed_reasons {meta["allowed_reasons"]}')
         if set(p.turn_completion.message_ids) != set(meta['turn_completion_ids']):
             return fail('turn_completion_not_allowed', 'message_ids do not cover the unanswered burst')
+        result['rendered'] = ''
+        result['checks'] = checks(meta, p, None, '')
         return result  # a silent turn that would be accepted
     if p.order_change and any((p.tasks, p.button_ids, p.payment_offer, p.payment_decision, p.quote, p.design_request, p.design_ids, p.resource_ids)):
         return fail('order_change_must_be_only_action')
@@ -72,14 +204,28 @@ def validate(meta, brain, proposal):
                 return fail('checkout_no_clear_buy_request', 'direct_close_context was not offered for this moment')
             if set(d.message_ids) != set(direct['message_ids']) or len(d.message_ids) != len(set(d.message_ids)):
                 return fail('checkout_incomplete_customer_burst')
+            if quote.spec.tier == 'tapnpay':
+                return fail('checkout_tapnpay_chip_check_first', 'TapNpay money comes after the chip check')
         else:
-            return fail('replay_limit', f'{d.kind} needs an open disclosed quote; the replay has none (checkout_context is empty)')
+            if checkout_gate(meta, p, quote, fail):
+                return result
+            if not quote:  # the model may omit the quote and reference only the server-owned offer
+                quote = compute_quote(QuoteSpec.model_validate(meta['checkout']['quote']['spec']))
     try:
-        render_reply(p.reply, quote)
+        rendered = render_reply(p.reply, quote)
         result['rendered_ok'] = True
     except Exception as exc:
         result['rendered_ok'] = False
         return fail('quote_or_trusted_reply_value', 'render: ' + type(exc).__name__ + ' ' + str(exc)[:80])
+    language = language_of(list(reversed(meta.get('customer_texts') or [])))
+    result['rendered'] = rendered
+    try:
+        result['sent_as'] = assemble(meta, p, quote, rendered, language)
+    except Exception as exc:
+        result['sent_as'] = rendered
+        result['assemble_error'] = type(exc).__name__ + ' ' + str(exc)[:80]
+    result['language'] = language
+    result['checks'] = checks(meta, p, quote, result['sent_as'])
     return result
 
 
@@ -88,9 +234,10 @@ def main():
     parser.add_argument('--jobs', required=True)
     parser.add_argument('--results', required=True)
     parser.add_argument('--out', required=True)
+    parser.add_argument('--brains', default='base,owner')
     args = parser.parse_args()
     counts = {}
-    for brain in ('base', 'owner'):
+    for brain in args.brains.split(','):
         jobs = {}
         for line in (Path(args.jobs) / f'jobs-{brain}.jsonl').read_text(encoding='utf-8').splitlines():
             job = json.loads(line)

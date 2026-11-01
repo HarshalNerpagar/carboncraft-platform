@@ -74,7 +74,7 @@ def load_jobs(paths, only):
     jobs = []
     for path in paths:
         with open(path, encoding='utf-8') as handle:
-            jobs += [json.loads(line) for line in handle if line.strip()]
+            jobs += [json.loads(line) for line in handle if line.strip()]  # a missing jobs-<brain> file is skipped by the caller
     if only:
         jobs = [j for j in jobs if j['_replay']['moment'] in only]
     # Interleave the brains moment by moment so a mid-run stop leaves paired data.
@@ -118,7 +118,7 @@ def main():
     home = Path('/var/lib/carboncraft-pilot')
     cfg = worker.Config(base_url='http://127.0.0.1:8001', token_file=home / 'bridge-token', codex_home=home / '.codex',
                         work_dir=out / 'work', codex_bin=Path('/usr/local/bin/carboncraft-codex'), home=home)
-    jobs = load_jobs([Path(args.jobs) / 'jobs-base.jsonl', Path(args.jobs) / 'jobs-owner.jsonl'],
+    jobs = load_jobs([p for p in (Path(args.jobs) / 'jobs-base.jsonl', Path(args.jobs) / 'jobs-owner.jsonl') if p.exists()],
                      set(args.only.split(',')) if args.only else None)
     done = {}
     for brain in ('base', 'owner'):

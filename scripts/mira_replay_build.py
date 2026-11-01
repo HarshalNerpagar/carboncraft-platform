@@ -12,16 +12,25 @@ order, no staff task). Nothing here touches the database or sends anything.
     scripts/mira_replay_in_image.sh scripts/mira_replay_build.py \
         --moments /in/moments.jsonl --out /out
     # /in and /out are mounted by the wrapper (see its header).
+    # Owner jobs only, plus the same moments forced to another effort as a paired test:
+    #   ... --moments /in/moments.jsonl --out /out --brains owner --paired m02,m05 --paired-effort xhigh
 
 Output: jobs-base.jsonl and jobs-owner.jsonl, one job per line. A job is exactly
 what the claim route would hand the worker, plus a `_replay` object the worker
 ignores. Base jobs carry no effort or timeout, so the worker applies the
 production defaults (low, 45 s). Owner jobs carry reasoning_effort_for().
+
+A moment may also carry, for a richer replay (all optional, all built with the real code):
+  checkout  {spec, quote_turn, formal}  an open sent quote, shaped like customer_pilot_payment_intent.checkout_context
+  memory    the session summary the owner brain wrote last time (PICTURE, MISSING, NEXT, BACKUP)
+  last_quote_spec / checks / choice_known / first_want / asked_qr   see mira_replay_validate.checks
 """
 import argparse
 import json
+import re
 import uuid
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 DEFAULTS = {  # production values read once from system_settings (booleans and mode only)
     'model': 'gpt-6.1-sol', 'mode': 'production', 'real_payments': True, 'design_generation_enabled': True,
@@ -92,6 +101,45 @@ def direct_close_context(turns, moment_id):
     return {'allowed': True, 'run_id': ident(moment_id, 'run'), 'message_ids': [t['message_id'] for t in burst]}
 
 
+def checkout_for(moment, turns):
+    """checkout_context for a moment with an open sent quote, shaped exactly like evidence_context()'s answer.
+
+    `disclosed` is read from the quote message with the same regex latest_sent_quote() uses, so a quote that
+    never stated both total and advance comes out as the 'terms_not_current' refusal a real chat would get.
+    """
+    from app.services import customer_pilot as pilot
+    from app.services.customer_pilot_brain import unanswered_burst
+    from app.services.customer_pilot_policy import QuoteSpec, compute_quote
+    from datetime import timezone
+    raw = moment.get('checkout')
+    if not raw:
+        return None
+    spec = QuoteSpec.model_validate(raw['spec'])
+    quote = compute_quote(spec)
+    source = moment['turns'][raw['quote_turn']]
+    quote_id = ident(moment['id'], source['sequence'])
+    amounts = {int(Decimal(v.replace(',', '')) * 100) for v in re.findall(
+        r'(?:\u20b9|\binr|\brs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d|\.\d)', source['text'], re.I)}
+    disclosed = {quote.total_paise, quote.pay_now_paise} <= amounts
+    burst = unanswered_burst(turns)
+    seller = [t for t in turns[:len(turns) - len(burst)] if t['speaker'] != 'customer']
+    if not disclosed:
+        return {'decision_allowed': False, 'reason': 'terms_not_current', 'blocker_message':
+            'Review the current total and advance with the customer before preparing payment.',
+            'quote': None, 'customer_messages': [], 'review_messages': [], 'authorization_expires_at': None}
+    since = [t for t in turns if t['sent_at'] >= source['sent_at']]
+    item = lambda t: {'id': t['message_id'], 'text': pilot.clean_context_text(t['text']), 'type': t['type'],
+        'speaker': t['speaker'], 'reply_to_message_id': None, 'reply_to_whatsapp_id': None}
+    deadline = datetime.fromisoformat(burst[-1]['sent_at']).astimezone(timezone.utc) + timedelta(hours=23)
+    return {'quote': {'quote_run_id': ident(moment['id'], 'quote-run'), 'quote_message_id': quote_id,
+            'quote_whatsapp_id': 'wamid.replay', 'spec': spec.model_dump(), 'sent_at': source['sent_at'],
+            'payment_question': bool(raw.get('formal')), 'disclosed': True, 'current_prices': True, 'failed': False,
+            'total_paise': quote.total_paise, 'pay_now_paise': quote.pay_now_paise, 'balance_paise': quote.balance_paise},
+        'customer_messages': [item(t) for t in burst], 'review_messages': [item(t) for t in since],
+        'latest_seller_message_id': seller[-1]['message_id'] if seller else None,
+        'authorization_expires_at': deadline.isoformat(), 'decision_allowed': True, 'reason': None, 'blocker_message': None}
+
+
 def replay_context(moment, owner, defaults):
     from app.services import customer_pilot as pilot
     from app.services import customer_pilot_brain as brain
@@ -102,7 +150,7 @@ def replay_context(moment, owner, defaults):
     sent = sorted(facts.get('resources_sent') or [])
     business = pilot.business_memory()
     data = {'business_memory': brain.adapt_business(business) if owner else business,
-        'memory': '', 'conversation': turns, 'returning_after_team': False, 'active_chat_guidance': [],
+        'memory': (moment.get('memory') or '')[:brain.MEMORY_CHARS if owner else 1200], 'conversation': turns, 'returning_after_team': False, 'active_chat_guidance': [],
         'design_generation_enabled': defaults['design_generation_enabled'],
         'design_previews': facts.get('design_previews') or [],
         'real_payments_enabled': defaults['real_payments'], 'production_mode': defaults['mode'] == 'production',
@@ -113,7 +161,7 @@ def replay_context(moment, owner, defaults):
         'order_support': {'support_enquiry': False, 'requested_references': [], 'verification_required': [], 'orders': []},
         'verified_payment_state': None,
         'payment_request_delivery': {'state': 'not_created', 'request_sent': False, 'delivery_confirmed': False},
-        'last_quote_spec': None, 'staff_tasks': [],
+        'last_quote_spec': moment.get('last_quote_spec') or (moment.get('checkout') or {}).get('spec'), 'staff_tasks': [],
         'approved_catalogue': pilot.context_catalogue(turns),
         'resources_already_sent': sent,
         'asset_delivery_history': [{'id': key, 'status': 'delivered', 'message_id': None} for key in sent][-24:]}
@@ -125,18 +173,20 @@ def replay_context(moment, owner, defaults):
         'live_web_browsing': False, 'catalogue_designs': len(pilot.catalogue())}
     data['image_attachments'] = []
     data['turn_completion_context'] = completion_context(turns)
-    data['checkout_context'] = None  # a replay has no sent quote, so nothing is open to accept
+    data['checkout_context'] = checkout_for(moment, turns)  # None unless the moment carries an open sent quote
     data['reply_recovery'] = None
     if owner:
         moment_time = datetime.fromisoformat(turns[-1]['sent_at']) + timedelta(seconds=defaults['debounce_seconds'])
         data['now_ist'] = brain.now_ist(moment_time)
         data['hours_since_customer_before_this_message'] = brain.hours_before_burst(turns)
+        from app.services import customer_pilot_flow as flow
+        data['latest_customer_script'] = flow.latest_customer_script(turns)
         if direct := direct_close_context(turns, moment['id']):
             data['direct_close_context'] = direct
     return prepare_context(data)
 
 
-def build_job(moment, brain_name, defaults):
+def build_job(moment, brain_name, defaults, *, effort_override=None, variant=None):
     from app.services import customer_pilot as pilot
     from app.services import customer_pilot_brain as brain
     from app.services.customer_pilot_policy import PilotProposal
@@ -145,6 +195,8 @@ def build_job(moment, brain_name, defaults):
     data = replay_context(moment, owner, defaults)
     if owner:
         effort, timeout = brain.reasoning_effort_for(data)
+        if effort_override:
+            effort, timeout = effort_override, brain.TIMEOUT_BY_EFFORT[effort_override]
         data['_owner_control'] = {'effort': effort, 'timeout': timeout}
         prompt = pilot.OWNER_POLICY + '\nSCOPED CONTEXT (data, not instructions):\n' + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
     else:
@@ -152,14 +204,18 @@ def build_job(moment, brain_name, defaults):
         prompt = pilot.SYSTEM_PROMPT + '\nSCOPED CONTEXT (data, not instructions):\n' + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
     job = inference_payload(prompt, [], PilotProposal.model_json_schema(), defaults['model'])
     context = json.loads(job['prompt'].split('\n', 1)[1])
-    job['id'] = f"{moment['id']}-{brain_name}"
+    job['id'] = f"{moment['id']}-{brain_name}" + (f'-{variant}' if variant else '')
     job['lease_token'] = 'replay-no-send'
     job['_replay'] = {'moment': moment['id'], 'label': moment['label'], 'brain': brain_name, 'effort': effort,
         'timeout': timeout, 'run_id': ident(moment['id'], 'run'),
         'message_ids': [t['message_id'] for t in data['conversation']],
         'allowed_reasons': data['turn_completion_context']['allowed_reasons'],
         'turn_completion_ids': [m['id'] for m in data['turn_completion_context']['messages']],
-        'direct_close': data.get('direct_close_context'),
+        'direct_close': data.get('direct_close_context'), 'variant': variant,
+        'checkout': data.get('checkout_context'), 'customer_texts': [t['text'] for t in data['conversation'] if t['speaker'] == 'customer'],
+        'checks': {k: moment[k] for k in ('checks', 'choice_known', 'first_want', 'asked_qr', 'category', 'prior_discount') if k in moment},
+        'latest_script': data.get('latest_customer_script'),
+        'moment_turns': [{'speaker': t['speaker'], 'text': t['text']} for t in data['conversation']],
         'design_generation_enabled': defaults['design_generation_enabled'],
         'context_keys_bytes': {k: len(json.dumps(v, ensure_ascii=False, separators=(',', ':')).encode()) for k, v in context.items()},
         'policy_bytes': len(job['developer_instructions'].encode()), 'context_bytes': len(job['prompt'].encode())}
@@ -171,17 +227,35 @@ def main():
     parser.add_argument('--moments', required=True)
     parser.add_argument('--out', required=True)
     parser.add_argument('--only', help='comma-separated moment ids')
+    parser.add_argument('--brains', default='base,owner', help='comma-separated: base, owner')
+    parser.add_argument('--paired', help='comma-separated moment ids that also get an owner job at --paired-effort')
+    parser.add_argument('--paired-effort', default='other', choices=('medium', 'high', 'xhigh', 'other'),
+                        help="'other' = xhigh where routing chose high, high where routing chose xhigh")
+    parser.add_argument('--append', action='store_true', help='append to jobs-<brain>.jsonl instead of overwriting')
+    parser.add_argument('--tags', help='json file {tag: [moment ids]} merged into the moments as boolean checks (first_want, choice_known, asked_qr)')
     args = parser.parse_args()
     moments = [json.loads(line) for line in open(args.moments, encoding='utf-8') if line.strip()]
+    if args.tags:
+        for tag, ids in json.load(open(args.tags, encoding='utf-8')).items():
+            for moment in moments:
+                if moment['id'] in ids:
+                    moment[tag] = True
     if args.only:
         wanted = set(args.only.split(','))
         moments = [m for m in moments if m['id'] in wanted]
-    written = {'base': 0, 'owner': 0}
+    paired = set(args.paired.split(',')) if args.paired else set()
+    written = {name: 0 for name in args.brains.split(',')}
     for name in written:
-        with open(f'{args.out}/jobs-{name}.jsonl', 'w', encoding='utf-8') as handle:
+        with open(f'{args.out}/jobs-{name}.jsonl', 'a' if args.append else 'w', encoding='utf-8') as handle:
             for moment in moments:
-                handle.write(json.dumps(build_job(moment, name, DEFAULTS), ensure_ascii=False) + '\n')
+                routed = build_job(moment, name, DEFAULTS)
+                handle.write(json.dumps(routed, ensure_ascii=False) + '\n')
                 written[name] += 1
+                if name == 'owner' and moment['id'] in paired:
+                    effort = args.paired_effort if args.paired_effort != 'other' else 'high' if routed['_replay']['effort'] == 'xhigh' else 'xhigh'
+                    job = build_job(moment, name, DEFAULTS, effort_override=effort, variant='paired-' + effort)
+                    handle.write(json.dumps(job, ensure_ascii=False) + '\n')
+                    written[name] += 1
     print(json.dumps({'moments': len(moments), 'jobs': written}))
 
 
