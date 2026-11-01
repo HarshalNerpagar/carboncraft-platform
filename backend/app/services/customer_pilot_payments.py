@@ -245,10 +245,14 @@ async def apply_verified_order_workflow(db, payment, order, conversation):
         from app.services.order_pickup_workflow import sync_order
         await sync_order(db, order)
         pickup = metadata.get('quote', {}).get('pickup_fee_paise', 0)
-        db.add(PilotTask(session_id=UUID(binding['session_id']), run_id=UUID(binding['quote_run_id']),
-            kind='order_ready', title='Paid order: ' + order.order_number,
-            summary='Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
-                + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''), status='open'))
+        # Staff-path advances carry no quote run; attach the task to the newest run.
+        run_id = binding.get('quote_run_id') or await db.scalar(select(Run.id)
+            .where(Run.session_id == UUID(binding['session_id'])).order_by(Run.created_at.desc()).limit(1))
+        if run_id:
+            db.add(PilotTask(session_id=UUID(binding['session_id']), run_id=UUID(str(run_id)),
+                kind='order_ready', title='Paid order: ' + order.order_number,
+                summary='Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
+                    + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''), status='open'))
         conversation.needs_attention = True
 
 

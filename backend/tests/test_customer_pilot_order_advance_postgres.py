@@ -97,3 +97,54 @@ async def test_reviewed_order_action_sends_image_then_text_once(pilot,monkeypatc
   await execute(db,cid,actor,UUID(entry['id']))
   assert len(pilot.sent)==2
   assert await db.scalar(select(func.count()).select_from(Payment).where(Payment.order_id==oid))==1
+
+
+async def test_staff_advance_without_quote_run_gets_confirmation_and_order_task(pilot,monkeypatch):
+ """Staff-path payment binding has no quote_run_id: verification must still send the confirmation and open the task."""
+ from types import SimpleNamespace as NS
+ import importlib
+ from app.models.customer_pilot import PilotRun,PilotTask
+ from app.services import order_payment_continuation as flow
+ from app.services.payment_service import PaymentService
+ from app.services import customer_pilot_receipt_notification as receipt,order_confirmation_delivery as delivery
+ from app.websocket.manager import connection_manager
+ cid,actor,oid=await make_order(pilot,monkeypatch)
+ async def materialize(db,payload,client):
+  return {**payload,'image':{'id':'synthetic-qr-image'}}
+ monkeypatch.setattr(qr,'materialize',materialize)
+ monkeypatch.setattr(receipt,'claim_details_template',AsyncMock(return_value='synthetic-form-claim'))
+ monkeypatch.setattr(delivery,'register_card_details_message',AsyncMock())
+ monkeypatch.setattr(connection_manager,'send_to_conversation_subscribers',AsyncMock())
+ monkeypatch.setattr(connection_manager,'broadcast_to_all',AsyncMock())
+ async def handle_response(response): return response.json()
+ monkeypatch.setattr(importlib.import_module('app.integrations.whatsapp_client'),'whatsapp_client_for',
+  lambda ch:NS(base_url='https://invalid.test',_get_headers=lambda:{},_handle_response=handle_response))
+ async with async_session_maker() as db:
+  entry=await staff.create(db,cid,actor,'draft','Send the saved order advance QR.',uuid4().hex)
+  job=await staff.claim(db)
+  order=await db.get(Order,oid)
+  action={'kind':'send_advance_request','order_number':order.order_number,'amount_paise':None,'order_terms':None,'payment_method':None}
+  assert await staff.complete(db,UUID(job['id']),job['lease_token'],{
+   'answer':'Prepare the existing order advance.','draft':'','next_actions':[],
+   'action_request':action,'payment_decision':None})=={'status':'ready'}
+  from app.services.customer_pilot_staff_actions import execute
+  assert (await execute(db,cid,actor,UUID(entry['id'])))['status']=='completed'
+ await pilot.incoming(cid,'Payment sent')
+ async with async_session_maker() as db:
+  payment=await db.scalar(select(Payment).where(Payment.order_id==oid))
+  pid,sid=payment.id,payment.gateway_response['pilot']['session_id']
+  assert 'quote_run_id' not in payment.gateway_response['pilot']
+  runs=list(await db.scalars(select(PilotRun).where(PilotRun.session_id==UUID(sid)).order_by(PilotRun.created_at.desc())))
+  assert len(runs)>=2 and runs[0].created_at>runs[-1].created_at
+  newest=runs[0].id
+ sent_before=len(pilot.sent)
+ async with async_session_maker() as db: await PaymentService(db).verify_payment(pid,actor.id)
+ async with async_session_maker() as db: await flow.process(db,pid)
+ assert [p['type'] for p in pilot.sent[sent_before:]]==['text','template']
+ assert 'Payment verified' in pilot.sent[sent_before]['text']['body']
+ async with async_session_maker() as db:
+  payment=await db.get(Payment,pid)
+  assert payment.gateway_response[flow.KEY]['status']=='complete' and payment.gateway_response[flow.KEY]['workflow_prepared'] is True
+  tasks=list(await db.scalars(select(PilotTask).where(PilotTask.session_id==UUID(sid),PilotTask.kind=='order_ready')))
+  assert [(t.status,t.run_id) for t in tasks]==[('open',newest)]
+  assert (await db.get(Conversation,cid)).needs_attention is True
