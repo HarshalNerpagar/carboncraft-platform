@@ -43,12 +43,17 @@ def lessons():
     return rows
 
 
-def prepare_context(data):
+def prepare_context(data, owner=False):
     """Select guidance only, never determine intent, permissions or effects.
 
     Existing fixed business facts and the full current conversation stay intact.
     Replaces the all-turn heuristic list with at most three reviewed lessons.
     """
+    if owner:
+        # The owner brain carries every lesson in its developer message, so nothing is picked by keyword or sent twice.
+        business = dict(data.get('business_memory') or {})
+        business.pop('customer_understanding', None)
+        return {**data, 'business_memory': business, 'reviewed_sales_lessons': {'version': VERSION, 'lessons': []}}
     customer_turns = [r for r in data.get('conversation', []) if r.get('speaker') == 'customer'][-4:]
     text = ' '.join(str(r.get('text', '')) for r in customer_turns).lower()[:6000]
     signals = set()
@@ -78,9 +83,14 @@ def prepare_context(data):
             'reviewed_sales_lessons': {'version': VERSION, 'lessons': selected}}
 
 
-def next_due(started_at, completed_at):
+def cadence_days(state):
+    days = (state or {}).get('cadence_days')
+    return days if type(days) is int and 1 <= days <= 30 else None
+
+
+def next_due(started_at, completed_at, days=None):
     started_at, completed_at = utc(started_at), utc(completed_at)
-    interval = 3 if completed_at + timedelta(days=3) <= started_at + timedelta(days=14) else 7
+    interval = days or (3 if completed_at + timedelta(days=3) <= started_at + timedelta(days=14) else 7)
     return completed_at + timedelta(days=interval)
 
 
@@ -95,7 +105,9 @@ def review_view(cfg):
     history = [{'id': item['id'], 'window_start': item['window_start'], 'window_end': item['window_end'],
         'analysis': public_view(item.get('analysis'))} for item in (state.get('history') or [])[:REPORT_HISTORY - 1]
         if item.get('scope') == {'brand_id': str(cfg.get('brand_id')), 'channel_id': str(cfg.get('channel_id'))}]
-    return {'enabled': state.get('enabled') is True, 'cadence': 'Every 3 days for 2 weeks, then weekly',
+    days = cadence_days(state)
+    return {'enabled': state.get('enabled') is True, 'cadence': (f'Every {days} day{"s" if days > 1 else ""}' if days
+                else 'Every 3 days for 2 weeks, then weekly'),
             'next_due_at': state.get('next_due_at'), 'started_at': state.get('started_at'),
             'runtime_version': VERSION, 'last_review': last, 'analysis_history': history,
             'automatic_publication': False, 'model_calls_per_collection': 0,
@@ -257,7 +269,7 @@ async def run_due(db, *, at=None):
         return None
     scope = {'brand_id': str(cfg['brand_id']), 'channel_id': str(cfg['channel_id'])}
     if state.get('scope') and state['scope'] != scope:
-        state = {'enabled': True}
+        state = {'enabled': True, **{k: state[k] for k in ('cadence_days',) if k in state}}
     if state.get('next_due_at') and utc(state['next_due_at']) > at:
         return None
     started = utc(state.get('started_at') or at)
@@ -269,7 +281,7 @@ async def run_due(db, *, at=None):
     report['coverage']['older_history_omitted'] = requested_start < start
     history = ([state['last_review']] if state.get('last_review') else []) + list(state.get('history') or [])
     state.update(scope=scope, started_at=started.isoformat(), cursor_at=at.isoformat(),
-                 next_due_at=next_due(started, at).isoformat(), last_review=report, history=history[:REPORT_HISTORY - 1])
+                 next_due_at=next_due(started, at, cadence_days(state)).isoformat(), last_review=report, history=history[:REPORT_HISTORY - 1])
     settings.customer_pilot = {**cfg, 'learning_review': state}
     await db.commit()
     return report

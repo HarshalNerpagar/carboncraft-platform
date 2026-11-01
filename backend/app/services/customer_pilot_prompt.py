@@ -83,6 +83,7 @@ def inference_payload(prompt, images, schema, model):
     policy, raw = prompt.split(CONTEXT_MARKER, 1)
     context = json.loads(raw)
     control = context.pop('_owner_control', None)
+    taught = context.pop('_owner_lessons', None)
     business = context.pop('business_memory')
     # Business memory is reviewed, versioned repository content. It is never
     # customer/session memory, which stays entirely in the user data message.
@@ -101,11 +102,20 @@ def inference_payload(prompt, images, schema, model):
         from app.services.customer_pilot_brain import VERSION as BRAIN_VERSION, situational_kinds
         extra = ''.join('\n' + pilot.OWNER_SITUATIONAL[kind] for kind in situational_kinds(context)
                         if kind in pilot.OWNER_SITUATIONAL)
-        developer = head + fit_business_facts(head, business, tail + extra) + tail + extra
+        block, version = '', 'none'
+        if taught:
+            # What the owner taught goes after the facts and links, before situational sections, in the room
+            # the whole developer message has left. It is the first thing to shrink; policy and facts are not.
+            from app.services.customer_pilot_lessons import fit
+            full = json.dumps(business, ensure_ascii=False, separators=(',', ':'))
+            room = DEVELOPER_BYTE_BUDGET - len((head + full + tail + extra).encode('utf-8')) - 1
+            block, version = fit(taught, room)
+            block = '\n' + block if block else ''
+        developer = head + fit_business_facts(head, business, tail + block + extra) + tail + block + extra
         return {'prompt': CONTEXT_MARKER + json.dumps(context, ensure_ascii=False, separators=(',', ':')),
             'developer_instructions': developer, 'prompt_version': BRAIN_VERSION,
             'images': images, 'schema': compact_schema(schema), 'model': model,
-            'reasoning_effort': control['effort'], 'timeout_seconds': control['timeout']}
+            'reasoning_effort': control['effort'], 'timeout_seconds': control['timeout'], 'lessons_version': version}
     developer = head + fit_business_facts(head, business, tail, budget=BASE_BYTE_BUDGET, cap=BASE_BYTE_CAP) + tail
     return {'prompt': CONTEXT_MARKER + json.dumps(context, ensure_ascii=False, separators=(',', ':')),
         'developer_instructions': developer, 'prompt_version': VERSION,
