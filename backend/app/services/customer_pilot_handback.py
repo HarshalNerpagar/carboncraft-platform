@@ -240,10 +240,13 @@ async def manual_start(db, conv, session, cfg, token, *, actor_id=None, now_at=N
     prior = current.get('manual_send') or {}
     if prior.get('token') == str(token):
         return False  # Completed, rejected and ambiguous attempts are idempotent too.
-    if prior.get('status') in {'sending', 'unknown'}:
-        raise HTTPException(409, 'Another manual send is in progress or needs delivery review.')
-    if await _dispatch_state(db, session, at):
-        raise HTTPException(409, 'Another customer message is sending or needs delivery review.')
+    # A teammate's new message is not a replay of an uncertain send. Only a send
+    # really in flight holds the composer; uncertainty still keeps Mira out.
+    expires = moment(prior.get('expires_at'))
+    if prior.get('status') == 'sending' and (not expires or expires > at):
+        raise HTTPException(409, 'Another manual send is in progress. Try again in a moment.')
+    if await _dispatch_state(db, session, at) == 'busy':
+        raise HTTPException(409, 'Another customer message is sending. Try again in a moment.')
     await takeover(db, conv, session, cfg, actor_id=actor_id, reason='manual_send', now_at=at)
     current = state(session)
     latest = await _latest_customer(db, conv)

@@ -200,8 +200,11 @@ function ChatPanel({
       setMessageInput('');
       setReplyToMessage(null); // Clear reply state after sending
       onMessageSent?.();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to send message:', error);
+      const detail = error?.response?.data?.detail;
+      const msg = typeof detail === 'string' ? detail : (detail?.message ?? 'Please try again.');
+      alert('Could not send message: ' + msg);
     }
   }, [messageInput, selectedConversationId, sendMessageMutation, replyToMessage, composerBlockedReason, onMessageSent, draftKey]);
 

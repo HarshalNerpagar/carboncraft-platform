@@ -4,6 +4,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.core.database import async_session_maker
@@ -418,3 +419,58 @@ async def test_live_dispatch_defers_handback_without_creating_permanent_pause(pi
         await db.commit()
         assert (await db.get(Session, sid)).owner == 'pilot'
         assert not await db.scalar(select(Run.id).where(Run.session_id == sid, Run.status == 'queued'))
+
+
+async def test_old_unknown_outbound_does_not_stop_a_human_reply_or_free_mira(pilot):
+    cid, sid, mid = await prepare_chat(pilot)
+    at = hb.utcnow()
+    async with async_session_maker() as db:
+        conv, session = await lock(db, sid)
+        run = await db.scalar(select(Run).where(Run.message_id == mid))
+        db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=0, payload={'type': 'text'}, status='unknown'))
+        await hb.block(db, conv, session, pilot.cfg, reason='outbound_unknown', now_at=at)
+        await db.flush()
+        assert await hb.manual_start(db, conv, session, pilot.cfg, 'human', now_at=at)
+        assert hb.mode(session) == 'blocked' and session.owner == 'human'
+        assert not await hb.resume(db, conv, session, pilot.cfg, now_at=at)
+        assert not await db.scalar(select(Run.id).where(Run.session_id == sid, Run.status == 'queued'))
+
+
+async def test_unknown_manual_reservation_does_not_stop_the_next_human_reply(pilot):
+    cid, sid, mid = await prepare_chat(pilot)
+    at = hb.utcnow()
+    async with async_session_maker() as db:
+        conv, session = await lock(db, sid)
+        assert await hb.manual_start(db, conv, session, pilot.cfg, 'first', now_at=at)
+        assert await hb.manual_finish(db, conv, session, pilot.cfg, 'first', 'unknown', now_at=at)
+        assert await hb.manual_start(db, conv, session, pilot.cfg, 'second', now_at=at + timedelta(minutes=1))
+        assert hb.mode(session) == 'blocked'
+
+
+async def test_live_provider_attempt_still_refuses_a_second_send(pilot):
+    cid, sid, mid = await prepare_chat(pilot)
+    at = hb.utcnow()
+    async with async_session_maker() as db:
+        conv, session = await lock(db, sid)
+        run = await db.scalar(select(Run).where(Run.message_id == mid))
+        run.status, run.leased_until = 'sending', at + timedelta(minutes=4)
+        db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=0, payload={'type': 'text'}, status='attempting'))
+        await db.flush()
+        with pytest.raises(HTTPException) as refused:
+            await hb.manual_start(db, conv, session, pilot.cfg, 'human', now_at=at)
+        assert refused.value.status_code == 409
+
+
+async def test_sending_reservation_refuses_until_it_expires(pilot):
+    cid, sid, mid = await prepare_chat(pilot)
+    at = hb.utcnow()
+    async with async_session_maker() as db:
+        conv, session = await lock(db, sid)
+        await hb.block(db, conv, session, pilot.cfg, reason='runtime_unavailable', now_at=at)
+        assert await hb.manual_start(db, conv, session, pilot.cfg, 'first', now_at=at)
+        with pytest.raises(HTTPException) as refused:
+            await hb.manual_start(db, conv, session, pilot.cfg, 'second', now_at=at + timedelta(seconds=1))
+        assert refused.value.status_code == 409
+        expires = hb.moment(session.handback_state['manual_send']['expires_at'])
+        assert await hb.manual_start(db, conv, session, pilot.cfg, 'second', now_at=expires + timedelta(seconds=1))
+        assert hb.mode(session) == 'blocked'
