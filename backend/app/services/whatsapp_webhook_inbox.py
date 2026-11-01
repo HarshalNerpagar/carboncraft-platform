@@ -40,6 +40,46 @@ async def mark_rejected(receipt_id):
         await db.commit()
 
 
+def inbound_summary(body):
+    """Counts and message types only. No sender, id or text ever leaves the stored payload."""
+    types = []
+    for entry in (body.get("entry") or []) if isinstance(body, dict) else []:
+        for change in (entry.get("changes") or []) if isinstance(entry, dict) else []:
+            value = change.get("value") if isinstance(change, dict) else None
+            for message in (value.get("messages") or []) if isinstance(value, dict) else []:
+                types.append(str(message.get("type"))[:20] if isinstance(message, dict) else "unknown")
+    return types
+
+
+async def alert_unreadable(receipt_id, body, *, code="WA_INBOUND_REJECTED", reason="payload_validation", fields=None):
+    """A customer message reached us but could not be read: raise one admin-visible, retryable owed item.
+
+    The stored payload stays in the inbox for reviewed recovery. The log line and the row carry the receipt id,
+    the message count and types, and field names only: never a phone number, a message id or customer text.
+    Never raises: the 4xx/200 Meta gets must not depend on it.
+    """
+    types = inbound_summary(body)
+    if not types:
+        return False
+    try:
+        from app.models.error_log import ErrorLog
+        async with async_session_maker() as db:
+            if not (await db.execute(select(ErrorLog.id).where(ErrorLog.correlation_id == receipt_id,
+                    ErrorLog.error_code == code).limit(1))).first():
+                db.add(ErrorLog(operation="whatsapp_inbound", error_type=reason[:100], error_code=code,
+                    correlation_id=receipt_id, retry_able=True,
+                    error_message="A customer WhatsApp message could not be read. The payload is kept in the inbox; "
+                                  "someone needs to answer this customer and the schema needs repair.",
+                    context_data={"message_count": len(types), "types": types[:10], "fields": (fields or [])[:10]}))
+                await db.commit()
+        logger.error("WhatsApp customer message unreadable", receipt_id=receipt_id, code=code,
+                     message_count=len(types), types=types[:10])
+        return True
+    except Exception as exc:
+        logger.error("WhatsApp unreadable-message alert failed", receipt_id=receipt_id, error_type=type(exc).__name__)
+        return False
+
+
 async def accept(receipt_id):
     # A redelivery after a schema repair can revive its rejected receipt.
     async with async_session_maker() as db:

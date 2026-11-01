@@ -253,6 +253,11 @@ async def test_message_burst_waits_then_uses_latest_revision(pilot):
         runs = (await db.execute(select(Run).join(Session).where(Session.conversation_id == cid))).scalars().all()
         for run in runs: run.created_at = live.now() - timedelta(seconds=7)
         await db.commit()
+    assert await pilot.claim() is None  # a short line inside a burst waits the longer 12 s (D2)
+    async with async_session_maker() as db:
+        for run in (await db.execute(select(Run).join(Session).where(Session.conversation_id == cid))).scalars().all():
+            run.created_at = live.now() - timedelta(seconds=13)
+        await db.commit()
     job = await pilot.claim()
     assert job and "Custom card" in job["prompt"] and "Price?" in job["prompt"]
 

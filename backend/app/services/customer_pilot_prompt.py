@@ -79,6 +79,30 @@ def fit_business_facts(head, business, tail, *, budget=DEVELOPER_BYTE_BUDGET, ca
     return encoded(facts)
 
 
+DESIGN_INDEX_HEADER = '\nDESIGN NAME INDEX (design_name_index: design_id to name for the whole catalogue; use it to recognise catalogue designs in customer pictures before calling them custom):\n'
+
+
+def design_index_block(context, fixed_bytes):
+    """Owner brain: the catalogue's id-to-name list as a stable, cacheable developer block.
+
+    Whole index when it fits beside the policy and facts under the byte budget (it does today, with 12,000 bytes
+    still free for lessons); otherwise only the names of the designs already shortlisted for this turn. The lessons
+    block, which is the first thing to shrink, keeps whatever room is left.
+    """
+    from app.services import customer_pilot as pilot
+    names = {item['id']: item['name'] for item in pilot.catalogue()}
+    if not names:
+        return ''
+    full = DESIGN_INDEX_HEADER + json.dumps(names, ensure_ascii=False, separators=(',', ':'))
+    if fixed_bytes + len(full.encode('utf-8')) <= DEVELOPER_BYTE_BUDGET:
+        return full
+    shortlisted = {item.get('id') for item in context.get('approved_catalogue') or [] if isinstance(item, dict)}
+    kept = {key: value for key, value in names.items() if key in shortlisted}
+    logger.warning('customer_pilot_design_index_shortlisted', fixed_bytes=fixed_bytes,
+                   budget=DEVELOPER_BYTE_BUDGET, kept=len(kept), of=len(names))
+    return DESIGN_INDEX_HEADER + json.dumps(kept, ensure_ascii=False, separators=(',', ':')) if kept else ''
+
+
 def inference_payload(prompt, images, schema, model):
     policy, raw = prompt.split(CONTEXT_MARKER, 1)
     context = json.loads(raw)
@@ -103,6 +127,11 @@ def inference_payload(prompt, images, schema, model):
         extra = ''.join('\n' + pilot.OWNER_SITUATIONAL[kind] for kind in situational_kinds(context)
                         if kind in pilot.OWNER_SITUATIONAL)
         block, version = '', 'none'
+        full_facts = json.dumps(business, ensure_ascii=False, separators=(',', ':'))
+        # The index sits after the facts and links, before lessons and situational blocks, so it joins the cached prefix.
+        index = design_index_block(context, len((head + full_facts + tail).encode('utf-8')))
+        context.pop('design_name_index', None)
+        tail += index
         if taught:
             # What the owner taught goes after the facts and links, before situational sections, in the room
             # the whole developer message has left. It is the first thing to shrink; policy and facts are not.

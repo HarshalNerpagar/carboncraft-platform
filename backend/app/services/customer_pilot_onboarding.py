@@ -56,9 +56,12 @@ async def enqueue_intro(db, cfg, session):
     # A prior cancelled/failed intro must not be automatically replayed.
     if await db.scalar(select(Run.id).where(Run.message_id == info['guide_message_id'])):
         return
+    from app.services.customer_pilot_flow import first_burst_is_real
+    # A customer who has already asked something real is answered at once; only a bare hello waits out the hold.
+    due_at = pilot.now() if await first_burst_is_real(db, cfg, session) else info['due_at']
     db.add(Run(id=uuid4(), session_id=session.id, message_id=info['guide_message_id'],
         revision=session.revision, status='queued', proposal={'_onboarding_intro': True,
-            '_onboarding_due_at': info['due_at'].isoformat()}))
+            '_onboarding_due_at': due_at.isoformat()}))
 
 
 async def recover(db, cfg):
@@ -90,7 +93,8 @@ async def prepare(db, cfg, conv, session, run):
     if not info['enabled'] or not info['first_reply']:
         return False
     if info['guide_sent_at']:
-        if pilot.now() < info['due_at']:
+        from app.services.customer_pilot_flow import first_burst_is_real
+        if pilot.now() < info['due_at'] and not await first_burst_is_real(db, cfg, session):
             # Persist scheduling data so waiting introductions cannot monopolize
             # the oldest candidate page on subsequent polls.
             run.proposal = {**(run.proposal or {}), '_onboarding_due_at': info['due_at'].isoformat()}

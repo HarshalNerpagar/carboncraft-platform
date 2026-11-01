@@ -39,7 +39,7 @@ def test_build_derives_owner_policy_and_situational_sections_from_base():
     owner, situational = live.OWNER_POLICY, live.OWNER_SITUATIONAL
     assert owner.startswith(brain.OWNER_HEAD) and 'DIRECT CLOSE' in owner
     assert live.SYSTEM_PROMPT.startswith(brain.BASE_HEAD) and 'DIRECT CLOSE' not in live.SYSTEM_PROMPT
-    assert set(situational) == {'order', 'followup'}
+    assert set(situational) == {'order', 'followup', 'preview'}
     assert 'ORDER SUPPORT:' in situational['order'] and 'FOLLOW-UP:' in situational['followup']
     assert 'ORDER SUPPORT:' not in owner and 'FOLLOW-UP:' not in owner
     for old, _ in brain.REWRITES:

@@ -107,6 +107,9 @@ async def attempt_active(db, identifier, token):
         active = active and session.status == 'active' and session.owner == 'pilot'
     else:
         active = active and run.revision == session.revision and await pilot.run_owner_allowed(db, cfg, conv, session, run)
+        if active:
+            from app.services import customer_pilot_typing as pilot_typing
+            pilot_typing.start(run.id)  # refresh at most every 20 s while this run is active; fire and forget
     return {'active': bool(active)}
 
 

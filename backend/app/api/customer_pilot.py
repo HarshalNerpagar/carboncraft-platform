@@ -101,7 +101,11 @@ async def claim(db=Depends(worker_db)):
         return {"job": await issue_attempt(db, proof, kind='payment_proof')}
     job = await pilot.claim(db)
     if job:
-        return {"job": await issue_attempt(db, job)}
+        issued = await issue_attempt(db, job)
+        if issued and issued.get('reasoning_effort'):
+            from app.services import customer_pilot_typing as pilot_typing
+            pilot_typing.start(issued['id'])  # owner brain only; fire and forget, never affects the turn
+        return {"job": issued}
     job = await collaboration.claim(db)
     if job:
         return {"job": await issue_attempt(db, job, kind='staff')}

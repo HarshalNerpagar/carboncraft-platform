@@ -133,7 +133,7 @@ def thanks_only(text):
         r'(?:(?:thanks|thank you|thankyou|shukriya|dhanyawad|so much|sir|maam|ma\x27am|madam)\s*)+', value))
 
 
-async def completion_context(db, session, run):
+async def completion_state(db, session, run):
     """Bind a semantic end-of-turn decision to all unhandled inbound messages.
 
     No spelling whitelist determines whether a customer is finished. The model
@@ -149,11 +149,11 @@ async def completion_context(db, session, run):
     from app.services.customer_pilot_policy import redact_sensitive_text
     blocked = {'messages': [], 'allowed_reasons': []}
     if not run or run.session_id != session.id:
-        return blocked
+        return blocked, None
     trigger = await db.get(Message, run.message_id)
     if (not trigger or trigger.sender_type != SenderType.CUSTOMER
         or trigger.conversation_id != session.conversation_id):
-        return blocked
+        return blocked, None
     cfg = await pilot.config(db)
     scope_start = pilot.context_start(cfg, session)
     latest = await db.scalar(select(Message).where(Message.conversation_id == session.conversation_id,
@@ -162,7 +162,7 @@ async def completion_context(db, session, run):
         .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
     if (not latest or not latest.whatsapp_message_id
         or (latest.failed_at and not (latest.delivered_at or latest.read_at))):
-        return blocked
+        return blocked, None
     sent = (await db.execute(select(PilotRun, PilotOutbound)
         .join(PilotOutbound, PilotOutbound.run_id == PilotRun.id)
         .where(PilotRun.session_id == session.id, PilotOutbound.status == 'sent',
@@ -200,7 +200,7 @@ async def completion_context(db, session, run):
             # Unattributed automation is not evidence that a teammate answered
             # the customer. A provider-accepted, attributed manual answer is:
             # use that exact message below rather than an older Mira reply.
-            return blocked
+            return blocked, None
     cutoff = max(latest.created_at, session.last_reply_at or latest.created_at, scope_start)
     ended_at = await db.scalar(select(Message.created_at).join(PilotRun, PilotRun.message_id == Message.id)
         .where(PilotRun.session_id == session.id, PilotRun.status == 'no_reply',
@@ -212,14 +212,14 @@ async def completion_context(db, session, run):
         Message.sender_type == SenderType.CUSTOMER, Message.created_at > cutoff,
         Message.created_at <= trigger.created_at).order_by(Message.created_at, Message.id).limit(31)))
     if not messages or len(messages) > 30 or trigger.id not in {m.id for m in messages}:
-        return blocked
+        return blocked, None
     result = {'messages': [{'id': str(m.id), 'text': redact_sensitive_text(m.content or '')[:1200]} for m in messages],
         'allowed_reasons': []}
     if any(m.message_type != MessageType.TEXT or not (m.content or '').strip()
         # WhatsApp inbound timestamps have second precision, unlike local sends.
         or (m.provider_sent_at and m.provider_sent_at < latest.created_at.replace(microsecond=0))
         or semantic_action_required(m.content) for m in messages):
-        return result
+        return result, None
     for message in messages:
         if not message.reply_to_message_id and not message.reply_to_whatsapp_id:
             continue
@@ -228,7 +228,7 @@ async def completion_context(db, session, run):
         quotes_latest = (not message.reply_to_message_id or message.reply_to_message_id == latest.id) and (
             not message.reply_to_whatsapp_id or message.reply_to_whatsapp_id == latest.whatsapp_message_id)
         if not quotes_latest or payment_acceptance(message.content):
-            return result
+            return result, None
     # A yes after a question/offer is an answer requiring action, not a closing
     # acknowledgement. Explicitly deferring or declining can end that exchange.
     reasons = ['customer_will_return', 'declined']
@@ -245,16 +245,29 @@ async def completion_context(db, session, run):
         or payload.get('_payment_id')
         or (staff_entry and staff_entry.kind == 'design')
         or staff_result.get('design_request')
-        or (staff_result.get('action_request') or {}).get('kind') == 'send_advance_request')
+        or (staff_result.get('action_request') or {}).get('kind') == 'send_advance_request'
+        # An open preview is an open offer even after a later text: the owner brain answers an ok to it.
+        or (await _open_preview_for_owner(db, cfg, session, scope_start)))
     gratitude = all(thanks_only(m.content) for m in messages)
     if pending_approval and not gratitude and all(closing_ack(m.content) or re.fullmatch(
         r'(?:done|approved|confirmed|perfect|looks good|go ahead|this one)[.!🙏👍😊✨\s]*',
         m.content.strip(), re.I) for m in messages):
-        return result
+        return result, {"pending_approval": pending_approval}
     if not question_or_offer and (not pending_approval or gratitude):
         reasons.insert(0, 'acknowledgement')
     result['allowed_reasons'] = reasons
-    return result
+    return result, {"pending_approval": pending_approval}
+
+
+async def _open_preview_for_owner(db, cfg, session, since):
+    from app.services import customer_pilot_brain as brain
+    from app.services.customer_pilot_flow import open_preview
+    return brain.brain_for(cfg, session.conversation_id) == 'owner' and await open_preview(db, session, since)
+
+
+async def completion_context(db, session, run):
+    """The end-of-turn contract the model and the gateway share; see completion_state."""
+    return (await completion_state(db, session, run))[0]
 
 
 def actionable_text(text):

@@ -22,8 +22,8 @@ async def test_closing_ack_silent_without_changing_last_reply_or_sending(pilot):
     async with async_session_maker() as db:
         before = (await db.scalar(select(Session).where(Session.conversation_id == cid))).last_reply_at
     await pilot.incoming(cid, 'Oky thank you so much')
-    result = await finish(pilot, await pilot.claim(), proposal(reply=''))
-    assert result['status'] == 'no_reply' and len(pilot.sent) == count
+    assert await pilot.claim() is None  # a bare thanks is finished as silence without the model (D2)
+    assert len(pilot.sent) == count
     async with async_session_maker() as db:
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
         assert session.last_reply_at == before and session.owner == 'pilot'
