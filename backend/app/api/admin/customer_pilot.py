@@ -333,6 +333,18 @@ async def stuck(db=Depends(get_db)):
     return await stuck_snapshot(db, await pilot.config(db))
 
 
+class NotDelivered(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=400)
+
+
+@router.post("/outbound/{outbound_id}/mark-not-delivered")
+async def mark_not_delivered(outbound_id: UUID, body: NotDelivered, db=Depends(get_db), agent=Depends(require_admin)):
+    """An uncertain send with no provider id never reached WhatsApp. One audited action clears it."""
+    from app.services.customer_pilot_recovery import mark_not_delivered as clear
+    return await clear(db, outbound_id, agent, safe_text(body.reason.strip()))
+
+
 @router.get("/lessons")
 async def list_lessons(db=Depends(get_db)):
     return await lessons.listing(db)

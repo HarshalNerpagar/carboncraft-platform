@@ -673,7 +673,8 @@ async def test_meta_rejection_retains_safe_fields_without_echoed_secrets_or_retr
         'message': 'beneficiaries is required. Customer Example Name +919876543210 test@example.invalid',
         'error_data': {'details': 'Invalid parameters access_token=EAAsyntheticPrivateToken https://private.invalid/secret cvv=123'},
         'fbtrace_id': 'private-trace-value'}}
-    assert (await pilot.complete(job))['status'] == 'unknown'
+    # A 4xx with an error body is Meta refusing the message: known-unsent, not uncertain, and no pause.
+    assert (await pilot.complete(job))['status'] == 'failed'
     count = len(pilot.sent)
     async with async_session_maker() as db:
         run = await db.get(Run, UUID(job['id']))
@@ -681,9 +682,9 @@ async def test_meta_rejection_retains_safe_fields_without_echoed_secrets_or_retr
         assert diagnostic == {'http_status': 400, 'code': 100, 'error_subcode': 2494018,
             'type': 'OAuthException', 'fields': ['beneficiaries', 'parameters'], 'reason': 'required_field_missing'}
         out = await db.scalar(select(Outbound).where(Outbound.run_id == run.id))
-        assert out.payload['_provider_error'] == diagnostic and out.status == 'unknown'
+        assert out.payload['_provider_error'] == diagnostic and out.status == 'rejected'
         session = await db.get(Session, run.session_id)
-        assert session.owner == 'human' and session.status == 'paused'
+        assert session.owner == 'pilot' and session.status == 'active'
         await live.dispatch(db, run.id)
     assert len(pilot.sent) == count
 

@@ -42,15 +42,17 @@ async def test_rejected_preparation_does_not_disable_future_customer_turns(pilot
     assert (await pilot.complete(job, proposal(reply='Visit https://unapproved.test')))['status'] == 'retry_queued'
     await retry_due(job); again = await pilot.claim()
     assert 'unapproved_reply_link' in again['prompt']
-    assert (await pilot.complete(again, proposal(reply='Visit https://unapproved.test')))['status'] == 'failed'
+    # The second refusal ends in the one fixed recovery line, never silence.
+    assert (await pilot.complete(again, proposal(reply='Visit https://unapproved.test')))['status'] == 'sent'
     async with async_session_maker() as db:
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
         assert (session.owner, session.status, session.last_error) == ('pilot', 'active', None)
         assert await db.scalar(select(Task.id).where(Task.session_id == session.id, Task.status == 'open'))
-    assert not pilot.sent
+    from app.services.customer_pilot_recovery import RECOVERY_NOTICE
+    assert [m['text']['body'] for m in pilot.sent] == [RECOVERY_NOTICE['hinglish']]
     await pilot.incoming(cid, 'Please tell me'); fresh = await pilot.claim()
     assert (await pilot.complete(fresh, proposal(reply='Hamari website: {{website}}')))['status'] == 'sent'
-    assert len(pilot.sent) == 1
+    assert len(pilot.sent) == 2
 
 async def test_continue_retries_only_unsent_preparation(pilot):
     cid, actor, sid, rid = await legacy_failure(pilot)

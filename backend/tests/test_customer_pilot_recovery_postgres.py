@@ -196,8 +196,11 @@ async def test_old_queued_turn_has_one_retry_for_its_fresh_inference_attempt(pil
     await retry_due(job);again=await pilot.claim()
     assert again['id']==job['id'] and again['lease_token']!=job['lease_token']
     # Queue-age tolerance cannot grant a second recovery attempt.
-    assert (await fail(again,error))['status']=='failed'
-    assert pilot.sent==[] and await pilot.claim() is None
+    # A rejected answer now ends in one fixed customer line (never silence); other failures still send nothing.
+    from app.services.customer_pilot_recovery import RECOVERY_NOTICE
+    assert (await fail(again,error))['status']==('sent' if error=='invalid_proposal' else 'failed')
+    assert [m['text']['body'] for m in pilot.sent]==([RECOVERY_NOTICE['english']] if error=='invalid_proposal' else [])
+    assert await pilot.claim() is None
     async with async_session_maker() as db:
         session=await db.scalar(select(Session).where(Session.conversation_id==cid))
         expected = ('pilot', 'active') if error == 'invalid_proposal' else ('human', 'paused')

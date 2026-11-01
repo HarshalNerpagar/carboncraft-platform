@@ -1027,7 +1027,7 @@ async def dispatch(db, rid):
         # Keep existing brand credentials, but don't start a new integration on
         # the shared adapter's expired v18 endpoint. v21 supports text/images.
         messages_url = client.base_url.replace("https://graph.facebook.com/v18.0/", "https://graph.facebook.com/v21.0/") + "/messages"
-        message_attempted = False
+        message_attempted = definite_rejection = False
         try:
             from app.services.customer_pilot_media import materialize
             if row.payload.get("_direct_qr"):
@@ -1049,6 +1049,8 @@ async def dispatch(db, rid):
                 diagnostic = safe_meta_error(result, response.status_code)
                 row.payload = {**row.payload, '_provider_error': diagnostic}
                 run.proposal = {**(run.proposal or {}), '_provider_error': diagnostic}
+                # A 4xx with an error body is Meta refusing the message: it was not delivered.
+                definite_rejection = 400 <= response.status_code < 500 and isinstance(result, dict) and isinstance(result.get('error'), dict)
                 raise RuntimeError("Provider rejected or failed request")
             provider_id = result["messages"][0]["id"]
             if not isinstance(provider_id, str) or not provider_id:
@@ -1059,13 +1061,20 @@ async def dispatch(db, rid):
                 await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == 'pending').values(status='cancelled'))
                 await db.commit()
                 return
-            if row.payload.get('_direct_qr') and not message_attempted:
-                # File rendering/media upload cannot deliver a customer message.
-                # Preserve a known-unsent result so a new request can recover.
-                row.status, run.status, run.error = 'rejected', 'failed', 'qr_media_failed_before_send'
+            if definite_rejection or (not message_attempted and not row.payload.get('_hosted_payment')):
+                # Nothing reached Meta (rendering, media upload) or Meta refused the message with a 4xx
+                # body: the customer got nothing, so this is a known-unsent result, not an uncertain one.
+                # Link creation (_hosted_payment) stays uncertain. Never retried; a new request recovers.
+                row.status, run.status = 'rejected', 'failed'
+                run.error = ('provider_rejected' if definite_rejection else
+                    'qr_media_failed_before_send' if row.payload.get('_direct_qr') else 'send_failed_before_send')
                 await mark_dispatch(db, row.payload, 'rejected')
                 conv.needs_attention = True
                 await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == 'pending').values(status='cancelled'))
+                from app.services.customer_pilot_tasks import record_task
+                await record_task(db, session, run, kind='other', title='Reply could not be delivered',
+                    summary='A reply to the customer was rejected before delivery (' + run.error + '). Nothing was retried. '
+                        'Read the chat and answer the customer.')
                 await db.commit()
                 return
             row.status, run.status, run.error = "unknown", "unknown", "provider_result_unknown"

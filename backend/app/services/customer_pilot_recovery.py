@@ -5,11 +5,24 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from app.models import Message, MessageType, SenderType
 from app.models.customer_pilot import PilotOutbound, PilotTask, PilotDesignJob, PilotRun
 
 RETRYABLE = frozenset({'invalid_proposal', 'model_timeout', 'model_connection',
     'model_failed', 'model_start_failed', 'model_output_invalid', 'model_output_too_large'})
 RETRY_DELAY_SECONDS = 8
+# The one fixed line a customer gets when Mira's answer failed twice. No money, no promised time,
+# no mention of a retry or of the team. Founder wording: change it here, both variants.
+RECOVERY_NOTICE = {
+    'hinglish': 'Ji, ek chhoti si dikkat aa gayi. Main dobara dekh rahi hoon, aap apna sawaal yahin rakhiye.',
+    'english': 'Sorry, something went wrong on my side. I am looking at it again, please keep your question here.'}
+# Words that mark Roman-script Hindi. A chat with none of them and real English words is English.
+HINGLISH = re.compile(r"\b(?:hai|hain|hoga|hogi|kya|kyu|kyun|kaise|kaisa|kab|kahan|kitna|kitne|nahi|nahin|haan|ji|"
+    r"aap|apka|aapka|mera|mujhe|mujhko|hum|humko|chahiye|chahie|karo|karna|karni|kar|bhej|bhejo|bata|batao|batana|"
+    r"dikha|dikhao|dena|diya|liya|lena|raha|rahi|rahe|wala|wali|abhi|phir|lekin|aur|toh|mein|se|ko|ka|ki|ke|"
+    r"accha|achha|theek|thik|bhai)\b", re.I)
+ENGLISH = re.compile(r"\b(?:the|is|are|my|you|your|what|how|price|order|card|please|can|want|need|send|payment|"
+    r"design|when|where|do|does|this|that|with|for|and|i)\b", re.I)
 
 
 async def clean_failed_reply(db, run):
@@ -109,6 +122,7 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     if not previous.get('_followup_v2'):
         session.last_error = code
     run.latency_ms = (metrics or {}).get('elapsed_ms')
+    notice = False
     if retry:
         run.status, run.lease_token, run.leased_until = 'queued', None, None
         run.proposal = {**run.proposal,
@@ -119,9 +133,51 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     else:
         # Rejected preparation has no uncertain provider effects. Keep the
         # unanswered turn visible without disabling every future conversation.
-        await handoff(db, conv, session, run, code, pause=not (code == 'invalid_proposal' and clean))
+        notice = code == 'invalid_proposal' and clean
+        await handoff(db, conv, session, run, code, pause=not notice)
+        if notice:
+            await queue_notice(db, session, run)
     await db.commit()
+    if notice:
+        await pilot.dispatch(db, run.id)  # Normal outbox and guards; the run ends 'sent' or 'cancelled'.
+        return {'status': run.status}
     return {'status': 'retry_queued' if retry else run.status}
+
+
+async def notice_language(db, session):
+    """English only when the customer's recent messages are plainly English; Hinglish otherwise."""
+    texts = list(await db.scalars(select(Message.content).where(Message.conversation_id == session.conversation_id,
+        Message.sender_type == SenderType.CUSTOMER, Message.message_type == MessageType.TEXT)
+        .order_by(Message.created_at.desc()).limit(3)))
+    joined = ' '.join(t or '' for t in texts)
+    return 'english' if len(ENGLISH.findall(joined)) >= 2 and not HINGLISH.search(joined) else 'hinglish'
+
+
+async def queue_notice(db, session, run):
+    """One fixed line through the normal outbox. The run keeps its customer message, so the
+    `_source` marker keeps the turn unanswered for rescue and `clean_failed_reply`."""
+    from app.services import customer_pilot as pilot
+    body = RECOVERY_NOTICE[await notice_language(db, session)]
+    run.revision = session.revision  # handoff advanced the session; this is still the current turn
+    run.proposal = {**(run.proposal or {}), '_source': 'recovery_notice', 'reply': body,
+        'rendered_reply': body, 'request_human': False}
+    run.status, run.leased_until = 'sending', pilot.now() + timedelta(seconds=180)
+    db.add(PilotOutbound(id=uuid4(), run_id=run.id, ordinal=0, status='pending', payload=pilot.reply_payload(body, [])))
+
+
+# What to change next time, by why the last answer was refused. Plain, private, never shown to the customer.
+INSTRUCTIONS = {
+    'proposal_schema': 'Return the complete JSON schema with every required field and the right types.',
+    'turn_completion_not_allowed': 'Silence is not allowed this turn. Write a short, useful reply or take the needed action.',
+    'turn_completion_with_reply': 'A reply and turn_completion cannot be combined. Write the reply and set turn_completion=null.',
+    'unknown_design': 'Use only design ids from the supplied catalogue, or no design.',
+    'quote_or_trusted_reply_value': 'Use only the trusted price placeholders and a valid quote, or no quote.',
+    'design_generation_unavailable': 'Do not request a design preview now. Answer in text.',
+    'design_reference_invalid': 'Use only message ids that appear in the conversation as design references, or none.',
+    'order_change_must_be_only_action': 'An order change must be the only action. Remove every other action.',
+    'payment_decision_must_be_only_action': 'A payment decision must be the only action. Remove every other action.'}
+CHECKOUT_INSTRUCTION = ('Do not use payment_decision or payment_offer this turn. Answer the customer\'s latest message '
+    'in plain text only, with no payment decision, so they get a reply.')
 
 
 def feedback(run):
@@ -129,6 +185,46 @@ def feedback(run):
     if not history:
         return None
     last = history[-1]
-    return {'attempt': 2, 'previous_error': last['code'],
-        'validation_reason': last.get('metrics', {}).get('validation_reason'),
-        'validation_errors': last.get('metrics', {}).get('validation_errors', [])}
+    reason = last.get('metrics', {}).get('validation_reason')
+    instruction = (CHECKOUT_INSTRUCTION if str(reason or '').startswith('checkout_') else INSTRUCTIONS.get(reason))
+    return {'attempt': 2, 'previous_error': last['code'], 'validation_reason': reason,
+        'validation_errors': last.get('metrics', {}).get('validation_errors', []),
+        **({'instruction': instruction} if instruction else {})}
+
+
+async def mark_not_delivered(db, outbound_id, actor, reason):
+    """Clear an uncertain send that cannot have been delivered, with an audit event and an owed item.
+
+    Only `unknown` rows with no provider id qualify: a delivered message always gets a provider id
+    and a messages row in dispatch, so a row with neither was never accepted by WhatsApp. The
+    customer's turn is not lost: it becomes an owed item for the team. Never sends or retries.
+    """
+    from fastapi import HTTPException
+    from app.models.customer_pilot import PilotControlEvent
+    from app.services import customer_pilot as pilot
+    from app.services import customer_pilot_handback as handback
+    from app.services.customer_pilot_tasks import record_task
+    row = await db.get(PilotOutbound, outbound_id)
+    run = await db.get(PilotRun, row.run_id) if row else None
+    if not row or not run:
+        raise HTTPException(404, 'Outbound row not found')
+    conv, session = await pilot.lock_session(db, run.session_id)
+    row = await db.get(PilotOutbound, outbound_id, populate_existing=True)
+    run = await db.get(PilotRun, run.id, populate_existing=True)
+    if row.status != 'unknown' or row.provider_id:
+        raise HTTPException(409, 'Only an unknown send with no WhatsApp message id can be marked not delivered')
+    row.status = 'rejected'
+    from app.services.customer_pilot_payments import mark_dispatch
+    await mark_dispatch(db, row.payload, 'rejected')  # Payment rows always go through here.
+    if run.status == 'unknown':
+        run.status, run.error = 'failed', 'marked_not_delivered'
+    mode = handback.mode(session)
+    db.add(PilotControlEvent(id=uuid4(), conversation_id=conv.id, session_id=session.id, actor_id=actor.id,
+        message_id=run.message_id, from_mode=mode, to_mode=mode, reason='outbound_marked_not_delivered',
+        version=int((session.handback_state or {}).get('version', 0)), details={
+            'outbound_id': str(row.id), 'run_id': str(run.id), 'note': reason[:400]}))
+    await record_task(db, session, run, kind='other', title='Reply could not be delivered',
+        summary='A staff member confirmed a reply never reached WhatsApp. Read the chat and answer the customer.')
+    conv.needs_attention = True
+    await db.commit()
+    return {'status': 'rejected', 'run_status': run.status}
