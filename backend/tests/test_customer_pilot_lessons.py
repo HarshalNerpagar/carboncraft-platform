@@ -206,10 +206,21 @@ async def teach(pilot, actor, lesson):
         await db.commit()
         entry = await staff.create(db, cid, actor, 'draft', 'Mira, ask what number they had in mind when they say costly.', uuid4().hex)
         job = await staff.claim(db)
-        assert job['id'] == entry['id']
+        while job and job['id'] != entry['id']:  # work left queued by an earlier test is not ours
+            job = await staff.claim(db)
+        assert job
         reply = {'answer': 'Noted. For this chat I would ask what they had in mind.', 'draft': '', 'next_actions': [], 'lesson': lesson}
         assert await staff.complete(db, UUID(job['id']), job['lease_token'], reply) == {'status': 'ready'}
         return cid, UUID(entry['id'])
+
+
+async def claim_mine(pilot, cid):
+    """The next customer job for this chat, skipping any left queued in the shared test database."""
+    while job := await pilot.claim():
+        async with async_session_maker() as db:
+            run = await db.get(Run, UUID(job['id']))
+            if (await db.get(Session, run.session_id)).conversation_id == cid:
+                return job
 
 
 async def rows():
@@ -309,7 +320,7 @@ async def test_owner_brain_carries_live_lessons_in_a_stable_block_and_only_live_
         await db.commit()
         await lessons.retire(db, UUID(old['id']), lessons.Retirement(reason='not true any more'), founder)
         await add(db, founder, 'Third founder guidance, the newest of all.')
-    claimed = await pilot.claim()
+    claimed = await claim_mine(pilot, cid)
     text, job = await developer(cid)
     block = text[text.index(HEADER):]
     ids = [r.split(']')[0][3:] for r in block.splitlines()[1:]]
@@ -357,7 +368,7 @@ async def test_a_retired_lesson_leaves_the_next_prompt_and_the_cache_lasts_a_min
 async def test_base_brain_keeps_its_keyword_lessons_and_never_sees_the_block(pilot, clean, monkeypatch):
     cid = await arrange(pilot, monkeypatch, owner=False)
     await pilot.incoming(cid, 'Amex centurion ka design chahiye')
-    job = await pilot.claim()
+    job = await claim_mine(pilot, cid)
     async with async_session_maker() as db:
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
         before = await live.prompt_for(db, session)
@@ -388,7 +399,7 @@ async def test_lessons_the_model_cites_are_counted_once_and_unknown_ids_are_igno
     assert 'lessons_applied' in schema['required'] and 'default' not in schema['properties']['lessons_applied']
     assert policy.Thinking(**THINKING).lessons_applied == []  # an older worker may omit it
     await pilot.incoming(cid, 'Army me hu, kuch alag chahiye')
-    job = await pilot.claim()
+    job = await claim_mine(pilot, cid)
     assert short in job['developer_instructions']
     cited = THINKING | {'lessons_applied': [short, 'deadbeef', 'amex_meaning']}
     assert (await pilot.complete(job, proposal(thinking=cited)))['status'] == 'sent'
