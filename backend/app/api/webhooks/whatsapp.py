@@ -136,6 +136,7 @@ async def receive_webhook(
         if not isinstance(exc, ValidationError):
             raise HTTPException(status_code=503, detail="Webhook storage unavailable")
         await inbox.mark_rejected(receipt_id)
+        await inbox.alert_unreadable(receipt_id, body, fields=[".".join(str(p) for p in e["loc"]) for e in exc.errors(include_input=False)])
         logger.error("Failed to validate webhook payload", receipt_id=receipt_id,
                      fields=[list(e["loc"]) for e in exc.errors(include_input=False)])
         raise HTTPException(status_code=422, detail="Invalid webhook payload")
@@ -196,6 +197,13 @@ async def process_incoming_messages(
         logger.info(f"=== PROCESSING MESSAGE {i+1}/{len(message_pairs)} ===")
 
         try:
+            if not message.from_:
+                # A business-scoped id with no phone: no customer, chat or reply is created for it (fail-closed).
+                # Counting it as failed keeps the payload in the inbox through its bounded retries, and the existing
+                # exhausted-retries ErrorLog row (WA_INBOUND_EXHAUSTED) then asks a person to look. No customer text is logged.
+                logger.error("Inbound message has no phone number; kept in the inbox for review", message_type=message.type)
+                failed_count += 1
+                continue
             # Get sender's phone number and name
             phone = message.from_
             contact_name = payload.get_contact_name(phone)

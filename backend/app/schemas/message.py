@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.message import MessageType, SenderType
 
@@ -79,7 +79,8 @@ class WhatsAppContact(BaseModel):
     """WhatsApp contact information."""
 
     profile: Optional[WhatsAppProfile] = None  # Optional - Meta sometimes sends contacts without profile
-    wa_id: str = Field(description="WhatsApp ID (phone number)")
+    wa_id: Optional[str] = Field(None, description="WhatsApp ID (phone number); absent for a business-scoped id")
+    user_id: Optional[str] = Field(None, description="Business-scoped user id, when Meta sends one")
 
 
 class WhatsAppTextMessage(BaseModel):
@@ -199,7 +200,10 @@ class WhatsAppReferral(BaseModel):
 class WhatsAppMessage(BaseModel):
     """Individual WhatsApp message from webhook."""
 
-    from_: str = Field(alias="from", description="Sender phone number")
+    # Meta may send only a business-scoped user id (BSUID) instead of a phone number. Accept it so the
+    # envelope validates and the message is kept; nothing is created or sent for a sender with no phone.
+    from_: Optional[str] = Field(None, alias="from", description="Sender phone number")
+    from_user_id: Optional[str] = Field(None, description="Business-scoped sender id, when no phone is given")
     id: str = Field(description="Message ID")
     timestamp: str
     type: str = Field(description="Message type: text, image, audio, reaction, etc.")
@@ -224,6 +228,12 @@ class WhatsAppMessage(BaseModel):
         # Unknown payloads still become a visible review message; one malformed
         # optional reply must not reject every message in the webhook envelope.
         return value if isinstance(value, dict) else None
+
+    @model_validator(mode="after")
+    def sender_identity_required(self):
+        if not (self.from_ or self.from_user_id):
+            raise ValueError("message has no sender identity")
+        return self
 
     model_config = {"populate_by_name": True}
 

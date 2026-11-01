@@ -42,13 +42,44 @@ async def owned_orders(db, conv):
     return list(await db.scalars(select(Order).where(Order.customer_id==conv.customer_id,
         Order.brand_id==conv.brand_id,Order.status.notin_(CLOSED)).order_by(Order.created_at.desc()).limit(12)))
 
+async def receipt_context(db,conv,session,message):
+    """No order on file yet: still capture an image sent soon after a QR or a paid claim. It can only become needs_link."""
+    from app.services import customer_pilot_flow as flow
+    at=message.created_at or pilot.now()
+    return bool(await flow.qr_sent_recently(db,session.id,at,flow.PAID_CLAIM_WINDOW_MINUTES)
+        or await flow.recent_paid_claim(db,conv.id,at,flow.PAID_CLAIM_WINDOW_MINUTES,message.content or ''))
+
+async def review_unread_claim(db,job):
+    """A paid claim beside an image that is not a receipt, on a chat with a payment still pending: a person looks.
+
+    Opens a payment_review owed item only. It is not sent to the approver, and nothing is credited or confirmed.
+    """
+    from app.models.payment import TransactionStatus
+    from app.models.customer_pilot import PilotRun
+    from app.services import customer_pilot_flow as flow
+    from app.services.customer_pilot_payments import prior_payment
+    from app.services.customer_pilot_tasks import record_task
+    conv=await db.get(Conversation,job.conversation_id);message=await db.get(Message,job.message_id)
+    payment=await prior_payment(db,conv) if conv else None
+    if (not payment or payment.status!=TransactionStatus.PENDING or payment.verified_at or not message
+        or not await flow.recent_paid_claim(db,conv.id,message.created_at,flow.NOT_RECEIPT_CLAIM_WINDOW_MINUTES,message.content or '')):
+        return
+    run=await db.scalar(select(PilotRun).where(PilotRun.session_id==job.session_id).order_by(PilotRun.created_at.desc()).limit(1))
+    if run:
+        await record_task(db,await db.get(PilotSession,job.session_id),run,kind='payment_review',
+            title='Check payment claim: image was not read as a receipt',
+            summary='The customer says they paid, but the image they sent was not read as a payment receipt, and the advance is still unconfirmed. '
+                    'Look at the original chat image. No payment was verified or credited.')
+
 async def enqueue(db,conv,session,message,cfg):
     if (cfg.get('mode')!='production' or cfg.get('payment_proof_capture_enabled',True) is not True
         or str(conv.brand_id)!=cfg.get('brand_id') or str(conv.channel_id)!=cfg.get('channel_id')
         or message.sender_type!=SenderType.CUSTOMER or message.message_type not in {MessageType.IMAGE,MessageType.DOCUMENT}
         or not message.media_url or (message.message_type==MessageType.DOCUMENT
             and Path(message.media_url).suffix.lower() not in {'.jpg','.jpeg','.png','.webp'})
-        or not await owned_orders(db,conv)):
+        ):
+        return False
+    if not await owned_orders(db,conv) and not await receipt_context(db,conv,session,message):
         return False
     if await db.scalar(select(Capture.id).where(Capture.message_id==message.id)):return True
     await db.execute(insert(Capture).values(id=uuid4(),session_id=session.id,conversation_id=conv.id,
@@ -169,7 +200,9 @@ async def complete(db,identifier,token,raw,model):
         reading=ProofReading.model_validate(raw)
         if str(reading.source_message_id)!=str(job.message_id):raise ValueError('receipt_source_not_supplied')
         job.reading=reading.model_dump(mode='json')
-        if reading.status=='not_receipt':job.status='not_receipt'
+        if reading.status=='not_receipt':
+            job.status='not_receipt'
+            await review_unread_claim(db,job)
         else:
             conv=await db.get(Conversation,job.conversation_id);message=await db.get(Message,job.message_id)
             order=await bind_order(db,conv,message)
