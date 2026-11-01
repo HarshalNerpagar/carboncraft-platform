@@ -91,12 +91,36 @@ export interface PilotLearningAnalysis {
     summary: string;
     findings: { category: 'strength' | 'conversation' | 'knowledge_gap' | 'capability_gap' | 'runtime' | 'uncertain';
       case_aliases: string[]; diagnosis: string; evidence: string }[];
-    lesson_candidates: { case_aliases: string[]; lesson: string; applies_when: string; counterexample: string; evaluation_scenario: string }[];
+    // Reports saved before the 3-lesson format carry applies_when instead of situation, stages and evidence.
+    lesson_candidates: { case_aliases: string[]; lesson: string; situation?: string; applies_when?: string; stages?: string[]; evidence?: string; counterexample: string; evaluation_scenario: string }[];
     questions: { case_aliases: string[]; question: string }[];
     limitations: string[];
   };
   attempt_usage: { attempt: number; outcome: string; model: string; reported: boolean;
     metrics: { input_tokens?: number; output_tokens?: number; cached_input_tokens?: number; [key: string]: unknown } }[];
+}
+export interface PilotLesson {
+  id: string; short_id: string; status: 'candidate' | 'live' | 'retired'; situation: string; lesson: string; stages: string[];
+  source: 'founder' | 'staff' | 'self_review'; created_by: string | null; created_at: string;
+  reviewed_by: string | null; reviewed_at: string | null; retired_reason: string | null;
+  uses: number; last_used_at: string | null; conversation_id: string | null;
+}
+export type PilotLessonText = Pick<PilotLesson, 'situation' | 'lesson' | 'stages'>;
+const lessonPath = (id: string) => `/customer-pilot/lessons/${encodeURIComponent(id)}`;
+export async function getPilotLessons(signal?: AbortSignal): Promise<{ lessons: PilotLesson[]; built_in_count: number }> {
+  return (await api.get('/customer-pilot/lessons', { signal })).data;
+}
+export async function addPilotLesson(body: PilotLessonText): Promise<void> {
+  await api.post('/customer-pilot/lessons', body);
+}
+export async function editPilotLesson(id: string, body: PilotLessonText): Promise<void> {
+  await api.patch(lessonPath(id), body);
+}
+export async function approvePilotLesson(id: string): Promise<void> {
+  await api.post(`${lessonPath(id)}/approve`);
+}
+export async function retirePilotLesson(id: string, reason: string): Promise<void> {
+  await api.post(`${lessonPath(id)}/retire`, { reason });
 }
 export async function getAgentPilot(signal?: AbortSignal, offset = 0): Promise<AgentPilotOverview> {
   return (await api.get('/customer-pilot', { signal, params: { offset, limit: 100 } })).data;

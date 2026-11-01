@@ -16,6 +16,7 @@ from app.models.customer import Customer
 from app.models.order import Order
 from app.models.payment import Payment
 from app.services import customer_pilot as pilot
+from app.services import customer_pilot_lessons as lessons
 from app.services.customer_pilot_followup_view import recent_by_session as recent_followups
 
 router = APIRouter(prefix="/customer-pilot", tags=["Sales and support desk"], dependencies=[Depends(require_admin)])
@@ -321,3 +322,28 @@ async def resolve(task_id: UUID, body: Resolution, db=Depends(get_db)):
     task.status, task.resolution_note = "resolved", pilot.redact_sensitive_text(body.note.strip())
     await db.commit()
     return {"status": "resolved"}
+
+
+@router.get("/lessons")
+async def list_lessons(db=Depends(get_db)):
+    return await lessons.listing(db)
+
+
+@router.post("/lessons")
+async def add_lesson(body: lessons.LessonText, db=Depends(get_db), agent=Depends(require_admin)):
+    return await lessons.add(db, body, agent)
+
+
+@router.patch("/lessons/{lesson_id}")
+async def edit_lesson(lesson_id: UUID, body: lessons.LessonText, db=Depends(get_db), agent=Depends(require_admin)):
+    return await lessons.edit(db, lesson_id, body, agent)
+
+
+@router.post("/lessons/{lesson_id}/approve")
+async def approve_lesson(lesson_id: UUID, db=Depends(get_db), agent=Depends(require_admin)):
+    return await lessons.approve(db, lesson_id, agent)
+
+
+@router.post("/lessons/{lesson_id}/retire")
+async def retire_lesson(lesson_id: UUID, body: lessons.Retirement, db=Depends(get_db), agent=Depends(require_admin)):
+    return await lessons.retire(db, lesson_id, body, agent)

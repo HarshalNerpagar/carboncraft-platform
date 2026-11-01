@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, ChevronDown, Sparkles } from 'lucide-react';
 import { miraApi, type MiraEntry } from '../../../../services/miraApi';
 import MiraEngineering from './MiraEngineering';
+import MiraLessonNote from './MiraLessonNote';
 import MiraTaskReview from './MiraTaskReview';
 import MiraTextarea from './MiraTextarea';
 import MiraDocumentPreview from './MiraDocumentPreview';
@@ -44,6 +45,7 @@ export default function MiraEntryCard({ entry, conversationId, disabled, windowO
       {displayBody && !entry.status.startsWith('eng_') && entry.result?.answer && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">{entry.result.answer}</p>}
       {displayBody && !!entry.result?.next_actions?.length && <ul className="mt-3 list-disc space-y-1 pl-4 text-xs leading-relaxed text-slate-500">{entry.result.next_actions.map((action, i) => <li key={i}>{action}</li>)}</ul>}
     </div>
+    {entry.result?.lesson && <MiraLessonNote key={entry.result.lesson.id} lesson={entry.result.lesson} canUndo={!!canVerifyPayment} />}
     {(['failed', 'needs_changes', 'needs_information', 'capability_missing'].includes(entry.status) || (entry.status === 'stale' && !entry.result?.review_context_token)) && <button disabled={disabled} onClick={() => onReuse(entry.status === 'needs_changes' ? `Refine the previous preview. Original request: ${entry.content}\nCorrect these visual issues: ${entry.result?.answer || ''}`.slice(0, 2000) : entry.content)} className={`${smallButton} mt-2`}>{entry.status === 'needs_changes' ? 'Refine this preview' : 'Use this request again'}</button>}
     {entry.result?.engineering && <MiraEngineering key={entry.result.engineering.package_id || entry.id} entry={entry} disabled={disabled} isAdmin={canVerifyPayment} onDecision={(action, packageId) => onEngineering(entry.id, action, packageId)} />}
     {displayBody && entry.result?.action_preview && <MiraTaskReview key={`${entry.status}:${entry.result.review_token || ""}`} entry={entry} conversationId={conversationId} onReadReceipt={onReadReceipt} disabled={disabled || (!windowOpen && !entry.result?.action_preview?.order_after && entry.result?.action_preview?.kind !== 'link_order')} canVerifyPayment={canVerifyPayment} onExecute={onExecute} onRetry={onRetry} />}

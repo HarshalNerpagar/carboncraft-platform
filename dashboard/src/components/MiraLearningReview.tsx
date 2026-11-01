@@ -1,6 +1,9 @@
-import { ArrowUpRight, BookOpenCheck, Clock3 } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowUpRight, BookOpenCheck, Clock3, GraduationCap } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { PilotLearningAnalysis, PilotLearningReview } from '../services/agentPilotApi';
+import { addPilotLesson, approvePilotLesson, editPilotLesson, getPilotLessons, retirePilotLesson } from '../services/agentPilotApi';
+import type { PilotLearningAnalysis, PilotLearningReview, PilotLesson, PilotLessonText } from '../services/agentPilotApi';
 
 const when = (value: string) => new Date(value).toLocaleString('en-IN', {
   day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata',
@@ -48,7 +51,7 @@ function AnalysisReview({ analysis }: { analysis: PilotLearningAnalysis }) {
       <summary className="cursor-pointer text-sm font-medium text-primary-700">Read findings and proposed lessons</summary>
       <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-700">{result.summary}</p>
       {!!result.findings.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Findings</h4><ul className="mt-2 space-y-3">{result.findings.map((finding, i) => <li key={i} className="rounded-lg border border-gray-100 bg-white p-3"><span className="text-[11px] font-medium text-primary-700">{categoryLabels[finding.category]}</span><p className="mt-1 break-words text-sm leading-relaxed text-gray-700">{finding.diagnosis}</p><p className="mt-2 break-words text-xs leading-relaxed text-gray-500">Evidence: {finding.evidence}</p>{sourceLinks(finding.case_aliases)}</li>)}</ul></div>}
-      {!!result.lesson_candidates.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Proposed lessons · not published</h4><ol className="mt-2 space-y-3">{result.lesson_candidates.map((lesson, i) => <li key={i} className="rounded-lg border border-gray-100 bg-white p-3"><p className="break-words text-sm font-medium leading-relaxed text-gray-800">{lesson.lesson}</p><dl className="mt-2 space-y-2 text-xs leading-relaxed">{([['Use when', lesson.applies_when], ['Do not apply when', lesson.counterexample], ['Test before adopting', lesson.evaluation_scenario]] as const).map(([label, value]) => <div key={label}><dt className="font-medium text-gray-600">{label}</dt><dd className="break-words text-gray-500">{value}</dd></div>)}</dl>{sourceLinks(lesson.case_aliases)}</li>)}</ol></div>}
+      {!!result.lesson_candidates.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Proposed lessons · not published</h4><ol className="mt-2 space-y-3">{result.lesson_candidates.map((lesson, i) => <li key={i} className="rounded-lg border border-gray-100 bg-white p-3"><p className="break-words text-sm font-medium leading-relaxed text-gray-800">{lesson.lesson}</p><dl className="mt-2 space-y-2 text-xs leading-relaxed">{([['Use when', lesson.situation ?? lesson.applies_when], ['Evidence', lesson.evidence], ['Do not apply when', lesson.counterexample], ['Test before adopting', lesson.evaluation_scenario]] as const).filter(([, value]) => !!value).map(([label, value]) => <div key={label}><dt className="font-medium text-gray-600">{label}</dt><dd className="break-words text-gray-500">{value}</dd></div>)}</dl>{sourceLinks(lesson.case_aliases)}</li>)}</ol></div>}
       {!!result.questions.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Questions for your team</h4><ul className="mt-2 space-y-2">{result.questions.map((item, i) => <li key={i} className="rounded-lg bg-white p-3"><p className="break-words text-sm leading-relaxed text-gray-700">{item.question}</p>{sourceLinks(item.case_aliases)}</li>)}</ul></div>}
       {!!result.limitations.length && <div className="mt-4"><h4 className="text-xs font-semibold text-gray-700">Review limits</h4><ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-gray-500">{result.limitations.map((limit, i) => <li key={i} className="break-words">{limit}</li>)}</ul></div>}
       {analysis.finished_at && <p className="mt-3 text-[11px] text-gray-400">Reviewed {when(analysis.finished_at)} IST{analysis.model ? ` · ${analysis.model}` : ''}</p>}
@@ -57,8 +60,85 @@ function AnalysisReview({ analysis }: { analysis: PilotLearningAnalysis }) {
   </section>;
 }
 
+const small = 'rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40';
+const field = 'w-full rounded-lg border border-gray-200 bg-white p-2 text-sm text-gray-800';
+const origin = { founder: 'Owner', staff: 'Team', self_review: 'Mira’s review' } as const;
+const failure = (error: unknown) => (error as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
+
+function LessonForm({ initial, label, busy, onSave, onCancel }: { initial: PilotLessonText; label: string; busy: boolean; onSave: (value: PilotLessonText) => void; onCancel: () => void }) {
+  const [situation, setSituation] = useState(initial.situation);
+  const [lesson, setLesson] = useState(initial.lesson);
+  return <form className="mt-2 space-y-2" onSubmit={event => { event.preventDefault(); onSave({ situation: situation.trim(), lesson: lesson.trim(), stages: initial.stages }); }}>
+    <input aria-label="When this happens" placeholder="When this happens (a kind of moment, in general words)" maxLength={200} value={situation} onChange={event => setSituation(event.target.value)} className={field} />
+    <textarea aria-label="What Mira should do" placeholder="What a good seller does then" rows={3} maxLength={470} value={lesson} onChange={event => setLesson(event.target.value)} className={field} />
+    <p className="text-[11px] leading-relaxed text-gray-500">General guidance only: no customer details, amounts or links. Prices and facts always come from the approved facts.</p>
+    <div className="flex gap-2"><button type="submit" disabled={busy || !situation.trim() || !lesson.trim()} className={small}>{label}</button><button type="button" onClick={onCancel} className={small}>Cancel</button></div>
+  </form>;
+}
+
+function LessonRow({ item, busy, run }: { item: PilotLesson; busy: boolean; run: (job: () => Promise<void>) => void }) {
+  const [mode, setMode] = useState<'view' | 'edit' | 'retire'>('view');
+  const [reason, setReason] = useState('');
+  const done = () => setMode('view');
+  return <li className="rounded-lg border border-gray-100 p-3">
+    <p className="break-words text-sm leading-relaxed text-gray-800"><span className="font-medium">When {item.situation}:</span> {item.lesson}</p>
+    <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
+      <span className="mr-1.5 rounded bg-gray-100 px-1.5 py-0.5 font-medium text-gray-600">{origin[item.source]}</span>
+      {item.created_by ? `Taught by ${item.created_by} · ` : ''}{when(item.created_at)} IST
+      {item.reviewed_at && item.status !== 'candidate' ? ` · ${item.status === 'live' ? 'approved' : 'retired'} by ${item.reviewed_by || 'a teammate'} ${when(item.reviewed_at)} IST` : ''}
+      {item.status === 'live' ? ` · cited ${item.uses} ${item.uses === 1 ? 'time' : 'times'}` : ''}
+      {item.retired_reason ? ` · ${item.retired_reason}` : ''}
+      {item.conversation_id && <> · <Link to={`/inbox?conversation=${encodeURIComponent(item.conversation_id)}`} className="font-medium text-primary-700 hover:underline">Source chat</Link></>}
+    </p>
+    {mode === 'edit' && <LessonForm initial={item} label="Save changes" busy={busy} onCancel={done} onSave={value => { run(() => editPilotLesson(item.id, value)); done(); }} />}
+    {mode === 'retire' && <form className="mt-2 flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); run(() => retirePilotLesson(item.id, reason.trim())); done(); }}>
+      <input aria-label="Why retire this lesson" placeholder="Why is this no longer right?" maxLength={200} value={reason} onChange={event => setReason(event.target.value)} className={`${field} sm:flex-1`} />
+      <button type="submit" disabled={busy || !reason.trim()} className={small}>Confirm retire</button><button type="button" onClick={done} className={small}>Cancel</button></form>}
+    {mode === 'view' && item.status !== 'retired' && <div className="mt-2 flex flex-wrap gap-2">
+      {item.status === 'candidate' && <button type="button" disabled={busy} onClick={() => run(() => approvePilotLesson(item.id))} className={small}>Approve</button>}
+      {item.status === 'candidate' && <button type="button" disabled={busy} onClick={() => setMode('edit')} className={small}>Edit</button>}
+      <button type="button" disabled={busy} onClick={() => setMode('retire')} className={small}>Retire</button></div>}
+  </li>;
+}
+
+function LearnedLessons() {
+  const client = useQueryClient();
+  const [adding, setAdding] = useState(false);
+  const [message, setMessage] = useState('');
+  const query = useQuery({ queryKey: ['customer-pilot', 'lessons'], queryFn: ({ signal }) => getPilotLessons(signal), staleTime: 15_000 });
+  const change = useMutation({ mutationFn: (job: () => Promise<void>) => job(),
+    onSuccess: () => { setMessage(''); void client.invalidateQueries({ queryKey: ['customer-pilot', 'lessons'] }); },
+    onError: error => setMessage(typeof failure(error) === 'string' ? String(failure(error)) : 'The change could not be saved. Try again.') });
+  const run = (job: () => Promise<void>) => change.mutate(job);
+  const all = query.data?.lessons ?? [];
+  const groups = [['candidate', 'Waiting for your review'], ['live', 'Live: Mira carries these in every chat']] as const;
+  const retired = all.filter(item => item.status === 'retired');
+  return <section aria-labelledby="mira-learned-heading" className="rounded-2xl border border-gray-200 bg-white p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2 id="mira-learned-heading" className="flex items-center gap-2 text-sm font-semibold text-gray-900"><GraduationCap className="h-4 w-4 text-primary-600" />What Mira has learned</h2>
+        <p className="mt-1 text-xs leading-relaxed text-gray-500">Taught in any chat or proposed by Mira’s own review. Live lessons are guidance she weighs, never rules: prices, links and facts stay with the system.{query.data ? ` ${query.data.built_in_count} built-in lessons are always included.` : ''}</p></div>
+      {!adding && <button type="button" onClick={() => setAdding(true)} className={small}>Add a lesson</button>}
+    </div>
+    {adding && <LessonForm initial={{ situation: '', lesson: '', stages: [] }} label="Add lesson" busy={change.isPending} onCancel={() => setAdding(false)} onSave={value => { run(() => addPilotLesson(value)); setAdding(false); }} />}
+    {message && <p role="alert" className="mt-3 text-xs text-red-700">{message}</p>}
+    {query.isPending && <p role="status" className="mt-3 text-xs text-gray-500">Loading what Mira has learned…</p>}
+    {query.isError && <p role="alert" className="mt-3 text-xs text-red-700">The lessons could not be loaded. <button type="button" className="font-medium underline" onClick={() => void query.refetch()}>Retry</button></p>}
+    {query.data && !all.length && <p className="mt-3 text-sm text-gray-500">Nothing has been taught yet. Tell Mira what to do differently in any chat, or add a lesson here.</p>}
+    {groups.map(([status, title]) => {
+      const items = all.filter(item => item.status === status);
+      return !!items.length && <div key={status} className="mt-4"><h3 className="text-xs font-semibold text-gray-700">{title} ({items.length})</h3>
+        <ul className="mt-2 space-y-2">{items.map(item => <LessonRow key={item.id} item={item} busy={change.isPending} run={run} />)}</ul></div>;
+    })}
+    {!!retired.length && <details className="mt-4 border-t border-gray-100 pt-3"><summary className="cursor-pointer text-xs font-medium text-primary-700">Retired ({retired.length})</summary>
+      <ul className="mt-2 space-y-2">{retired.map(item => <LessonRow key={item.id} item={item} busy={change.isPending} run={run} />)}</ul></details>}
+  </section>;
+}
+
 export default function MiraLearningReview({ review }: { review?: PilotLearningReview }) {
-  if (!review) return null;
+  return <div className="space-y-4"><LearnedLessons />{review && <ReviewReport review={review} />}</div>;
+}
+
+function ReviewReport({ review }: { review: PilotLearningReview }) {
   const report = review.last_review;
   const history = (review.analysis_history || []).filter(item => item.id !== report?.id).slice(0, 5);
   const coverage = report?.coverage;
