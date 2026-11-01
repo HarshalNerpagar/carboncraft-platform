@@ -36,8 +36,9 @@ def proposal(alias='C01'):
     return {'summary': 'A bounded review found a useful improvement.',
         'findings': [{'category': 'conversation', 'case_aliases': [alias], 'diagnosis': 'Avoid repeated confirmation.',
                       'evidence': 'The customer had already asked for the request.'}],
-        'lesson_candidates': [{'case_aliases': [alias], 'lesson': 'Retain clear customer intent.',
-            'applies_when': 'Current unchanged terms are accepted.', 'counterexample': 'Customer has changed the service.',
+        'lesson_candidates': [{'case_aliases': [alias], 'situation': 'Current unchanged terms are accepted.',
+            'lesson': 'Retain clear customer intent.', 'stages': ['close'], 'evidence': 'The customer had already accepted.',
+            'counterexample': 'Customer has changed the service.',
             'evaluation_scenario': 'Replay accepted terms with a changed-service negative example without sending.'}],
         'questions': [], 'limitations': ['Only sampled text excerpts were reviewed.']}
 
