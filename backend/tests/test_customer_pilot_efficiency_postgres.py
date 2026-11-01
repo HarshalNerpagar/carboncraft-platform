@@ -70,7 +70,7 @@ async def test_confirmation_suppressed_before_claim(pilot, action):
     assert len(pilot.sent) == count
 
 
-async def start_onboarding(pilot, text='Hi, what is the price?'):
+async def start_onboarding(pilot, text='Hi'):
     pilot.cfg.update(welcome_video=True, welcome_delay_seconds=180)
     cid = await pilot.conversation()
     _, mid = await pilot.incoming(cid, text)
@@ -94,7 +94,7 @@ async def test_onboarding_guide_first_wait_and_original_question_retained(pilot,
     monkeypatch.setattr(live, 'prompt_for', real_prompt)
     monkeypatch.setattr(live, 'now', lambda: info['due_at'] + timedelta(seconds=1))
     job = await pilot.claim()
-    assert job and 'Hi, what is the price?' in job['prompt']
+    assert job and 'Hi' in job['prompt']
     async with async_session_maker() as db:
         run = await db.get(Run, UUID(job['id']))
         assert run.message_id == info['guide_message_id']
@@ -109,14 +109,14 @@ async def test_onboarding_guide_first_wait_and_original_question_retained(pilot,
 async def test_new_messages_do_not_move_onboarding_deadline(pilot, monkeypatch):
     cid, _, info = await start_onboarding(pilot)
     monkeypatch.setattr(live, 'now', lambda: info['guide_sent_at'] + timedelta(seconds=100))
-    await pilot.incoming(cid, 'And can I use tap to pay?')
+    await pilot.incoming(cid, 'hello again')
     assert await pilot.claim() is None
     async with async_session_maker() as db:
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
         assert (await onboarding.state(db, pilot.cfg, session))['due_at'] == info['due_at']
     monkeypatch.setattr(live, 'now', lambda: info['due_at'] + timedelta(seconds=1))
     job = await pilot.claim()
-    assert job and 'what is the price' in job['prompt'] and 'tap to pay' in job['prompt']
+    assert job and 'Hi' in job['prompt'] and 'hello again' in job['prompt']
     assert len(pilot.sent) == 1
 
 
@@ -141,9 +141,7 @@ async def test_guide_does_not_mark_customer_picture_answered(pilot, monkeypatch,
         info=await onboarding.state(db,pilot.cfg,session)
     if arrives_after_deadline:
         monkeypatch.setattr(live,'now',lambda:info['due_at']+timedelta(seconds=1))
-    await pilot.incoming(cid,'How do I pay?')
-    if not arrives_after_deadline:
-        assert await pilot.claim() is None
+    await pilot.incoming(cid,'How do I pay?')  # a real question skips the welcome hold (D2): both timings are answered
     monkeypatch.setattr(live,'now',lambda:info['due_at']+timedelta(seconds=1))
     job=await pilot.claim()
     assert any(i['message_id']==str(mid) for i in job['images'])

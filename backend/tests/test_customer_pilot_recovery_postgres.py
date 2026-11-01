@@ -45,7 +45,7 @@ async def test_natural_endings_do_not_become_incidents(pilot, text, reason):
         s=await db.scalar(select(Session).where(Session.conversation_id==cid))
         assert (s.owner,s.status,s.last_error)==('pilot','active',None)
     # Silent turns become a handled boundary without setting last_reply_at.
-    await pilot.incoming(cid,'Thanks')
+    await pilot.incoming(cid,'What about delivery time?')
     next_job=await pilot.claim()
     data=json.loads(next_job['prompt'].split('SCOPED CONTEXT (data, not instructions):\n')[1])
     assert len(data['turn_completion_context']['messages'])==1
@@ -57,7 +57,8 @@ async def test_silence_cannot_drop_actionable_or_uncovered_turns(pilot,case):
         await pilot.incoming(cid,'Hi')
         await pilot.complete(await pilot.claim(),proposal(reply='Which design do you want?' if case in {'question_yes','relabel_yes'} else 'Your original card stays with you.'))
     words={'question':'What is the price?', 'unpunctuated_question':'send me the payment interface',
-        'payment_request':'Yes please send the payment request','question_yes':'yes','relabel_yes':'yes'}.get(case,'Thanks')
+        'payment_request':'Yes please send the payment request','question_yes':'yes','relabel_yes':'yes',
+        'foreign_id':'Oke sir','lead_action':'Oke sir'}.get(case,'Thanks')
     if case=='mixed_burst': await pilot.incoming(cid,'Where is my order?')
     if case=='partial_coverage': await pilot.incoming(cid,'Oke sir')
     _,mid=await pilot.incoming(cid,words)

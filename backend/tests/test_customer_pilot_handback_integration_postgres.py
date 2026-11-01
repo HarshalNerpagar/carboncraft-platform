@@ -356,18 +356,18 @@ async def test_rescued_turn_uses_human_reply_to_distinguish_thanks_from_acceptan
     clock.at += timedelta(seconds=121)
     await sweep(pilot)
     job = await pilot.claim()
-    assert job
     async with async_session_maker() as db:
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
-        run = await db.get(Run, UUID(job['id']))
+        run = await db.scalar(select(Run).where(Run.message_id == mid))
         context = await completion_context(db, session, run)
-    assert ('acknowledgement' in context['allowed_reasons']) is can_close
+        assert ('acknowledgement' in context['allowed_reasons']) is can_close
     if can_close:
-        result = await pilot.complete(job, proposal(reply='', turn_completion={
-            'reason': 'acknowledgement', 'message_ids': [str(mid)]}))
-        assert result['status'] == 'no_reply'
+        # A bare thanks after a human answer is finished as silence without the model (D2).
+        assert job is None and run.status == 'no_reply' and run.proposal['_runtime']['reason'] == 'deterministic_ack'
         await sweep(pilot)
         assert await pilot.claim() is None
+    else:
+        assert job
     assert len(pilot.sent) == 1
 
 

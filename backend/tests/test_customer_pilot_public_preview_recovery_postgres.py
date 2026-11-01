@@ -83,8 +83,7 @@ async def test_old_exact_uuid_brief_binds_source(pilot,tmp_path,monkeypatch):
 async def test_acknowledgement_does_not_force_another_preparing_reply(pilot):
     cid,job=await queued(pilot)
     await pilot.incoming(cid,'Ok')
-    r=await pilot.claim()
-    assert (await pilot.complete(r,proposal(reply='')))['status']=='no_reply'
+    assert await pilot.claim() is None  # a bare ok is finished as silence without the model (D2)
     assert len(pilot.sent)==1
     async with async_session_maker() as db:assert (await db.get(Job,UUID(job['id']))).status=='running'
 
