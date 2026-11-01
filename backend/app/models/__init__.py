@@ -141,6 +141,7 @@ from app.models.payment_proof_capture import PaymentProofCapture
 from app.models.order_pickup import OrderPickupTask
 from app.models.customer_pilot_collaboration import PilotStaffEntry
 from app.models.customer_pilot_reengage import PilotReengagement
+from app.models.customer_pilot_lessons import PilotLesson
 
 from app.models.dtdc_pickup import DtdcPickupAttempt
 
