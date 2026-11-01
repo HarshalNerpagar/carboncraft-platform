@@ -184,7 +184,7 @@ async def test_holds_and_blocks_survive_inbound_activity_and_manual_send(pilot, 
             await hb.hold(db, conv, session, pilot.cfg, reason='Customer requested a person', now_at=at)
         else:
             if kind == 'stopped': session.status = 'stopped'
-            await hb.block(db, conv, session, pilot.cfg, reason='customer_stop' if kind == 'stopped' else 'runtime_unavailable', now_at=at)
+            await hb.block(db, conv, session, pilot.cfg, reason='customer_stop' if kind == 'stopped' else 'provider_outcome_review', now_at=at)
         await inbound(db, conv, session, pilot.cfg, at + timedelta(minutes=20))
         assert not await hb.activity(db, conv, session, pilot.cfg, now_at=at)
         if kind != 'stopped':

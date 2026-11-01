@@ -109,7 +109,8 @@ async def test_customer_handoff_keeps_human_control_and_records_correct_reason(p
         assert not await fallback.restore_on_inbound(db,pilot.cfg,conv,s,legacy)
         assert (s.owner,s.status,s.last_error)==('human','paused',None)
         assert hb.view(s)['reason']=='customer_requested_human'
-        assert hb.view(s)['mode']=='blocked'
+        # A requested person is a timed hold now (4 team hours), not an open-ended block.
+        assert hb.view(s)['mode']=='human_only' and s.handback_due_at is not None
         await db.commit()
         assert (await staff.overview(db,cid,actor))['continue_available']
     assert not pilot.sent

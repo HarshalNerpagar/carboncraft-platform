@@ -7,6 +7,7 @@ without creating a fake message or retrying any attempted commercial effect.
 """
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -24,6 +25,15 @@ HUMAN_SECONDS = 15 * 60
 RESCUE_SECONDS = 120
 ACTIVITY_SECONDS = 30
 MANUAL_SEND_SECONDS = 300
+BLOCK_SECONDS = 30 * 60
+# Blocks that carry their own end: Mira returns after BLOCK_SECONDS through the normal
+# resume guards. Anything not listed (uncertain sends, opt-outs) never expires by itself.
+SAFE_BLOCK = frozenset({'legacy_ownership_review', 'quota_fallback_staff_review', 'subscription_usage_fallback',
+    'worker_lease_expired', 'model_failed', 'model_timeout', 'model_connection', 'model_start_failed',
+    'runtime_unavailable'})
+# Of those, the ones that also need a fresh ready signal from Mira's runtime before she returns.
+NEEDS_READY = SAFE_BLOCK - {'legacy_ownership_review', 'worker_lease_expired'}
+PAYMENT_HOLD = re.compile(r'payment|dispute|bank|refund|charge ?back|not received|fraud|scam', re.I)
 
 
 def utcnow():
@@ -44,6 +54,15 @@ def moment(value):
 
 def state(session):
     return deepcopy(session.handback_state or {})
+
+
+def human_hold_until(cfg, at=None):
+    """When a customer-requested person hold ends: 4 team hours by default (a founder setting)."""
+    hours = (cfg or {}).get('human_hold_team_hours', 4)
+    if type(hours) not in (int, float) or hours <= 0:
+        return None
+    from app.services.customer_pilot_tasks import add_team_time, team_hours
+    return add_team_time(at or utcnow(), timedelta(hours=hours), team_hours(cfg))
 
 
 def mode(session):
@@ -89,6 +108,8 @@ def _schedule(session, current):
             due = max(due, moment(current['activity_until']))
     elif current.get('mode') == 'human_only':
         due = moment(current.get('hold_until'))
+    elif current.get('mode') == 'blocked':
+        due = moment(current.get('block_until'))
     session.handback_state = current
     session.handback_due_at = due
 
@@ -201,7 +222,7 @@ async def hold(db, conv, session, cfg, *, actor_id=None, reason, until=None, now
     current = state(session)
     if reason == 'agent_resolved' and current.get('mode') in {'human_only', 'blocked'}:
         reason = current.get('reason') or reason
-    current.update(hold_until=until.isoformat() if until else None,
+    current.update(hold_until=until.isoformat() if until else None, block_until=None,
         human_until=None, rescue_due_at=None, activity_until=None)
     _transition(db, conv, session, current, 'human_only', reason, at, actor_id=actor_id)
     session.owner, session.status, conv.ai_handled = 'human', 'paused', False
@@ -210,7 +231,9 @@ async def hold(db, conv, session, cfg, *, actor_id=None, reason, until=None, now
 
 async def block(db, conv, session, cfg, *, reason, now_at=None):
     at, current = now_at or utcnow(), state(session)
-    current.update(human_until=None, rescue_due_at=None, activity_until=None, hold_until=None)
+    keep = current.get('mode') == 'blocked' and current.get('reason') == reason and current.get('block_until')
+    current.update(human_until=None, rescue_due_at=None, activity_until=None, hold_until=None,
+        block_until=keep or ((at + timedelta(seconds=BLOCK_SECONDS)).isoformat() if reason in SAFE_BLOCK else None))
     if current.get('mode') != 'blocked' or current.get('reason') != reason:
         _transition(db, conv, session, current, 'blocked', reason, at)
     else:
@@ -557,7 +580,7 @@ async def resume(db, conv, session, cfg, *, actor_id=None, reason='staff_continu
         from app.services.customer_pilot_recovery import resolve_reply_incidents
         await resolve_reply_incidents(db, session, 'Staff continued Mira; the question was already handled or its reply window ended. No old reply replayed.')
     current.update(human_until=None, rescue_due_at=None, activity_until=None,
-        hold_until=None, resumed_at=at.isoformat(), skip_onboarding=True,
+        hold_until=None, block_until=None, resumed_at=at.isoformat(), skip_onboarding=True,
         last_pending_outcome=outcome)
     if outcome == 'quiet':
         current.pop('waiting_since', None)
@@ -574,16 +597,23 @@ async def resume(db, conv, session, cfg, *, actor_id=None, reason='staff_continu
     legacy = await db.scalar(select(QualificationSession).where(QualificationSession.conversation_id == conv.id))
     if legacy:
         legacy.state = {**legacy.state, '_agent_takeover': False}
+    from app.services.customer_pilot_owed import STAFF_HOLD_TITLE, close_items
+    await close_items(db, session, STAFF_HOLD_TITLE, 'hold_released')
     return True
 
 
 async def _return_if_due(db, conv, session, cfg, at, *, recover_pending):
     from app.services import customer_pilot as pilot
     current = state(session)
-    if mode(session) not in {'temporary', 'human_only'} or session.status == 'stopped':
+    now_mode = mode(session)
+    if now_mode not in {'temporary', 'human_only', 'blocked'} or session.status == 'stopped':
         session.handback_due_at = None
         return False
     if not session.handback_due_at or session.handback_due_at > at:
+        return False
+    if now_mode == 'blocked' and (current.get('mode') != 'blocked' or current.get('reason') not in SAFE_BLOCK
+        or not moment(current.get('block_until'))):
+        session.handback_due_at = None  # Only the listed operational blocks end by themselves.
         return False
     if conv.status == ConversationStatus.CLOSED:
         session.handback_due_at = None
@@ -596,8 +626,20 @@ async def _return_if_due(db, conv, session, cfg, at, *, recover_pending):
             session.handback_state = current
             await block(db, conv, session, cfg, reason='manual_send_interrupted', now_at=at)
         return False
-    if mode(session) == 'human_only' and not moment(current.get('hold_until')):
+    if now_mode == 'human_only' and not moment(current.get('hold_until')):
         session.handback_due_at = None
+        return False
+    if now_mode == 'human_only' and (PAYMENT_HOLD.search(str(current.get('reason') or ''))
+        or await db.scalar(select(Task.id).where(Task.session_id == session.id,
+            Task.kind == 'payment_review', Task.status.in_(['open', 'in_progress'])).limit(1))):
+        session.handback_due_at = None  # A payment dispute is a person's job; it never auto-returns.
+        return False
+    active = moment(current.get('human_activity_at'))
+    if now_mode in {'human_only', 'blocked'} and active and at - active < timedelta(seconds=HUMAN_SECONDS):
+        # A teammate worked this chat a moment ago. Look again once they have been quiet.
+        current['hold_until' if now_mode == 'human_only' else 'block_until'] = (
+            active + timedelta(seconds=HUMAN_SECONDS)).isoformat()
+        _schedule(session, current)
         return False
     dispatch_state = await _dispatch_state(db, session, at)
     if dispatch_state == 'busy':
@@ -609,9 +651,24 @@ async def _return_if_due(db, conv, session, cfg, at, *, recover_pending):
     if pilot.runtime_blocked(cfg):
         session.handback_due_at = at + timedelta(seconds=60)
         return False
-    return await resume(db, conv, session, cfg, reason='unanswered_customer_rescue'
+    if now_mode == 'blocked' and current.get('reason') in NEEDS_READY:
+        from app.services.customer_pilot_fallback import fresh_ready
+        if not fresh_ready(cfg):
+            session.handback_due_at = at + timedelta(seconds=60)
+            return False
+    reason_before = current.get('reason')
+    resumed = await resume(db, conv, session, cfg, reason='unanswered_customer_rescue'
         if moment(current.get('rescue_due_at')) and moment(current['rescue_due_at']) <= at
-        else 'human_inactivity_expired', recover_pending=recover_pending, now_at=at)
+        else 'returning_after_team' if now_mode == 'human_only'
+        else 'block_expired' if now_mode == 'blocked' else 'human_inactivity_expired',
+        recover_pending=recover_pending, now_at=at)
+    if not resumed and now_mode == 'blocked':
+        again = state(session)
+        if again.get('mode') == 'blocked' and again.get('reason') == reason_before:
+            # Resume refused (opt-out, uncertainty). Look again later instead of every sweep.
+            again['block_until'] = (at + timedelta(seconds=BLOCK_SECONDS)).isoformat()
+            _schedule(session, again)
+    return resumed
 
 
 async def sweep(db, cfg, *, limit=20, now_at=None):

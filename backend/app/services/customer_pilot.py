@@ -523,6 +523,10 @@ async def claim(db):
     from app.services.customer_pilot_handback import sweep as sweep_handbacks
     await sweep_handbacks(db, cfg)
     await db.commit()
+    from app.services.customer_pilot_fallback import fresh_ready, sweep_fallback
+    if fresh_ready(cfg):
+        await sweep_fallback(db, cfg, limit=5)  # Parked chats get their one attempt, a few at a time.
+        await db.commit()
     from app.services.customer_pilot_followups import enqueue_due
     await enqueue_due(db, cfg)
     from app.services.customer_pilot_onboarding import prepare as prepare_onboarding, recover as recover_onboarding
@@ -1110,7 +1114,12 @@ async def dispatch(db, rid):
             from app.services import customer_pilot_handback as handback
             cfg = await config(db)
             if handback.enabled(cfg):
-                await handback.hold(db, conv, session, cfg, reason='customer_requested_human')
+                # A person was asked for. The hold ends by itself after a few team hours and the owner is told now.
+                await handback.hold(db, conv, session, cfg, reason='customer_requested_human',
+                    until=handback.human_hold_until(cfg))
+                from app.services.customer_pilot_owed import note_hold
+                await note_hold(db, session, kind='callback', title='Customer requested an agent',
+                    summary='The customer asked for a person. Mira steps back for a few team hours, then returns.')
     await db.commit()
 
 

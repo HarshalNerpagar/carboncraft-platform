@@ -286,6 +286,10 @@ async def control(db, cid, actor, action, key, *, reason=None):
         await db.execute(delete(ConversationLock).where(ConversationLock.conversation_id == cid))
     elif action == 'hold':
         await handback.hold(db, conv, session, cfg, actor_id=actor.id, reason=content)
+        # A staff hold has no automatic return, so it carries a due time and an owner to ask.
+        from app.services.customer_pilot_owed import STAFF_HOLD_TITLE, note_hold
+        await note_hold(db, session, kind='other', title=STAFF_HOLD_TITLE, due_in=timedelta(hours=24),
+            summary='Held by staff. Mira will not return on her own. Release the hold or answer the customer.')
     else:
         await pause(db, conv, session, actor)
     # Handler changes invalidate send review through the context digest. They

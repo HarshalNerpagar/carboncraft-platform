@@ -1,12 +1,12 @@
 """Quota-only return to the existing flow, with one owner and no commercial replay."""
 from datetime import datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, update
 
-from app.models import Brand, Channel, Customer, Message, SenderType
+from app.models import Brand, Channel, Conversation, Customer, Message, SenderType
 from app.models.conversation import ConversationStatus
-from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound, PilotTask as Task, PilotDesignJob as Design
+from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound, PilotSession as Session, PilotTask as Task, PilotDesignJob as Design
 from app.models.qualification import QualificationSession as Legacy, QualificationOutbox as LegacyOutbound, QualificationEvent as LegacyEvent
 from app.services import customer_pilot as pilot
 
@@ -157,21 +157,43 @@ async def activate(db, cfg, conv, session, message=None, *, replay=True):
     return legacy.id
 
 
+# A legacy handoff that ended in one of these is a human exchange that already finished.
+FINISHED_HUMAN_EXCHANGE = frozenset({'agent_reply', 'agent_assigned', 'agent_assign'})
+
+
+async def park_for_human(db, cfg, conv, session, legacy):
+    """The legacy flow says a person owns this chat. Every route out of here has an end."""
+    session.status, session.owner = "paused", "human"
+    from app.services import customer_pilot_handback as handback
+    state = (legacy.state or {}) if legacy else {}
+    stopped = bool(legacy and (legacy.status == 'stopped' or state.get('stage') == 'stopped'))
+    requested = bool(state.get('human_requested'))
+    session.last_error = None
+    if stopped:
+        session.status = 'stopped'
+    if not handback.enabled(cfg):
+        return
+    if (not stopped and not requested and state.get('handoff_reason') in FINISHED_HUMAN_EXCHANGE
+        and (legacy.status == 'handoff' or state.get('_agent_takeover'))):
+        # The team already replied and the exchange ended: temporary control, then Mira rescues.
+        await handback.takeover(db, conv, session, cfg, reason='legacy_agent_exchange')
+    elif requested and not stopped:
+        await handback.hold(db, conv, session, cfg, reason='customer_requested_human',
+            until=handback.human_hold_until(cfg))
+        from app.services.customer_pilot_owed import note_hold
+        await note_hold(db, session, kind='callback', title='Customer requested an agent',
+            summary='The customer asked for a person. Mira steps back for a few team hours, then returns.')
+    else:
+        await handback.block(db, conv, session, cfg,
+            reason='customer_stop' if stopped else 'legacy_ownership_review')
+
+
 async def restore_on_inbound(db, cfg, conv, session, legacy):
     if session.owner != "legacy":
         return False
     from app.services.customer_pilot_handback import enabled as handback_enabled
     if (conv.assigned_to_id and not handback_enabled(cfg)) or legacy_human(legacy):
-        session.status, session.owner = "paused", "human"
-        from app.services import customer_pilot_handback as handback
-        stopped = bool(legacy and (legacy.status == 'stopped' or (legacy.state or {}).get('stage') == 'stopped'))
-        reason = ('customer_stop' if stopped else 'customer_requested_human'
-            if legacy and (legacy.state or {}).get('human_requested') else 'legacy_ownership_review')
-        session.last_error = None
-        if stopped:
-            session.status = 'stopped'
-        if handback.enabled(cfg):
-            await handback.block(db, conv, session, cfg, reason=reason)
+        await park_for_human(db, cfg, conv, session, legacy)
         return False
     if (session.status != "fallback" or cfg.get("mode") != "production"
             or cfg.get("production_enabled") is not True or not await pilot.scoped(db, cfg, conv)):
@@ -181,3 +203,61 @@ async def restore_on_inbound(db, cfg, conv, session, legacy):
     await retire_legacy(db, conv)
     session.status, session.owner, session.last_error = "active", "pilot", None
     return True
+
+
+async def sweep_fallback(db, cfg, limit=5, now_at=None):
+    """Give every parked chat with a customer turn under 23 h its one attempt once Mira is ready.
+
+    Callers check ``fresh_ready`` first. A chat leaves ``fallback`` as it is handled, so a second
+    sweep never picks it again. The turn is queued through the same guarded path a returning
+    human uses, so a bot FAQ answer or an answered turn queues nothing.
+    """
+    from app.services import customer_pilot_handback as handback
+    if not handback.enabled(cfg) or not fresh_ready(cfg):
+        return 0
+    try:
+        channel_id, brand_id = UUID(cfg['channel_id']), UUID(cfg['brand_id'])
+    except (KeyError, TypeError, ValueError):
+        return 0
+    at = now_at or pilot.now()
+    candidates = list(await db.execute(select(Session.conversation_id, Session.id)
+        .join(Conversation, Conversation.id == Session.conversation_id)
+        .where(Session.owner == 'legacy', Session.status == 'fallback',
+            Session.last_inbound_at >= at - timedelta(hours=23),
+            Conversation.channel_id == channel_id, Conversation.brand_id == brand_id)
+        .order_by(Session.last_inbound_at).limit(max(1, min(limit, 20)) * 4)))
+    handled = 0
+    for cid, sid in candidates:
+        if handled >= limit:
+            break
+        conv = await db.scalar(select(Conversation).where(Conversation.id == cid)
+            .with_for_update(skip_locked=True).execution_options(populate_existing=True))
+        session = await db.scalar(select(Session).where(Session.id == sid)
+            .with_for_update(skip_locked=True).execution_options(populate_existing=True)) if conv else None
+        if not session or session.owner != 'legacy' or session.status != 'fallback':
+            continue
+        if conv.status == ConversationStatus.CLOSED or not await pilot.scoped(db, cfg, conv):
+            continue
+        legacy = await db.scalar(select(Legacy).where(Legacy.conversation_id == conv.id).with_for_update())
+        handled += 1
+        if legacy_human(legacy):
+            await park_for_human(db, cfg, conv, session, legacy)
+            continue
+        if await handback._uncertain(db, session) or (legacy and await db.scalar(select(LegacyOutbound.id).where(
+            LegacyOutbound.session_id == legacy.id, LegacyOutbound.status.in_(["attempting", "unknown"])).limit(1))):
+            await handback.block(db, conv, session, cfg, reason='provider_outcome_review')
+            continue
+        await retire_legacy(db, conv)
+        session.status, session.owner, session.last_error = 'active', 'pilot', None
+        conv.ai_handled = True
+        current = handback.state(session)
+        await handback._seed_pending(db, conv, session, current)
+        outcome = await handback._queue_pending(db, conv, session, current, at)
+        if outcome == 'quiet':
+            current.pop('waiting_since', None)
+            current.pop('pending_message_id', None)
+        session.handback_state = current
+        if outcome not in {'quiet', 'queued'}:
+            await handback.block(db, conv, session, cfg, reason=outcome)
+    await db.flush()
+    return handled
