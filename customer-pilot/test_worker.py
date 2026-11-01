@@ -65,6 +65,66 @@ class WorkerTests(unittest.TestCase):
             worker.infer(self.config, self.job)
         self.assertIn('model_reasoning_effort="high"', popen.call_args.args[0])
 
+    def test_chat_job_may_request_an_allowed_effort_and_otherwise_stays_low(self):
+        for requested, expected in [('medium', 'medium'), ('high', 'high'), ('xhigh', 'xhigh'), ('max', 'max'),
+                                    ('ultra', 'low'), ('', 'low'), (None, 'low'), (3, 'low'), (['high'], 'low')]:
+            command = worker.model_command(self.config, dict(self.job, reasoning_effort=requested), Path('w'), Path('s'), Path('r'))
+            self.assertIn(f'model_reasoning_effort="{expected}"', command, requested)
+
+    def test_engineering_keeps_high_whatever_the_job_asks(self):
+        job = dict(self.job, job_kind='engineering', reasoning_effort='xhigh', timeout_seconds=40)
+        self.assertEqual(worker.requested_effort(job), 'high')
+        self.assertEqual(worker.requested_timeout(job, worker.ENGINEERING_TIMEOUT_SECONDS), worker.ENGINEERING_TIMEOUT_SECONDS)
+
+    def test_chat_job_timeout_is_honoured_only_inside_the_lease_safe_range(self):
+        for value, expected in [(30, 30), (60, 60), (120, 120), (125, 125), (29, 45), (126, 45), (0, 45), (-5, 45),
+                                (True, 45), (90.0, 45), ('90', 45), (None, 45)]:
+            process = Mock(returncode=None, pid=12345)
+            process.communicate.side_effect = subprocess.TimeoutExpired('codex', expected)
+            with patch.object(worker.subprocess, 'Popen', return_value=process), patch.object(worker.os, 'killpg'):
+                with self.assertRaisesRegex(worker.WorkerError, 'model_timeout'):
+                    worker.infer(self.config, dict(self.job, timeout_seconds=value))
+            self.assertEqual(process.communicate.call_args.kwargs['timeout'], expected, value)
+
+    def test_requested_effort_reaches_the_model_process(self):
+        job = dict(self.job, model='gpt-6.1-sol', reasoning_effort='xhigh')
+        with patch.object(worker.subprocess, 'Popen', side_effect=self.fake_process()) as popen:
+            worker.infer(self.config, job)
+        self.assertIn('model_reasoning_effort="xhigh"', popen.call_args.args[0])
+
+    def test_policy_up_to_ninety_thousand_bytes_is_accepted_and_more_is_not(self):
+        with patch.object(worker.subprocess, 'Popen', side_effect=self.fake_process()):
+            worker.infer(self.config, dict(self.job, developer_instructions='a' * 90_000))
+        for policy in ('a' * 90_001, 'é' * 45_001):
+            with patch.object(worker.subprocess, 'Popen') as popen, self.assertRaisesRegex(worker.WorkerError, '^policy_invalid$'):
+                worker.infer(self.config, dict(self.job, developer_instructions=policy))
+            popen.assert_not_called()
+
+    def test_policy_that_would_overflow_one_argv_item_is_rejected_before_launch(self):
+        # Escaped quotes and newlines grow the single developer_instructions argument.
+        policy = '"\n' * 30_000
+        self.assertLessEqual(len(policy.encode()), worker.MAX_POLICY_BYTES)
+        with patch.object(worker.subprocess, 'Popen') as popen, self.assertRaisesRegex(worker.WorkerError, '^policy_invalid$'):
+            worker.infer(self.config, dict(self.job, developer_instructions=policy))
+        popen.assert_not_called()
+
+    def test_four_chat_slots_and_the_monitor_thread_run(self):
+        executor = Mock()
+        executor.__enter__ = Mock(return_value=executor)
+        executor.__exit__ = Mock(return_value=False)
+        executor.submit.return_value.done.return_value = True
+        with patch.object(worker.Config, 'from_env', return_value=self.config), \
+             patch.object(worker, 'check_subscription_auth'), patch.object(worker, 'Bridge'), \
+             patch.object(worker.Path, 'is_file', return_value=True), patch.object(worker.os, 'access', return_value=True), \
+             patch.object(worker, 'read_quota', return_value={}), patch.object(worker, 'ThreadPoolExecutor', return_value=executor) as pool, \
+             patch('sys.argv', ['worker']):
+            self.assertEqual(worker.main(), 1)
+        self.assertEqual(worker.WORKER_SLOTS, 4)
+        self.assertEqual(pool.call_args.kwargs['max_workers'], 5)
+        targets = [call.args[0] for call in executor.submit.call_args_list]
+        self.assertEqual(targets.count(worker.worker_loop), 4)
+        self.assertEqual(targets.count(worker.monitor_loop), 1)
+
     def fake_process(self, result='{"reply": "Hello"}', returncode=0):
         def launch(command, **kwargs):
             Path(command[command.index("--output-last-message") + 1]).write_text(result)

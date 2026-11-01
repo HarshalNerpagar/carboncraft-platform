@@ -30,6 +30,13 @@ MAX_IMAGES = 4
 MAX_OUTPUT_BYTES = 64_000
 ENGINEERING_TIMEOUT_SECONDS = 180  # Renewed engineering lease; separate from customer latency.
 MODEL_TIMEOUT_SECONDS = 45
+# A chat job may ask for deeper thinking and a longer budget. The backend lease for a chat turn
+# is 150 seconds, so 125 is the ceiling that still leaves time to post the answer.
+EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+CHAT_TIMEOUT_RANGE = (30, 125)
+MAX_POLICY_BYTES = 90_000
+MAX_POLICY_ARGV_BYTES = 120_000  # one argv item is limited to 131,072 bytes on Linux
+WORKER_SLOTS = 4
 STAFF_TIMEOUT_SECONDS = 90  # Private review remains within the 150-second backend lease.
 LEARNING_TIMEOUT_SECONDS = 90  # Read-only background review, within its 120-second lease.
 DISABLED_FEATURES = (
@@ -182,6 +189,23 @@ def job_identity(job):
     return identifier, lease
 
 
+def requested_effort(job):
+    """Engineering keeps high. A chat job may name an allowed effort; anything else stays low."""
+    if job.get('job_kind') == 'engineering':
+        return 'high'
+    value = job.get('reasoning_effort')
+    return value if isinstance(value, str) and value in EFFORTS else 'low'
+
+
+def requested_timeout(job, default):
+    """A chat job may ask for 30 to 125 seconds; engineering and anything invalid keep the default."""
+    value = job.get('timeout_seconds')
+    low, high = CHAT_TIMEOUT_RANGE
+    if job.get('job_kind') == 'engineering' or type(value) is not int or not low <= value <= high:
+        return default
+    return value
+
+
 def model_command(config, job, workspace, schema_path, result_path, image_paths=()):
     command = [str(config.codex_bin), "exec", "--ignore-user-config", "--ignore-rules",
                "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
@@ -189,7 +213,7 @@ def model_command(config, job, workspace, schema_path, result_path, image_paths=
                "--json", "--color", "never", "-C", str(workspace), "-m", job["model"]]
     for feature in DISABLED_FEATURES:
         command.extend(["--disable", feature])
-    effort = 'high' if job.get('job_kind') == 'engineering' else 'low'
+    effort = requested_effort(job)
     for setting in ('forced_login_method="chatgpt"', 'web_search="disabled"',
                     f'model_reasoning_effort="{effort}"', 'approval_policy="never"'):
         command.extend(["-c", setting])
@@ -267,7 +291,7 @@ def prepare_images(job, workspace):
 
 
 def infer(config, job, should_continue=None):
-    timeout = (ENGINEERING_TIMEOUT_SECONDS if job.get("job_kind") == "engineering" else
+    timeout = requested_timeout(job, ENGINEERING_TIMEOUT_SECONDS if job.get("job_kind") == "engineering" else
         LEARNING_TIMEOUT_SECONDS if job.get("job_kind") == "learning" else
         STAFF_TIMEOUT_SECONDS if job.get("job_kind") == "staff" else MODEL_TIMEOUT_SECONDS)
     if job.get("model") not in ALLOWED_MODELS:
@@ -278,7 +302,8 @@ def infer(config, job, should_continue=None):
     if not isinstance(schema, dict) or len(json.dumps(schema).encode("utf-8")) > MAX_OUTPUT_BYTES:
         raise WorkerError("schema_invalid")
     policy = job.get("developer_instructions", "")
-    if not isinstance(policy, str) or len(policy.encode("utf-8")) > 60_000:
+    if (not isinstance(policy, str) or len(policy.encode("utf-8")) > MAX_POLICY_BYTES
+        or len(("developer_instructions=" + json.dumps(policy, ensure_ascii=False)).encode("utf-8")) > MAX_POLICY_ARGV_BYTES):
         raise WorkerError("policy_invalid")
     if should_continue and not should_continue():
         raise WorkerError('model_superseded')
@@ -565,8 +590,8 @@ def main():
         except Exception:
             log("quota_read_unavailable")
         stop = threading.Event()
-        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="carboncraft") as executor:
-            futures = [executor.submit(worker_loop, config, circuit, stop) for _ in range(2)]
+        with ThreadPoolExecutor(max_workers=WORKER_SLOTS + 1, thread_name_prefix="carboncraft") as executor:
+            futures = [executor.submit(worker_loop, config, circuit, stop) for _ in range(WORKER_SLOTS)]
             futures.append(executor.submit(monitor_loop, config, circuit, stop))
             try:
                 while not stop.wait(1):
