@@ -46,6 +46,8 @@ OTHER = "other"
 BUYING = {KEYWORD, PRICE, WANT, NETWORK, SHARED_REEL, SHARED_POST, PHOTO}
 FACTUAL = {ATM_NFC, LOCATION, INTERNATIONAL}
 HUMAN_ONLY = {DUPLICATE, LEGAL, COMPLAINT, NEGATIVE, PHONE, TEAM, OTHER}
+# Reel keywords that mean the same as "I am sending a photo" when a picture comes with them.
+PHOTO_KEYWORDS = {"foto", "fotos", "photo", "photos", "pic", "pics", "picture", "pictures", "image", "images", "img"}
 SILENT = {JUNK, ID_REQUEST, PRAISE, FEEDBACK, OPT_OUT, EMPTY}
 
 
@@ -78,15 +80,19 @@ def _skeleton(word: str) -> str:
 
 
 def _edit_distance(a: str, b: str, cap: int = 3) -> int:
+    """Levenshtein with swapped neighbours counted once ("pohto" is one slip from "photo")."""
     if abs(len(a) - len(b)) > cap:
         return cap + 1
-    prev = list(range(len(b) + 1))
+    rows = [list(range(len(b) + 1))]
     for i, ca in enumerate(a, 1):
         cur = [i]
         for j, cb in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
-        prev = cur
-    return prev[-1]
+            best = min(rows[-1][j] + 1, cur[j - 1] + 1, rows[-1][j - 1] + (ca != cb))
+            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
+                best = min(best, rows[-2][j - 2] + 1)
+            cur.append(best)
+        rows.append(cur)
+    return rows[-1][-1]
 
 
 def matches_keyword(text: str, keywords: Iterable[str]) -> Optional[str]:
@@ -184,6 +190,10 @@ def classify(text: Optional[str], *, attachment: Optional[str] = None, keywords:
 
     kw = matches_keyword(t, keywords) if keywords else None
     if kw:
+        # A reel may ask people to DM PHOTO. Alone, that is the keyword. Sent together with a picture,
+        # it is someone showing us their own photo/design, and the photo answer fits that.
+        if attachment == "image" and _squash(_letters(normalize(kw))) in PHOTO_KEYWORDS:
+            return Intent(PHOTO, f"sent a photo with the words '{kw}'")
         return Intent(KEYWORD, f"reel keyword {kw}")
     if _any(_INTERNATIONAL, t):
         return Intent(INTERNATIONAL, "outside India")

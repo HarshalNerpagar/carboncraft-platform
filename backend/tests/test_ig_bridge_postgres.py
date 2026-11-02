@@ -4,6 +4,7 @@ Real comments/DMs from @carboncraft.india (Oct 2026) drive the classifier tests.
 Database tests run on disposable *_customer_pilot_test PostgreSQL with a fake
 Instagram client: nothing reaches Meta.
 """
+import io
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 from uuid import uuid4
@@ -101,6 +102,7 @@ async def test_messages_read_like_a_brand():
 class FakeIG:
     def __init__(self):
         self.calls, self.fail, self.refuse_buttons = [], None, False
+        self.fail_if = None  # callable(call tuple) -> exception to raise, or None
 
     async def send_private_reply(self, comment_id, message, buttons=None):
         if buttons and self.refuse_buttons:
@@ -119,6 +121,8 @@ class FakeIG:
     def _go(self, *call):
         if self.fail:
             raise self.fail
+        if self.fail_if and (err := self.fail_if(call)):
+            raise err
         self.calls.append(call)
         return {"message_id": LONG_MID()}
 
@@ -505,9 +509,498 @@ async def test_register_is_idempotent_and_catches_up_early_comments(bridge):
     assert late.kind == "private_reply" and late.intent == I.KEYWORD
 
 
-async def test_a_keyword_shared_by_different_designs_names_no_design_in_dms(bridge):
+async def test_a_keyword_shared_by_different_designs_points_to_the_newest_reel(bridge):
+    old, new = "18" + str(uuid4().int)[:15], "18" + str(uuid4().int)[:15]
     async with async_session_maker() as db:
-        await C.register(db, media_id="18" + str(uuid4().int)[:15], keyword="PHOTO", design="Billionaires Club", verify=_meta)
-        await C.register(db, media_id="18" + str(uuid4().int)[:15], keyword="PHOTO", design="Royal Portrait", verify=_meta)
-        assert B.keyword_reel("photo please", await B.active_reels(db)) is None
+        await C.register(db, media_id=old, keyword="PHOTO", design="Billionaires Club", posted_at="2026-10-30T02:30:00+0000", verify=_meta)
+        await C.register(db, media_id=new, keyword="PHOTO", design="Royal Portrait", posted_at="2026-11-01T02:30:00+0000", verify=_meta)
+        assert B.keyword_reel("photo please", await B.active_reels(db)).media_id == new
         assert B.keyword_reel("Onyx", await B.active_reels(db)).card_name == "Premier Onyx"
+        assert B.keyword_reel("nothing here", await B.active_reels(db)) is None
+
+
+# --- keyword DMs: the reel asks people to DM a word (2026-11-03) ------------------------------------
+
+LIVE_KEYWORDS = ["PHOTO", "BITCOIN", "FIFA", "ONYX", "onix", "oniks", "onex", "SOVEREIGN", "soverign", "CROWN", "CIRCUIT"]
+
+
+@pytest.mark.parametrize("text", [
+    "PHOTO", "photo", "Photo", "pHoTo", "PHOTO 🔥", "🔥photo", "Photoo", "Photoo 🔥", "phto", "Pohto", "Fhoto", "foto", "photos",
+    "PHOTO!!", "PHOTO bhejo", "photo wala card", "photo bhej do", "Photo chahiye", "photo price?", "bhai photo", "send photo",
+    "bitcoin price?", "BITCOIN", "Bitcion", "Bitcoinn", "Bitcoin card kitna?", "bitcoin 🔥🔥", "BITCOIN bhejo",
+    "FIFA", "fifa", "Fifaa", "FIFA wala card", "fifa price", "FIFA bhejo", "Fifa card chahiye",
+    "ONYX", "Onix", "Onyxx 🔥", "oynx", "onyx bhejo", "Onyx price?", "SOVEREIGN", "Soverign", "sovreign", "SOVEREIGN bhejo",
+    "Crown 7 price", "CROWN bhejo", "Circuit board wala", "Crwon",
+])
+async def test_keyword_only_dms_are_keyword_intent(text):
+    assert I.classify(text, keywords=LIVE_KEYWORDS).name == I.KEYWORD
+
+
+@pytest.mark.parametrize("text", ["phone number", "Nice", "wow", "hi", "price?", "9876543210 photo"])
+async def test_ordinary_words_are_not_the_keyword(text):
+    assert I.classify(text, keywords=["PHOTO"]).name != I.KEYWORD
+
+
+async def test_photo_keyword_loses_to_an_attached_picture_and_wins_without_one():
+    kws = ["PHOTO", "ONYX"]
+    assert I.classify("photo", keywords=kws).name == I.KEYWORD
+    assert I.classify("PHOTO 🔥", attachment=None, keywords=kws).name == I.KEYWORD
+    assert I.classify("photo", attachment="image", keywords=kws).name == I.PHOTO
+    assert I.classify("Photo bhejo", attachment="image", keywords=kws).name == I.PHOTO
+    assert I.classify("[image]", attachment="image", keywords=kws).name == I.PHOTO
+    assert I.classify("[image]", attachment="image", keywords=[]).name == I.PHOTO
+    assert I.classify("Onyx", attachment="image", keywords=kws).name == I.KEYWORD  # not a photo-like keyword
+    assert I.classify("photo", attachment="ig_reel", keywords=kws).name == I.SHARED_REEL
+
+
+async def test_a_swapped_pair_of_letters_is_one_slip():
+    assert I._edit_distance("pohto", "photo") == 1 and I._edit_distance("photo", "photo") == 0
+    assert I._edit_distance("abc", "xyz") == 3 and I._edit_distance("kitten", "sitting") == 3
+
+
+def _reel(media, posted=None, created=None, kw="PHOTO", card="X"):
+    return NS(media_id=media, keyword=kw, aliases=[], card_name=card, posted_at=posted, created_at=created)
+
+
+async def test_keyword_reel_prefers_the_most_recently_posted():
+    d = lambda day: datetime(2026, 10, day, tzinfo=timezone.utc)
+    reels = {r.media_id: r for r in [_reel("a", posted=d(30), created=d(30), card="Old"),
+                                     _reel("b", posted=d(31), created=d(31), card="New"),
+                                     _reel("c", posted=d(29), created=d(31), card="Registered late"),
+                                     _reel("d", kw="FIFA", posted=d(31), created=d(31))]}
+    assert B.keyword_reel("photo", reels).media_id == "b"
+    assert B.keyword_reel("fifa", reels).media_id == "d"
+    assert B.keyword_reel("nothing", reels) is None and B.keyword_reel("photo", {}) is None
+    # No posted_at: the day it was registered counts; a posted_at beats an unposted reel registered earlier.
+    reels = {r.media_id: r for r in [_reel("p", posted=None, created=d(28)), _reel("q", posted=d(30), created=d(20))]}
+    assert B.keyword_reel("photo", reels).media_id == "q"
+    assert B.keyword_reel("photo", {"x": _reel("x", created=datetime(2026, 10, 1))}).media_id == "x"  # naive datetimes
+
+
+async def test_keyword_dm_matrix_in_the_database(bridge):
+    """A reel with a fact line and a card picture: every keyword-like DM gets the card; without a picture, the fact."""
+    messages = ["onyx", "ONYX", "Onix 🔥", "Onyxx", "oynx", "Onyx bhejo", "onyx wala card", "Onyx price?", "🔥onyx"]
+    for text in messages:
+        action, _, _ = await bridge.dm(text)
+        assert action.intent == I.KEYWORD and action.kind == "dm", text
+        assert action.text_key == "dm_card" and action.text.startswith("Premier Onyx"), text
+        assert action.payload["elements"][0]["image_url"].endswith("/w/card/premier-onyx.jpg"), text
+        assert action.media_id == bridge.media, text
+    # no picture for the design -> the reel's own fact line
+    async with async_session_maker() as db:
+        await db.execute(update(IgReel).where(IgReel.media_id == bridge.media).values(card_name="Premier Zircon"))
+        await db.commit()
+    action, _, _ = await bridge.dm("ONYX bhejo")
+    assert action.text_key == "dm_reel_fact" and action.text.startswith("Premier Onyx is a Spartan helmet")
+    assert action.payload == {"buttons": [{"type": "web_url", "url": action.payload["buttons"][0]["url"], "title": "Open WhatsApp"}]}
+    # no fact line either -> the generic bridge text, never nothing
+    async with async_session_maker() as db:
+        await db.execute(update(IgReel).where(IgReel.media_id == bridge.media).values(fact_line=None))
+        await db.commit()
+    action, _, _ = await bridge.dm("onyx")
+    assert action.text_key == "dm_bridge" and action.intent == I.KEYWORD
+
+
+async def test_photo_keyword_dms_in_the_database(bridge, tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "CARD_UPLOADS", tmp_path / "ig_cards")
+    media = "18" + str(uuid4().int)[:15]
+    async with async_session_maker() as db:
+        await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta,
+                         fact="A gold crown on matte black metal.", image=_png_or_jpg(1200, 628))
+    for text in ["PHOTO", "photo bhejo", "photo wala card", "Photoo 🔥", "Fhoto", "send photo please"]:
+        action, _, _ = await bridge.dm(text)
+        assert action.intent == I.KEYWORD and action.text_key == "dm_card", text
+        assert action.media_id == media, text
+        assert action.payload["elements"][0]["image_url"].startswith(B._public_base() + "/w/card/billionaires-club.jpg?v=")
+    # the same word with a picture attached is somebody's own photo
+    action, _, _ = await bridge.dm("photo", attachment="image")
+    assert action.intent == I.PHOTO and action.text_key == "dm_photo"
+    action, _, _ = await bridge.dm("[image]", attachment="image")
+    assert action.intent == I.PHOTO
+    async with async_session_maker() as db:  # the handoff names the newest PHOTO reel's design
+        handoffs = (await db.execute(select(IgHandoff).where(IgHandoff.media_id == media))).scalars().all()
+        assert handoffs and all(h.card_name == "Billionaires Club" for h in handoffs)
+
+
+async def test_keyword_dm_without_a_picture_or_fact_for_a_new_reel_is_the_generic_text(bridge, tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "CARD_UPLOADS", tmp_path / "ig_cards")
+    async with async_session_maker() as db:
+        await C.register(db, media_id="18" + str(uuid4().int)[:15], keyword="BITCOIN", design="Bitcoin", verify=_meta)
+    action, _, _ = await bridge.dm("bitcoin price?")
+    assert action.intent == I.KEYWORD and action.text_key == "dm_bridge" and "Bitcoin" in action.text
+
+
+# --- Meta errors: one item vs the account ---------------------------------------------------------------
+
+def _meta_err(code, sub=None, msg="error"):
+    return InstagramAPIError(msg, error_code=code, details={"error": {"code": code, **({"error_subcode": sub} if sub else {})}})
+
+
+FRENCH_2534066 = ("Vérifiez si le token d’accès a assez d’étendues granulaires pour les autorisations Instagram pour les "
+                  "réponses privées Instagram. Sinon, vérifiez si l’ID du commentaire est valide")
+
+
+@pytest.mark.parametrize("code,sub,msg,verdict", [
+    (10, 2534066, FRENCH_2534066, "per_item"), (200, 2534066, FRENCH_2534066, "per_item"), (100, 2534066, "x", "per_item"),
+    (10, 2534014, "L’utilisateur demandé est introuvable.", "per_item"), (200, 2534014, "x", "per_item"),
+    (10, 2534022, "outside window", "per_item"), (100, 2018001, "no matching user", "per_item"),
+    (10, 2018108, "x", "per_item"), (10, 2018278, "x", "per_item"), (551, None, "user unavailable", "per_item"),
+    (10, 2534066, "your account is restricted for spam", "per_item"),   # the subcode decides, not the words
+    (368, None, "Action blocked", "enforcement"), (190, None, "token expired", "enforcement"),
+    (10, None, "Permission denied", "enforcement"), (200, None, "Permissions error", "enforcement"),
+    (None, 2534029, "x", "enforcement"), (368, 2534066, "x", "per_item"),
+    (100, None, "your messaging is restricted", "enforcement"), (None, None, "Account suspended", "enforcement"),
+    (10, 2534999, "unknown subcode", "suspect"), (200, 2535000, "unknown subcode", "suspect"),
+    (10, 2534999, "this account is restricted", "enforcement"),
+    (4, None, "Application request limit reached", "rate_limit"), (613, None, "x", "rate_limit"),
+    (10, 2534040, "rate", "rate_limit"), (100, None, "Invalid parameter", "other"), (None, None, "timeout", "other"),
+])
+async def test_error_classification(code, sub, msg, verdict):
+    exc = _meta_err(code, sub, msg) if code or sub else InstagramAPIError(msg)
+    assert B.classify_error(exc) == verdict
+    assert B._is_enforcement(exc) == (verdict == "enforcement") and B._is_rate_limit(exc) == (verdict == "rate_limit")
+    if sub in (2534066, 2534014):
+        assert B._error_code(exc) == str(sub)
+
+
+@pytest.mark.parametrize("code", [10, 200])
+async def test_one_refused_private_reply_does_not_pause_the_bridge(bridge, code):
+    await bridge.go_live()
+    first, _ = await bridge.comment("Onyx")
+    bridge.fake.fail = _meta_err(code, 2534066, FRENCH_2534066)
+    out = await bridge.tick()
+    assert out["failed"] == 1
+    refused = await bridge.get(first.id)
+    assert refused.status == "failed" and refused.error_code == "2534066"
+    async with async_session_maker() as db:
+        st = await B.get_state(db)
+        assert not st.paused and st.backoff_until is None
+    bridge.fake.fail = None
+    second, _ = await bridge.comment("Onyx")
+    assert (await bridge.tick())["sent"] == 1 and (await bridge.get(second.id)).status == "sent"
+
+
+async def test_user_not_found_dm_does_not_pause_either(bridge):
+    await bridge.go_live()
+    gone, _, _ = await bridge.dm("Onyx")
+    bridge.fake.fail = _meta_err(100, 2534014, "L’utilisateur demandé est introuvable.")
+    await bridge.tick()
+    assert (await bridge.get(gone.id)).error_code == "2534014"
+    async with async_session_maker() as db:
+        assert not (await B.get_state(db)).paused
+
+
+async def test_a_bare_permission_error_still_pauses(bridge):
+    await bridge.go_live()
+    await bridge.comment("Onyx")
+    bridge.fake.fail = _meta_err(10, None, "Application does not have permission for this action")
+    await bridge.tick()
+    async with async_session_maker() as db:
+        assert (await B.get_state(db)).paused
+
+
+async def test_an_unknown_subcode_pauses_only_when_it_keeps_happening(bridge):
+    await bridge.go_live()
+    await bridge.comment("Onyx")
+    bridge.fake.fail = _meta_err(10, 2534999, "something new")
+    await bridge.tick()
+    async with async_session_maker() as db:
+        assert not (await B.get_state(db)).paused  # one odd refusal is one item
+    for _ in range(2):
+        await bridge.comment("Onyx")
+    await bridge.tick()
+    async with async_session_maker() as db:
+        st = await B.get_state(db)
+        assert st.paused and "2534999" in st.pause_reason
+
+
+async def test_an_unknown_subcode_among_many_good_sends_is_just_that_item(bridge):
+    await bridge.go_live()
+    await bridge.set_state(settings={"dms_per_hour": 100})
+    for _ in range(15):
+        await bridge.dm("Onyx")
+    bridge.fake.fail_if = lambda call: _meta_err(10, 2534999, "odd") if len(bridge.fake.calls) >= 12 else None
+    await bridge.tick(); await bridge.tick()
+    assert len(bridge.fake.calls) == 12
+    async with async_session_maker() as db:
+        assert not (await B.get_state(db)).paused
+
+
+async def test_the_failure_rate_backstop_still_pauses(bridge):
+    await bridge.go_live()
+    await bridge.set_state(settings={"dms_per_hour": 100})
+    for _ in range(6):
+        await bridge.dm("Onyx")
+    n = {"i": 0}
+
+    def flaky(call):
+        n["i"] += 1
+        return _meta_err(100, 2534014, "not found") if n["i"] in (2, 4) else None
+    bridge.fake.fail_if = flaky
+    await bridge.tick()
+    async with async_session_maker() as db:
+        st = await B.get_state(db)
+        assert st.paused and "2 of 6" in st.pause_reason
+
+
+async def test_one_failure_among_many_sends_stays_below_the_backstop(bridge):
+    await bridge.go_live()
+    await bridge.set_state(settings={"dms_per_hour": 100})
+    for _ in range(10):
+        await bridge.dm("Onyx")
+    n = {"i": 0}
+
+    def flaky(call):
+        n["i"] += 1
+        return _meta_err(10, 2534066, FRENCH_2534066) if n["i"] == 3 else None
+    bridge.fake.fail_if = flaky
+    out = await bridge.tick()
+    assert out["sent"] == 9 and out["failed"] == 1
+    async with async_session_maker() as db:
+        assert not (await B.get_state(db)).paused
+
+
+# --- throughput -------------------------------------------------------------------------------------------
+
+async def _backoff_minutes(bridge):
+    async with async_session_maker() as db:
+        until = (await B.get_state(db)).backoff_until
+    return round((until - NOW()).total_seconds() / 60) if until else None
+
+
+async def test_dm_rate_limit_backoff_grows_and_resets_after_a_good_send(bridge):
+    await bridge.go_live()
+    await bridge.set_state(settings={"dms_per_hour": 400})
+    steps = []
+    bridge.fake.fail = _meta_err(4, None, "Application request limit reached")
+    for _ in range(7):
+        await bridge.dm("Onyx")
+        await bridge.tick()
+        steps.append(await _backoff_minutes(bridge))
+        await bridge.set_state(backoff_until=None)  # time passes
+    assert steps == [5, 10, 20, 40, 60, 60, 60]
+    bridge.fake.fail = None
+    await bridge.dm("Onyx")
+    assert (await bridge.tick())["sent"] >= 1
+    bridge.fake.fail = _meta_err(4, None, "Application request limit reached")
+    await bridge.dm("Onyx")
+    await bridge.tick()
+    assert await _backoff_minutes(bridge) == 5
+    async with async_session_maker() as db:
+        assert not (await B.get_state(db)).paused
+
+
+async def test_backoff_blocks_sends_until_it_ends(bridge):
+    await bridge.go_live()
+    bridge.fake.fail = _meta_err(4, None, "limit")
+    await bridge.dm("Onyx"); await bridge.tick()
+    bridge.fake.fail = None
+    await bridge.dm("Onyx")
+    assert (await bridge.tick())["sent"] == 0
+    await bridge.set_state(backoff_until=NOW() - timedelta(seconds=1))
+    assert (await bridge.tick())["sent"] == 1
+
+
+async def test_private_reply_rate_limit_keeps_the_flat_hour(bridge):
+    await bridge.go_live()
+    bridge.fake.fail = _meta_err(4, None, "limit")
+    await bridge.comment("Onyx")
+    await bridge.tick()
+    assert await _backoff_minutes(bridge) == 60
+
+
+async def _queue_in_order(bridge, n):
+    """n planned DMs, scheduled one second apart (oldest first), all due."""
+    base = NOW() - timedelta(hours=1)
+    ids, authors = [], []
+    for i in range(n):
+        action, _, igsid = await bridge.dm("Onyx")
+        ids.append(action.id); authors.append(igsid)
+    async with async_session_maker() as db:
+        for i, action_id in enumerate(ids):
+            await db.execute(update(IgBridgeAction).where(IgBridgeAction.id == action_id)
+                             .values(scheduled_at=base + timedelta(seconds=i)))
+        await db.commit()
+    return ids, authors
+
+
+async def test_a_backlog_drains_oldest_first_ten_per_tick(bridge):
+    await bridge.go_live()
+    await bridge.set_state(settings={"dms_per_hour": 400})
+    ids, authors = await _queue_in_order(bridge, 14)
+    assert (await B.tick(client_for=lambda ch: bridge.fake))["sent"] == 10
+    assert (await B.tick(client_for=lambda ch: bridge.fake))["sent"] == 4
+    assert [c[1] for c in bridge.fake.calls] == authors
+    assert B.DM_BACKOFF_STEPS[0] == timedelta(minutes=5)
+
+
+async def test_the_hourly_dm_cap_holds_the_rest_in_place_and_resumes_in_order(bridge):
+    await bridge.go_live()
+    await bridge.set_state(settings={"dms_per_hour": 3})
+    ids, authors = await _queue_in_order(bridge, 6)
+    assert (await B.tick(client_for=lambda ch: bridge.fake))["sent"] == 3
+    async with async_session_maker() as db:
+        before = {a.id: a.scheduled_at for a in (await db.execute(select(IgBridgeAction).where(IgBridgeAction.id.in_(ids[3:])))).scalars()}
+    assert (await B.tick(client_for=lambda ch: bridge.fake))["sent"] == 0
+    async with async_session_maker() as db:
+        rows = (await db.execute(select(IgBridgeAction).where(IgBridgeAction.id.in_(ids[3:])))).scalars().all()
+        assert {a.id: a.scheduled_at for a in rows} == before and all(a.status == "planned" for a in rows)
+        await db.execute(update(IgBridgeAction).where(IgBridgeAction.id.in_(ids[:3]))
+                         .values(sent_at=NOW() - timedelta(minutes=61)))  # the first hour is over
+        await db.commit()
+    assert (await B.tick(client_for=lambda ch: bridge.fake))["sent"] == 3
+    assert [c[1] for c in bridge.fake.calls] == authors
+
+
+async def test_a_full_dm_hour_does_not_starve_comment_replies(bridge):
+    await bridge.go_live()
+    await bridge.set_state(settings={"dms_per_hour": 1})
+    ids, authors = await _queue_in_order(bridge, 12)
+    assert (await B.tick(client_for=lambda ch: bridge.fake))["sent"] == 1
+    reply, _ = await bridge.comment("Onyx")
+    out = await B.tick(client_for=lambda ch: bridge.fake)
+    assert out["sent"] == 0  # the reply is not due yet (15-45 s after the comment) ...
+    async with async_session_maker() as db:
+        await db.execute(update(IgBridgeAction).where(IgBridgeAction.id == reply.id).values(scheduled_at=NOW()))
+        await db.commit()
+    assert (await B.tick(client_for=lambda ch: bridge.fake))["sent"] == 1  # ... and then goes out although 11 DMs are older
+    assert [c[0] for c in bridge.fake.calls] == ["card", "private_reply"]
+
+
+# --- campaign registration: fact, aliases and image ---------------------------------------------------------
+
+def _png_or_jpg(w, h, fmt="JPEG", mode="RGB"):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new(mode, (w, h), (30, 60, 90) if mode == "RGB" else (30, 60, 90, 128)).save(buf, fmt)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("fact", [
+    "A gold crown on matte black metal.", "Premier Onyx is a Spartan helmet laser-engraved on hand-finished metal.",
+    "Orange bitcoin symbol on carbon black", "  Circuit   traces glowing in green  ",
+])
+async def test_good_facts_are_accepted_and_tidied(fact):
+    out = C.validate_fact(fact, "Crown 7")
+    assert out == " ".join(fact.split()) + ("" if fact.strip()[-1] in ".!?" else ".") and len(out) <= C.FACT_MAX
+    assert C.validate_fact("", "Crown 7") == "" and C.validate_fact(None, "Crown 7") is None
+
+
+@pytest.mark.parametrize("fact", [
+    "x" * 121, "Only ₹999 for this card", "Get it for Rs 500", "Costs 2 lakh", "Best price in town", "50% off today",
+    "Order at https://example.com now", "see carboncraft.in", "Follow @carboncraft", "Delivered in 3 days", "Fast delivery",
+    "We guarantee the best finish", "Lifetime warranty", "Free shipping", "Works like an Amex", "Visa style design",
+    "Copy of your card", "Discount for you", "Limited offer", "100% safe", "Pay the balance later",
+])
+async def test_unsafe_facts_are_refused(fact):
+    with pytest.raises(C.CampaignError):
+        C.validate_fact(fact, "Crown 7")
+
+
+async def test_aliases_are_cleaned_and_limited():
+    assert C.validate_aliases("Foto, FOTOS photu", "PHOTO") == ["foto", "fotos", "photu"]
+    assert C.validate_aliases(["photo", "Pic", "pic"], "PHOTO") == ["pic"]
+    assert C.validate_aliases("", "PHOTO") == [] and C.validate_aliases(None, "PHOTO") is None
+    for bad in ("ph0to", "price", "ab", "x" * 21):
+        with pytest.raises(C.CampaignError):
+            C.validate_aliases(bad, "PHOTO")
+    with pytest.raises(C.CampaignError):
+        C.validate_aliases(",".join(f"alias{c}" for c in "abcdefghi"), "PHOTO")
+
+
+async def test_card_images_are_checked_and_normalised():
+    from PIL import Image
+    ok = C.prepare_card_image(_png_or_jpg(2400, 1256))
+    assert Image.open(io.BytesIO(ok)).size == (1200, 628) and ok[:3] == b"\xff\xd8\xff"
+    assert C.prepare_card_image(_png_or_jpg(800, 800)) and C.prepare_card_image(_png_or_jpg(700, 400, "PNG", "RGBA"))[:3] == b"\xff\xd8\xff"
+    for bad in (_png_or_jpg(1080, 1920), _png_or_jpg(300, 200), b"", b"not an image", _png_or_jpg(100, 100, "GIF", "RGB"), b"x" * 9_000_000):
+        with pytest.raises(C.CampaignError):
+            C.prepare_card_image(bad)
+
+
+async def test_register_stores_fact_aliases_and_image_and_serves_them(bridge, tmp_path, monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+    from app.api import ig_handoff
+    monkeypatch.setattr(B, "CARD_UPLOADS", tmp_path / "ig_cards")
+    media = "18" + str(uuid4().int)[:15]
+    assert B.card_image_url("Billionaires Club") is None
+    async with async_session_maker() as db:
+        first = await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta,
+                                 fact="A gold crown on matte black metal", aliases="foto, fotos",
+                                 image=_png_or_jpg(1600, 840))
+    assert first["fact"] == "A gold crown on matte black metal." and first["aliases"] == ["foto", "fotos"]
+    assert first["card_image"] and first["image_stored"] and first["changed"]
+    stored = tmp_path / "ig_cards" / "billionaires-club.jpg"
+    assert stored.is_file() and (stored.stat().st_mode & 0o777) == 0o644
+    assert not [p for p in (tmp_path / "ig_cards").iterdir() if p.name != "billionaires-club.jpg"]  # no temp files left
+    assert B.card_image_url("Billionaires Club").startswith(B._public_base() + "/w/card/billionaires-club.jpg?v=")
+
+    app = FastAPI(); app.include_router(ig_handoff.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        r = await client.get("/w/card/billionaires-club.jpg")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == stored.read_bytes()
+        assert (await client.get("/w/card/premier-onyx.jpg")).status_code == 200      # baked-in cards still served
+        assert (await client.get("/w/card/no-such-card.jpg")).status_code == 404
+        assert (await client.get("/w/card/NOPE.jpg")).status_code == 404 and (await client.get("/w/card/a.jpg")).status_code == 404
+        # an uploaded picture wins over the baked-in one of the same name
+        B.CARD_UPLOADS.joinpath("premier-onyx.jpg").write_bytes(C.prepare_card_image(_png_or_jpg(900, 500)))
+        assert (await client.get("/w/card/premier-onyx.jpg")).content == B.CARD_UPLOADS.joinpath("premier-onyx.jpg").read_bytes()
+
+    # Leaving the options out keeps what is stored; naming them updates; "" clears.
+    async with async_session_maker() as db:
+        again = await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta)
+        assert again["fact"] == first["fact"] and again["aliases"] == ["foto", "fotos"] and not again["changed"]
+        assert not again["image_stored"] and again["card_image"]
+        newer = await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta,
+                                 fact="Gold crown, black card.", aliases="fotu", image=_png_or_jpg(1200, 628))
+        assert newer["changed"] and newer["fact"] == "Gold crown, black card." and newer["aliases"] == ["fotu"]
+        cleared = await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta, fact="", aliases="")
+        assert cleared["fact"] is None and cleared["aliases"] == [] and cleared["changed"]
+        row = await db.scalar(select(IgReel).where(IgReel.media_id == media))
+        assert row.fact_line is None and row.aliases == []
+    assert B.card_image_url("Billionaires Club")  # the picture stays: only fact and aliases were cleared
+
+
+async def test_registration_with_a_bad_fact_or_image_changes_nothing(bridge, tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "CARD_UPLOADS", tmp_path / "ig_cards")
+    media = "18" + str(uuid4().int)[:15]
+    async with async_session_maker() as db:
+        for kwargs in ({"fact": "Only ₹999"}, {"aliases": "ph0to"}, {"image": _png_or_jpg(1080, 1920)}):
+            with pytest.raises(C.CampaignError):
+                await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta, **kwargs)
+        assert await db.scalar(select(IgReel).where(IgReel.media_id == media)) is None
+    assert not (tmp_path / "ig_cards").exists()
+
+
+async def test_an_alias_registered_with_a_reel_matches_in_dms_and_comments(bridge):
+    media = "18" + str(uuid4().int)[:15]
+    async with async_session_maker() as db:
+        await C.register(db, media_id=media, keyword="PHOTO", design="Billionaires Club", verify=_meta, aliases="picture")
+    action, _, _ = await bridge.dm("picture bhejo")
+    assert action.intent == I.KEYWORD
+    action, _ = await bridge.comment("Picture", media_id=media)
+    assert action.kind == "private_reply" and action.intent == I.KEYWORD
+
+
+def _cli():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("ig_campaign_cli", Path(__file__).resolve().parent.parent / "scripts" / "ig_campaign.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_cli_reads_the_image_from_a_path_or_stdin(tmp_path, monkeypatch):
+    cli = _cli()
+    jpeg = _png_or_jpg(1200, 628)
+    (tmp_path / "card.jpg").write_bytes(jpeg)
+    assert cli._read_image(None) is None and cli._read_image(str(tmp_path / "card.jpg")) == jpeg
+    monkeypatch.setattr(cli.sys, "stdin", NS(buffer=io.BytesIO(jpeg)))
+    assert cli._read_image("-") == jpeg
+    monkeypatch.setattr(cli.sys, "stdin", NS(buffer=io.BytesIO(b"")))
+    with pytest.raises(C.CampaignError):
+        cli._read_image("-")
+    with pytest.raises(C.CampaignError):
+        cli._read_image(str(tmp_path / "missing.jpg"))
