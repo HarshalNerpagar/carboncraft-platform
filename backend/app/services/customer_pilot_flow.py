@@ -228,6 +228,9 @@ async def deterministic_ack(db, cfg, conv, session, run):
     if await db.scalar(select(Task.id).where(Task.session_id == session.id, Task.status.in_(OPEN),
         Task.created_at >= pilot.context_start(cfg, session)).limit(1)):
         return False
+    from app.services.customer_pilot_payment_intent import latest_sent_quote
+    if brain.brain_for(cfg, conv.id) == 'owner' and await latest_sent_quote(db, session):
+        return False  # An ok on a priced card goes to her, not to silence.
     from app.models.conversation import ConversationStatus  # noqa: F401  (kept for symmetry with other gates)
     last_seller = await db.scalar(select(Message.content).where(Message.conversation_id == conv.id,
         Message.sender_type != SenderType.CUSTOMER, Message.message_type == MessageType.TEXT,

@@ -90,7 +90,7 @@ _PAY_WORDS = frozenset((
 _SEND_WORDS = frozenset((
     'send', 'share', 'give', 'bhej', 'bhejo', 'bhejiye', 'bhejiyega', 'bhejna', 'bhejdo', 'bhejde', 'bhijwa', 'bhijwao',
     'dalo', 'daalo', 'dal', 'daal', 'de', 'do', 'dena', 'dedo', 'dijiye', 'deejiye', 'dijiyega', 'pathao', 'pathai', 'pathan',
-    'mokalo', 'moklo',
+    'mokalo', 'moklo', 'vago', 'vaago', 'vagao',
     'भेज', 'भेजो', 'भेजिए', 'भेजिये', 'भेजें', 'भेजना', 'भेजदो', 'दो', 'दीजिए', 'दीजिये', 'दे', 'देना', 'डालो', 'डाल', 'शेयर',
     'পাঠান', 'পাঠাও', 'পাঠিয়ে', 'পাঠাবেন', 'পাঠাই', 'দিন', 'দাও', 'দেন', 'দিয়ে', 'দেবেন',
     'بھیجیں', 'بھیجو', 'بھیج', 'بھیجیے', 'دیں', 'دو', 'دیجیے', 'دے', 'ڈالیں', 'شیئر',
@@ -104,6 +104,15 @@ _BLOCK_WORDS = frozenset((
     'मत', 'बाद', 'कल', 'सोच', 'सोचता', 'सोचूंगा', 'रुको', 'रुकिए', 'लेकिन', 'मगर',
     'কি', 'কী', 'কেন', 'কোথায়', 'কখন', 'কীভাবে', 'কিভাবে', 'কত', 'কার', 'কোন', 'না', 'নাহ', 'পরে', 'কাল', 'কিন্তু', 'তবে',
     'ডিসকাউন্ট', 'করেছি', 'দিয়েছি', 'পাঠিয়েছি',
+    # deferral: a date, a month, a week, a pay day or "next" means later, not now
+    'tarikh', 'tareekh', 'tarikhh', 'date', 'month', 'months', 'mahina', 'mahine', 'mahinay', 'mahiney', 'mahinaa',
+    'week', 'weeks', 'weekend', 'hafta', 'hafte', 'haftay', 'next', 'nextweek', 'nextmonth', 'after', 'until', 'till',
+    'tonight', 'salary', 'payday', 'tankhwah', 'tankha', 'diwali', 'parso', 'parsoon', 'agle', 'agli', 'aglay', 'jab',
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+    'तारीख', 'तारीख़', 'महीने', 'महीना', 'हफ्ते', 'हफ़्ते', 'सप्ताह', 'अगले', 'अगली', 'परसों', 'सैलरी', 'तनख्वाह', 'जब',
+    'তারিখ', 'মাস', 'মাসে', 'সপ্তাহ', 'পরশু', 'বেতন', 'আগামী',
+    'تاریخ', 'مہینے', 'مہینہ', 'ہفتے', 'پرسوں', 'تنخواہ', 'اگلے', 'جب',
+    'તારીખ', 'મહિને', 'અઠવાડિયે', 'પગાર',
     'کیا', 'کیوں', 'کب', 'کہاں', 'کیسے', 'کتنا', 'کتنی', 'کس', 'کون', 'نہیں', 'نہ', 'مت', 'بعد', 'کل', 'لیکن', 'مگر', 'سوچ', 'رکو', 'رکیں',
     'શું', 'કેમ', 'ક્યારે', 'કેટલા', 'નહીં', 'નથી', 'પછી', 'કાલે'))
 _BLOCK_PHRASES = (' bad me ', ' bad mein ', ' ho gaya ', ' ho gya ', ' hogaya ', ' hogya ', ' kar diya ', ' kardiya ', ' kr diya ',
@@ -125,19 +134,25 @@ def _blocked(value):
         or any(phrase in padded for phrase in _BLOCK_PHRASES))
 
 
+# A courtesy or urgency word turns a short payment noun into a request ("1400 scanner please"). A noun alone
+# ("upi hai", "website link", "qr safe hai") is a statement or a question about the thing, not an ask to send it.
+_ASK_MARKERS = frozenset(('please', 'pls', 'plz', 'now', 'abhi', 'jaldi', 'asap', 'urgent', 'तुरंत', 'अभी', 'जल्दी'))
+
+
 def _pay_request(value):
-    """A payment word with a send word, or a bare short ask. Callers have already ruled out blocks."""
+    """A payment word with a send word (or a please/now), never a bare noun. Callers have already ruled out blocks."""
     tokens = _tokens(value)
     if not any(token in _PAY_WORDS for token in tokens):
         return False
-    return len(tokens) <= 4 or any(token in _SEND_WORDS for token in tokens)
+    return any(token in _SEND_WORDS or token in _ASK_MARKERS for token in tokens)
 
 
 def direct_close_ready(texts):
     """True only when the WHOLE unanswered burst asks to buy or pay and moves nothing else.
 
     At least one message must be an explicit payment request, a ready-to-buy phrase or a payment
-    word in any script with a send word. Any question, deferral, refusal, cash/COD/discount/
+    word in any script with a send word (a bare noun such as "upi hai" or "website link" is not an ask).
+    Any question, a later date or month, deferral, refusal, cash/COD/discount/
     full-payment mention, payment claim or other changed term anywhere in the burst fails it,
     except the how-to-pay form itself.
     """

@@ -411,6 +411,41 @@ async def test_bare_ok_after_a_plain_answer_is_finished_without_inference(pilot,
 
 @needs_db
 @pytest.mark.asyncio
+@pytest.mark.parametrize('owner,word', [(True, 'ok'), (True, 'Ok thanks'), (True, 'haan'), (False, 'ok')])
+async def test_ok_after_a_price_on_a_chosen_card_reaches_the_owner_brain_and_never_silence(pilot, monkeypatch, owner, word):
+    if owner:
+        pilot.cfg['owner_brain'] = dict(OWNER)
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Amex gold self transfer ka rate')
+    first = await pilot.claim()
+    comparison = 'Self-transfer total {{quote_total}}, abhi {{quote_upfront}}. COD par {{quote_cod_total}} lagega, prepaid sasta hai.'
+    quote = dict(tier='classic', service='self', custom=False, pickup=False, discount=0, payment_plan='advance')
+    assert (await pilot.complete(first, proposal(reply=comparison, quote=quote)))['status'] == 'sent'
+    _, mid = await pilot.incoming(cid, word)                      # no question mark and no offer marker in what we said
+    job = await pilot.claim()
+    if owner:
+        assert job and context_of(job)['last_quote_spec']['service'] == 'self'
+        assert (await run_of(mid)).status == 'running'
+    else:                                                          # the base brain is unchanged: this ok is still silence
+        assert job is None
+        run = await run_of(mid)
+        assert run.status == 'no_reply' and run.proposal['_runtime'] == {'inference_skipped': True, 'reason': 'deterministic_ack'}
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_owner_ok_with_no_quote_sent_is_still_silence(pilot, monkeypatch):
+    pilot.cfg['owner_brain'] = dict(OWNER)
+    cid, _, _, _ = await answered_chat(pilot)
+    guard = AsyncMock(side_effect=AssertionError('no inference for a bare ok with nothing chosen'))
+    monkeypatch.setattr(live, 'prompt_for', guard)
+    _, mid = await pilot.incoming(cid, 'ok')
+    assert await pilot.claim() is None
+    assert (await run_of(mid)).proposal['_runtime'] == {'inference_skipped': True, 'reason': 'deterministic_ack'}
+
+
+@needs_db
+@pytest.mark.asyncio
 async def test_a_burst_of_closing_words_all_pass_or_none_do(pilot):
     cid, *_ = await answered_chat(pilot)
     await pilot.incoming(cid, 'ok')

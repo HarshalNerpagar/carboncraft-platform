@@ -386,11 +386,14 @@ def review_payload(run, quote, address, *, native=False, direct=False, ask=None,
     """Terms block from code. For a direct QR the closing ask may be the owner brain's own words.
 
     terms_in_ask: the owner brain's reply already carries the terms in the customer's language, so the English
-    block is skipped and that reply is the terms message. The offer marking and the tap line stay either way.
+    block is skipped and that reply is the terms message and stays the last line. The offer marking stays either
+    way. The tap line is not added to it: the QR text that follows always carries the limit, and her closing line
+    stays last. (If a hosted link is asked for instead, that path still carries the line.)
     """
     tap_text = f"\n\n{tap}" if tap else ''
     if terms_in_ask and direct and not address and isinstance(ask, str) and ask.strip():
-        return {'type': 'text', '_payment_offer': str(run.id), 'text': {'body': ask.strip() + tap_text, 'preview_url': False}}
+        # The QR text that follows always carries the limit. Her closing line stays last.
+        return {'type': 'text', '_payment_offer': str(run.id), 'text': {'body': ask.strip(), 'preview_url': False}}
     spec = quote.spec
     service = 'Self-transfer' if spec.service == 'self' else 'Full service'
     design = (product_name(spec) if spec.mx_variant else 'Your customised TapNpay design' if spec.custom and spec.tier == 'tapnpay'

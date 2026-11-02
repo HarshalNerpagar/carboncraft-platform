@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 
 from app.core.database import async_session_maker
 from app.models import Conversation, Message, MessageType, Order, Payment, SenderType
-from app.models.customer_pilot import PilotRun as Run, PilotSession as Session, PilotTask as Task
+from app.models.customer_pilot import PilotOutbound as Outbound, PilotRun as Run, PilotSession as Session, PilotTask as Task
 from app.models.payment import TransactionStatus
 from app.services import customer_pilot as live
 from app.services import customer_pilot_brain as brain
@@ -152,6 +152,12 @@ OPEN_QUOTE = {'checkout_context': {'quote': {'quote_run_id': 'r'}}}
     (['Mehenga hai'], OPEN_QUOTE, ('xhigh', 120)),
     (['COD hai kya'], QUOTED, ('xhigh', 120)),
     (['Any discount?'], QUOTED, ('xhigh', 120)),
+    (['Any discounts available?'], QUOTED, ('xhigh', 120)),                      # the plural used to miss the word match
+    (['Koi offer hai kya'], QUOTED, ('xhigh', 120)),
+    (['Mera budget kam hai'], OPEN_QUOTE, ('xhigh', 120)),
+    (['Zyada hai yaar'], QUOTED, ('xhigh', 120)),
+    (['I want to place the order and is COD available'], QUOTED, ('xhigh', 120)),  # a COD question is not an ask to pay
+    (['Order karna hai lekin discounts?'], QUOTED, ('xhigh', 120)),
     (['Advance kyu chahiye'], OPEN_QUOTE, ('xhigh', 120)),
     (['Costly hai', 'QR bhejo'], QUOTED, ('high', 90)),
     (['Bahut costly hai'], {}, ('high', 90)),
@@ -159,6 +165,18 @@ OPEN_QUOTE = {'checkout_context': {'quote': {'quote_run_id': 'r'}}}
 ])
 def test_reasoning_effort_routing(burst, data, expected):
     assert _effort(burst, **data) == expected
+
+
+def test_a_run_that_timed_out_retries_no_deeper_than_high():
+    retry = {'reply_recovery': {'attempt': 2, 'previous_error': 'model_timeout', 'validation_reason': None}}
+    assert _effort(['Bahut costly hai'], **QUOTED) == ('xhigh', 120)
+    assert _effort(['Bahut costly hai'], **QUOTED, **retry) == ('high', 90)
+    returner = {'hours_since_customer_before_this_message': 30, 'memory': 'AMEX Gold self-transfer'}
+    assert _effort(['Hi'], **returner) == ('xhigh', 120) and _effort(['Hi'], **returner, **retry) == ('high', 90)
+    assert _effort(['Ok thanks'], **retry) == ('medium', 60)                    # never raised, only capped
+    other = {'reply_recovery': {'attempt': 2, 'previous_error': 'invalid_proposal'}}
+    assert _effort(['Bahut costly hai'], **QUOTED, **other) == ('xhigh', 120)  # only a timeout lowers the depth
+    assert brain.reasoning_effort_for({'conversation': [_turn('Bahut costly hai')], **QUOTED, **retry}, 'medium') == ('medium', 60)
 
 
 def test_only_the_unanswered_burst_decides_the_effort():
@@ -300,9 +318,42 @@ NOT_ASKS = [
 ]
 
 
-@pytest.mark.parametrize('text', J1_ASKS)
+# J2 item 9: a date, a month or a salary day is a deferral, and a bare payment noun is not an ask to send anything.
+LATER = [
+    '1 tarikh ko order karunga', 'I will order next month', 'Salary aane par order karunga', 'agle mahine order karunga',
+    'order karunga hafte ke baad', 'Diwali pe order karunga', 'I will take it on Monday', 'order karna hai 5 date ko',
+    '1 तारीख को ऑर्डर करूंगा', 'अगले महीने ऑर्डर करना है', 'সামনের মাসে অর্ডার করব, আগামী মাসে QR পাঠান', 'اگلے مہینے QR بھیج دیں',
+    'tonight send QR', 'send the QR after salary', 'QR bhejo parso',
+]
+BARE_NOUNS = [
+    'upi hai', 'website link', 'qr safe hai', 'UPI', 'QR', 'scanner', 'payment link', 'QR code', 'upi id', 'qr real hai', 'gpay number',
+    'पेमेंट लिंक', 'क्यूआर कोड', 'کیو آر کوڈ',
+]
+# More real asks than the review quoted: all have a send word or a please/now.
+MORE_ASKS = ['Qr please', 'qr bhej do abhi', 'send qr now', 'scanner dijiye', 'QR dalo', 'Payment link bhejo', 'send me the upi qr',
+    'please send payment link', 'QR bhejiye', 'क्यूआर दो', 'পেমেন্ট QR দিন', 'پیمنٹ QR دیں']
+
+
+@pytest.mark.parametrize('text', J1_ASKS + MORE_ASKS)
 def test_payment_words_in_any_script_and_order_kre_pass(text):
     assert direct_close_ready([text]), text
+
+
+@pytest.mark.parametrize('text', LATER)
+def test_a_named_later_date_never_passes(text):
+    assert not direct_close_ready([text]), text
+
+
+@pytest.mark.parametrize('text', BARE_NOUNS)
+def test_a_bare_payment_noun_needs_a_send_word(text):
+    assert not direct_close_ready([text]), text
+
+
+def test_the_review_chats_still_pass_in_a_burst_and_a_deferral_in_the_burst_blocks_it():
+    assert direct_close_ready(['Black Centurion self transfer', 'Qr vago'])
+    assert direct_close_ready(['AMEX gold', '1400 scanner please'])
+    assert not direct_close_ready(['AMEX gold', '1 tarikh ko order karunga'])
+    assert direct_close_ready(['Order kre', 'upi hai'])                              # the ask carries the burst; a plain noun does not block it
 
 
 @pytest.mark.parametrize('text', NOT_ASKS)
@@ -350,7 +401,8 @@ def test_terms_in_the_reply_skip_the_english_block_but_keep_the_marking_and_the_
     rendered = policy.render_reply(hindi, advance)
     payload = review_payload(run, advance, None, direct=True, ask=rendered, terms_in_ask=True, tap=tap_limit_line('classic', 'hindi'))
     assert payload['_payment_offer'] == str(run.id)
-    assert payload['text']['body'] == rendered + '\n\nयह ATM और चिप से चलेगा, टैप से नहीं।'
+    assert payload['text']['body'] == rendered                                  # her closing line stays last: the QR text carries the limit
+    assert 'ATM' not in payload['text']['body'] and not payload['text']['body'].endswith('टैप से नहीं।')
     assert 'Advance to confirm' not in payload['text']['body'] and '₹1,000' in rendered
     # not direct, or no ask: the English block stays
     assert 'Advance to confirm' in review_payload(run, advance, None, native=True, ask=rendered, terms_in_ask=True)['text']['body']
@@ -369,6 +421,22 @@ def test_cod_total_slot_shows_the_same_card_on_cod_while_the_stored_quote_stays_
     assert policy.render_reply('{{quote_cod_total}}', tap) == policy._inr(policy.compute_quote(spec(tier='tapnpay', custom=True, payment_plan='cod')).total_paise)
 
 
+@pytest.mark.parametrize('changes,fee', [
+    (dict(service='full', mx_variant='amex-gold'), '₹500'),     # AMEX Gold full service: the review's m34
+    (dict(service='full'), '₹500'),
+    (dict(service='self'), '₹400'),
+    (dict(service='full', mx_variant='amex-gold', payment_plan='cod'), '₹500'),   # a stored COD quote says the same
+])
+def test_cod_fee_slot_is_the_real_charge_even_while_the_stored_quote_is_advance(changes, fee):
+    stored = policy.compute_quote(spec(**changes))
+    cod = policy.compute_quote(spec(**(changes | {'payment_plan': 'cod'})))
+    out = policy.render_reply('COD par {{quote_cod_fee}} extra, kul {{quote_cod_total}}', stored)
+    assert out == f'COD par {fee} extra, kul {policy._inr(cod.total_paise)}' and '₹0' not in out
+    assert policy._inr(cod.cod_surcharge_paise) == fee
+    with pytest.raises(ValueError):
+        policy.render_reply('{{quote_cod_fee}}', None)
+
+
 def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
     text = live.OWNER_POLICY
     for fragment in ('Tap is a fact to state, not a question for everyone', 'this reply is the close: payment_offer=true with the quote',
@@ -380,12 +448,23 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
         'write the terms yourself in their language, with {{quote_total}}, {{quote_upfront}} and, when there is a balance, {{quote_balance}}',
         'TapNpay money comes after the chip check: ask for a clear chip photo with the quote, not after',
         "(chose a card by naming its price, tap never mentioned) 3499", "It's a bit expensive. Thanks anyway",
-        'In Hindi or Hinglish default to ji and aap'):
+        'In Hindi or Hinglish default to ji and aap',
+        # J2 blockers 2, 4, 5 and the small items
+        'Your reply goes out just before it, in their language: two short lines, the service you chose and why, and that one word changes it.',
+        "repeat it only for a Classic card when they wrote in another script, such as Bengali or Urdu, and then before the line about changing the service, never as your last line.",
+        'An ok after a price on a card they chose is a choice too: make the offer. Only an ok with nothing chosen and nothing open gets silence.',
+        'A choice means a card they have seen and said yes to. Naming a look in a first message is interest: show it, price it, say plainly it goes on their own bank card, and ask. Bring up the QR with someone new only if they asked to pay.',
+        'If they reach the close without having seen a card, show up to three looks in that reply. If they ask to pay anyway, the QR still goes on its own: a direct close takes no sample with it.',
+        'with no sample, resource or task beside it, and ask nothing first',
+        'a customer who wrote three words gets two or three short lines, and 55 words is a ceiling, not a target',
+        'Amex gold wala card tap pe chalega kya?', 'Is this final? Any discount?',
+        'Nahi, is look par tap nahi chalega, ATM aur chip chalega. Aapke paas doosra card ho toh AMEX look us par {{mx_standard_self}} mein, aur daily card tap ke liye waise hi.'):
         assert fragment in text, fragment
     for gone in ('Papa ke birthday pe surprise', 'Aap tap karke pay karte hain kya?', 'Ask "must it tap?"', 'write reply as only your short',
                  'If you do not know whether they tap, ask once', 'offer a second card or a gift'):
         assert gone not in text, gone
-    assert len(brain.EXAMPLES) == 15 and brain.PROOF_LINES == ('About half our customers choose self-transfer.',
+    assert 'The same ok after plain information gets silence' not in text
+    assert len(brain.EXAMPLES) == 17 and brain.PROOF_LINES == ('About half our customers choose self-transfer.',
         'Platinum/Silver is the most ordered AMEX look.')
     assert brain.adapt_business(live.business_memory())['true_popularity_lines'] == list(brain.PROOF_LINES)
     assert 'quote_cod_total' not in live.SYSTEM_PROMPT and 'TapNpay money comes after' not in live.SYSTEM_PROMPT   # base brain unchanged
@@ -625,6 +704,133 @@ async def test_direct_close_sends_the_qr_in_the_same_turn_with_code_owned_terms(
         assert run.proposal['payment_decision']['kind'] == 'direct_close' and run.quote['spec']['service'] == 'self'
 
 
+WORDS = 'Self-transfer rakha hai, card aapke paas hi rahega. Chip aap khud lagayenge; "full service" likhiye toh hum karenge. Yeh ATM aur chip se chalega, tap se nahi.'
+
+
+async def outbound_of(job):
+    async with async_session_maker() as db:
+        return list(await db.scalars(select(Outbound).where(Outbound.run_id == UUID(job['id'])).order_by(Outbound.ordinal)))
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_direct_close_sends_her_words_first_then_the_qr_from_the_same_run(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    await pilot.incoming(cid, 'Amex gold self transfer')
+    await pilot.incoming(cid, 'Order karna hai')
+    job = await pilot.claim()
+    offered = context_of(job)['direct_close_context']
+    before = len(pilot.sent)
+    assert (await pilot.complete(job, close(job, offered['message_ids']) | {'reply': WORDS}))['status'] == 'sent'
+    words, image, text = pilot.sent[before:]
+    assert [m['type'] for m in (words, image, text)] == ['text', 'image', 'text']          # her words, then the QR, then its text
+    assert words['text']['body'] == WORDS and WORDS not in text['text']['body']
+    assert 'Advance: ₹1,000' in text['text']['body'] and 'Yeh ATM aur chip se chalega, tap se nahi.' in text['text']['body']
+    rows = await outbound_of(job)                                                           # one run, one dispatch, three rows
+    assert [(r.ordinal, r.status) for r in rows] == [(0, 'sent'), (1, 'sent'), (2, 'sent')]
+    assert not {'_payment_offer', '_payment_id', '_direct_qr', '_qr_text'} & set(rows[0].payload)
+    assert rows[1].payload['_direct_qr'] and rows[2].payload['_qr_text']
+    orders, payments = await orders_and_payments(cid)
+    assert len(orders) == 1 and len(payments) == 1 and payments[0].gateway_response['direct_qr']['image_state'] == 'sent'
+    assert payments[0].gateway_response['direct_qr']['text_state'] == 'sent'
+    async with async_session_maker() as db:
+        run = await db.get(Run, UUID(job['id']))
+        assert run.status == 'sent' and run.proposal['_payment_consent']['status'] == 'validated'
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_an_offer_turn_and_an_accepted_offer_still_send_exactly_what_they_did_before(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    await pilot.incoming(cid, 'Amex gold self transfer ka total batao')
+    job = await pilot.claim()
+    terms = 'Total {{quote_total}}, abhi {{quote_upfront}} aur baaki {{quote_balance}}. Ok likh dijiye, QR aa jayega.'
+    before = len(pilot.sent)
+    assert (await pilot.complete(job, proposal(reply=terms, quote=SPEC | {'mx_variant': 'amex-gold'}, payment_offer=True)))['status'] == 'sent'
+    assert len(pilot.sent) == before + 1 and pilot.sent[-1]['text']['body'].startswith('Total ₹2,999, abhi ₹1,000 aur baaki ₹1,999')
+    assert pilot.sent[-1]['text']['body'].endswith('QR aa jayega.')                      # her closing line is last: no tap line after it
+    assert 'chip se chalega' not in pilot.sent[-1]['text']['body']
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_a_refused_direct_close_sends_only_the_notice(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    _, mid = await pilot.incoming(cid, 'Order karna hai')
+    job = await pilot.claim()
+    assert (await pilot.complete(job, close(job, [mid]) | {'reply': WORDS}))['status'] == 'sent'
+    async with async_session_maker() as db:
+        order = await db.scalar(select(Order).where(Order.conversation_id == cid))
+        payment = await db.scalar(select(Payment).where(Payment.order_id == order.id))
+        payment.status, payment.verified_at = TransactionStatus.SUCCESS, live.now()
+        await db.commit()
+    _, again = await pilot.incoming(cid, 'Order karna hai')
+    job = await pilot.claim()
+    before = len(pilot.sent)
+    assert (await pilot.complete(job, close(job, [again]) | {'reply': WORDS}))['status'] == 'sent'
+    assert len(pilot.sent) == before + 1                                                    # the notice alone: her words never go without a QR
+    assert 'payment is verified' in pilot.sent[-1]['text']['body'] and WORDS not in json.dumps(pilot.sent[before:])
+    assert [r.status for r in await outbound_of(job)] == ['sent']
+    assert len((await orders_and_payments(cid))[1]) == 1
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_if_her_words_are_refused_by_the_provider_no_qr_goes_and_nothing_is_charged_twice(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    await pilot.incoming(cid, 'Amex gold self transfer')
+    await pilot.incoming(cid, 'Order karna hai')
+    job = await pilot.claim()
+    ids = context_of(job)['direct_close_context']['message_ids']
+    pilot.rejection = {'error': {'code': 100, 'message': 'Synthetic rejection', 'type': 'OAuthException'}}
+    before = len(pilot.sent)
+    assert (await pilot.complete(job, close(job, ids) | {'reply': WORDS}))['status'] == 'failed'
+    assert len(pilot.sent) == before + 1 and pilot.sent[-1]['type'] == 'text'               # one attempt: her words. No image was even uploaded
+    assert [r.status for r in await outbound_of(job)] == ['rejected', 'cancelled', 'cancelled']
+    pilot.rejection = None
+    async with async_session_maker() as db:
+        await live.dispatch(db, UUID(job['id']))                                            # nothing is retried
+    assert len(pilot.sent) == before + 1
+    orders, payments = await orders_and_payments(cid)
+    assert len(orders) == 1 and len(payments) == 1 and payments[0].status == TransactionStatus.PENDING
+    meta = payments[0].gateway_response['direct_qr']
+    assert meta['image_state'] != 'sent' and meta['text_state'] != 'sent' and not payments[0].verified_at
+    async with async_session_maker() as db:                                                 # the team is told, in a task
+        assert await db.scalar(select(Task.id).where(Task.run_id == UUID(job['id']), Task.title == 'Reply could not be delivered'))
+    # The QR behind the refused row was never attempted, so the customer's next ask presents it once, on the same order and payment.
+    assert meta['image_state'] == 'cancelled'
+    await pilot.incoming(cid, 'qr bhejo')
+    again = await pilot.claim()
+    assert (await pilot.complete(again, proposal(reply='Ji, QR bhej rahi hoon.', quote=SPEC, payment_offer=True)))['status'] == 'sent'
+    assert [m['type'] for m in pilot.sent[before + 1:]] == ['image', 'text']
+    orders, payments = await orders_and_payments(cid)
+    assert len(orders) == 1 and len(payments) == 1 and payments[0].gateway_response['direct_qr']['image_state'] == 'sent'
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_if_her_words_have_an_unknown_result_the_qr_is_never_sent_behind_them(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch)
+    await pilot.incoming(cid, 'Amex gold self transfer')
+    await pilot.incoming(cid, 'Order karna hai')
+    job = await pilot.claim()
+    ids = context_of(job)['direct_close_context']['message_ids']
+    pilot.fail = True
+    before = len(pilot.sent)
+    assert (await pilot.complete(job, close(job, ids) | {'reply': WORDS}))['status'] == 'unknown'
+    pilot.fail = False
+    assert len(pilot.sent) == before + 1 and pilot.sent[-1]['type'] == 'text'
+    assert [r.status for r in await outbound_of(job)] == ['unknown', 'cancelled', 'cancelled']
+    async with async_session_maker() as db:
+        await live.dispatch(db, UUID(job['id']))
+    assert len(pilot.sent) == before + 1                                                    # at most once: a repeat sends nothing
+    orders, payments = await orders_and_payments(cid)
+    assert len(orders) == 1 and len(payments) == 1 and payments[0].gateway_response['direct_qr']['image_state'] != 'sent'
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        assert (session.owner, session.status) == ('human', 'paused')
+
+
 @needs_db
 @pytest.mark.asyncio
 async def test_direct_close_is_refused_for_tapnpay_until_the_chip_is_checked(pilot, monkeypatch):
@@ -689,7 +895,7 @@ async def test_amex_classic_gets_the_tap_limit_on_the_offer_turn_and_a_hindi_rep
     assert (await pilot.complete(job, proposal(reply=terms, quote=mx, payment_offer=True)))['status'] == 'sent'
     body = pilot.sent[-1]['text']['body']
     assert body.startswith('कुल ₹2,999, अभी ₹1,000 और बाकी ₹1,999') and 'Advance to confirm' not in body
-    assert body.endswith('Yeh ATM aur chip se chalega, tap se nahi.')                    # the customer wrote Roman Hinglish
+    assert body.endswith('QR आ जाएगा।') and 'chalega' not in body                          # her closing line is last; the QR text below carries the limit
     async with async_session_maker() as db:
         run = await db.get(Run, UUID(job['id']))
         assert run.proposal['_payment_offer']['quote']['mx_variant'] == 'amex-gold'

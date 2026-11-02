@@ -486,11 +486,13 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
             raise ValueError("Invalid quote breakdown")
         for slot, field in {"quote_card": "card_total_paise", "quote_total": "total_paise",
             "quote_upfront": "pay_now_paise", "quote_balance": "balance_paise",
-            "quote_discount": "discount_paise", "quote_cod_fee": "cod_surcharge_paise"}.items():
+            "quote_discount": "discount_paise"}.items():
             values[slot] = _inr(getattr(quote, field))
         # The same card on COD, so prepaid and COD can be shown side by side while the stored quote stays advance.
-        values["quote_cod_total"] = _inr(compute_quote(QuoteSpec.model_validate(
-            {**quote.spec.model_dump(), "payment_plan": "cod"})).total_paise)
+        # The COD charge is read from the COD quote too: an advance quote carries none of its own.
+        cod = compute_quote(QuoteSpec.model_validate({**quote.spec.model_dump(), "payment_plan": "cod"}))
+        values["quote_cod_total"] = _inr(cod.total_paise)
+        values["quote_cod_fee"] = _inr(cod.cod_surcharge_paise)
     def replace(match):
         if match[1] not in values:
             raise ValueError("A calculated quote is required for this price")

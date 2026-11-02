@@ -821,7 +821,11 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             await record_task(db, session, run, kind='other', title='Review service change: ' + proposal.order_change.order_number,
                 summary='Mira could not safely apply the request: ' + result['reason'] + '. Check the current customer request and order.')
             conv.needs_attention = True
-    payment_payload = None
+    # On a direct close the customer has not seen the terms or why this service was chosen: her words go out
+    # just before the QR, from the same run. Taken here, before body becomes the notice or the QR explanation.
+    own_words = (body if owner_run and proposal.payment_decision and proposal.payment_decision.kind == 'direct_close'
+        else None)
+    payment_payload = notice = None
     if proposal.payment_offer and not proposal.request_human:
         from app.services.customer_pilot_payments import prepare_offer, confirm_payment, create_payment_request, method_config
         payment_cfg = method_config(cfg, proposal.payment_method)
@@ -869,7 +873,9 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
     else:
         payloads = [resource_payload(key) for key in resource_ids if key == "order_guide"]
         from app.services.customer_pilot_direct_qr import expand
-        payloads.extend(expand(payment_payload) if payment_payload else [reply_payload(body, proposal.button_ids)])
+        # Her words only when a QR really follows; a refused close sends the notice alone.
+        payloads.extend(([reply_payload(own_words, [])] if own_words and payment_payload and not notice else [])
+            + (expand(payment_payload) if payment_payload else [reply_payload(body, proposal.button_ids)]))
         payloads.extend(resource_payload(key) for key in resource_ids if key != "order_guide")
         from app.services.customer_pilot_media import design_payload
         payloads.extend(design_payload(assets[design_id]) for design_id in proposal.design_ids)
@@ -1082,6 +1088,14 @@ async def dispatch(db, rid):
                 run.error = ('provider_rejected' if definite_rejection else
                     'qr_media_failed_before_send' if row.payload.get('_direct_qr') else 'send_failed_before_send')
                 await mark_dispatch(db, row.payload, 'rejected')
+                await db.flush()  # the marks below re-read the payment row and would drop this one
+                # A QR queued behind this row was never attempted. Say so, or a later "send the QR" is told the
+                # earlier send needs a check (her words go out before the QR on a direct close).
+                for queued in (await db.execute(select(Outbound).where(Outbound.run_id == rid,
+                        Outbound.status == 'pending', Outbound.ordinal > row.ordinal))).scalars():
+                    if queued.payload.get('_direct_qr') or queued.payload.get('_qr_text'):
+                        await mark_dispatch(db, queued.payload, 'cancelled')
+                        await db.flush()  # the next mark re-reads the payment row
                 conv.needs_attention = True
                 await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == 'pending').values(status='cancelled'))
                 from app.services.customer_pilot_tasks import record_task
