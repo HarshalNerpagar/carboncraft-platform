@@ -161,7 +161,7 @@ class QuoteSpec(_StrictModel):
     @model_validator(mode="after")
     def supported_combination(self) -> "QuoteSpec":
         if self.mx_variant and (self.tier != 'classic' or self.custom):
-            raise ValueError('AMEX prices cover the selected ready-made non-NFC design only')
+            raise ValueError('AMEX prices cover the selected AMEX non-NFC design only')
         if self.tier == "tapnpay":
             if self.service != "full":
                 raise ValueError("TapNpay requires full service")

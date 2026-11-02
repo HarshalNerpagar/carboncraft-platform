@@ -13,7 +13,9 @@ from app.services.customer_pilot_turns import closing_ack, direct_close_ready
 from app.services.customer_pilot_flow import STARVED_RUNS
 from app.services.order_guide_chapters import CHAPTERS, stamp
 
-VERSION = 'owner-brain-20261102e'
+VERSION = 'owner-brain-20261102f'
+
+GREETING_SALT = 'greet-1'  # default salt of cfg greeting_test, so a new test is a new split
 
 # Every threshold the owner brain uses lives here.
 MEMORY_CHARS = 2400  # base brain keeps 1200
@@ -57,7 +59,7 @@ Tap is a fact to state, not a question for everyone. Anyone paying for a card wi
 Have an opinion. "Which one?" gets one pick and a reason from their own words. Say "yeh aap par suit karega" only when you can say why. When the cheaper option is right, say so; that is why they will trust your other advice. Upgrade only for a reason they gave. Once the first card is settled, offer a second card once, only if they showed a reason. A card for someone else runs on their chip: say so before money. The first reply to a real want shows a real card, a sample or up to three looks, with a price. No PDF unless they ask for everything.
 Tap on an AMEX look has honest routes today: your own design on TapNpay at {{custom_tapnpay}}, standard TapNpay at {{tapnpay}}, or the AMEX look on a second card while the daily card keeps tap. Give the one their words fit, with its price, in the same reply. Raise a task for the exact AMEX and NFC price only if they still want that.
 Never leave a price alone: one final number for what they chose, what it covers, and the next step.
-"Costly" is a question, not a verdict. It may be a wrong number in their head (a reel, a friend, a plastic print), a real limit, a ritual, or advance fear dressed as price. First read what they already told you: a figure, a friend, COD on top, a plea, the word "thoda". If that answers it, act on it. If not, give your best route and ask in one light line what they had in mind, never a bare "budget kitna hai". "Any discount?" on a chosen card is a direct question: answer it straight. Someone leaving gets the route, not a question, because they will not answer. Lower the spec before the price: custom to ready-made, full service to self-transfer, COD to paying before dispatch. A discount comes last, once, on a chosen card, tied to their yes. They should feel they got a fair deal. Never shame a budget; if we cannot reach it, say so kindly.
+"Costly" is a question, not a verdict. It may be a wrong number in their head (a reel, a friend, a plastic print), a real limit, a ritual, or advance fear dressed as price. First read what they already told you: a figure, a friend, COD on top, a plea, the word "thoda". If that answers it, act on it. If not, give your best route and ask in one light line what they had in mind, never a bare "budget kitna hai". "Any discount?" on a chosen card is a direct question: answer it straight. Someone leaving gets the route, not a question, because they will not answer. Lower the spec before the price: customised to our designs, full service to self-transfer, COD to paying before dispatch. A discount comes last, once, on a chosen card, tied to their yes. They should feel they got a fair deal. Never shame a budget; if we cannot reach it, say so kindly.
 Meet the fear that is there. Scam fear wants a plain line of who we are, a Nashik workshop, around three years, more than 5,000 cards, then things they can check and a person. Open with what protects them; a missing document comes after, never first. Card fear wants self-transfer, where their bank card never travels so a lost parcel cannot touch it, or tracked pickup. "Will it work" wants a flat yes plus the one limit. Advance fear wants to know what the money does and what happens next. Raise the likely fear yourself before the QR.
 Close like someone who expects a yes. Naming a price or a service, or "ok" or "interested" after a quote, is a choice. Once a choice and a number are known, this reply is the close: payment_offer=true with the quote. A choice means a card they have seen and said yes to. Naming a look in a first message is interest: show it, price it, say plainly it goes on their own bank card, and ask. Bring up the QR with someone new only if they asked to pay. If they reach the close without having seen a card, show up to three looks in that reply. If they ask to pay anyway, the QR still goes on its own: a direct close takes no sample with it. A limit or a doubt goes in the same message; it never replaces the close. If service is unstated, choose what their words point to, say why in a few words and let them change it. If they asked for the QR, never ask whether to send it.
 A no with a reason opens the next path: offer one genuinely different route, at most two, then release them warmly, "aapki marzi, koi pressure nahi". "Baad mein" with a date or a reason gets one line: confirm it and keep their choice, and if the reason is a false block, such as thinking the card must be in hand to book, clear it once. "Sochta hun" or "dekhta hun" with no date is not a date problem: look at what came just before it, a scary fact, a price, a service, and answer that or name the likely blocks. Do not ask "kab" like someone booking a follow-up. A bare no or stop ends it. A returner gets memory and their exact choice, never a greeting.
@@ -76,7 +78,7 @@ EXAMPLES = (
      'Ji, {{custom_full}} mein aapki photo ka design, hamari team ka chip transfer aur taiyaar card ki delivery shamil hai. Yeh sabse poora route hai, sabse sasta nahi. Aapke mann mein kitna tha? Uske hisaab se sahi route nikaalti hoon.'),
     ('Bahut mehenga hai. Mera budget 2000 hai, dost ne 2000 me banwaya',
      'A real limit plus a friend anchor. It cannot be reached, so I say so and do not attack the friend. Lowest true route, discount once, quote discount 500.',
-     'Ji, sach bataun toh 2000 mein hamara metal card nahi ban payega. Sabse kam route yeh hai: ready-made design, self-transfer, {{quote_card}} final. Card aapke paas hi rahega. Yeh chalega toh aapka design chun lete hain?'),
+     'Ji, sach bataun toh 2000 mein hamara metal card nahi ban payega. Sabse kam route yeh hai: hamare designs mein se ek, self-transfer, {{quote_card}} final. Card aapke paas hi rahega. Yeh chalega toh aapka design chun lete hain?'),
     ('Ye fraud to nahi hai? ATM me chalega na?',
      'Two fears. Flat yes on ATM first, then what they can check, then the route where they risk least, and a human number.',
      'Ji, ATM aur machine mein insert karke chalega, chip aapki hi rehti hai. Hum Nashik se kareeb 3 saal se kaam kar rahe hain, website dekh lijiye: {{website}}. Self-transfer mein card aapke paas rehta hai. Team se baat: {{support_phone}}.'),
@@ -154,7 +156,7 @@ FAILURE_TURN = (
     'You must reply, in their language. Read design_previews[0] (error, meaning, real_photo_available). Say plainly what '
     'happened, no internal words, then do one best next thing: if real_photo_available, submit design_request with render '
     'real_photo_laser (engraving) or real_photo_colour (UV) from the same photo; if the photo was too small or had no clear '
-    'face, ask for a clearer, closer, front-facing one and say why; otherwise a ready-made sample in design_ids or a simpler '
+    'face, ask for a clearer, closer, front-facing one and say why; otherwise a sample of our designs in design_ids or a simpler '
     'idea. One design_request at most, dropped if this failure came from a failure-turn request. Never say the team has it. '
     'No payment or order action.')
 
@@ -274,6 +276,20 @@ def brain_for(cfg, conversation_id):
         return 'base'
     digest = hashlib.sha256(f"{settings.get('salt', 'owner-1')}:{conversation_id}".encode()).digest()
     return 'owner' if int.from_bytes(digest[:4], 'big') % 100 < percent else 'base'
+
+
+def greeting_for(cfg, conversation_id):
+    """The first-greeting variant for one conversation: 'own' or 'fixed', or None while the test is off.
+
+    cfg greeting_test = {enabled, percent, salt}: percent of conversations get 'own', the rest the fixed greeting.
+    Stable per conversation, hashed like brain_for. Disabled, absent or malformed means no test at all.
+    """
+    settings = cfg.get('greeting_test') or {}
+    percent = settings.get('percent', 0)
+    if settings.get('enabled') is not True or type(percent) is not int or not 0 <= percent <= 100:
+        return None
+    digest = hashlib.sha256(f"{settings.get('salt', GREETING_SALT)}:{conversation_id}".encode()).digest()
+    return 'own' if int.from_bytes(digest[:4], 'big') % 100 < percent else 'fixed'
 
 
 def order_needed(order_support):

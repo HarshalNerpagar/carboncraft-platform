@@ -173,14 +173,14 @@ def test_private_real_photo_is_one_photo_and_nothing_else():
 # design_studio flag off the live code must reproduce them exactly. (The two developer hashes cover the approved facts too:
 # regenerate them with the facts if those change.)
 ED80213 = {
-    'system_prompt': 'd100ecd02247cac01fe4d35bd6494d39b1ba17efee6c084ba289d20629bba395',
-    'owner_policy': '4a687db848727cc9a2a8ed26766ab08c2751f87b4efd04bb82e6c2bc37abf012',
+    'system_prompt': '911769275004ed82d81f7fb4d77083586e9b6f1a43d786de8380a9d4139b8e7e',
+    'owner_policy': '66ee4a6e01b687c85955463dec1907e5dcb2c5fc61e94850935a80a184f3ef67',
     'situational': '38e86eb3fb3bfa2c6cf3655fc29bb3727b2bf9c679ee3bc323614d0af1e0ed7d',
     'schema': '9c5f2d25eb339abad6583ad9a42bd2b90c0a9ddd8d8938cf95f1a681c7c9aeaf',
     'owner_schema': '46b97db88356827572f9d8874939664703108b7b40092f41cb595e93e2953121',
     'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
-    'base_developer': 'f8646c76b88982222bcea8a9d20d72da60e60ead80da38a8ae84d3392d4186f1',
-    'owner_developer': '884f8168f3c17cb3e8c7a70e64d641e0d9f9e16128f8216b480d570e9a2985ff'}
+    'base_developer': '756098cfb81b50b8f35242ee4613bdb822cc005ad1dcf4ac75224af58e61f5e0',
+    'owner_developer': '6982793c31476d30e93ab6fb89696a2149eed4dae195a16ed7730809ad148944'}
 
 
 def _hash(value):
