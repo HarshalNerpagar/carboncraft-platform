@@ -156,11 +156,11 @@ def validate(meta, brain, proposal):
     from pydantic import ValidationError
     from app.services import customer_pilot as pilot
     from app.services.customer_pilot_payments import language_of
-    from app.services.customer_pilot_policy import PilotProposal, QuoteSpec, compute_quote, render_reply
+    from app.services.customer_pilot_policy import OwnerPilotProposal, PilotProposal, QuoteSpec, compute_quote, render_reply
     result = {'schema_ok': True, 'schema_errors': [], 'gateway_reason': None, 'detail': None, 'rendered_ok': None,
               'rendered': None, 'sent_as': None, 'checks': {}}
     try:
-        p = PilotProposal.model_validate(proposal)
+        p = (OwnerPilotProposal if brain == 'owner' else PilotProposal).model_validate(proposal)
     except ValidationError as exc:
         result.update(schema_ok=False, gateway_reason='proposal_schema', schema_errors=[
             {'field': '.'.join(str(x) for x in err['loc']), 'type': err['type']} for err in exc.errors(include_input=False, include_context=False)[:6]])

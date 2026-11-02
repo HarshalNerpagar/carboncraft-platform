@@ -286,7 +286,80 @@ select * from att""")
 
     # 8. Lessons
     out.append(('8. Reviewed lessons', lessons_section(db, a, b, start_ist, end_ist), ''))
+    out.append(('9. Order guide (the founder\'s video)',) + guide_section(db, pre, a, b))
     return out
+
+
+GUIDE_BRAND = '11111111-1111-1111-1111-111111111111'  # brand id the signed guide links log under
+
+
+def guide_section(db, pre, a, b):
+    """Counts only: guide cards and chapter cards sent in conversations that started in the window, and their opens.
+
+    An open is an estimated-human request to the signed link (bots, previews and prefetches are excluded). It is
+    not a view: nobody can tell from a tap whether the video played.
+    """
+    sends = f""",
+leads as (select cv.cid, cv.brain, cv.sid, c.started_at first_cust from convs cv join conversations c on c.id = cv.cid
+  where c.started_at >= {a} and c.started_at < {b}),
+sends as (
+  select l.cid, l.brain, l.first_cust, o.payload->>'_resource' resource, o.created_at sent_at,
+    replace(o.payload->'_track'->>'run_id', '-', '') hid
+  from leads l join customer_pilot_runs r on r.session_id = l.sid join customer_pilot_outbound o on o.run_id = r.id
+  where o.status = 'sent' and (o.payload->>'_resource' = 'order_guide' or o.payload->>'_resource' like 'guide\\_%')),
+opens as (
+  select e.session_id hid, min(e.created_at) first_open from website_events e
+  where e.brand_id = '{GUIDE_BRAND}' and e.event = 'wa_guide_request' and e.meta->>'classification' = 'estimated_human'
+    and coalesce(e.meta->>'preview', 'false') = 'false' and e.session_id in (select hid from sends where hid is not null)
+  group by e.session_id),
+full_cards as (select distinct on (s.cid) s.cid, s.brain, s.sent_at, s.hid from sends s where s.resource = 'order_guide' order by s.cid, s.sent_at)
+"""
+    cards = db.rows(pre + sends + """
+select f.brain,
+  (select count(*) from sends s join leads l on l.cid = s.cid where s.resource = 'order_guide' and l.brain = f.brain) cards_sent,
+  (select count(*) from sends s join leads l on l.cid = s.cid where s.resource = 'order_guide' and s.hid is null and l.brain = f.brain) untracked_cards,
+  count(*) conversations,
+  count(o.hid) opened,
+  percentile_cont(0.5) within group (order by extract(epoch from o.first_open - f.sent_at)) filter (where o.hid is not null) median_open_secs,
+  count(*) filter (where exists (select 1 from messages m where m.conversation_id = f.cid and m.sender_type::text = 'customer'
+      and m.created_at > f.sent_at and m.created_at <= f.sent_at + interval '24 hours')) replied_24h,
+  count(*) filter (where exists (select 1 from leads l join customer_pilot_runs r on r.session_id = l.sid where l.cid = f.cid
+      and r.quote is not null and r.status = 'sent' and r.created_at >= f.sent_at)) reached_quote,
+  count(*) filter (where exists (select 1 from leads l join customer_pilot_runs r on r.session_id = l.sid
+      join customer_pilot_outbound q on q.run_id = r.id where l.cid = f.cid and q.status = 'sent' and q.created_at >= f.sent_at
+      and (q.payload ? '_qr_attempt' or q.payload ? '_direct_qr' or q.payload ? '_qr_text'))) reached_qr
+from full_cards f left join opens o on o.hid = f.hid group by f.brain""")
+    chapters = db.rows(pre + sends + """
+select s.brain, s.resource, count(*) sent, count(o.hid) opened
+from sends s left join opens o on o.hid = s.hid where s.resource <> 'order_guide' group by 1, 2 order by 2, 1""")
+    c = {x['brain']: x for x in cards}
+    def v(brain, key):
+        return c.get(brain, {}).get(key)
+    def share(brain, key):
+        n, d = v(brain, key) or 0, v(brain, 'conversations') or 0
+        return f'{fmt(n)} ({per(n, d)} %)' if d else '0'
+    secs = lambda brain: f"{v(brain, 'median_open_secs'):.0f}" if v(brain, 'median_open_secs') is not None else 'n/a'
+    rows = [['Guide cards sent'] + [fmt(v(x, 'cards_sent')) for x in BRAINS],
+            ['of which without a tracked link (sent before tracking)'] + [fmt(v(x, 'untracked_cards')) for x in BRAINS],
+            ['Conversations that received the guide'] + [fmt(v(x, 'conversations')) for x in BRAINS],
+            ['Guide sends opened (unique, estimated human)'] + [share(x, 'opened') for x in BRAINS],
+            ['Median seconds from send to first open'] + [secs(x) for x in BRAINS],
+            ['Customer wrote again within 24 h of the guide'] + [share(x, 'replied_24h') for x in BRAINS],
+            ['Reached a quote after the guide'] + [share(x, 'reached_quote') for x in BRAINS],
+            ['Reached a QR after the guide'] + [share(x, 'reached_qr') for x in BRAINS]]
+    body = table(['metric'] + list(BRAINS), rows)
+    ch = {}
+    for x in chapters:
+        ch.setdefault(x['resource'], {})[x['brain']] = x
+    if ch:
+        body += '\n\nChapter cards (owner brain only; each opens the guide at that minute):\n\n' + table(
+            ['chapter', 'base sent', 'base opened', 'owner sent', 'owner opened'],
+            [[k] + [fmt(ch[k].get(x, {}).get(m)) for x in BRAINS for m in ('sent', 'opened')] for k in sorted(ch)])
+    else:
+        body += '\n\nNo chapter cards sent to conversations started in the window.'
+    return body, ('Conversations that started in the window; outcomes are counted up to now, so late arrivals have had little time. '
+                  'A guide send is opened when its signed link had an estimated-human request: a tap, not proof anyone watched. '
+                  'Owner-brain conversations get the guide card inside her first reply; base-brain conversations get it first, on their own.')
 
 
 def lessons_section(db, a, b, start_ist, end_ist):
