@@ -28,6 +28,20 @@ def event_loop() -> Generator:
     loop.close()
 
 
+@pytest.fixture(autouse=True)
+def _session_loop_is_current(event_loop) -> Generator:
+    """Keep the session loop installed as the thread's current loop around every test.
+
+    A test that calls ``asyncio.run()`` (test_advance_offer does) ends with ``set_event_loop(None)``. The thread then
+    has no current loop, and pytest-asyncio's ``asyncio.get_event_loop()`` fails every later async test in the same
+    process with "There is no current event loop in thread 'MainThread'". That is what made one combined pytest run
+    report ~1,800 false failures and forced one-process-per-file runs.
+    """
+    asyncio.set_event_loop(event_loop)
+    yield
+    asyncio.set_event_loop(event_loop)
+
+
 @pytest.fixture(scope="session")
 def api_key_headers() -> dict:
     """Return headers with API key for authenticated requests."""
