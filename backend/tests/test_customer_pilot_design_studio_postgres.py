@@ -171,16 +171,17 @@ def test_private_real_photo_is_one_photo_and_nothing_else():
 
 # What the studio-free code looked like at f55851e (hashes taken from a clean `git archive f55851e`, not the working tree): hashes of its policy text, schemas and developer messages. With every
 # design_studio flag off the live code must reproduce them exactly. (The two developer hashes cover the approved facts too:
-# regenerate them with the facts if those change.)
+# regenerate them with the facts if those change.) Re-pinned for the multi-card release: the MULTI-CARD & BULK line, the bulk fact and the
+# QuoteSpec.extra_cards schema; the studio flags still change nothing on top of it.
 ED80213 = {
-    'system_prompt': '911769275004ed82d81f7fb4d77083586e9b6f1a43d786de8380a9d4139b8e7e',
-    'owner_policy': '66ee4a6e01b687c85955463dec1907e5dcb2c5fc61e94850935a80a184f3ef67',
+    'system_prompt': '4e620b29679f6d8c704fdae59e1299867dc9d2ca7e92907d71dd72f6e7f18454',
+    'owner_policy': '12d1e22c52f330f00d58a3ac27f45f8268dbbc43838fc5046441ca3b7db49dac',
     'situational': '38e86eb3fb3bfa2c6cf3655fc29bb3727b2bf9c679ee3bc323614d0af1e0ed7d',
-    'schema': '9c5f2d25eb339abad6583ad9a42bd2b90c0a9ddd8d8938cf95f1a681c7c9aeaf',
-    'owner_schema': '46b97db88356827572f9d8874939664703108b7b40092f41cb595e93e2953121',
+    'schema': '03a47a2e7713c3c2f279d30a4302a5bd698108468a9beb2a4c8229218a25a8ef',
+    'owner_schema': '2628bd2cea2c09277de2cbbec99b3a06b60a66367ec074393143125193f7121b',
     'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
-    'base_developer': '756098cfb81b50b8f35242ee4613bdb822cc005ad1dcf4ac75224af58e61f5e0',
-    'owner_developer': '6982793c31476d30e93ab6fb89696a2149eed4dae195a16ed7730809ad148944'}
+    'base_developer': '0df4c4f4eb61887cafe36c2b7794a18035457ac706aed75c313f93fbb97b1d13',
+    'owner_developer': '9cd164525a1b7006be5ff1886dfb7f9c7e0d2a69a83c435e031f77991824e98a'}
 
 
 def _hash(value):

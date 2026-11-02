@@ -150,6 +150,10 @@ def receipt_body(payment, binding, order, metadata):
                 + '\nYour card orders and existing advance are unchanged. This test does not start production.')
     elif binding.get('production_order'):
         body += f"\nOrder: *{order.order_number}*"
+        cards = int(((metadata.get('quote') or {}).get('quantity')) or 1)
+        if cards > 1:
+            body += (f"\n{cards} cards in this order. The details form takes your first card; "
+                "our team will take the details of the other card(s) separately.")
         if order.card_details_submitted_at:
             body += '\n\nThank you. We have your order details.'
         if order.balance_due > 0:

@@ -100,8 +100,14 @@ def payload(row, act):
     return f'paycheck:{row.id}:{act}:{row.button_token}'
 
 
+def order_label(order, payment):
+    """The order number, with the card count when one order holds several cards (the approver sees 2 cards, not just an amount)."""
+    cards = int(((payment.gateway_response or {}).get('quote') or {}).get('quantity') or 1)
+    return order.order_number + (f' ({cards} cards)' if cards > 1 else '')
+
+
 def facts(order, payment, name, when):
-    return (f'Payment confirmation needed for order {order.order_number}.\n\nAmount: {money(payment.amount, payment.currency)}\n'
+    return (f'Payment confirmation needed for order {order_label(order, payment)}.\n\nAmount: {money(payment.amount, payment.currency)}\n'
             f'Customer: {name}\nScreenshot received: {when}')
 
 
@@ -224,7 +230,7 @@ async def send(db, row, cfg, c, t):
             via, result = 'interactive', await client.send_interactive_buttons(to, facts(order, payment, name, when) + '\n\n' + WARNING,
                 buttons, header_image_id=media_id)
         else:
-            body = [order.order_number, money(payment.amount, payment.currency), name, when]
+            body = [order_label(order, payment), money(payment.amount, payment.currency), name, when]
             via, result = 'template', await client.send_template_message(to, TEMPLATE, 'en', [
                 {'type': 'header', 'parameters': [{'type': 'image', 'image': {'id': media_id}}]},
                 {'type': 'body', 'parameters': [{'type': 'text', 'text': flat(v)} for v in body]},

@@ -47,6 +47,16 @@ def request(**changes):
 
 
 class NativePaymentPayloadTests(unittest.TestCase):
+    def test_a_multi_card_request_names_every_card_and_charges_the_summed_advance_once_with_one_pickup(self):
+        multi = quote(service="full", custom=False, pickup=True,
+                      extra_cards=[dict(tier="classic", service="full", custom=True, mx_variant=None)])
+        parameters = request(quote=multi)["interactive"]["action"]["parameters"]
+        self.assertEqual(parameters["total_amount"]["value"], 2 * 100000 + 40000)
+        item = parameters["order"]["items"][0]
+        self.assertEqual(item["name"], "2 cards: Our design + Customised design: advance")
+        self.assertEqual((item["quantity"], item["amount"]["value"]), (1, 200000))
+        self.assertEqual(parameters["order"]["shipping"]["value"], 40000)
+
     def test_physical_goods_with_confirmed_beneficiary_and_current_gateway(self):
         result = request()
         self.assertEqual(result["to"], "919999999999")

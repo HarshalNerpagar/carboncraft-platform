@@ -31,6 +31,8 @@ def price_block(order, items):
         return 'fulfilment_started'
     if order.awaiting_payment_verification or order.payment_status in {PaymentStatus.COD, PaymentStatus.REFUNDED}:
         return 'payment_review'
+    if (order.card_quantity or 1) > 1 or ' CARDS in this order' in (order.internal_notes or ''):
+        return 'multi_card_order'
     if order.card_type in {CardType.NFC, CardType.AMERICAN_EXPRESS} or not order.order_number.startswith('CC-'):
         return 'separate_range'
     if order.pickup_requested or order.tracking_number or order.shipped_at:

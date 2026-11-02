@@ -723,7 +723,8 @@ async def activity(db, cfg, at):
     for o, name in await db.execute(select(Order, Customer.name).join(Conversation, Conversation.id == Order.conversation_id)
             .join(Customer, Customer.id == Order.customer_id).where(*scope, Order.created_at >= since)
             .order_by(Order.created_at.desc()).limit(MAX_ACTIVITY)):
-        push(o.created_at, 'order', o.conversation_id, name, f'Order {o.order_number} created: {rupees(rupees_int(o.amount))}')
+        push(o.created_at, 'order', o.conversation_id, name, f'Order {o.order_number} created: {rupees(rupees_int(o.amount))}'
+            + (f' · {o.card_design}' if (o.card_design or '')[:1].isdigit() and ' cards: ' in o.card_design else ''))
     seen = set()
     for run, cid, name in await db.execute(via_session(select(Run, Conversation.id, Customer.name))
             .where(Run.created_at >= since, Run.status == 'sent', Run.quote.is_not(None)).order_by(Run.created_at)):

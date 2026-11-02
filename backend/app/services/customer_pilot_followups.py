@@ -942,5 +942,5 @@ async def composition_context(db, run):
         'payment_help': {'request_delivery_confirmed': True, 'payment_verified': False,
             'may_send_payment_request': False} if f.purpose == 'payment_help' else None,
         'messages': turns,
-        'current_offer': {k: quote[k] for k in ('design_id', 'design_name', 'custom', 'tier', 'service', 'mx_variant') if k in quote},
+        'current_offer': {k: quote[k] for k in ('design_id', 'design_name', 'custom', 'tier', 'service', 'mx_variant', 'extra_cards') if k in quote},
         'expires_at': _iso(f.expires_at), 'one_time': bool(f.authorization)}

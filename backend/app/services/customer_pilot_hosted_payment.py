@@ -82,6 +82,8 @@ async def materialize_hosted_payload(db, payload):
     balance = int((order.amount - payment.amount) * 100)
     label = 'Payment' if payment.payment_type == PaymentType.FULL else 'Advance'
     body = f"💳 *{label}: {_inr(int(payment.amount * 100))}*\n\n{payment.payment_link}"
+    if (metadata.get('quote', {}).get('spec') or {}).get('extra_cards'):
+        body += f"\n\n{len(metadata['quote']['spec']['extra_cards']) + 1} cards in one order, one advance."
     if balance:
         timing = 'on delivery' if metadata['quote']['spec']['payment_plan'] == 'cod' else 'once your card is ready, before dispatch'
         body += f"\n\nRemaining {_inr(balance)} {timing}."
