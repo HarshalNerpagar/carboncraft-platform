@@ -1,0 +1,11 @@
+# Tests that fail today because the APP CODE is wrong (not because the test is stale).
+# One pytest node id per line, relative to backend/, then "  # reason". Wildcards:
+#   tests/x.py::*              every test in the file
+#   tests/x.py::<collection>   the file does not import
+# scripts/test.sh reports failures NOT listed here as NEW (exit code 1) and listed ones that now pass as FIXED.
+# Do not park stale tests here: fix or delete the test. Do not add a line to make a red run green.
+#
+# 2026-11-03: empty. Every failure found that day was a stale test or a runner problem and was fixed:
+#   learning_bridge x3, reply_links, resources x3, mira_review_autonomy x2, llm_judge, phone_identity, website_api x2,
+#   receipt_evidence/chip_reference/staff_arithmetic (60 KB limit), and 5 receipt_evidence + replay_build failures that
+#   came from the old runner not mounting the repo root. Tests of removed features were deleted (see git log).
