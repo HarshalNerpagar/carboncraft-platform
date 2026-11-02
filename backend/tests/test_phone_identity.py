@@ -146,7 +146,9 @@ class IdentityFlowTests(unittest.IsolatedAsyncioTestCase):
                      delivery_status='sent')
         db = NS(execute=AsyncMock(return_value=NS(scalar_one_or_none=lambda: conv)), commit=AsyncMock())
         client = NS(send_text_message=AsyncMock(return_value={'messages': [{'id': 'test'}]}))
+        from app.services import customer_pilot_manual_send as manual_send
         with patch.object(api, 'whatsapp_client_for', return_value=client), \
+             patch.object(manual_send, 'begin', AsyncMock(return_value=None)), \
              patch.object(api.whatsapp_service, 'save_message', AsyncMock(return_value=message)) as save, \
              patch.object(conversation_lock_service, 'can_agent_send_message', AsyncMock(return_value=(True, None))), \
              patch.object(conversation_lock_service, 'acquire_lock', AsyncMock()), \

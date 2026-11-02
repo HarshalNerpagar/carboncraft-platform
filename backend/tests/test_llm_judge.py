@@ -307,7 +307,8 @@ class TestLLMJudgeService:
         )
 
         assert score is not None
-        assert "metadata" in score.metadata or score.metadata == {}
+        assert score.metadata["rubric"] == "sales_effectiveness"
+        assert score.metadata["conversation_id"] == str(sample_conversation_id)
 
     @pytest.mark.asyncio
     async def test_score_validation_valid(self, llm_judge_service):

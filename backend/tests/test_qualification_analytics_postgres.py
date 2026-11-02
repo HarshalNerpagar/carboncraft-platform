@@ -26,7 +26,7 @@ from app.services.qualification_priority import priority
 @unittest.skipUnless(os.getenv("QUALIFICATION_TEST_DB") == "1", "Isolated database only")
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        assert settings.database_url.endswith("/carboncraft_qualification_test_20260921"), "Refuse non-test database"
+        assert (engine.url.database or "").endswith("qualification_test_20260921"), "Refuse non-test database"
         self.connection = await engine.connect()
         self.transaction = await self.connection.begin()
         self.db = AsyncSession(bind=self.connection, expire_on_commit=False, join_transaction_mode="create_savepoint")

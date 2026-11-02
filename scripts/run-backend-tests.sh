@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run backend tests from the repo tree against the running image's dependencies.
+# Prefer scripts/test.sh (parallel, private databases, --changed, known failures); this one shares one DB and is serial.
 #
 # Repo code is imported (not the baked image code), so this validates edits
 # before a release. Postgres-backed pilot tests need a disposable database whose

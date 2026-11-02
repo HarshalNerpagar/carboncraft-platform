@@ -25,7 +25,7 @@ PARCEL = OutboundParcel(declared_value=3999)
 
 @pytest_asyncio.fixture
 async def seeded(monkeypatch):
-    assert settings.database_url.endswith('/dtdc_test'), 'Refusing destructive tests on any other database'
+    assert (engine.url.database or '').endswith('dtdc_test'), 'Refusing destructive tests on any other database'
     monkeypatch.setattr(settings, 'dtdc_enabled', True)
     monkeypatch.setattr(settings, 'dtdc_api_key', 'mock-key')
     await engine.dispose()
