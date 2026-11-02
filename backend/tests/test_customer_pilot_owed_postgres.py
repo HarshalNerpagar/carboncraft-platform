@@ -307,6 +307,47 @@ async def test_old_items_without_an_owner_are_never_touched(pilot):
     assert (await state_of(tid))[:2] == ('open', None)
 
 
+# ---------------------------------------------------------------- shared helpers (the alerts themselves: test_customer_pilot_owed_alerts_postgres.py)
+
+async def clear_open_items():
+    async with async_session_maker() as db:
+        await db.execute(update(Task).where(Task.status.in_(OPEN)).values(status='resolved'))
+        await db.execute(update(Task).where(Task.notified_at.is_not(None)).values(notified_at=None, escalated_at=None))
+        await db.commit()
+
+
+@pytest.fixture
+def telegraph(pilot, monkeypatch):
+    """A fake WhatsApp client that records template sends; alert module state reset per test."""
+    from app.services import customer_pilot_owed_alerts as alerts
+    sent = []
+    async def send_template_message(to, name, language, components):
+        sent.append((to, name, language, components))
+        return {'messages': [{'id': 'wamid.alert'}]}
+    monkeypatch.setattr(alerts, 'whatsapp_client_for', lambda _: NS(send_template_message=send_template_message))
+    monkeypatch.setattr(alerts, '_backoff_until', None)
+    monkeypatch.setattr(alerts, '_failures', {})
+    monkeypatch.setattr(alerts, '_shadow_seen', set())
+    return sent
+
+
+async def tick():
+    async with async_session_maker() as db:
+        return await owed.tick(db)
+
+
+async def test_alerts_are_silent_by_default_and_off_stops_the_tick(pilot, telegraph):
+    await clear_open_items()
+    cid, sid, rid = await chat(pilot)
+    tid = await owed_task(sid, rid)
+    assert await tick() == {'closed': 0, 'sent': False}  # unset: items still close on evidence, nothing is sent
+    pilot.cfg['owed_alerts'] = {'mode': 'off'}
+    assert await tick() == {'mode': 'off'}
+    assert telegraph == []
+    async with async_session_maker() as db:
+        assert (await db.get(Task, tid)).notified_at is None
+
+
 # ---------------------------------------------------------------- the stuck snapshot
 
 async def live_chat(pilot, *, owner='pilot', status='active', handback=None, lead=None, due=None, ago=M(10), reply=None, silent_run=False):
