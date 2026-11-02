@@ -20,22 +20,28 @@ from sqlalchemy import func, select
 from app.core.config import settings
 from app.core.database import async_session_maker
 from app.models.website_event import WebsiteEvent
+from app.services.order_guide_chapters import CHAPTERS, chapter_url
 
 logger = structlog.get_logger(__name__)
 DESTINATION_URL = "https://youtu.be/742ZIBOSYqs"
 TRACKING_URL_BASE = "https://api-dashboard.carboncraft.in/api/v1/greeting-links/"
 CAMPAIGN = "carboncraft_order_guide_742ZIBOSYqs"
+# Each chapter of the founder's guide is its own link kind; the campaign stays the guide's, so one report counts both.
 DESTINATIONS = {
     "video": DESTINATION_URL,
     "designs": "https://carboncraft.in/designs",
     "amex": "https://metalexpress.in",
+    **{key: chapter_url(key) for key in CHAPTERS},
 }
 CAMPAIGNS = {
     "video": CAMPAIGN,
     "designs": "carboncraft_greeting_designs",
     "amex": "carboncraft_greeting_amex",
+    **{key: CAMPAIGN for key in CHAPTERS},
 }
-TOKEN_PATTERN = r"(?:v1\.\d{1,12}\.[01]\.[0-9a-f]{32}|v2\.\d{1,12}\.[01]\.[0-9a-f]{32}\.(?:designs|amex))\.[0-9a-f]{32}"
+_V2_KINDS = "|".join(["designs", "amex", *CHAPTERS])
+TOKEN_PATTERN = (r"(?:v1\.\d{1,12}\.[01]\.[0-9a-f]{32}|v2\.\d{1,12}\.[01]\.[0-9a-f]{32}\.(?:" + _V2_KINDS
+                 + r"))\.[0-9a-f]{32}")
 BRAND_ID = UUID("11111111-1111-1111-1111-111111111111")
 WRITE_TIMEOUT_SECONDS = 0.75
 REQUEST_EVENT = "wa_guide_request"

@@ -15,6 +15,8 @@ from app.models import SenderType
 from app.services import greeting_click_tracking as tracking
 from app.services import message_link_tracking as indicators
 
+LEGACY_KINDS = ("video", "designs", "amex")
+
 
 class DesignTrackingTests(unittest.IsolatedAsyncioTestCase):
     async def test_each_signed_destination_opens_without_database_dependency(self):
@@ -48,7 +50,8 @@ class DesignTrackingTests(unittest.IsolatedAsyncioTestCase):
     async def test_same_sequence_links_have_independent_indicators_and_reports(self):
         run = uuid4()
         messages = []
-        for kind in tracking.DESTINATIONS:
+        # Chapter kinds share the guide's campaign on purpose, so one run id could not tell them apart here.
+        for kind in LEGACY_KINDS:
             suffix = "" if kind == "video" else f"; {kind}"
             url = tracking.create_tracking_url(run_id=run, kind=kind)
             messages.append(NS(id=kind, sender_type=SenderType.AGENT, whatsapp_message_id=f"wamid.{kind}",
@@ -57,7 +60,7 @@ class DesignTrackingTests(unittest.IsolatedAsyncioTestCase):
         try:
             with engine.begin() as conn:
                 conn.execute(text("CREATE TABLE website_events (brand_id TEXT, event TEXT, session_id TEXT, utm_campaign TEXT, meta JSON, created_at DATETIME)"))
-                for kind in tracking.DESTINATIONS:
+                for kind in LEGACY_KINDS:
                     for event, classification in [(tracking.SENT_EVENT, None),
                                                   (tracking.REQUEST_EVENT, "estimated_human" if kind == "designs" else "prefetch")]:
                         conn.execute(text("INSERT INTO website_events VALUES (:brand,:event,:run,:campaign,:meta,:stamp)"),
@@ -69,7 +72,7 @@ class DesignTrackingTests(unittest.IsolatedAsyncioTestCase):
                 result = await indicators.tracking_for_messages(db, messages)
                 self.assertEqual(db.execute.await_count, 1)
                 self.assertEqual({k:v["click_count"] for k,v in result.items()}, dict(video=0, designs=1, amex=0))
-                for kind in tracking.DESTINATIONS:
+                for kind in LEGACY_KINDS:
                     report = await tracking.aggregate_report(db, run_id=str(run), kind=kind)
                     self.assertEqual(report["accepted_greeting_links"], 1)
                     self.assertEqual(report["unique_opened_greeting_links"], int(kind == "designs"))

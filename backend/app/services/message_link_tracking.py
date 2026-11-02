@@ -17,6 +17,12 @@ logger=structlog.get_logger(__name__)
 TOKEN_RE=re.compile(re.escape(TRACKING_URL_BASE)+"("+TOKEN_PATTERN+r")(?![a-zA-Z0-9.])")
 
 
+def marker_for(run_id, kind="video"):
+    """The exact line a logged message carries so its own link, and only that, gets a click badge."""
+    suffix = "" if kind == "video" else f"; {kind}"
+    return f"[Greeting sequence: {UUID(str(run_id))}{suffix}]"
+
+
 def tracked_link(message):
     """Do not infer clicks from read ticks or legacy direct/unverified URLs."""
     if not getattr(message, "whatsapp_message_id", None) or message.sender_type == SenderType.CUSTOMER:
@@ -29,9 +35,7 @@ def tracked_link(message):
     except ValueError:
         return None
     # Only associate our own generated greeting summary, never quoted link text.
-    suffix = "" if link.kind == "video" else f"; {link.kind}"
-    marker=f"[Greeting sequence: {UUID(link.run_id)}{suffix}]"
-    return link if marker in message.content else None
+    return link if marker_for(link.run_id, link.kind) in message.content else None
 
 
 def indicator(count=0, first=None, last=None):
