@@ -27,7 +27,8 @@ async def test_computed_quote_preserves_ownership_and_sends_only_once_when_revie
         request = await staff.create(db, cid, actor, 'draft', INSTRUCTION, uuid4().hex)
         owner = (await db.scalar(select(PilotSession).where(PilotSession.conversation_id==cid))).owner
         job = await staff.claim(db)
-        assert len(job['developer_instructions'].encode()) <= 60000
+        from app.services.customer_pilot_prompt import DEVELOPER_BYTE_BUDGET
+        assert len(job['developer_instructions'].encode()) <= DEVELOPER_BYTE_BUDGET
         assert 'expression' in job['prompt'] or 'expression' in job['developer_instructions']
         result = await staff.complete(db, UUID(job['id']), job['lease_token'], {
             'answer':'3499 × 2 − 1000 = 5998. Ready to review.',

@@ -13,16 +13,21 @@ from test_customer_pilot_collaboration_postgres import prepare_chat
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason='Disposable PostgreSQL required')]
 
-async def resource_draft(pilot, resource='self_transfer', **overrides):
+async def resource_draft(pilot, resource='self_transfer', *, repeat_rejection=False, **overrides):
     cid, actor = await prepare_chat(pilot)
     async with async_session_maker() as db:
         created = await staff.create(db, cid, actor, 'draft', 'Send the self-transfer video to the customer.', uuid4().hex)
         job = await staff.claim(db)
         assert 'APPROVED VIDEO/GUIDE CAPABILITY' in job['developer_instructions']
-        await staff.complete(db, UUID(job['id']), job['lease_token'], {
-            'answer':'The guide is attached for your review. Nothing has been sent.',
+        reply = {'answer':'The guide is attached for your review. Nothing has been sent.',
             'draft':'Here is the step-by-step guide.', 'next_actions':[],
-            'design_request':None, 'resource_id':resource, **overrides})
+            'design_request':None, 'resource_id':resource, **overrides}
+        await staff.complete(db, UUID(job['id']), job['lease_token'], reply)
+        if repeat_rejection:
+            # A rejected reply is queued once so Mira can correct it herself; only the second rejection fails the entry.
+            assert (await db.get(Entry, UUID(created['id']), populate_existing=True)).status == 'queued'
+            job = await staff.claim(db)
+            await staff.complete(db, UUID(job['id']), job['lease_token'], reply)
         return cid, actor, UUID(created['id'])
 
 @pytest.mark.parametrize('resource,kind', [('self_transfer','video'), ('order_guide','image'), ('design_catalogue','document')])
@@ -176,9 +181,9 @@ async def test_unknown_video_send_does_not_retry_as_text(pilot):
 
 @pytest.mark.parametrize('resource,overrides', [('https://evil.invalid/video.mp4',{}), ('self_transfer', {'design_request':{'brief':'A new motorcycle card design','finish_id':'CC-BLANK-01'}}), ('self_transfer', {'draft':'a'*1025})])
 async def test_arbitrary_or_conflicting_media_is_rejected(pilot, resource, overrides):
-    cid,actor,identifier = await resource_draft(pilot,resource,**overrides)
+    cid,actor,identifier = await resource_draft(pilot,resource,repeat_rejection=True,**overrides)
     async with async_session_maker() as db:
-        assert (await db.get(Entry,identifier)).status == 'failed'
+        assert (await db.get(Entry,identifier,populate_existing=True)).status == 'failed'
     assert not pilot.sent
 
 @pytest.mark.parametrize('variant,service,total,name', [

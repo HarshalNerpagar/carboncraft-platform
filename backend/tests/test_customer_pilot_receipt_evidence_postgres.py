@@ -168,7 +168,8 @@ async def test_primary_private_turn_reads_attached_receipt(pilot, monkeypatch, t
         await db.commit()
         job = await staff.claim(db)
         assert str(mid) in [im['message_id'] for im in job['images']]
-        assert len(job['developer_instructions'].encode()) <= 60000
+        from app.services.customer_pilot_prompt import DEVELOPER_BYTE_BUDGET
+        assert len(job['developer_instructions'].encode()) <= DEVELOPER_BYTE_BUDGET
         assert await staff.complete(db, eid, job['lease_token'], {'answer': 'Receipt read.', 'draft': '', 'next_actions': [],
             'action_request': action, 'receipt_evidence': {'status': 'matched', 'source_message_id': str(mid),
                 'reference': None, 'observed_amount_paise': 199999, 'payment_state': 'success'}}) == {'status': 'ready'}

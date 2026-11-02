@@ -77,7 +77,8 @@ def test_customer_and_private_policies_fit_worker_input_limit():
     for policy in (SYSTEM_PROMPT, private_base_policy(SYSTEM_PROMPT)+PRIVATE_POLICY):
         job=inference_payload(policy+CONTEXT_MARKER+json.dumps(data),[],{},'gpt-6-astra')
         # The deployed subscription worker rejects larger developer policies.
-        assert len(job['developer_instructions'].encode('utf-8')) <= 60_000
+        from app.services.customer_pilot_prompt import DEVELOPER_BYTE_BUDGET
+        assert len(job['developer_instructions'].encode('utf-8')) <= DEVELOPER_BYTE_BUDGET
 
 
 def test_verified_call_number_uses_slot_without_relaxing_sensitive_digit_guard():

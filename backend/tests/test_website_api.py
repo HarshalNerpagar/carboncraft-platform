@@ -6,7 +6,30 @@ Run with: pytest tests/test_website_api.py -v
 """
 
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import select
+
+from app.core.database import Base, async_session_maker, engine
+from app.models import Brand
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def default_brand():
+    """The API resolves the default brand ('carboncraft') from the database; a fresh disposable DB has none.
+
+    These tests used to pass only because another test file had left that row behind in the shared DB.
+    """
+    if not (engine.url.database or '').endswith('_customer_pilot_test'):
+        pytest.skip('Needs a disposable *_customer_pilot_test database')
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with async_session_maker() as db:
+        if not await db.scalar(select(Brand.id).where(Brand.slug == 'carboncraft')):
+            db.add(Brand(slug='carboncraft', name='CarbonCraft'))
+            await db.commit()
+    yield
+    await engine.dispose()
 
 
 class TestProductsAPI:
@@ -17,7 +40,7 @@ class TestProductsAPI:
         """Verify products list matches Laravel format."""
         response = await authenticated_client.get("/api/v1/products")
 
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         data = response.json()
 
         # Check response structure
@@ -50,7 +73,7 @@ class TestProductsAPI:
             if data["products"]:
                 product_id = data["products"][0]["id"]
                 response = await authenticated_client.get(f"/api/v1/products/{product_id}")
-                assert response.status_code == 200
+                assert response.status_code == 200, response.text
 
 
 class TestOrdersAPI:
@@ -73,24 +96,13 @@ class TestOrdersAPI:
             json=order_data
         )
 
-        assert response.status_code == 200
+        # Pay-first (7ecec8b, 2026-09-09): an order is only created once the checkout payment is verified,
+        # so an unpaid create call is refused with this documented shape (the paid path is in test_d01_payment_truth).
+        assert response.status_code == 400, response.text
         data = response.json()
-
-        # Check response structure matches Laravel
-        assert "success" in data
-        assert data["success"] is True
-        assert "order_id" in data
-        assert "order_number" in data
-        assert "message" in data
-        assert "delivery_date" in data
-
-        # Verify order number format: CC-YYMM-NNNN
-        order_number = data["order_number"]
-        assert order_number.startswith("CC-")
-        parts = order_number.split("-")
-        assert len(parts) == 3
-        assert len(parts[1]) == 4  # YYMM
-        assert len(parts[2]) == 4  # NNNN
+        assert data["success"] is False
+        assert data["payment_verified"] is False
+        assert "verified checkout payment" in data["message"]
 
     @pytest.mark.asyncio
     async def test_order_create_diy(self, authenticated_client: AsyncClient):
@@ -109,9 +121,8 @@ class TestOrdersAPI:
             json=order_data
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is True
+        assert response.status_code == 400, response.text   # pay-first: see test_order_create_format
+        assert response.json()["payment_verified"] is False
 
     @pytest.mark.asyncio
     async def test_order_track_format(self, authenticated_client: AsyncClient):
@@ -188,7 +199,7 @@ class TestFilesAPI:
             files={"file": ("test.jpg", test_content, "image/jpeg")}
         )
 
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         data = response.json()
 
         assert "success" in data
@@ -226,7 +237,7 @@ class TestFilesAPI:
                 data={"order_id": order_id, "file_type": "card_photo"}
             )
 
-            assert response.status_code == 200
+            assert response.status_code == 200, response.text
             data = response.json()
             assert data["success"] is True
 

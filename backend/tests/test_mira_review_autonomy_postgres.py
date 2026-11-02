@@ -89,10 +89,15 @@ async def test_preview_cleanup_is_audited_and_delivered_once(pilot,monkeypatch,t
 async def test_wrong_design_is_not_uploaded_or_certified(pilot,monkeypatch,tmp_path):
     monkeypatch.setattr(designs,'UPLOADS',tmp_path)
     cid,job=await queued(pilot)
+    reject={'severity':'reject','issues':['Wrong requested wording.']}
     async with async_session_maker() as db:
-        assert (await designs.complete(db,UUID(job['id']),job['lease_token'],png(),
-            visual_review={'severity':'reject','issues':['Wrong requested wording.']}))['status']=='failed'
-        saved=await db.get(Job,UUID(job['id']))
+        # The first rejection is retried once (RETRYABLE ladder); nothing is uploaded either time.
+        assert (await designs.complete(db,UUID(job['id']),job['lease_token'],png(),visual_review=reject))['status']=='retry_queued'
+        source=await db.get(Run,(await db.get(Job,UUID(job['id']))).run_id)
+        designs.save_execution(source,{**designs.execution(source),'retry_at':None});await db.commit()
+        again=await designs.claim(db)
+        assert (await designs.complete(db,UUID(again['id']),again['lease_token'],png(),visual_review=reject))['status']=='failed'
+        saved=await db.get(Job,UUID(job['id']),populate_existing=True)
         tasks=await background_tasks(db,saved.session_id)
         assert len(tasks)==1 and 'not a finding' in tasks[0].summary
         assert saved.filename is None and not pilot.uploads
@@ -104,6 +109,8 @@ async def test_repeated_preview_failure_reuses_recovery_obligation(pilot):
         await designs.fail(db,UUID(job['id']),job['lease_token'],'design_tool_unavailable')
         saved=await db.get(Job,UUID(job['id']));s=await db.get(Session,saved.session_id)
         from app.models import Conversation
+        source=await db.get(Run,saved.run_id)   # the lease expires on the last attempt, so it is terminal and merges into the open task
+        designs.save_execution(source,{**designs.execution(source),'attempts':2})
         await designs.fail_locked(db,await db.get(Conversation,cid),s,saved,'design_lease_expired')
         await db.flush()
         tasks=await background_tasks(db,s.id)

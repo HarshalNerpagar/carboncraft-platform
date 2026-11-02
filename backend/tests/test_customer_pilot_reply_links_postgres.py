@@ -60,7 +60,7 @@ async def test_continue_retries_only_unsent_preparation(pilot):
         assert (await staff.overview(db, cid, actor))['reply_recovery_available']
         await staff.control(db, cid, actor, 'continue', uuid4().hex)
         r = await db.get(Run, rid)
-        assert r.status == 'queued' and r.proposal == {'_handback': True}
+        assert r.status == 'queued' and r.proposal == {'_handback': True, '_operator_retry_count': 1}
         assert not await db.scalar(select(Task.id).where(Task.run_id == rid, Task.status == 'open'))
     fresh = await pilot.claim()
     assert fresh['id'] == str(rid)

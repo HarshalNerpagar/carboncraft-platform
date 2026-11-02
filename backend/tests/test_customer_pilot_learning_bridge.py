@@ -18,6 +18,8 @@ def learning_bridge(monkeypatch):
     monkeypatch.setitem(sys.modules, module.__name__, module)
     import app.services
     monkeypatch.setattr(app.services, 'customer_pilot_learning_analysis', module, raising=False)
+    from app.services import order_payment_proofs as proofs
+    monkeypatch.setattr(proofs, 'claim', AsyncMock(return_value=None))  # payment proofs are claimed before customer turns
     monkeypatch.setattr(api.pilot, 'claim', AsyncMock(return_value=None))
     monkeypatch.setattr(staff, 'claim', AsyncMock(return_value=None))
     monkeypatch.setattr(usage, 'issue_attempt', AsyncMock(side_effect=lambda db, job, **kwargs: job))
