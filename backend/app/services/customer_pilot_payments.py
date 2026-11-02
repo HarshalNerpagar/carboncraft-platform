@@ -10,14 +10,51 @@ from decimal import Decimal
 import re
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from app.models import Brand, Channel, Customer
 from app.utils.phone import to_wa_send_number
 from app.models.order import Order, OrderStatus, PaymentStatus, CardType, ServiceType, OrderSource, OrderCreatedByType
 from app.models.payment import Payment, PaymentType, TransactionStatus
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
-from app.services.customer_pilot_policy import QuoteSpec, compute_quote, _inr, same_quote_spec, product_name
+from app.services.customer_pilot_policy import (QuoteSpec, compute_quote, _inr, same_quote_spec, product_name, order_card_design,
+    quote_card_lines, spec_cards, has_tapnpay, tap_tier)
 from app.services.customer_pilot_payment_payload import ShippingAddress
+
+
+def order_card_type(spec):
+    """The order's card type. One card: its own type. Several: the most special one, so TapNpay or a customised
+    design is never hidden behind a plain card; the exact cards are named in the order's design and notes."""
+    types = {CardType.AMERICAN_EXPRESS if mx else CardType.NFC if tier == 'tapnpay' else CardType.CUSTOM if custom
+        else CardType.WEBSITE_DESIGN for tier, _, custom, mx in spec_cards(spec)}
+    return next(t for t in (CardType.NFC, CardType.CUSTOM, CardType.AMERICAN_EXPRESS, CardType.WEBSITE_DESIGN) if t in types)
+
+
+def order_service_type(spec):
+    """Full service if any card needs the transfer done for the customer, else self-transfer."""
+    return ServiceType.FULL_SERVICE if any(card[1] == 'full' for card in spec_cards(spec)) else ServiceType.DIY
+
+
+def order_card_quantity(spec):
+    """Orders.card_quantity feeds the workshop receipt check (shiprocket_pickup_quantities): for a full-service order
+    it is the number of ORIGINAL cards coming in, i.e. the full-service cards. A self-transfer order has no inbound
+    card, so it records the cards made. One card: 1, as ever. The total is on the quote ledger and in card_design."""
+    cards = spec_cards(spec)
+    full = sum(1 for card in cards if card[1] == 'full')
+    return full or len(cards)
+
+
+def cards_note(spec):
+    """Staff wording for an order of several cards; '' for one card."""
+    if not spec.extra_cards:
+        return ''
+    return (f"{len(spec.extra_cards) + 1} CARDS in this order: " + '; '.join(quote_card_lines(spec))
+        + ". The secure details form holds ONE card: collect each further card's engraving details separately, "
+        "never by chat.")
+
+
+def payment_card_count(payment):
+    """Cards in the quote behind a payment (1 for every quote made before multi-card orders)."""
+    return int(((payment.gateway_response or {}).get('quote') or {}).get('quantity') or 1)
 
 
 async def requested_quote_evidence(db, conv, run, quote):
@@ -77,8 +114,11 @@ async def requested_quote_evidence(db, conv, run, quote):
     text = seller.content.lower().replace('*', '')
     amounts = {int(Decimal(v.replace(',', '')) * 100) for v in re.findall(
         r'(?:₹|\binr|\brs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\d|\.\d)', text)}
-    if not {quote.total_paise, quote.pay_now_paise} <= amounts or not amounts <= {
-        quote.total_paise, quote.pay_now_paise, quote.balance_paise, quote.pickup_fee_paise}:
+    allowed = {quote.total_paise, quote.pay_now_paise, quote.balance_paise, quote.pickup_fee_paise}
+    if quote.quantity > 1:  # the per-card prices of an itemised quote are part of its terms
+        from app.services.customer_pilot_policy import card_money
+        allowed |= {sum(card_money(*card)[:2]) for card in spec_cards(quote.spec)}
+    if not {quote.total_paise, quote.pay_now_paise} <= amounts or not amounts <= allowed:
         return None
     plain = text.replace(',', '')
     def price(paise):
@@ -88,7 +128,8 @@ async def requested_quote_evidence(db, conv, run, quote):
     if not (re.search(price(quote.pay_now_paise) + r'\s+(?:advance|deposit)', plain)
         or re.search(r'(?:advance|deposit|pay now)(?:\s+to confirm your order)?[\s:]*' + price(quote.pay_now_paise), plain)):
         return None
-    if not re.search(r'full[ -]service' if quote.spec.service == 'full' else r'self[ -]transfer', text):
+    if not all(re.search(r'full[ -]service' if service == 'full' else r'self[ -]transfer', text)
+        for service in {card[1] for card in spec_cards(quote.spec)}):
         return None
     if quote.spec.payment_plan != 'advance' or not re.search(r'\badvance|\bdeposit', text):
         return None  # Other plans keep their explicit review card.
@@ -155,6 +196,8 @@ async def payment_context(db, conv):
             'details_submitted': order.card_details_submitted_at is not None,
             'total_inr': str(order.amount), 'received_inr': str(order.total_paid),
             'balance_inr': str(order.balance_due), 'service': order.service_type.value,
+            **({'cards_in_order': payment_card_count(payment), 'details_form_covers': 'first card only'}
+               if payment_card_count(payment) > 1 else {}),
             'new_request_allowed': False}
 
 
@@ -204,7 +247,10 @@ def details_link(order):
 def verified_payment_notice(payment, order):
     if not (payment.gateway_response or {}).get('pilot', {}).get('fulfilment_hold'):
         if not order.card_details_submitted_at:
-            return 'Your payment is verified. Please add your engraving details and delivery address here:\n\n' + details_link(order)
+            more = ('\n\nThis form is for your first card. Our team will take the details of your other card(s) separately.'
+                if payment_card_count(payment) > 1 else '')
+            return ('Your payment is verified. Please add your engraving details and delivery address here:\n\n'
+                + details_link(order) + more)
         return 'Your payment and details are received. Our team will prepare your design for approval.'
     return 'Your payment is verified. Please share your delivery address if you have not already.'
 
@@ -245,6 +291,7 @@ async def apply_verified_order_workflow(db, payment, order, conversation):
         from app.services.order_pickup_workflow import sync_order
         await sync_order(db, order)
         pickup = metadata.get('quote', {}).get('pickup_fee_paise', 0)
+        cards = payment_card_count(payment)
         # Staff-path advances carry no quote run; attach the task to the newest run.
         run_id = binding.get('quote_run_id') or await db.scalar(select(Run.id)
             .where(Run.session_id == UUID(binding['session_id'])).order_by(Run.created_at.desc()).limit(1))
@@ -252,8 +299,11 @@ async def apply_verified_order_workflow(db, payment, order, conversation):
             from app.models.customer_pilot import PilotSession
             from app.services.customer_pilot_tasks import record_task
             await record_task(db, await db.get(PilotSession, UUID(binding['session_id'])), await db.get(Run, UUID(str(run_id))),
-                kind='order_ready', title='Paid order: ' + order.order_number,
-                summary='Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
+                kind='order_ready', title='Paid order: ' + order.order_number + (f' ({cards} CARDS)' if cards > 1 else ''),
+                summary=('Advance verified. Collect secure details, confirm the selected design and obtain design approval before production.'
+                    if cards == 1 else f'Advance verified for {cards} CARDS. Cards: '
+                    + '; '.join(quote_card_lines(QuoteSpec.model_validate(metadata['quote']['spec'])))
+                    + '. The secure form takes ONE card; collect the other card(s) details separately, then confirm each design and obtain approval before production.')
                     + (' ₹400 pickup entitlement paid; arrange original-card collection after address and customer readiness are confirmed.' if pickup else ''))
         conversation.needs_attention = True
 
@@ -402,7 +452,8 @@ def review_payload(run, quote, address, *, native=False, direct=False, ask=None,
             + (f" (includes {_inr(quote.pickup_fee_paise)} pickup)" if quote.pickup_fee_paise else "")
             + f"\nBalance: *{_inr(quote.balance_paise)}*"
             + (f" on delivery (includes {_inr(quote.cod_surcharge_paise)} COD charge)." if spec.payment_plan == 'cod' else " once your card is ready, before dispatch." if quote.balance_paise else ".")
-            + f"\nTotal: {_inr(quote.total_paise)} · {service} · {design}"
+            + (f"\nTotal: {_inr(quote.total_paise)} · {service} · {design}" if not spec.extra_cards else
+               f"\nTotal: {_inr(quote.total_paise)} · {quote.quantity} cards in one order\n" + '\n'.join(quote_card_lines(spec)))
             + tap_text)
     if address:
         body += (f"\n\nDeliver to: {address.name}, {address.address_line1}, "
@@ -449,7 +500,7 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote, *, ask=None):
         return None, 'The WhatsApp payment setup is being checked. No payment request has been sent.'
     address = None if cfg.get('payment_mechanism') in {'hosted_link', 'direct_upi_qr'} else proposal.shipping_address
     payload = review_payload(run, quote, address, native=not hosted_enabled(cfg), direct=cfg.get('payment_mechanism') == 'direct_upi_qr', ask=ask,
-        tap=await tap_line_for(db, conv, quote.spec.tier), terms_in_ask=isinstance(ask, str) and reply_carries_terms(proposal.reply, quote))
+        tap=await tap_line_for(db, conv, tap_tier(quote.spec)), terms_in_ask=isinstance(ask, str) and reply_carries_terms(proposal.reply, quote))
     run.proposal = {**run.proposal, '_payment_offer': {'address': address.model_dump() if address else None, 'quote': quote.spec.model_dump(), 'mechanism': cfg.get('payment_mechanism', 'native')}}
     return payload, None
 
@@ -502,9 +553,8 @@ async def payment_order_disposition(db, conv, quote):
     order = await active_existing_order(db, conv)
     if not order:
         return None, None
-    expected_type = (CardType.AMERICAN_EXPRESS if quote.spec.mx_variant else CardType.NFC if quote.spec.tier == 'tapnpay'
-        else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN)
-    expected_service = ServiceType.DIY if quote.spec.service == 'self' else ServiceType.FULL_SERVICE
+    expected_type = order_card_type(quote.spec)
+    expected_service = order_service_type(quote.spec)
     money = lambda value: Decimal(value) / 100
     has_payment = await db.scalar(select(Payment.id).where(Payment.order_id == order.id).limit(1))
     if (order.conversation_id != conv.id or order.customer_id != conv.customer_id or order.brand_id != conv.brand_id
@@ -513,14 +563,15 @@ async def payment_order_disposition(db, conv, quote):
         or order.amount != money(quote.total_paise) or order.advance_amount != money(quote.pay_now_paise)
         or order.discount != money(quote.discount_paise) or order.service_type != expected_service
         or order.card_type != expected_type or bool(order.pickup_requested) != bool(quote.pickup_fee_paise)
-        or order.currency != 'INR' or order.market != 'IN' or order.shipping_country != 'IN'):
+        or order.currency != 'INR' or order.market != 'IN' or order.shipping_country != 'IN'
+        or (order.card_quantity or 1) != (1 if not quote.spec.extra_cards else order_card_quantity(quote.spec))):
         return None, 'You already have an order with us. Our team will check it before creating another payment request.'
     # AMEX variants share card type/price; the exact product identity must agree.
-    if quote.spec.mx_variant and order.card_design != product_name(quote.spec):
+    if (quote.spec.mx_variant or quote.spec.extra_cards) and order.card_design != order_card_design(quote.spec):
         return None, 'The existing order has different design details. Our team will check it before another payment request.'
     # QuoteSpec has no CarbonCraft design identity. Matching price/card type
     # cannot authorize reusing a different named design or selected line item.
-    if not quote.spec.mx_variant and (order.card_design not in {None, '', 'Metal card', 'Your customised metal card'}
+    if not quote.spec.mx_variant and not quote.spec.extra_cards and (order.card_design not in {None, '', 'Metal card', 'Your customised metal card'}
         or order.product_id or order.design_description or order.customization_notes or order.items):
         return None, 'The existing order has selected design details. Our team will check it before another payment request.'
     return order, None
@@ -540,7 +591,8 @@ async def tapnpay_chip_checked(db, conv, session, run):
     from app.services import customer_pilot as pilot
     quoted_at = await db.scalar(select(Message.created_at).join(Outbound, Outbound.provider_id == Message.whatsapp_message_id)
         .join(Run, Run.id == Outbound.run_id).where(Run.session_id == session.id, Run.status == 'sent',
-            Run.quote['spec']['tier'].astext == 'tapnpay', Outbound.status == 'sent', Outbound.payload['type'].astext == 'text',
+            or_(Run.quote['spec']['tier'].astext == 'tapnpay', Run.quote['spec']['extra_cards'].contains([{'tier': 'tapnpay'}])),
+            Outbound.status == 'sent', Outbound.payload['type'].astext == 'text',
             Message.conversation_id == conv.id, Message.sender_type == SenderType.AI,
             Message.created_at >= pilot.context_start(await pilot.config(db), session))
         .order_by(Message.created_at).limit(1))
@@ -579,7 +631,7 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
             previous.gateway_response = {**meta, 'active_presentation': meta['mechanism']}
         return None, (verified_payment_notice(previous, await db.get(Order, previous.order_id))
             if previous.status == TransactionStatus.SUCCESS and previous.verified_at else existing_request_notice(previous))
-    if quote.spec.tier == 'tapnpay' and not staff_approved:
+    if has_tapnpay(quote.spec) and not staff_approved:
         from app.services.customer_pilot_brain import brain_for
         # About 1 in 10 chips cannot carry TapNpay and there is no refund rule: no TapNpay money before the chip check.
         if brain_for(cfg, conv.id) == 'owner' and not await tapnpay_chip_checked(db, conv, session, run):
@@ -638,14 +690,15 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
     # Payload is ready and validated before writing commercial records. No shared
     # create_order hooks, SMS, reminders, production or courier calls run here.
     money = lambda p: Decimal(p) / 100
-    order = existing_order or Order(id=order_id, order_number=order_number, customer_id=conv.customer_id, card_quantity=1,
+    order = existing_order or Order(id=order_id, order_number=order_number, customer_id=conv.customer_id,
+        card_quantity=order_card_quantity(quote.spec),
         brand_id=conv.brand_id, conversation_id=conv.id, source=OrderSource.WHATSAPP,
         created_by_type=OrderCreatedByType.SYSTEM,
         pickup_requested=bool(quote.pickup_fee_paise),
-        card_type=CardType.AMERICAN_EXPRESS if quote.spec.mx_variant else CardType.NFC if quote.spec.tier == 'tapnpay' else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN,
-        service_type=ServiceType.DIY if quote.spec.service == 'self' else ServiceType.FULL_SERVICE,
-        card_design=(product_name(quote.spec) if quote.spec.mx_variant else 'Your customised metal card' if quote.spec.custom else 'Metal card') if production else 'Founder pilot - design requires review',
-        customization_notes=session.summary if production else None,
+        card_type=order_card_type(quote.spec),
+        service_type=order_service_type(quote.spec),
+        card_design=order_card_design(quote.spec) if production else 'Founder pilot - design requires review',
+        customization_notes=((cards_note(quote.spec) + '\n' + (session.summary or '') if quote.spec.extra_cards else session.summary) if production else None),
         amount=money(quote.total_paise), subtotal=money(quote.total_paise+quote.discount_paise),
         discount=money(quote.discount_paise), advance_amount=money(quote.pay_now_paise),
         advance_paid=0, balance_paid=0, currency='INR', market='IN', shipping_country='IN',
@@ -657,8 +710,10 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
         flagged_for_review=not production, flag_reason=None if production else 'Founder pilot: real payment; fulfilment requires manual review',
         internal_notes=(f"WhatsApp checkout. Payment plan: {quote.spec.payment_plan}. Optional inbound pickup: "
             + ('paid with advance, ₹400' if quote.pickup_fee_paise else 'not selected')
-            + '. Secure details and exact design approval required before production. Quote stored on payment ledger.') if production else
-            'Founder pilot. No automatic engraving, pickup, shipment or refund. Accepted quote and pickup entitlement stored on payment metadata.')
+            + '. Secure details and exact design approval required before production. Quote stored on payment ledger.'
+            + (' ' + cards_note(quote.spec) if quote.spec.extra_cards else '')) if production else
+            'Founder pilot. No automatic engraving, pickup, shipment or refund. Accepted quote and pickup entitlement stored on payment metadata.'
+            + (' ' + cards_note(quote.spec) if quote.spec.extra_cards else ''))
     payment = Payment(id=payment_id, order_id=order_id, brand_id=conv.brand_id,
         amount=money(quote.pay_now_paise), currency='INR',
         payment_type=PaymentType.FULL if quote.spec.payment_plan == 'full' else PaymentType.ADVANCE,
@@ -748,15 +803,17 @@ async def payment_dispatch_blocker(db, conv, session, run, payload, *, expected_
         except (KeyError, ValueError, TypeError):
             return 'quote_binding_invalid'
         money = lambda value: Decimal(value) / 100
-        expected_type = CardType.AMERICAN_EXPRESS if quote.spec.mx_variant else CardType.NFC if quote.spec.tier == 'tapnpay' else CardType.CUSTOM if quote.spec.custom else CardType.WEBSITE_DESIGN
+        expected_type = order_card_type(quote.spec)
         if (not source or source.session_id != session.id or not source.quote
             or not same_quote_spec(source.quote.get('spec'), quote.spec)
             or payment.amount != money(quote.pay_now_paise) or order.amount != money(quote.total_paise)
             or order.advance_amount != money(quote.pay_now_paise) or order.discount != money(quote.discount_paise)
             or order.card_type != expected_type
-            or order.service_type != (ServiceType.DIY if quote.spec.service == 'self' else ServiceType.FULL_SERVICE)
+            or order.service_type != order_service_type(quote.spec)
             or bool(order.pickup_requested) != bool(quote.pickup_fee_paise)
             or (quote.spec.mx_variant and binding.get('production_order') and order.card_design != product_name(quote.spec))
+            or (quote.spec.extra_cards and binding.get('production_order')
+                and (order.card_design != order_card_design(quote.spec) or order.card_quantity != order_card_quantity(quote.spec)))
             or any(metadata['quote'].get(key) != getattr(quote, key) for key in ('total_paise', 'pay_now_paise', 'balance_paise'))):
             return 'payment_terms_changed'
     if not qr and not payload.get('_hosted_payment'):

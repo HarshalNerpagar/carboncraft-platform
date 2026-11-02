@@ -17,7 +17,7 @@ from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
 from app.models.order import Order
 from app.models.payment import Payment, TransactionStatus
 from app.services import customer_pilot as pilot
-from app.services.customer_pilot_policy import PaymentDecision, QuoteSpec, compute_quote, product_name
+from app.services.customer_pilot_policy import PaymentDecision, QuoteSpec, compute_quote, product_name, spec_cards
 from app.utils.phone import to_wa_send_number
 
 
@@ -140,7 +140,9 @@ async def preview(db, conv, action, *, payment_decision=None):
         'status_before': order.status.value if order else 'not_created', 'status_after': 'pending',
         'method': {'direct_upi_qr': 'UPI QR', 'hosted_link': 'Razorpay payment link', 'native': 'WhatsApp Review and Pay'}[method], 'mechanism': method, 'receiving_profile': receiving, 'send_details': False,
         'pickup_fee_inr': str(Decimal(quote.pickup_fee_paise) / 100),
-        'product': product_name(quote.spec), 'service': quote.spec.service,
+        'product': product_name(quote.spec),
+        'service': quote.spec.service if len({card[1] for card in spec_cards(quote.spec)}) == 1 else 'mixed',
+        **({'cards': quote.quantity} if quote.quantity > 1 else {}),
         'payment_plan': quote.spec.payment_plan, 'quote_run_id': source['quote_run_id'],
         'quote_spec': quote.spec.model_dump(), 'authorization_expires_at': evidence['authorization_expires_at'],
         'recipient': to_wa_send_number(customer.phone), 'channel_id': str(channel.id),

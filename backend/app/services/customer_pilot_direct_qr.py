@@ -19,7 +19,7 @@ from app.models.upi_request import UpiProfile
 from app.models.order import Order, OrderStatus, PaymentStatus
 from app.models.payment import Payment, TransactionStatus, PaymentType
 from app.services.customer_pilot_qr import direct_upi_uri, render_direct_upi_test
-from app.services.customer_pilot_policy import _inr, compute_quote, QuoteSpec, same_quote_spec, product_name
+from app.services.customer_pilot_policy import _inr, compute_quote, QuoteSpec, same_quote_spec, product_name, quote_card_lines, tap_tier
 
 
 async def profile_for(db, conv):
@@ -61,7 +61,11 @@ def explanation(payment, order, recipient, tap=None):
     text = f'*{label}: {_inr(amount)}*'
     if quote.get('pickup_fee_paise'):
         text += f" (includes {_inr(quote['pickup_fee_paise'])} pickup)"
-    if (payment.gateway_response.get('pilot') or {}).get('direct_close'):
+    if (quote.get('spec') or {}).get('extra_cards'):
+        # Several cards, one advance: every card is itemised by the server so the QR amount can be checked against it.
+        cards = quote_card_lines(QuoteSpec.model_validate(quote['spec']))
+        text += f"\n{len(cards)} cards in one order:\n" + '\n'.join(cards)
+    elif (payment.gateway_response.get('pilot') or {}).get('direct_close'):
         # No quote preceded this QR, so the customer meets the product and service here.
         spec = QuoteSpec.model_validate(quote['spec'])
         text += (f"\n{product_name(spec)}{' · custom design' if spec.custom and spec.tier != 'tapnpay' else ''}"
@@ -117,7 +121,7 @@ async def prepare(db, cfg, conv, session, run, payment, quote):
         'qr_history': [*meta.get('qr_history', []), previous][-10:] if previous else meta.get('qr_history', [])}
     return {'type': 'image', 'image': {}, '_direct_qr': True,
         '_payment_id': str(payment.id), '_qr_attempt': attempt,
-        '_qr_explanation': explanation(payment, order, profile['recipient'], await tap_line_for(db, conv, quote.spec.tier))}, None
+        '_qr_explanation': explanation(payment, order, profile['recipient'], await tap_line_for(db, conv, tap_tier(quote.spec)))}, None
 
 
 async def blocker(db, conv, session, payload, payment, order, expected_state):
