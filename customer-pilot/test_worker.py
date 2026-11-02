@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -93,21 +94,42 @@ class WorkerTests(unittest.TestCase):
             worker.infer(self.config, job)
         self.assertIn('model_reasoning_effort="xhigh"', popen.call_args.args[0])
 
-    def test_policy_up_to_ninety_thousand_bytes_is_accepted_and_more_is_not(self):
+    def test_policy_up_to_the_raw_cap_is_accepted_and_more_is_not(self):
+        self.assertEqual((worker.MAX_POLICY_BYTES, worker.MAX_POLICY_ARGV_BYTES), (125_000, 130_000))
         with patch.object(worker.subprocess, 'Popen', side_effect=self.fake_process()):
-            worker.infer(self.config, dict(self.job, developer_instructions='a' * 90_000))
-        for policy in ('a' * 90_001, 'é' * 45_001):
+            worker.infer(self.config, dict(self.job, developer_instructions='a' * 125_000))
+        for policy in ('a' * 125_001, 'é' * 62_501):
             with patch.object(worker.subprocess, 'Popen') as popen, self.assertRaisesRegex(worker.WorkerError, '^policy_invalid$'):
                 worker.infer(self.config, dict(self.job, developer_instructions=policy))
             popen.assert_not_called()
 
     def test_policy_that_would_overflow_one_argv_item_is_rejected_before_launch(self):
         # Escaped quotes and newlines grow the single developer_instructions argument.
-        policy = '"\n' * 30_000
+        policy = '"\n' * 35_000
         self.assertLessEqual(len(policy.encode()), worker.MAX_POLICY_BYTES)
         with patch.object(worker.subprocess, 'Popen') as popen, self.assertRaisesRegex(worker.WorkerError, '^policy_invalid$'):
             worker.infer(self.config, dict(self.job, developer_instructions=policy))
         popen.assert_not_called()
+
+    def test_the_escaped_argv_item_is_accepted_up_to_exactly_its_limit(self):
+        # "developer_instructions=" + a JSON string whose every quote costs two bytes: 25 + 2n bytes in all.
+        fits, over = '"' * 64_987, '"' * 64_988
+        self.assertEqual(len(('developer_instructions=' + json.dumps(fits)).encode()), worker.MAX_POLICY_ARGV_BYTES - 1)
+        self.assertEqual(len(('developer_instructions=' + json.dumps(over)).encode()), worker.MAX_POLICY_ARGV_BYTES + 1)
+        with patch.object(worker.subprocess, 'Popen', side_effect=self.fake_process()):
+            worker.infer(self.config, dict(self.job, developer_instructions=fits))
+        with patch.object(worker.subprocess, 'Popen') as popen, self.assertRaisesRegex(worker.WorkerError, '^policy_invalid$'):
+            worker.infer(self.config, dict(self.job, developer_instructions=over))
+        popen.assert_not_called()
+        # One argv string may not reach 131,072 bytes with its NUL; the cap keeps a margin below that.
+        self.assertLess(worker.MAX_POLICY_ARGV_BYTES + 1, 131_072)
+
+    def test_backend_prompt_budget_mirrors_the_worker_caps(self):
+        # The backend sizes every policy to these two numbers; they must never drift from the worker's own checks.
+        source = (Path(__file__).resolve().parents[1] / 'backend/app/services/customer_pilot_prompt.py').read_text()
+        raw, argv = (int(re.search(rf'^{name} = ([\d_]+)', source, re.M).group(1).replace('_', ''))
+                     for name in ('DEVELOPER_BYTE_CAP', 'DEVELOPER_ARGV_CAP'))
+        self.assertEqual((raw, argv), (worker.MAX_POLICY_BYTES, worker.MAX_POLICY_ARGV_BYTES))
 
     def test_four_chat_slots_and_the_monitor_thread_run(self):
         executor = Mock()

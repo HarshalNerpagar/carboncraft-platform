@@ -20,7 +20,7 @@ from app.models import Conversation, Message, MessageType, SenderType
 from app.models.customer_pilot import (PilotDesignJob as Job, PilotOutbound as Outbound, PilotRun as Run,
     PilotSession as Session, PilotTask as Task)
 from app.services import customer_pilot as live, customer_pilot_brain as brain, customer_pilot_flow as flow
-from app.services import customer_pilot_designs as designs, customer_pilot_media as media
+from app.services import customer_pilot_designs as designs, customer_pilot_lessons as lessons, customer_pilot_media as media
 from app.services import customer_pilot_typing as typing_ind
 from app.services.customer_pilot_prompt import DEVELOPER_BYTE_BUDGET, inference_payload
 from test_customer_pilot_postgres import pilot, proposal, _ISOLATED
@@ -292,15 +292,15 @@ def owner_prompt(data):
 
 def test_owner_index_sits_in_the_developer_message_after_the_links_and_before_the_lessons(monkeypatch):
     names = {item['id']: item['name'] for item in live.catalogue()}
-    # The owner policy is 58 KB now (HUMAN VOICE, the founder guide and the 2 November rulings included), so under 2 KB is left for lessons, not 12 KB: the block is trimmed, oldest first.
+    # The developer message has room again (the raised 125 KB worker envelope): a full 12 KB lessons block, as production renders it (oldest dropped past BLOCK_BYTES), stays almost whole.
     entries = [{'id': f'{i:08x}', 'founder': False, 'at': f'2026-10-{i + 1:02d}', 'line': f'- [{i:08x}] ' + 'L' * 380} for i in range(30)]
-    taught = {'block': 'L' * 12_000, 'entries': entries}
+    taught = {'block': lessons.render(entries), 'entries': entries}
     job = inference_payload(owner_prompt({'design_name_index': names, '_owner_lessons': taught}), [], {}, 'm')
     developer = job['developer_instructions']
     assert json.dumps(names, ensure_ascii=False, separators=(',', ':')) in developer
     assert (developer.index('APPROVED PUBLIC LINKS') < developer.index('DESIGN NAME INDEX') < developer.index('L' * 100))
     kept = developer.count('L' * 380)
-    assert 3 <= kept < 30 and f'- [{29:08x}]' in developer and f'- [{0:08x}]' not in developer   # newest kept, oldest dropped
+    assert 25 <= kept < 30 and f'- [{29:08x}]' in developer and f'- [{0:08x}]' not in developer   # newest kept, oldest dropped
     assert len(developer.encode('utf-8')) <= DEVELOPER_BYTE_BUDGET
     assert 'design_name_index' not in job['prompt']                             # gone from the per-call context
 
@@ -317,7 +317,7 @@ def test_owner_index_is_identical_across_calls_so_it_stays_cacheable():
 
 
 def test_oversized_index_falls_back_to_the_shortlisted_names(monkeypatch):
-    big = [{'id': f'D{i}', 'name': 'N' * 40} for i in range(900)]
+    big = [{'id': f'D{i}', 'name': 'N' * 40} for i in range(3000)]   # about 150 KB: past the budget even with the raised envelope
     monkeypatch.setattr(live, 'catalogue', lambda: big)
     taught = {'block': 'L' * 12_000, 'entries': []}
     job = inference_payload(owner_prompt({'approved_catalogue': [{'id': 'D7'}, {'id': 'D8'}], '_owner_lessons': taught}), [], {}, 'm')

@@ -10,18 +10,24 @@ VERSION = 'context-v2-20260929'
 
 logger = structlog.get_logger(__name__)
 
-# The worker rejects developer_instructions over 90,000 bytes with a
-# non-retryable policy_invalid, so one oversized policy silently stops every
-# reply on that path. The policy travels as one argv item, which Linux limits to
-# 131,072 bytes, so the cap stays well below that. Above the budget, reviewed
-# style and meta facts are released in this order. Product truth,
-# unconfirmed-claim limits and every line of policy text are never released.
-# The owner brain uses the raised envelope; the base brain keeps the old one.
-DEVELOPER_BYTE_CAP = 90_000
-DEVELOPER_BYTE_BUDGET = 88_000
-# The base brain keeps its original, tighter envelope so its prompt stays byte-identical.
-BASE_BYTE_CAP = 62_000
-BASE_BYTE_BUDGET = 61_000
+# The worker rejects a policy with a non-retryable policy_invalid, so one oversized policy silently stops every
+# reply on that path. The policy travels as ONE argv item, "developer_instructions=" + its JSON string form, and
+# Linux limits a single argv string to 131,072 bytes including the NUL. That is the binding limit; the worker's
+# MAX_POLICY_ARGV_BYTES (130,000) is measured on exactly that escaped form, and MAX_POLICY_BYTES (125,000) on the
+# raw bytes. These constants mirror them: the CAPs are the worker's limits, the BUDGETs sit 3,000 bytes below
+# the raw cap and 2,000 below the argv cap. Above the budget, reviewed style and meta facts are released in this
+# order, then the design index narrows, then the owner lessons shrink. Product truth, unconfirmed-claim limits
+# and every line of policy text are never released.
+# DEPLOY ORDER: the installed worker must carry the same limits BEFORE the backend sends policies this large.
+DEVELOPER_BYTE_CAP = 125_000
+DEVELOPER_BYTE_BUDGET = 122_000
+DEVELOPER_ARGV_CAP = 130_000
+DEVELOPER_ARGV_BUDGET = 128_000
+# The base brain (chat, staff, receipts) no longer has a tighter envelope of its own: its policy is shorter and it
+# takes no lessons, so a lower budget only made the staff path release reviewed facts it has room for.
+BASE_BYTE_CAP = DEVELOPER_BYTE_CAP
+BASE_BYTE_BUDGET = DEVELOPER_BYTE_BUDGET
+_ARGV_FIXED = len('developer_instructions=""')
 RELEASABLE_FACTS = ('version', 'purpose', 'use_of_knowledge', 'amex_style')
 
 
@@ -56,48 +62,68 @@ def compact_schema(value):
     return result
 
 
-def fit_business_facts(head, business, tail, *, budget=DEVELOPER_BYTE_BUDGET, cap=DEVELOPER_BYTE_CAP):
+def wire_bytes(text):
+    """Bytes `text` adds to the argv item: its JSON-escaped form, without the surrounding quotes.
+
+    Newlines, quotes and backslashes grow when escaped. The measure is additive over concatenation, so it can be
+    summed piece by piece. The argv item is _ARGV_FIXED + the sum over every piece of the message.
+    """
+    return len(json.dumps(text, ensure_ascii=False).encode('utf-8')) - 2
+
+
+def argv_bytes(developer):
+    """Exactly what the worker measures against MAX_POLICY_ARGV_BYTES."""
+    return len(('developer_instructions=' + json.dumps(developer, ensure_ascii=False)).encode('utf-8'))
+
+
+def fit_business_facts(head, business, tail, *, budget=DEVELOPER_BYTE_BUDGET, cap=DEVELOPER_BYTE_CAP,
+                       argv_budget=DEVELOPER_ARGV_BUDGET, argv_cap=DEVELOPER_ARGV_CAP):
     """Serialise approved facts, releasing only RELEASABLE_FACTS over budget.
 
-    Byte-identical to plain serialisation whenever the policy already fits.
+    Byte-identical to plain serialisation whenever the policy already fits, in raw bytes and in the escaped argv form.
     """
     def encoded(facts):
         return json.dumps(facts, ensure_ascii=False, separators=(',', ':'))
+    def sizes(facts):
+        text = encoded(facts)
+        return fixed + len(text.encode('utf-8')), fixed_wire + wire_bytes(text) + _ARGV_FIXED
     fixed = len(head.encode('utf-8')) + len(tail.encode('utf-8'))
+    fixed_wire = wire_bytes(head) + wire_bytes(tail)
     facts, released = business, []
     for key in RELEASABLE_FACTS:
-        if fixed + len(encoded(facts).encode('utf-8')) <= budget:
+        raw, argv = sizes(facts)
+        if raw <= budget and argv <= argv_budget:
             break
         if key in facts:
             facts = {k: v for k, v in facts.items() if k != key}
             released.append(key)
-    total = fixed + len(encoded(facts).encode('utf-8'))
+    raw, argv = sizes(facts)
     if released:
         logger.warning('customer_pilot_policy_facts_released', released=released,
-                       developer_bytes=total, budget=budget)
-    if total > cap:
-        logger.error('customer_pilot_policy_over_worker_cap', developer_bytes=total,
-                     cap=cap)
+                       developer_bytes=raw, argv_bytes=argv, budget=budget)
+    if raw > cap or argv > argv_cap:
+        logger.error('customer_pilot_policy_over_worker_cap', developer_bytes=raw, cap=cap,
+                     argv_bytes=argv, argv_cap=argv_cap)
     return encoded(facts)
 
 
 DESIGN_INDEX_HEADER = '\nDESIGN NAME INDEX (design_name_index: design_id to name for the whole catalogue; use it to recognise catalogue designs in customer pictures before calling them custom):\n'
 
 
-def design_index_block(context, fixed_bytes):
+def design_index_block(context, fixed_bytes, fixed_wire=0):
     """Owner brain: the catalogue's id-to-name list as a stable, cacheable developer block.
 
-    Whole index when it fits beside the policy and facts under the byte budget (it does today; the room left for
-    lessons is about 8,850 bytes on a normal turn and 4,950 on an order turn, not the 12,000 their budget allows);
-    otherwise only the names of the designs already shortlisted for this turn. The lessons block, which is the
-    first thing to shrink, keeps whatever room is left.
+    Whole index when it fits beside the policy and facts under both the raw and the escaped argv budget (it does
+    today, with the lessons keeping the room that is left); otherwise only the names of the designs already
+    shortlisted for this turn. The lessons block, which is the first thing to shrink, keeps whatever room is left.
     """
     from app.services import customer_pilot as pilot
     names = {item['id']: item['name'] for item in pilot.catalogue()}
     if not names:
         return ''
     full = DESIGN_INDEX_HEADER + json.dumps(names, ensure_ascii=False, separators=(',', ':'))
-    if fixed_bytes + len(full.encode('utf-8')) <= DEVELOPER_BYTE_BUDGET:
+    if (fixed_bytes + len(full.encode('utf-8')) <= DEVELOPER_BYTE_BUDGET
+            and fixed_wire + wire_bytes(full) + _ARGV_FIXED <= DEVELOPER_ARGV_BUDGET):
         return full
     shortlisted = {item.get('id') for item in context.get('approved_catalogue') or [] if isinstance(item, dict)}
     kept = {key: value for key, value in names.items() if key in shortlisted}
@@ -134,7 +160,8 @@ def inference_payload(prompt, images, schema, model):
         block, version = '', 'none'
         full_facts = json.dumps(business, ensure_ascii=False, separators=(',', ':'))
         # The index sits after the facts and links, before lessons and situational blocks, so it joins the cached prefix.
-        index = design_index_block(context, len((head + full_facts + tail).encode('utf-8')))
+        index = design_index_block(context, len((head + full_facts + tail).encode('utf-8')),
+                                   wire_bytes(head + full_facts + tail))
         context.pop('design_name_index', None)
         tail += index
         if taught:
@@ -142,15 +169,26 @@ def inference_payload(prompt, images, schema, model):
             # the whole developer message has left. It is the first thing to shrink; policy and facts are not.
             from app.services.customer_pilot_lessons import fit
             full = json.dumps(business, ensure_ascii=False, separators=(',', ':'))
-            room = DEVELOPER_BYTE_BUDGET - len((head + full + tail + extra).encode('utf-8')) - 1
-            block, version = fit(taught, room)
+            fixed = head + full + tail + extra
+            # Both limits bind: raw bytes, and the escaped form the worker puts in argv (a newline costs 2 there).
+            raw_room = DEVELOPER_BYTE_BUDGET - len(fixed.encode('utf-8')) - 1
+            wire_room = DEVELOPER_ARGV_BUDGET - _ARGV_FIXED - wire_bytes(fixed) - 2
+            room = min(raw_room, wire_room)
+            for _ in range(4):
+                block, version = fit(taught, room)
+                over = wire_bytes(block) - wire_room if block else 0
+                if over <= 0:
+                    break
+                room -= over
+            else:
+                block, version = '', 'none'
             block = '\n' + block if block else ''
         developer = head + fit_business_facts(head, business, tail + block + extra) + tail + block + extra
         return {'prompt': CONTEXT_MARKER + json.dumps(context, ensure_ascii=False, separators=(',', ':')) + turn,
             'developer_instructions': developer, 'prompt_version': BRAIN_VERSION,
             'images': images, 'schema': compact_schema(schema), 'model': model,
             'reasoning_effort': control['effort'], 'timeout_seconds': control['timeout'], 'lessons_version': version}
-    developer = head + fit_business_facts(head, business, tail, budget=BASE_BYTE_BUDGET, cap=BASE_BYTE_CAP) + tail
+    developer = head + fit_business_facts(head, business, tail) + tail
     return {'prompt': CONTEXT_MARKER + json.dumps(context, ensure_ascii=False, separators=(',', ':')) + turn,
         'developer_instructions': developer, 'prompt_version': VERSION,
         'images': images, 'schema': compact_schema(schema), 'model': model}
