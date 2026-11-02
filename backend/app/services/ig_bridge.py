@@ -32,7 +32,7 @@ from typing import Optional
 from urllib.parse import quote
 
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings
@@ -62,15 +62,46 @@ HUMAN_QUIET = timedelta(days=7)
 RATE_LIMIT_BACKOFF = timedelta(hours=1)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 SENDING_STALE = timedelta(minutes=10)  # a send that never reported back is NOT retried
-CARD_IMAGES = Path(__file__).resolve().parent.parent / "static" / "ig_cards"
+CARD_IMAGES = Path(__file__).resolve().parent.parent / "static" / "ig_cards"   # baked into the image
+# Pictures registered later (cs-campaign register --image) live on the uploads volume, shared by
+# the backend and the worker and untouched by releases, so a new reel's card needs no release.
+CARD_UPLOADS = Path(__file__).resolve().parents[2] / "uploads" / "ig_cards"
 DETAILS_PAYLOAD = "IGB_DETAILS"
 
-# Meta errors that signal enforcement: stop everything until the founder resumes.
-ENFORCEMENT_CODES = {"368", "10", "200", "190", "2534029"}
+# How a failed call to Meta is read (classify_error). The SUBCODE is read first:
+# Meta puts the same top-level code (10 and 200 are permission errors) on
+# account-level trouble and on "this one comment/person cannot be reached".
+# Observed live 2026-11-02: one private reply refused with 2534066 (check the
+# token's granular scopes, or the comment id) paused the whole bridge for 11 h
+# although the same reel had 27 good replies. That is a refusal of one item.
+#
+#  per_item     -> that action fails, everything else carries on (never pauses)
+#  rate_limit   -> back off (DMs: progressive ladder), carry on later
+#  enforcement  -> pause EVERYTHING until a person resumes
+#  suspect      -> code 10/200 with a subcode we do not know: pause only if it repeats
+#  other        -> that action fails; the failure-rate backstop in tick() watches the run
+PER_ITEM_SUBCODES = {
+    "2534066",  # private reply refused for this comment (granular scopes / comment id invalid); seen live
+    "2534014",  # requested user not found; seen live
+    "2534022",  # outside the allowed messaging window for that person
+    "2018001",  # no matching user found
+    "2018108",  # that user cannot be messaged
+    "2018278",  # message outside the allowed window
+    "1545041",  # that person is not reachable
+}
+PER_ITEM_CODES = {"551"}  # user unavailable
+ENFORCEMENT_SUBCODES = {"2534029"}
+ENFORCEMENT_CODES = {"368", "10", "200", "190", "2534029"}  # everything that can mean "the account is in trouble"
 RATE_LIMIT_CODES = {"4", "17", "32", "613", "80002", "2534040"}
 ENFORCEMENT_WORDS = ("restrict", "blocked from", "spam", "violat", "suspend")
-# Per-person outcomes that are NOT account trouble (window closed, user unavailable).
-PER_PERSON_CODES = {"2534022", "2018001", "2018108", "551", "1545041"}
+PERMISSION_CODES = {"10", "200"}
+SUSPECT_REPEATS = 3                     # unknown-subcode permission errors that, together, mean trouble
+SUSPECT_WINDOW = timedelta(minutes=30)
+PER_PERSON_CODES = PER_ITEM_SUBCODES | PER_ITEM_CODES  # kept for older callers
+# Rate-limit backoff for DMs: grows while Meta keeps saying no, resets with the next good send.
+DM_BACKOFF_STEPS = (timedelta(minutes=5), timedelta(minutes=10), timedelta(minutes=20),
+                    timedelta(minutes=40), timedelta(minutes=60))
+RATE_LIMIT_MARK = "rate limited: "
 
 
 def now() -> datetime:
@@ -142,10 +173,24 @@ def reel_keywords(reel) -> list:
     return [k for k in ([reel.keyword] + list(reel.aliases or [])) if k] if reel else []
 
 
+def _reel_age_key(reel):
+    """Sort key: when the reel went up (posted_at, else when we registered it), newest last."""
+    when = reel.posted_at or reel.created_at or datetime.min.replace(tzinfo=timezone.utc)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    created = reel.created_at or when
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return (when, created, reel.media_id or "")
+
+
 def keyword_reel(text_: str, reels: dict):
-    """The reel a DM's keyword points to; None when the keyword is shared by different designs."""
+    """The reel a DM's keyword points to: the most recently posted of the active reels that match.
+
+    A keyword DM carries no media id. Keywords are shared by several reels (PHOTO sits on four), and the
+    reel that people are being asked to DM about is, in practice, the newest one. None when nothing matches."""
     hits = [r for r in reels.values() if I.matches_keyword(text_, reel_keywords(r))]
-    return hits[0] if hits and len({r.card_name for r in hits}) == 1 else None
+    return max(hits, key=_reel_age_key) if hits else None
 
 
 async def human_owned(db, conversation_id, since: Optional[datetime] = None) -> bool:
@@ -194,15 +239,38 @@ def handoff_url(code: str) -> str:
     return f"{_public_base()}/w/{code}"
 
 
+def slugify_card(card: Optional[str]) -> Optional[str]:
+    """The file/route name of a design ("Billionaires Club" -> billionaires-club); fits /w/card/<slug>.jpg."""
+    slug = re.sub(r"[^a-z0-9]+", "-", (card or "").lower()).strip("-")[:40].strip("-")
+    return slug if len(slug) >= 2 else None
+
+
+def card_image_file(slug: Optional[str]) -> Optional[Path]:
+    """Where a design's picture is: the persistent uploads directory first, then the baked-in one."""
+    if not slug or not re.fullmatch(r"[a-z0-9-]{2,40}", slug):
+        return None
+    for folder in (CARD_UPLOADS, CARD_IMAGES):
+        path = folder / f"{slug}.jpg"
+        if path.is_file():
+            return path
+    return None
+
+
 def card_slug(card: Optional[str]) -> Optional[str]:
-    slug = re.sub(r"[^a-z0-9]+", "-", (card or "").lower()).strip("-")
-    return slug if slug and (CARD_IMAGES / f"{slug}.jpg").is_file() else None
+    slug = slugify_card(card)
+    return slug if card_image_file(slug) else None
 
 
 def card_image_url(card: Optional[str]) -> Optional[str]:
     """Our own picture of the design (never a reel frame: those can show a customer's bank card)."""
     slug = card_slug(card)
-    return f"{_public_base()}/w/card/{slug}.jpg" if slug else None
+    if not slug:
+        return None
+    url = f"{_public_base()}/w/card/{slug}.jpg"
+    path = card_image_file(slug)
+    if path is not None and path.parent == CARD_UPLOADS:
+        url += f"?v={int(path.stat().st_mtime)}"  # a replaced picture is a new URL for Meta's cache
+    return url
 
 
 def _seed(key: str) -> int:
@@ -341,6 +409,8 @@ async def plan_dm(db, channel, conversation, customer, message, *, attachment: O
     if await _author_load(db, author) >= caps(state)["per_author_per_day"]:
         return await _record(db, **base, kind="none", status="done", reason="per-person daily limit reached")
     reel = keyword_reel(message.content or "", reels) if intent.name == I.KEYWORD else None
+    if reel is not None:
+        base = {**base, "media_id": reel.media_id}  # per-reel attribution for the funnel
     if intent.name in I.HUMAN_ONLY:
         # Nobody answers Instagram by hand: point them to the team on WhatsApp,
         # without answering the sensitive question here. An unrecognised first
@@ -445,25 +515,77 @@ async def on_human_reply(db, conversation_id) -> int:
 
 # --- sending -----------------------------------------------------------------------
 
+def _codes(exc) -> tuple[str, str]:
+    """(top-level code, subcode) of a Meta error as strings; "" when absent."""
+    code = str(getattr(exc, "error_code", "") or "")
+    err = (getattr(exc, "details", None) or {}).get("error")
+    sub = str((err.get("error_subcode") if isinstance(err, dict) else "") or "")
+    return code, sub
+
+
 def _error_code(exc) -> str:
-    code = getattr(exc, "error_code", None)
-    sub = ((getattr(exc, "details", None) or {}).get("error") or {}).get("error_subcode")
+    code, sub = _codes(exc)
     return str(sub or code or type(exc).__name__)[:32]
 
 
-def _is_enforcement(exc) -> bool:
-    code = str(getattr(exc, "error_code", "") or "")
-    sub = str(((getattr(exc, "details", None) or {}).get("error") or {}).get("error_subcode") or "")
-    if code in PER_PERSON_CODES or sub in PER_PERSON_CODES:
-        return False
+def classify_error(exc) -> str:
+    """per_item | rate_limit | enforcement | suspect | other. Subcode first, then code, then words."""
+    code, sub = _codes(exc)
+    if sub in PER_ITEM_SUBCODES:
+        return "per_item"
+    if sub in RATE_LIMIT_CODES:
+        return "rate_limit"
+    if sub in ENFORCEMENT_SUBCODES:
+        return "enforcement"
+    if code in PER_ITEM_CODES:
+        return "per_item"
+    if code in ENFORCEMENT_CODES - PERMISSION_CODES:
+        return "enforcement"
     msg = str(exc).lower()
-    return code in ENFORCEMENT_CODES or sub in ENFORCEMENT_CODES or any(w in msg for w in ENFORCEMENT_WORDS)
+    if any(w in msg for w in ENFORCEMENT_WORDS):
+        return "enforcement"
+    if code in PERMISSION_CODES:
+        return "suspect" if sub else "enforcement"  # a bare 10/200 stays what it always was
+    if code in RATE_LIMIT_CODES:
+        return "rate_limit"
+    return "other"
+
+
+def _is_enforcement(exc) -> bool:
+    """Would this error pause the bridge at once? (A 'suspect' one pauses only if it repeats: see tick.)"""
+    return classify_error(exc) == "enforcement"
 
 
 def _is_rate_limit(exc) -> bool:
-    code = str(getattr(exc, "error_code", "") or "")
-    sub = str(((getattr(exc, "details", None) or {}).get("error") or {}).get("error_subcode") or "")
-    return code in RATE_LIMIT_CODES or sub in RATE_LIMIT_CODES
+    return classify_error(exc) == "rate_limit"
+
+
+async def _dm_backoff(db) -> timedelta:
+    """How long to hold off after a DM was refused for rate limiting (that refusal is already stored).
+
+    Counts the rate-limit refusals since the last good DM (at most 24 h back): 5, 10, 20, 40, then 60 min.
+    A successful DM ends the run, so the next refusal starts again at 5 minutes."""
+    day_ago = now() - timedelta(days=1)
+    last_ok = await db.scalar(select(func.max(IgBridgeAction.sent_at)).where(
+        IgBridgeAction.kind == "dm", IgBridgeAction.status == "sent"))
+    since = max(last_ok, day_ago) if last_ok else day_ago
+    refused = await db.scalar(select(func.count(IgBridgeAction.id)).where(
+        IgBridgeAction.kind == "dm", IgBridgeAction.status == "failed",
+        IgBridgeAction.error_detail.like(RATE_LIMIT_MARK + "%"), IgBridgeAction.updated_at >= since)) or 0
+    return DM_BACKOFF_STEPS[min(max(refused, 1), len(DM_BACKOFF_STEPS)) - 1]
+
+
+async def _suspect_is_trouble(db, error_code: str) -> bool:
+    """A permission error whose subcode we do not know: trouble only if it keeps happening and is
+    most of what is going out (one odd refusal among many good sends is just that item)."""
+    since = now() - SUSPECT_WINDOW
+    rows = dict((await db.execute(select(IgBridgeAction.status, func.count()).where(
+        IgBridgeAction.kind.in_(["private_reply", "dm"]), IgBridgeAction.status.in_(["sent", "failed"]),
+        IgBridgeAction.updated_at >= since).group_by(IgBridgeAction.status))).all())
+    same = await db.scalar(select(func.count(IgBridgeAction.id)).where(
+        IgBridgeAction.kind.in_(["private_reply", "dm"]), IgBridgeAction.status == "failed",
+        IgBridgeAction.error_code == error_code, IgBridgeAction.updated_at >= since)) or 0
+    return same >= SUSPECT_REPEATS and same * 2 >= sum(rows.values())
 
 
 async def _sent_count(db, kind: str, since: datetime) -> int:
@@ -570,9 +692,14 @@ async def tick(client_for=None, limit: int = 10) -> dict:
             IgBridgeAction.status == "sending", IgBridgeAction.updated_at < now() - SENDING_STALE).values(
             status="unknown", error_detail="no answer from the send; not retried", updated_at=now()))
         await db.commit()
-        due = (await db.execute(select(IgBridgeAction).where(
-            IgBridgeAction.status == "planned", IgBridgeAction.scheduled_at <= now())
-            .order_by(IgBridgeAction.scheduled_at).limit(limit).with_for_update(skip_locked=True))).scalars().all()
+        # At the hourly DM cap, DMs wait where they are (never re-queued behind newer ones, so a
+        # backlog is served oldest first) and must not crowd the other kinds out of this batch.
+        dm_room = limits["dms_per_hour"] - await _sent_count(db, "dm", now() - timedelta(hours=1))
+        batch = select(IgBridgeAction).where(IgBridgeAction.status == "planned", IgBridgeAction.scheduled_at <= now())
+        if dm_room <= 0:
+            batch = batch.where(IgBridgeAction.kind != "dm")
+        due = (await db.execute(batch.order_by(IgBridgeAction.scheduled_at, IgBridgeAction.created_at)
+                                .limit(limit).with_for_update(skip_locked=True))).scalars().all()
         for action in due:
             if action.kind == "junk":
                 await _close_junk(db, action)
@@ -609,7 +736,7 @@ async def tick(client_for=None, limit: int = 10) -> dict:
                 if conv is None or conv.last_customer_message_at is None or now() - conv.last_customer_message_at > DM_WINDOW:
                     await _skip(db, action, "skipped", "24h window closed"); out["skipped"] += 1; continue
                 if await _sent_count(db, "dm", now() - timedelta(hours=1)) >= limits["dms_per_hour"]:
-                    action.scheduled_at = now() + timedelta(minutes=5); await db.commit(); continue
+                    continue  # over the hourly cap: stays planned, in its place in the queue
 
             # At most once: mark the row before calling Meta. If anything dies after the
             # call (a crash, a database error), the row stays "sending" and is never
@@ -626,18 +753,29 @@ async def tick(client_for=None, limit: int = 10) -> dict:
             try:
                 resp = await _deliver(client_for(channel), action, approved)
             except Exception as exc:
+                verdict = classify_error(exc)
+                detail = str(exc)[:300]
+                if verdict == "rate_limit":
+                    detail = (RATE_LIMIT_MARK + detail)[:300]  # a refusal to wait out, not a sign of trouble
                 action.status, action.error_code = "failed", _error_code(exc)
-                action.error_detail, action.updated_at = str(exc)[:300], now()
+                action.error_detail, action.updated_at = detail, now()
                 await db.commit()
                 out["failed"] += 1
-                if _is_enforcement(exc):
+                if verdict == "enforcement":
                     await pause(db, f"Meta error {action.error_code} on {action.kind}: {str(exc)[:160]}")
                     return out
-                if _is_rate_limit(exc):
+                if verdict == "suspect" and await _suspect_is_trouble(db, action.error_code):
+                    await pause(db, f"Meta permission error {action.error_code} keeps repeating on {action.kind}")
+                    return out
+                if verdict == "rate_limit":
+                    wait = await _dm_backoff(db) if action.kind == "dm" else RATE_LIMIT_BACKOFF
                     st = await get_state(db, lock=True)
-                    st.backoff_until = now() + RATE_LIMIT_BACKOFF
+                    st.backoff_until = now() + wait
                     await db.commit()
                     return out
+                # Anything else is about this one comment/person: log the class, never who or what.
+                logger.warning("IG bridge: one send refused, carrying on", kind=action.kind,
+                               error_code=action.error_code, verdict=verdict)
                 continue
             mid = resp.get("message_id") or resp.get("mid")
             action.status, action.sent_at, action.provider_message_id, action.updated_at = "sent", now(), mid, now()
@@ -652,8 +790,10 @@ async def tick(client_for=None, limit: int = 10) -> dict:
                              error_type=type(exc).__name__, error=str(exc)[:200])
 
         # A run of failures is itself a warning sign.
+        # Rate-limit refusals are handled by the backoff and do not count here.
         recent = await db.execute(select(IgBridgeAction.status, func.count()).where(
             IgBridgeAction.kind.in_(["private_reply", "dm"]), IgBridgeAction.status.in_(["sent", "failed"]),
+            or_(IgBridgeAction.error_detail.is_(None), ~IgBridgeAction.error_detail.like(RATE_LIMIT_MARK + "%")),
             IgBridgeAction.updated_at >= now() - timedelta(hours=1)).group_by(IgBridgeAction.status))
         counts = dict(recent.all())
         total = sum(counts.values())

@@ -18,10 +18,10 @@ _FALLBACK = (f"https://api.whatsapp.com/send?phone={ig_bridge.WA_NUMBER}"
 @router.get("/w/card/{slug}.jpg", include_in_schema=False)
 async def card_image(slug: str):
     """The design picture shown on the Instagram DM card (our own artwork, nothing else)."""
-    if not re.fullmatch(r"[a-z0-9-]{2,40}", slug or "") or ig_bridge.card_slug(slug.replace("-", " ")) != slug:
+    path = ig_bridge.card_image_file(slug)  # persistent uploads first, then the baked-in cards
+    if path is None:
         raise HTTPException(status_code=404)
-    return FileResponse(ig_bridge.CARD_IMAGES / f"{slug}.jpg", media_type="image/jpeg",
-                        headers={"Cache-Control": "public, max-age=86400"})
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/w/{code}", include_in_schema=False)

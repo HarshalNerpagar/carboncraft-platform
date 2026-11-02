@@ -6,9 +6,18 @@
 # Exit 0 = ok, 2 = refused (the "error" says why), 1 = unexpected failure.
 #
 #   cs-campaign register --media <ig media id> --keyword PHOTO --design "Billionaires Club" \
-#               [--slug billionaire_v2_A] [--posted-at 2026-10-30T02:30:00+0000] [--trial] [--catch-up-hours 48]
+#               [--slug billionaire_v2_A] [--posted-at 2026-10-30T02:30:00+0000] [--trial] [--catch-up-hours 48] \
+#               [--fact "Gold crown on matte black metal"] [--aliases foto,fotos] [--image /path/card.jpg]
 #   cs-campaign deactivate --media <id>
 #   cs-campaign list
+#
+# --fact     one plain line about what the design looks like (max 120 chars; no prices, amounts, links or
+#            promises). It is said in the keyword DM. --fact "" removes it.
+# --aliases  extra words that count as the keyword (spellings), comma separated. --aliases "" clears them.
+# --image    a JPEG/PNG of OUR card design (landscape or square, >= 600x300). NEVER a reel frame: reel frames
+#            can show a customer's bank card. Read from this host path and stored on the persistent uploads
+#            volume; served at /w/card/<design-slug>.jpg. No release is needed for a new card picture.
+# Registering the same --media again updates fact, aliases and image; an option left out keeps its value.
 #
 # The bridge sends only founder-approved texts; a campaign supplies the keyword and the design
 # name that fills {card}, and the design name is linted inside every text before it is accepted.
@@ -16,4 +25,19 @@
 # Diagnostics: /var/log/cs-campaign.log
 set -euo pipefail
 [[ ${EUID} -eq 0 ]] || { echo '{"ok":false,"error":"cs-campaign is root only"}'; exit 2; }
-exec docker exec -i carboncraft_backend python /app/scripts/ig_campaign.py "$@" 2>>/var/log/cs-campaign.log
+
+# The container cannot see host paths: pipe a host --image file in on stdin ("-") instead.
+args=("$@")
+image_file=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+  if [[ ${args[i]} == --image && $((i + 1)) -lt ${#args[@]} ]]; then
+    image_file=${args[i + 1]}; args[i + 1]="-"; break
+  elif [[ ${args[i]} == --image=* ]]; then
+    image_file=${args[i]#--image=}; args[i]="--image=-"; break
+  fi
+done
+if [[ -n ${image_file} && ${image_file} != "-" ]]; then
+  [[ -f ${image_file} && -r ${image_file} ]] || { echo '{"ok":false,"error":"image file not found or not readable"}'; exit 2; }
+  exec docker exec -i carboncraft_backend python /app/scripts/ig_campaign.py "${args[@]}" <"${image_file}" 2>>/var/log/cs-campaign.log
+fi
+exec docker exec -i carboncraft_backend python /app/scripts/ig_campaign.py "${args[@]}" 2>>/var/log/cs-campaign.log
