@@ -327,3 +327,83 @@ async def test_weekly_review_guide_section_is_counts_only_and_read_only(pilot, r
     assert 'wamid' not in body and 'http' not in body  # counts only: no ids, links or customer data
     # Every query the script runs is inside a READ ONLY transaction.
     assert await asyncio.to_thread(db.rows, "select current_setting('transaction_read_only') v") == [{'v': 'on'}]
+
+
+class RejectFromSecondSend(list):
+    """Provider stub: the first message is accepted, every later one is refused or times out."""
+    def __init__(self, state, *, rejection=None, fail=False):
+        super().__init__()
+        self.state, self.rejection, self.fail = state, rejection, fail
+
+    def append(self, item):
+        super().append(item)
+        if len(self) == 2:
+            self.state.rejection, self.state.fail = self.rejection, self.fail
+
+
+REFUSED = {'error': {'code': 131053, 'message': 'synthetic media refusal'}}
+
+
+async def test_owner_trailing_card_refused_by_meta_loses_only_the_card(pilot, recorded):
+    from app.models.customer_pilot import PilotTask
+    welcome(pilot, owner=True)
+    pilot.sent = RejectFromSecondSend(pilot, rejection=REFUSED)
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Hi')
+    result = await pilot.complete(await pilot.claim(), proposal(reply='Namaste, welcome to CarbonCraft.'))
+    assert result['status'] == 'sent'
+    assert [p['type'] for p in pilot.sent] == ['text', 'interactive']  # one attempt at the card, no resend
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        run = await db.scalar(select(Run).where(Run.session_id == session.id))
+        rows = list(await db.scalars(select(Outbound).where(Outbound.run_id == run.id).order_by(Outbound.ordinal)))
+        assert run.status == 'sent' and run.error is None
+        assert [r.status for r in rows] == ['sent', 'rejected']
+        assert (session.owner, session.status) == ('pilot', 'active')
+        titles = list(await db.scalars(select(PilotTask.title).where(PilotTask.session_id == session.id)))
+        assert 'Reply could not be delivered' not in titles
+    assert len(await ai_messages(cid)) == 1  # only her text was logged
+    await guide.drain()
+    recorded.assert_not_awaited()
+
+
+async def test_owner_chapter_card_refused_does_not_stop_the_guide_card_after_it(pilot, recorded):
+    welcome(pilot, owner=True)
+    pilot.sent = RejectFromSecondSend(pilot, rejection=REFUSED)
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Will my card work?')
+    result = await pilot.complete(await pilot.claim(), proposal(reply='Yes, it works.', resource_ids=['guide_card_works']))
+    assert result['status'] == 'sent'
+    assert len(pilot.sent) == 3  # text, refused chapter card, then the guide card was still attempted
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        run = await db.scalar(select(Run).where(Run.session_id == session.id))
+        assert run.status == 'sent'
+
+
+async def test_owner_trailing_card_unknown_outcome_still_pauses(pilot, recorded):
+    welcome(pilot, owner=True)
+    pilot.sent = RejectFromSecondSend(pilot, fail=True)
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Hi')
+    await pilot.complete(await pilot.claim(), proposal(reply='Namaste, welcome to CarbonCraft.'))
+    assert len(pilot.sent) == 2  # never resent
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        run = await db.scalar(select(Run).where(Run.session_id == session.id))
+        assert run.status == 'unknown' and (session.owner, session.status) == ('human', 'paused')
+
+
+async def test_base_brain_guide_card_refusal_still_fails_the_run_with_its_task(pilot, recorded):
+    from app.models.customer_pilot import PilotTask
+    welcome(pilot, owner=False)
+    pilot.rejection = REFUSED
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Hi')
+    await pilot.claim()
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        run = await db.scalar(select(Run).where(Run.session_id == session.id))
+        assert run.status == 'failed' and run.error == 'provider_rejected'
+        titles = list(await db.scalars(select(PilotTask.title).where(PilotTask.session_id == session.id)))
+        assert 'Reply could not be delivered' in titles

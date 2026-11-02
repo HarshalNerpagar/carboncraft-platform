@@ -1208,6 +1208,13 @@ async def dispatch(db, rid):
                 await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == 'pending').values(status='cancelled'))
                 await db.commit()
                 return
+            if (definite_rejection and (run.proposal or {}).get('_brain') == 'owner' and row.payload.get('_track')
+                    and await db.scalar(select(Outbound.id).where(Outbound.run_id == rid, Outbound.status == 'sent').limit(1))):
+                # An owner-brain guide or chapter card trails her text, which the customer already has. Meta refusing
+                # the card loses only the card: no failed run, no task. Unknown outcomes still pause (below).
+                row.status = 'rejected'
+                await db.commit()
+                continue
             if definite_rejection or (not message_attempted and not row.payload.get('_hosted_payment')):
                 # Nothing reached Meta (rendering, media upload) or Meta refused the message with a 4xx
                 # body: the customer got nothing, so this is a known-unsent result, not an uncertain one.
@@ -1268,7 +1275,9 @@ async def dispatch(db, rid):
     run = await db.get(Run, rid, populate_existing=True)
     if run.status == "sending":
         states = (await db.execute(select(Outbound.status).where(Outbound.run_id == rid))).scalars().all()
-        run.status, run.lease_token = ("sent" if states and all(s == "sent" for s in states) else "cancelled"), None
+        # A rejected row here can only be a trailing guide card Meta refused after her text was sent; every other
+        # rejection ends the run in the branch above.
+        run.status, run.lease_token = ("sent" if 'sent' in states and all(s in ("sent", "rejected") for s in states) else "cancelled"), None
         if run.status == "sent":
             from app.services.customer_pilot_handback import on_answer
             await on_answer(db, conv, session, await config(db), source_message_id=run.message_id)
