@@ -8,7 +8,7 @@ is shared with other sessions, and the databases are dropped when the run ends.
 scripts/test.sh --changed                 # tests related to your change (default for small edits)
 scripts/test.sh --changed origin/main     # same, against another base
 scripts/test.sh tests/test_a.py tests/test_b.py   # explicit files
-scripts/test.sh --all                     # everything (about 7 min on the VPS, see budgets)
+scripts/test.sh --all                     # everything, 3,250+ tests (about 8 min on the VPS, see budgets)
 scripts/test.sh --list --changed          # show what would run and why, do not run
 scripts/test.sh --root /opt/carboncraft-worktrees/x --changed   # another worktree (default: cwd's git toplevel)
 scripts/test.sh -v tests/test_a.py -- -k name -x                 # -v: tracebacks for new failures; after `--`: pytest args
@@ -24,11 +24,17 @@ prompt, owner_brain, flow, lessons, founder_rulings and policy tests. Heavily sh
 
 | Change | Run | Expected |
 |---|---|---|
-| Prompt, copy, one-module fix | `--changed` | 0.5 to 2 min |
+| Prompt, copy, one-module fix | `--changed` | 1 to 2 min (touching customer_pilot_brain.py: 14 files, 95 s) |
 | Several modules, a feature | `--changed`, then the files you touched | 2 to 4 min |
-| Money, sending, schema, conftest, release | `--all` | about 7 min |
+| Money, sending, schema, conftest, release | `--all` | about 8 min |
 
-Do not run the whole suite one file at a time: every file pays about 10 s of import cost on its own.
+Do not run the whole suite one file at a time (that was about 52 min): every file paid about 10 s of import cost.
+Do not run it with plain pytest in one process either; use the runner so each worker gets its own database.
+
+## Skips
+
+About 30 tests stay skipped on purpose: opt-in suites (growth SQL fixture, Redis socket, phone migration URL). The
+summary prints the top skip reasons; a new large skip count usually means a database-name guard no longer matches.
 
 ## Results and known failures
 
