@@ -16,7 +16,7 @@ logger = structlog.get_logger(__name__)
 
 REFRESH_SECONDS = 20
 API_VERSION = 'v21.0'  # the version the pilot already sends on; cfg owner_brain.typing_api_version overrides
-SKIP_MARKERS = ('_followup_id', '_followup_v2', '_payment_confirmation', '_preview_turn', '_onboarding_intro')
+SKIP_MARKERS = ('_followup_id', '_followup_v2', '_payment_confirmation', '_preview_turn', '_onboarding_intro', '_design_failure_turn')
 
 _sent = {}    # run id -> monotonic time of the last indicator (one gunicorn worker by default)
 _tasks = set()

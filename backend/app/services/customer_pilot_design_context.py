@@ -36,6 +36,8 @@ class PrivateDesignRequest(DesignRequest):
             raise ValueError('Choose up to three distinct references')
         if self.output_kind == 'engraving_artwork' and not ids:
             raise ValueError('Engraving conversion needs the actual source artwork')
+        if self.render != 'generated' and (self.reference_preview_ids or self.output_kind != 'mockup'):
+            raise ValueError('A real-photo render is one customer photo and a mockup, nothing else')
         return self
 
 

@@ -18,7 +18,7 @@ DEBOUNCE_EXTENDED_SECONDS = 12   # cfg debounce_extended_seconds overrides; neve
 SHORT_MESSAGE_WORDS = 5          # fewer words than this is "short"
 BURST_WINDOW_SECONDS = 60        # customer messages this close together are one burst
 BURST_MIN_MESSAGES = 2           # a burst "looks in progress" from the second message on
-PLAIN_ONLY = ('_payment_confirmation', '_followup_id', '_followup_v2', '_onboarding_intro', '_preview_turn')
+PLAIN_ONLY = ('_payment_confirmation', '_followup_id', '_followup_v2', '_onboarding_intro', '_preview_turn', '_design_failure_turn')
 
 # First-reply welcome hold: a real message skips it, a bare hello keeps it.
 REAL_MESSAGE_WORDS = 4

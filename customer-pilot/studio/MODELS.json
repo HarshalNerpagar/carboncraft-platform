@@ -1,0 +1,23 @@
+{
+  "note": "Only these two files are loaded. Both are verified by sha256 before use and never downloaded at runtime.",
+  "models": [
+    {
+      "file": "face_detection_yunet_2023mar.onnx",
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+      "use": "face detection",
+      "source": "OpenCV Zoo, YuNet 2023mar",
+      "licence": "MIT",
+      "licence_file": "LICENSE-yunet-dir.txt",
+      "licence_file_sha256": "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958"
+    },
+    {
+      "file": "u2net_human_seg.onnx",
+      "sha256": "01eb6a29a5c4d8edb30b56adad9bb3a2a0535338e480724a213e0acfd2d1c73c",
+      "use": "person matte",
+      "source": "U-2-Net human segmentation weights as distributed through rembg 2.0.69",
+      "licence": "Apache-2.0",
+      "licence_file": "LICENSE-U-2-Net.txt",
+      "licence_file_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  ]
+}

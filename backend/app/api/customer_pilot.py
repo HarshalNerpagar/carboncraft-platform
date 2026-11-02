@@ -2,11 +2,12 @@
 import hashlib
 import hmac
 import json
+import math
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.database import get_db
 from app.services import customer_pilot as pilot
@@ -262,6 +263,20 @@ class DesignVisualReview(BaseModel):
     model_config = ConfigDict(extra='forbid')
     severity: str = Field(pattern='^(none|review|reject)$')
     issues: list[Annotated[str, Field(max_length=300)]] = Field(max_length=5)
+    # A person in the source appears with a materially different face. Absent from older workers.
+    face_changed: bool | None = None
+
+
+def small_report(value):
+    """A render report is a few plain numbers and labels from the studio, never free text or nesting."""
+    if value is None:
+        return value
+    if (len(value) > 20 or any(not isinstance(k, str) or not 0 < len(k) <= 40 for k in value)
+        or any(not (v is None or isinstance(v, (bool, int)) or (isinstance(v, float) and math.isfinite(v))
+                    or (isinstance(v, str) and len(v) <= 80)) for v in value.values())
+        or len(json.dumps(value)) > 2000):
+        raise ValueError('render_report must be at most 20 small plain values')
+    return value
 
 
 class DesignCompletion(BaseModel):
@@ -269,6 +284,16 @@ class DesignCompletion(BaseModel):
     lease_token: str = Field(min_length=32, max_length=64)
     image_base64: str = Field(min_length=1, max_length=6_700_000)
     visual_review: DesignVisualReview | None = None
+    render_report: dict | None = None
+
+    @field_validator('render_report')
+    @classmethod
+    def bounded_report(cls, value):
+        return small_report(value)
+
+    def review(self):
+        # Fields a worker did not send stay absent, so stored reviews are unchanged for older workers.
+        return self.visual_review.model_dump(exclude_none=True) if self.visual_review else None
 
 
 @router.post("/designs/claim")
@@ -285,7 +310,7 @@ async def claim_design(db=Depends(worker_db)):
 async def complete_staff_design(job_id: UUID, body: DesignCompletion, db=Depends(worker_db)):
     from app.services import customer_pilot_staff_designs as designs
     return await designs.complete(db, job_id, body.lease_token, body.image_base64,
-        visual_review=body.visual_review.model_dump() if body.visual_review else None)
+        visual_review=body.review(), render_report=body.render_report)
 
 
 @router.post('/staff-designs/{job_id}/fail')
@@ -298,7 +323,7 @@ async def fail_staff_design(job_id: UUID, body: Failure, db=Depends(worker_db)):
 async def complete_design(job_id: UUID, body: DesignCompletion, db=Depends(worker_db)):
     from app.services import customer_pilot_designs as designs
     return await designs.complete(db, job_id, body.lease_token, body.image_base64,
-        visual_review=body.visual_review.model_dump() if body.visual_review else None)
+        visual_review=body.review(), render_report=body.render_report)
 
 
 @router.post("/designs/{job_id}/fail")

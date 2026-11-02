@@ -130,6 +130,12 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     elif previous.get('_followup_v2'):
         from app.services.customer_pilot_followups import finish_without_send
         await finish_without_send(db, run, code, status='failed')
+    elif previous.get('_design_failure_turn'):
+        # The customer is waiting to hear why their preview failed. This turn cannot finish, so they still get the
+        # fixed words and Mira stays on the chat; the desk task records the incident.
+        await handoff(db, conv, session, run, code, pause=False)
+        await queue_failure_notice(db, session, run)
+        notice = True
     else:
         # Rejected preparation has no uncertain provider effects. Keep the
         # unanswered turn visible without disabling every future conversation.
@@ -192,6 +198,18 @@ async def queue_notice(db, session, run):
     db.add(PilotOutbound(id=uuid4(), run_id=run.id, ordinal=0, status='pending', payload=pilot.reply_payload(body, [])))
 
 
+async def queue_failure_notice(db, session, run):
+    """The last resort for a failed design failure turn: the owner-brain wording, which promises no team."""
+    from app.services import customer_pilot as pilot
+    from app.services.customer_pilot_designs import OWNER_FAILURE_NOTICE
+    run.revision = session.revision
+    run.proposal = {**(run.proposal or {}), '_source': 'design_failure_notice', 'reply': OWNER_FAILURE_NOTICE,
+        'rendered_reply': OWNER_FAILURE_NOTICE, 'request_human': False}
+    run.status, run.leased_until = 'sending', pilot.now() + timedelta(seconds=180)
+    db.add(PilotOutbound(id=uuid4(), run_id=run.id, ordinal=0, status='pending',
+        payload=pilot.reply_payload(OWNER_FAILURE_NOTICE, [])))
+
+
 # What to change next time, by why the last answer was refused. Plain, private, never shown to the customer.
 INSTRUCTIONS = {
     'proposal_schema': 'Return the complete JSON schema with every required field and the right types.',
@@ -199,6 +217,7 @@ INSTRUCTIONS = {
     'turn_completion_with_reply': 'A reply and turn_completion cannot be combined. Write the reply and set turn_completion=null.',
     'unknown_design': 'Use only design ids from the supplied catalogue, or no design.',
     'quote_or_trusted_reply_value': 'Use only the trusted price placeholders and a valid quote, or no quote.',
+    'failure_turn_needs_reply': 'The preview failed and the customer is waiting. Write a short reply that says plainly what happened and the next step.',
     'design_generation_unavailable': 'Do not request a design preview now. Answer in text.',
     'design_reference_invalid': 'Use only message ids that appear in the conversation as design references, or none.',
     'order_change_must_be_only_action': 'An order change must be the only action. Remove every other action.',

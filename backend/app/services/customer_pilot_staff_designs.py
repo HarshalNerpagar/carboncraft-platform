@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.models import Agent
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
 from app.services import customer_pilot as pilot, customer_pilot_collaboration as staff
-from app.services.customer_pilot_designs import validated_png
+from app.services.customer_pilot_designs import validated_png, without_unavailable_photo_render
 from app.services.customer_pilot_design_context import PrivateDesignRequest, resolve_references
 from app.services.message_media import CACHE_ROOT, atomic_write
 
@@ -63,6 +63,8 @@ async def claim(db):
             continue
         row.status, row.lease_token, row.leased_until = 'running', uuid4().hex, pilot.now() + timedelta(seconds=480)
         await db.commit()
+        # The effective render rides along; a real-photo render is only honoured while the studio is on.
+        request = without_unavailable_photo_render(cfg, request)
         return {'id': str(row.id), 'lease_token': row.lease_token, 'job_kind': 'staff_design',
             'model': cfg['model'], **request.model_dump(mode='json'), 'references': references}
     await db.commit()
@@ -80,7 +82,7 @@ async def leased(db, identifier, token):
     return conv, session, row
 
 
-async def complete(db, identifier, token, encoded, *, visual_review=None):
+async def complete(db, identifier, token, encoded, *, visual_review=None, render_report=None):
     conv, session, row = await leased(db, identifier, token)
     cfg = await pilot.config(db)
     actor = await db.get(Agent, row.actor_id)
@@ -99,6 +101,7 @@ async def complete(db, identifier, token, encoded, *, visual_review=None):
     artwork = row.result['design_request'].get('output_kind') == 'engraving_artwork'
     row.result = {**row.result, 'has_preview': True, 'image_sha256': hashlib.sha256(data).hexdigest(),
         'visual_review': visual_review,
+        **({'render_report': render_report} if render_report else {}),
         'reviewed_at': pilot.now().isoformat(),
         'draft': ('Here is the black-on-white artwork proof for your customised design. Our designer will check it before engraving.' if artwork else CAPTION),
         'answer': ('Your engraving artwork proof' if artwork else 'Your concept') + ' is ready below. Review & send delivers the image with its caption. The order design is unchanged.'}

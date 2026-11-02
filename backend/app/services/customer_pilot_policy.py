@@ -210,6 +210,8 @@ class DesignRequest(_StrictModel):
     finish_id: Literal["CC-BLANK-01", "CC-BLANK-02", "CC-BLANK-03", "CC-BLANK-04"]
     reference_message_ids: list[str] = Field(default_factory=list, max_length=3)
     mockup_layout: Literal['front_back', 'front_only'] = 'front_back'
+    # real_photo_* puts the customer's own photo on the card unchanged; generated draws a new design.
+    render: Literal['generated', 'real_photo_laser', 'real_photo_colour'] = 'generated'
 
     @staticmethod
     def _schema(schema):
@@ -236,6 +238,12 @@ class DesignRequest(_StrictModel):
         # Website lettering is ordinary artwork content. References are loaded
         # only through scoped asset IDs; the image runner disables external fetch.
         return value
+
+    @model_validator(mode='after')
+    def real_photo_needs_one_photo(self):
+        if self.render != 'generated' and len(self.reference_message_ids) != 1:
+            raise ValueError('A real-photo render needs exactly one reference photo')
+        return self
 
 
 class LeadAssessment(_StrictModel):

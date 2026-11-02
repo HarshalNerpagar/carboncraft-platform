@@ -83,3 +83,21 @@ Claim can now perform one deterministic guide/payment send without inference; it
 Chat/design jobs include a server-issued accounting attempt ID and token. Report bounded numeric usage to `/attempts/{id}/usage` before completing or failing the business job. This endpoint never revives cancelled work. Chat workers check `/attempts/{id}/status` before inference and at three-second process wait intervals; a stale job is stopped and its available usage retained. Status outages do not bypass the final delivery guards or restart inference.
 
 Receipts are atomically spooled under private `usage-receipts/` and retried by the monitor. Invalid receipts are quarantined with `.invalid`; logs contain fixed codes and numeric counters only. Successful design jobs report available text counters, but image-generation allowance weighting is not inferred from them. The dashboard's attempt breakdown overlaps the legacy totals and must never be added to them. Account allowance snapshots are retained separately, bounded to 4,096 points. Migration: `customer_pilot_usage_001`.
+
+## Real-photo lane (preview studio)
+
+A design job whose `render` is `real_photo_laser` or `real_photo_colour` never reaches Codex: `design_worker.py` runs
+`python -m studio` (package in `studio/`, own venv, hash-verified models, 60 s limit, killed as a process group) on the
+first reference and composites the customer's own pixels onto the approved blank. The back, chip and everything outside the
+art area are asserted identical to the master on the saved PNG. Errors: `design_source_low_res`, `design_source_no_face`,
+`design_studio_failed`. Deployment, memory sizing and rollback: `studio/DEPLOY.md`.
+
+| Variable | Default |
+| --- | --- |
+| `STUDIO_PYTHON` | `/usr/local/lib/carboncraft-pilot/studio-venv/bin/python` |
+| `STUDIO_MODELS` | `/usr/local/lib/carboncraft-pilot/studio-models` |
+| `CUSTOMER_PILOT_DESIGN_SLOTS` | `1`, maximum `3` parallel claim loops |
+
+A failed generated attempt writes `design-previews/<job>/attempt-N/failure.json` (mode 0600: error code, event types, redacted
+stderr tail). When the model reports no usable image path the worker recovers the newest image of its own Codex thread under
+`generated_images/<thread_id>/` and logs `design_output_recovered`.

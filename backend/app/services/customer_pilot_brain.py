@@ -148,6 +148,16 @@ PREVIEW_TURN = (
     'exactly one next step. Do not describe the picture back to them: they can see it. A concept is not the approved '
     'production file.')
 
+# One short block for both brains, appended only on the turn that explains a failed preview.
+FAILURE_TURN = (
+    'FAILURE TURN: design_failure_turn=true means the preview you asked for failed and the customer has not replied yet. '
+    'You must reply, in their language. Read design_previews[0] (error, meaning, real_photo_available). Say plainly what '
+    'happened, no internal words, then do one best next thing: if real_photo_available, submit design_request with render '
+    'real_photo_laser (engraving) or real_photo_colour (UV) from the same photo; if the photo was too small or had no clear '
+    'face, ask for a clearer, closer, front-facing one and say why; otherwise a ready-made sample in design_ids or a simpler '
+    'idea. One design_request at most, dropped if this failure came from a failure-turn request. Never say the team has it. '
+    'No payment or order action.')
+
 # Exact (old, new) edits to the base policy. A missing `old` fails at import, so
 # the owner policy can never silently keep a rule we meant to change.
 REWRITES = (

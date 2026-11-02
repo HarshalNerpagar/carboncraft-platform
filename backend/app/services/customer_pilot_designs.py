@@ -3,7 +3,7 @@ import base64
 import hmac
 import re
 from io import BytesIO
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -21,6 +21,56 @@ from app.services.customer_pilot_media import UPLOADS
 ACTIVE = ("queued", "running", "ready")
 RETRYABLE = {'design_visual_review_failed', 'design_timeout', 'design_generation_failed',
     'design_connection', 'design_review_failed', 'design_lease_expired', 'design_worker_failed'}
+
+# Preview studio (system_settings.customer_pilot.design_studio). Absent or false means today's behaviour.
+REAL_PHOTO = ('real_photo_laser', 'real_photo_colour')
+FACE_WORDS = re.compile(r'\b(?:faces?|facial|likeness|portrait|eyes|nose|jaw|hairstyle|identity)\b', re.I)
+# A brief that asks for UV or colour gets the colour photo; anything else is laser. "Gold colour finish" is not an ask.
+COLOUR_WORDS = re.compile(r'\buv\b|\bcolou?r(?:ed|ful)\b|natural[- ]colou?rs?|(?:full|true|real|original|actual|vibrant|multi)[- ]?colou?rs?'
+    r'|\bin\s+(?:full\s+)?colou?rs?\b|\bwith\s+(?:its\s+|their\s+|the\s+)?(?:natural\s+|original\s+)?colou?rs\b'
+    r'|\bcolou?r\s+(?:photo|portrait|print|printing|image|picture|version)\b|\brangee?n\b', re.I)
+MEANINGS = {
+    'design_source_low_res': 'The face in their photo is too small to look good on a card. Ask for a clearer, closer photo and say why.',
+    'design_source_no_face': 'No clear face was found in their photo. Ask for a clear front-facing photo.',
+    'design_studio_failed': 'The image system had a problem and was busy. Say so plainly; offer to try again.',
+    'design_reference_unavailable': 'Their photo could not be opened. Ask them to send it again.'}
+MEANING_FACE_CHANGED = 'The AI version changed the face, so it was held back.'
+MEANING_OTHER = 'The picture did not come out right, or the image system was slow. Say so plainly and offer the next best thing.'
+
+
+def studio(cfg, name):
+    """One preview-studio flag; anything but a literal true is off."""
+    section = (cfg or {}).get('design_studio')
+    return isinstance(section, dict) and section.get(name) is True
+
+
+def face_changed(review):
+    """The reviewer's own flag, or when it sent none the words of its issues."""
+    if not isinstance(review, dict):
+        return False
+    if isinstance(review.get('face_changed'), bool):
+        return review['face_changed']
+    return any(FACE_WORDS.search(str(issue)) for issue in review.get('issues') or [])
+
+
+def wants_colour(brief):
+    return bool(COLOUR_WORDS.search(brief or ''))
+
+
+def effective_render(cfg, request, state):
+    """The render this attempt uses: the ladder's override, else what Mira asked for, each only while its flag is on."""
+    override = state.get('render_override')
+    if override in REAL_PHOTO and studio(cfg, 'likeness_fallback'):
+        return override
+    render = (request or {}).get('render') or 'generated'
+    return render if render in REAL_PHOTO and studio(cfg, 'real_photo') else 'generated'
+
+
+def without_unavailable_photo_render(cfg, request):
+    """No real-photo render unless the studio is on: the brief already describes the photo, so Mira has no dead end."""
+    if request.render != 'generated' and not studio(cfg, 'real_photo'):
+        return request.model_copy(update={'render': 'generated'})
+    return request
 
 
 async def bind_request(db, conv, run, request):
@@ -70,9 +120,13 @@ async def enqueue(db, session, run, request):
         previous = await db.get(Run, current.run_id)
         before = (previous.proposal or {}).get('design_request') or {}
         if (before.get('reference_message_ids', []) == request.reference_message_ids
-            and before.get('mockup_layout', 'front_back') == request.mockup_layout):
+            and before.get('mockup_layout', 'front_back') == request.mockup_layout
+            and before.get('render', 'generated') == request.render):
             return
     await cancel(db, session, "design_replaced")
+    if (run.proposal or {}).get('_design_failure_turn'):
+        # A job that a failure turn asked for. If it fails too, its own failure turn cannot ask for another.
+        save_execution(run, {**execution(run), 'from_failure_turn': True})
     db.add(Job(id=uuid4(), session_id=session.id, run_id=run.id, status="queued",
         brief=request.brief, finish_id=request.finish_id))
 
@@ -85,11 +139,22 @@ async def context(db, session, cfg):
         source = await db.get(Run, job.run_id)
         state = execution(source)
         failures = state.get('failures') or []
-        result.append({"brief": job.brief, "finish_id": job.finish_id,
+        item = {"brief": job.brief, "finish_id": job.finish_id,
             "status": 'failed' if job.status == 'failure_notice_pending' else job.status,
             "error": job.error, "job_id": str(job.id),
             "attempts": state.get('attempts', 0),
-            "correction_issues": (failures[-1].get('review') or {}).get('issues', []) if failures and job.error else []})
+            "correction_issues": (failures[-1].get('review') or {}).get('issues', []) if failures and job.error else []}
+        if any(studio(cfg, name) for name in ('real_photo', 'likeness_fallback', 'failure_turn')):
+            request = (source.proposal or {}).get('design_request') or {}
+            item['render'] = effective_render(cfg, request, state)
+            item['reference_message_ids'] = list(request.get('reference_message_ids') or [])  # the photo a retry would use
+            item['real_photo_available'] = bool(studio(cfg, 'real_photo') and request.get('reference_message_ids')
+                and job.error not in ('design_source_low_res', 'design_source_no_face'))
+        if studio(cfg, 'failure_turn') and job.error:
+            earlier = [f.get('review') for f in failures if f.get('code') == 'design_visual_review_failed']
+            item['meaning'] = MEANINGS.get(job.error) or (MEANING_FACE_CHANGED if any(face_changed(r) for r in earlier)
+                else MEANING_OTHER)
+        result.append(item)
     return result
 
 
@@ -105,10 +170,26 @@ async def fail_locked(db, conv, session, job, code, *, review=None):
     source = await db.get(Run, job.run_id)
     state = execution(source)
     failures = list(state.get('failures', []))[-1:]
-    failures.append({'code': code, 'at': pilot.now().isoformat(), 'review': review})
+    cfg = await pilot.config(db)
+    request = (source.proposal or {}).get('design_request') or {}
+    render = effective_render(cfg, request, state)  # what the attempt that just failed used
+    entry = {'code': code, 'at': pilot.now().isoformat(), 'review': review}
+    if render != 'generated':
+        entry['render'] = render
+    failures.append(entry)
     state.update(failures=failures, attempts=max(1, state.get('attempts', 1)))
     job.error, job.lease_token = code, None
-    if code in RETRYABLE and state['attempts'] < 2:
+    if (render == 'generated' and code == 'design_visual_review_failed' and state['attempts'] < 3
+        and studio(cfg, 'likeness_fallback') and face_changed(review) and request.get('reference_message_ids')):
+        # The AI version changed their face: the next attempt is their real photo on the card, and it is the last.
+        state['render_override'] = 'real_photo_colour' if wants_colour(job.brief) else 'real_photo_laser'
+        job.status = 'queued'
+        state['retry_at'] = pilot.now().isoformat()
+        save_execution(source, state)
+        return
+    # A photo job gets one retry, and only when the renderer itself crashed. Source problems are not retried.
+    studio_retry = code == 'design_studio_failed' and render != 'generated' and not state.get('render_override')
+    if (code in RETRYABLE or studio_retry) and state['attempts'] < 2:
         job.status = 'queued'
         state['retry_at'] = (pilot.now() + timedelta(seconds=15)).isoformat()
         save_execution(source, state)
@@ -117,14 +198,20 @@ async def fail_locked(db, conv, session, job, code, *, review=None):
     save_execution(source, {**state, 'retry_at': None})
     conv.needs_attention = True
     from app.services.customer_pilot_tasks import record_task
-    await record_task(db, session, source, kind="design_review",
-        title="Recover requested design preview",
-        summary="Preview generation failed (" + code[:80] + "). This is not a finding that the design cannot be made. "
+    summary = ("Preview generation failed (" + code[:80] + "). This is not a finding that the design cannot be made. "
         "Continue normal design/quote help; do not claim the requested preview is ready. Brief: " + job.brief)
+    if studio(cfg, 'failure_turn'):
+        # Mira tells the customer herself and picks the next step; nobody has this unless a person is assigned.
+        summary = ("Preview generation failed (" + code[:80] + "). Mira tells the customer and offers the next step herself; "
+            "no person has this unless one is assigned. Do not claim the requested preview is ready. Brief: " + job.brief)
+    await record_task(db, session, source, kind="design_review",
+        title="Recover requested design preview", summary=summary)
 
 
 PREVIEW_TURN_DELAY_SECONDS = 20  # let the picture land and be seen before Mira writes
 TAKEOVER_REQUEUE_WINDOW = timedelta(hours=1)
+PHOTO_CAPTION = ("🎨 *Your photo on the card: preview*\n\nThis is your own photo placed on the card, face unchanged. "
+    "We prepare the final layout for your approval before we make it.")
 FAILURE_NOTICE = ("Your preview needs a correction before I can share it. I\u2019ve saved the request for our team; "
     "you don\u2019t need to send the photo or details again.")
 # The owner brain does not promise the team: the task is not pushed to anyone yet, and Mira carries on herself.
@@ -160,6 +247,53 @@ async def enqueue_preview_turn(db, cfg, conv, session, delivery):
         proposal={'_preview_turn': True,
             '_turn_due_at': (pilot.now() + timedelta(seconds=PREVIEW_TURN_DELAY_SECONDS)).isoformat()}))
     return True
+
+
+FAILURE_TURN_DELAY_SECONDS = 5
+
+
+async def enqueue_failure_turn(db, conv, session, job, source, ack):
+    """Flag design_studio.failure_turn: a failed preview starts a Mira turn instead of a fixed notice.
+
+    Same safety as enqueue_preview_turn, and the job ends 'failed' either way. No turn when the customer has written
+    since the failure (that message has its own run, which saw the failure in its context) or when this message
+    already has a run. One turn per job, so a failure cannot chain on its own; a job that a failure turn asked
+    for gets a turn that may not ask for another (_design_failure_chained).
+
+    Returns why: 'queued', 'customer_wrote' or 'not_active' (the job ends 'failed', somebody else has the customer), or
+    'run_exists' (the job is left as it was, so claim can still deliver the fixed notice and nobody is left in silence).
+    """
+    state = execution(source)
+    failures = state.get('failures') or []
+    try:
+        failed_at = datetime.fromisoformat(failures[-1]['at'])
+    except (IndexError, KeyError, TypeError, ValueError):
+        failed_at = job.created_at
+    if session.owner != 'pilot' or session.status != 'active':
+        job.status = 'failed'
+        return 'not_active'
+    if await db.scalar(select(Message.id).where(Message.conversation_id == conv.id,
+            Message.sender_type == SenderType.CUSTOMER, Message.created_at > failed_at).limit(1)):
+        job.status = 'failed'
+        return 'customer_wrote'
+    if await db.scalar(select(Run.id).where(Run.message_id == ack.id).limit(1)):
+        return 'run_exists'
+    job.status = 'failed'
+    db.add(Run(id=uuid4(), session_id=session.id, message_id=ack.id, revision=session.revision, status='queued',
+        proposal={'_design_failure_turn': str(job.id),
+            **({'_design_failure_chained': True} if state.get('from_failure_turn') else {}),
+            '_turn_due_at': (pilot.now() + timedelta(seconds=FAILURE_TURN_DELAY_SECONDS)).isoformat()}))
+    return 'queued'
+
+
+async def unused_anchor(db, conv, source):
+    """A message of ours that no run is anchored to yet (a run's message is unique), to carry a fixed notice."""
+    used = select(Run.message_id)
+    return (await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id)
+            .where(Outbound.run_id == source.id, Outbound.status == 'sent', Message.conversation_id == conv.id,
+                Message.id.not_in(used)).order_by(Outbound.ordinal).limit(1))
+        or await db.scalar(select(Message).where(Message.conversation_id == conv.id, Message.sender_type != SenderType.CUSTOMER,
+            Message.id.not_in(used)).order_by(Message.created_at.desc()).limit(1)))
 
 
 async def requeue_after_takeover(db, cfg, limit=5):
@@ -247,6 +381,15 @@ async def claim(db):
                 job.status, job.error = 'failed', 'design_ack_missing'
                 continue
             failure_notice = job.status == 'failure_notice_pending'
+            if failure_notice and studio(cfg, 'failure_turn'):
+                if await enqueue_failure_turn(db, conv, session, job, source, ack) != 'run_exists':
+                    continue
+                # The ack already has a run, so the turn cannot be anchored there. The customer still hears from us:
+                # the fixed notice goes out the old way, on another message of ours.
+                ack = await unused_anchor(db, conv, source)
+                if not ack:
+                    job.status, job.error = 'failed', 'design_ack_missing'
+                    continue
             delivery = Run(id=uuid4(), session_id=sid, message_id=ack.id, revision=session.revision,
                 status="sending", leased_until=pilot.now() + timedelta(seconds=180),
                 proposal={"_source": "design_preview", "request_human": False,
@@ -254,10 +397,12 @@ async def claim(db):
             db.add(delivery)
             await db.flush()
             from app.services import customer_pilot_brain as brain
-            payload = (pilot.reply_payload(OWNER_FAILURE_NOTICE if brain.brain_for(cfg, conv.id) == 'owner'
+            payload = (pilot.reply_payload(OWNER_FAILURE_NOTICE if (brain.brain_for(cfg, conv.id) == 'owner' or studio(cfg, 'failure_turn'))
                 else FAILURE_NOTICE, []) if failure_notice else
                 {"_local_media": job.filename, "type": "image", "image": {
-                    "caption": "🎨 *Your customised design: preview*\n\nGenerated concept for your metal card. We prepare the final layout for your approval before engraving."}})
+                    "caption": PHOTO_CAPTION if effective_render(cfg, (source.proposal or {}).get('design_request'),
+                        execution(source)) != 'generated' else
+                    "🎨 *Your customised design: preview*\n\nGenerated concept for your metal card. We prepare the final layout for your approval before engraving."}})
             db.add(Outbound(id=uuid4(), run_id=delivery.id, ordinal=0, status="pending", payload=payload))
             job.status, job.delivery_run_id = "sending", delivery.id
             await db.commit()
@@ -283,11 +428,16 @@ async def claim(db):
         job.status, job.lease_token = "running", uuid4().hex
         job.leased_until = pilot.now() + timedelta(seconds=480)
         await db.commit()
+        render = effective_render(cfg, request.model_dump(mode='json'), state)
+        if render != 'generated':
+            # One customer photo goes on the card unchanged; the first same-chat photo is the one.
+            references = [r for r in references if r['source_kind'] == 'message'][:1]
         return {"id": str(job.id), "lease_token": job.lease_token, "brief": job.brief,
             "finish_id": job.finish_id, "model": cfg["model"], 'references': references,
-            'attempt': state['attempts'],
+            'attempt': state['attempts'], 'render': render,
             'mockup_layout': request.mockup_layout, 'output_kind': 'mockup',
-            'repair_feedback': (state.get('failures', [{}])[-1].get('review') or {}).get('issues', [])}
+            'repair_feedback': [] if render != 'generated' else
+                (state.get('failures', [{}])[-1].get('review') or {}).get('issues', [])}
     await db.commit()
     return None
 
@@ -327,9 +477,14 @@ def validated_png(encoded):
         raise HTTPException(422, "Invalid preview image") from None
 
 
-async def complete(db, jid, token, encoded, *, visual_review=None):
+async def complete(db, jid, token, encoded, *, visual_review=None, render_report=None):
     conv, session, job = await leased(db, jid, token)
     content = validated_png(encoded)
+    if render_report:
+        # What the studio measured, kept with the other facts about this job. The last three are enough.
+        source = await db.get(Run, job.run_id)
+        state = execution(source)
+        save_execution(source, {**state, 'render_reports': [*(state.get('render_reports') or []), render_report][-3:]})
     if visual_review and (visual_review.get('matches_request') is False or visual_review.get('severity') == 'reject'):
         await fail_locked(db, conv, session, job, 'design_visual_review_failed', review=visual_review)
         await db.commit()

@@ -1,9 +1,16 @@
+import base64
+import hashlib
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
+import textwrap
+import threading
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 import design_worker as design
 import worker
@@ -70,6 +77,257 @@ class DesignWorkerTests(unittest.TestCase):
                 design.process_one(None, bridge)
             generate.assert_called_once()
         self.assertEqual(bridge.post.call_count, 2)
+
+
+
+PNG = b'\x89PNG\r\n\x1a\n' + b'studio-pixels' * 20
+
+
+def photo_job(render='real_photo_laser', **extra):
+    raw = b'\xff\xd8\xffsynthetic-source-jpeg'
+    ref = {'base64': base64.b64encode(raw).decode(), 'mime_type': 'image/jpeg', 'sha256': hashlib.sha256(raw).hexdigest(),
+           'source_id': 'message-1', 'source_kind': 'message', 'width': 800, 'height': 1000}
+    return {'id': 'photo-job', 'lease_token': 'lease', 'finish_id': 'CC-BLANK-02', 'render': render, 'attempt': 3,
+            'brief': 'Put the photo on the card.', 'output_kind': 'mockup', 'references': [ref], **extra}
+
+
+def photo_config(root):
+    return SimpleNamespace(home=root / 'home', codex_home=root / 'codex', work_dir=root / 'work')
+
+
+class RealPhotoLaneTests(unittest.TestCase):
+    REPORT = {'faces': 1, 'face_px': 269, 'upscale': 0.939, 'low_res': False, 'seconds': 3.4, 'png_sha256': 'x', 'notes': ''}
+
+    def run_lane(self, job, studio=None, **patches):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cfg = photo_config(root)
+            seen = {}
+
+            def fake_studio(config, source, blank, finish_id, treatment, out, errors):
+                seen.update(source=Path(source).read_bytes(), finish=finish_id, treatment=treatment)
+                out.write_bytes(PNG)
+                return dict(self.REPORT)
+            blank = root / 'blank.png'
+            blank.write_bytes(b'blank')
+            with patch.object(design, 'blank_for', return_value=(blank, {'sha256': 'blank-sha', 'finish': 'm'})), \
+                 patch.object(design, 'run_studio', side_effect=studio or fake_studio), \
+                 patch.object(design.subprocess, 'Popen', side_effect=AssertionError('Codex must not start')), \
+                 patch.object(worker, 'check_subscription_auth', side_effect=AssertionError('no Codex auth needed')):
+                try:
+                    encoded = design.generate(cfg, job)
+                except worker.WorkerError as error:
+                    encoded = error
+            archive = cfg.home / 'design-previews' / job['id'] / f"attempt-{job['attempt']}"
+            files = {p.name: p.read_bytes() for p in archive.glob('*') if p.is_file()}
+            return encoded, seen, files
+
+    def test_laser_and_colour_skip_codex_and_archive_like_a_generated_preview(self):
+        for render, treatment in (('real_photo_laser', 'laser'), ('real_photo_colour', 'colour')):
+            with self.subTest(render=render):
+                job = photo_job(render)
+                encoded, seen, files = self.run_lane(job)
+                self.assertEqual(base64.b64decode(encoded), PNG)
+                self.assertEqual((seen['treatment'], seen['finish']), (treatment, 'CC-BLANK-02'))
+                self.assertEqual(seen['source'], b'\xff\xd8\xffsynthetic-source-jpeg')
+                self.assertEqual(files['preview.png'], PNG)
+                provenance = json.loads(files['provenance.json'])
+                self.assertEqual((provenance['render'], provenance['status'], provenance['reference_sha256']),
+                                 (render, 'concept_ready', 'blank-sha'))
+                self.assertEqual(provenance['sha256'], hashlib.sha256(PNG).hexdigest())
+                self.assertEqual(provenance['references'], design.reference_provenance(job))
+                self.assertEqual(provenance['studio']['faces'], 1)
+                self.assertEqual(job['_visual_review'], {'severity': 'none', 'issues': []})
+                self.assertEqual(job['_render_report'], {'render': render, 'faces': 1, 'face_px': 269, 'upscale': 0.939,
+                                                         'low_res': False, 'seconds': job['_render_report']['seconds']})
+                self.assertEqual(job['_metrics']['image_count'], 0)
+                self.assertEqual(worker.numeric_usage(job)['image_count'], 0)
+
+    def test_a_private_design_still_waits_for_staff_send(self):
+        _, _, files = self.run_lane(photo_job(job_kind='staff_design'))
+        self.assertEqual(json.loads(files['provenance.json'])['status'], 'awaiting_staff_review')
+
+    def test_studio_errors_become_worker_errors_and_leave_evidence(self):
+        for code in ('design_source_low_res', 'design_source_no_face', 'design_studio_failed'):
+            with self.subTest(code=code):
+                def failing(*args):
+                    args[-1].write_bytes(b'Traceback (most recent call last) with sk-abcdef1234567890')
+                    raise worker.WorkerError(code)
+                error, _, files = self.run_lane(photo_job(), studio=failing)
+                self.assertEqual(str(error), code)
+                evidence = json.loads(files['failure.json'])
+                self.assertEqual((evidence['error_code'], evidence['render']), (code, 'real_photo_laser'))
+                self.assertNotIn('sk-abcdef', files['failure.json'].decode())
+                self.assertNotIn('preview.png', files)
+
+    def test_a_real_photo_job_needs_exactly_a_usable_reference_and_known_render(self):
+        for change in ({'references': []}, {'render': 'sepia'}, {'output_kind': 'engraving_artwork'}):
+            with self.subTest(change=change):
+                error, _, _ = self.run_lane({**photo_job(), **change})
+                self.assertIsInstance(error, worker.WorkerError)
+                self.assertIn(str(error), {'design_reference_required', 'design_job_invalid', 'design_output_kind_invalid'})
+
+    def test_completion_carries_render_report_only_for_real_photo(self):
+        for report, expected in (({'render': 'real_photo_colour', 'faces': 1}, True), (None, False)):
+            bridge = Mock()
+            job = {'id': 'job1', 'lease_token': 'lease', '_visual_review': {'severity': 'none', 'issues': []}}
+            if report:
+                job['_render_report'] = report
+            bridge.post.side_effect = [{'job': job}, {'status': 'ready'}]
+            with patch.object(design, 'generate', return_value='encoded'), patch.object(worker, 'record_usage') as usage:
+                self.assertTrue(design.process_one(None, bridge))
+            body = bridge.post.call_args.args[1]
+            self.assertEqual(body.get('render_report'), report)
+            self.assertEqual('render_report' in body, expected)
+            usage.assert_called_once()
+
+    def test_a_failed_studio_job_reports_its_code_and_usage(self):
+        bridge = Mock()
+        bridge.post.side_effect = [{'job': {'id': 'job1', 'lease_token': 'lease'}}, {}]
+        with patch.object(design, 'generate', side_effect=worker.WorkerError('design_source_low_res')), \
+             patch.object(worker, 'record_usage') as usage:
+            self.assertTrue(design.process_one(None, bridge))
+        self.assertEqual(bridge.post.call_args.args, ('/designs/job1/fail', {'lease_token': 'lease', 'error_code': 'design_source_low_res'}))
+        self.assertEqual(usage.call_args.args[-1], 'failed')
+
+
+class StudioSubprocessTests(unittest.TestCase):
+    """The real subprocess contract with a stand-in `studio` package (no heavy dependencies)."""
+
+    def fake_studio(self, root, body):
+        package = root / 'fake' / 'studio'
+        package.mkdir(parents=True)
+        (package / '__init__.py').write_text('')
+        (package / '__main__.py').write_text(textwrap.dedent(body))
+        return root / 'fake'
+
+    def call(self, root, body, timeout=None):
+        base = self.fake_studio(root, body)
+        cfg = photo_config(root)
+        out = root / 'out.png'
+        env = {'STUDIO_PYTHON': sys.executable}
+        with patch.object(design, 'STUDIO_ROOT', base), patch.dict(os.environ, env), \
+             patch.object(design, 'STUDIO_TIMEOUT', timeout or 20):
+            return design.run_studio(cfg, root / 'source.jpg', root / 'blank.png', 'CC-BLANK-02', 'laser', out, root / 'errors'), out
+
+    def test_request_and_environment_reach_the_subprocess_and_report_comes_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report, out = self.call(root, """
+                import json, os, sys
+                req = json.loads(sys.stdin.read())
+                assert req['op'] == 'photo' and req['finish_id'] == 'CC-BLANK-02' and req['treatment'] == 'laser'
+                assert os.getcwd() == os.environ['PYTHONPATH'], (os.getcwd(), os.environ['PYTHONPATH'])
+                assert os.environ['OMP_NUM_THREADS'] == '3' and os.environ['STUDIO_MODELS']
+                assert 'CUSTOMER_PILOT_TOKEN_FILE' not in os.environ and 'OPENAI_API_KEY' not in os.environ
+                open(req['out_path'], 'wb').write(b'x')
+                print(json.dumps({'ok': True, 'report': {'faces': 2}}))
+                """)
+            self.assertEqual(report, {'faces': 2})
+            self.assertTrue(out.exists())
+
+    def test_every_failure_shape_maps_to_a_safe_code(self):
+        cases = {
+            'low': ("print('{\"ok\": false, \"error\": \"design_source_low_res\"}')", 'design_source_low_res'),
+            'face': ("print('{\"ok\": false, \"error\": \"design_source_no_face\"}')", 'design_source_no_face'),
+            'failed': ("print('{\"ok\": false, \"error\": \"design_studio_failed\"}')", 'design_studio_failed'),
+            'unknown code': ("print('{\"ok\": false, \"error\": \"boom with customer text\"}')", 'design_studio_failed'),
+            'garbage': ("print('Traceback (most recent call last)')", 'design_studio_failed'),
+            'empty': ("pass", 'design_studio_failed'),
+            'crash': ("raise SystemExit(3)", 'design_studio_failed'),
+            'nonzero after json': ("print('{\"ok\": true, \"report\": {}}'); raise SystemExit(1)", 'design_studio_failed'),
+            'no report': ("print('{\"ok\": true}')", 'design_studio_failed'),
+        }
+        for name, (body, code) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(worker.WorkerError, '^' + code + '$'):
+                    self.call(Path(directory), body)
+
+    def test_a_hung_studio_is_killed_as_a_process_group_within_the_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'child.pid'
+            body = f"""
+                import os, subprocess, sys, time
+                child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+                open({str(marker)!r}, 'w').write(str(child.pid))
+                time.sleep(60)
+                """
+            began = time.monotonic()
+            with self.assertRaisesRegex(worker.WorkerError, '^design_studio_failed$'):
+                self.call(root, body, timeout=2)
+            self.assertLess(time.monotonic() - began, 15)
+            pid = int(marker.read_text())
+            time.sleep(0.3)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_a_missing_interpreter_is_a_safe_code(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'STUDIO_PYTHON': '/nonexistent/python'}):
+            root = Path(directory)
+            with patch.object(design, 'STUDIO_ROOT', root):
+                with self.assertRaisesRegex(worker.WorkerError, '^design_studio_failed$'):
+                    design.run_studio(photo_config(root), root / 's.jpg', root / 'b.png', 'CC-BLANK-02', 'colour', root / 'o.png', root / 'e')
+
+
+class SlotTests(unittest.TestCase):
+    def test_slot_count_defaults_to_one_and_is_capped_at_three(self):
+        for value, expected in ((None, 1), ('', 1), ('x', 1), ('0', 1), ('-4', 1), ('1', 1), ('2', 2), ('3', 3), ('9', 3)):
+            with self.subTest(value=value):
+                env = {} if value is None else {'CUSTOMER_PILOT_DESIGN_SLOTS': value}
+                with patch.dict(os.environ, env, clear=False):
+                    if value is None:
+                        os.environ.pop('CUSTOMER_PILOT_DESIGN_SLOTS', None)
+                    self.assertEqual(design.design_slots(), expected)
+
+    def test_slots_claim_in_parallel_and_an_empty_claim_does_not_stop_a_slot(self):
+        stop = threading.Event()
+        barrier = threading.Barrier(3, timeout=10)
+        calls, released = [], []
+
+        def process_one(cfg, bridge, circuit=None):
+            name = threading.current_thread().name
+            first = name not in calls
+            calls.append(name)
+            if first:
+                barrier.wait()      # only passes when three claims are in flight at once
+                released.append(1)
+            return False             # nothing claimed
+
+        circuit = Mock()
+        circuit.ready.return_value = True
+        with patch.object(design, 'process_one', side_effect=process_one), patch.object(worker, 'Bridge'), \
+             patch.object(stop, 'wait', side_effect=lambda t=None: stop.is_set()):
+            threads = [threading.Thread(target=design.slot_loop, args=(None, circuit, stop), name=f's{n}') for n in range(3)]
+            for t in threads:
+                t.start()
+            deadline = time.time() + 10
+            while len(released) < 3 and time.time() < deadline:
+                time.sleep(0.01)
+            stop.set()
+            for t in threads:
+                t.join(10)
+        self.assertGreaterEqual(len(released), 3)
+        self.assertEqual(sorted(set(calls)), ['s0', 's1', 's2'])
+        self.assertFalse(any(t.is_alive() for t in threads))
+
+    def test_an_open_circuit_claims_nothing_and_errors_feed_the_circuit(self):
+        stop = threading.Event()
+        circuit = Mock()
+        circuit.ready.side_effect = [False, True, True]
+        seen = []
+
+        def process_one(cfg, bridge, circuit=None):
+            seen.append(1)
+            if len(seen) == 1:
+                raise worker.WorkerError('bridge_request_failed')
+            stop.set()
+            return False
+        with patch.object(design, 'process_one', side_effect=process_one), patch.object(worker, 'Bridge'), \
+             patch.object(stop, 'wait', side_effect=lambda t=None: stop.is_set()), patch.object(worker, 'log'):
+            design.slot_loop(None, circuit, stop)
+        self.assertEqual(len(seen), 2)
+        circuit.update.assert_called_once_with(error='bridge_request_failed')
 
 
 if __name__ == "__main__":
