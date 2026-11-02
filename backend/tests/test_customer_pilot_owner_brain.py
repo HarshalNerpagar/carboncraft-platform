@@ -48,6 +48,16 @@ def test_build_derives_owner_policy_and_situational_sections_from_base():
         brain.build('not the base policy')
 
 
+def test_human_voice_rule_reaches_both_brains_and_examples_have_no_ai_openers():
+    assert 'HUMAN VOICE:' in live.SYSTEM_PROMPT
+    stable, _ = brain.build(live.SYSTEM_PROMPT)
+    assert 'HUMAN VOICE:' in stable and stable == live.OWNER_POLICY
+    assert 'Be warm and natural, never stiff or formal' in live.SYSTEM_PROMPT
+    assert 'helpful and professional' not in live.SYSTEM_PROMPT
+    replies = [reply for _, _, reply in brain.EXAMPLES]
+    assert not any(reply.startswith(('Understood', 'Noted', 'Sahi sawaal', 'Samajh')) for reply in replies)
+
+
 @pytest.mark.parametrize('cfg,expected', [
     ({}, 'base'),
     ({'owner_brain': {'enabled': False, 'percent': 100}}, 'base'),
@@ -99,7 +109,7 @@ def test_owner_payload_appends_situational_contracts_after_links_tail():
     text = both['developer_instructions']
     assert text.startswith(plain['developer_instructions'].split('\nAPPROVED BUSINESS FACTS:\n')[0])
     assert text.index('Never invent payment, account or secure-form links.') < text.index('ORDER SUPPORT:') < text.index('FOLLOW-UP:')
-    assert text.startswith(plain['developer_instructions'][:60_000])  # the stable prefix is identical
+    assert text.startswith(live.OWNER_POLICY.rstrip()) and plain['developer_instructions'].startswith(live.OWNER_POLICY.rstrip())  # the stable policy prefix is identical
     assert len(text.encode()) <= DEVELOPER_BYTE_BUDGET
     verify = inference_payload(_prompt(live.OWNER_POLICY, _owner_control=control, order_support={'verification_required': ['CC-1']}),
         [], {'type': 'object'}, 'gpt-6.1-sol')
