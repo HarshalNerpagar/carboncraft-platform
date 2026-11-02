@@ -19,7 +19,7 @@ from app.models.order import Order, CardType, ServiceType, PaymentStatus, OrderS
 from app.models.shiprocket_pickup import ShiprocketPickupIntent as Intent, ShiprocketPickupStep as Step
 from app.services import shiprocket_pickup_notifications as notices, shiprocket_pickup_templates as template
 
-ISOLATED = engine.url.database == 'pickup_messaging_customer_pilot_test'
+ISOLATED = (engine.url.database or '').endswith('pickup_messaging_customer_pilot_test')
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not ISOLATED, reason='Exact disposable pickup messaging DB required')]
 
 

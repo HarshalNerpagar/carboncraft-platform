@@ -15,7 +15,7 @@ from app.models.shiprocket_pickup import ShiprocketPickupIntent as Intent, Shipr
 from app.services import shiprocket_pickup_service as flow
 from app.integrations.shiprocket_pickup_client import PickupProviderError, checked_response
 
-ISOLATED = engine.url.database == 'shiprocket_test'
+ISOLATED = (engine.url.database or '').endswith('shiprocket_test')
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not ISOLATED, reason='Disposable shiprocket_test DB required')]
 ADDRESS = dict(name='Synthetic Test', phone='9000000001', email='test@example.invalid', address='12 Test Road',
     landmark='Near synthetic landmark', city='Chandigarh', state='Chandigarh', pincode='160036')

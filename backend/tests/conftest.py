@@ -3,17 +3,19 @@ Test Configuration and Fixtures
 """
 
 import asyncio
+import os
 import pytest
 from typing import AsyncGenerator, Generator
 
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.main import app
 from app.core.config import settings
-from app.core.database import Base, get_db
+from app.core.database import Base, engine, get_db
 
 
 # Test database URL (use a separate test database)
@@ -40,6 +42,30 @@ def _session_loop_is_current(event_loop) -> Generator:
     asyncio.set_event_loop(event_loop)
     yield
     asyncio.set_event_loop(event_loop)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _empty_tables_per_test_file(event_loop) -> Generator:
+    """Each test file starts on empty tables when scripts/test.sh runs it (CC_TEST_DB_DISPOSABLE=1).
+
+    One worker process runs many files against one private database. Several suites claim "the oldest queued job" or
+    count rows globally, so rows another file committed made them order-dependent. The database is a throwaway
+    created for this run, never a shared or live one: the flag is set only by the runner's worker.
+    """
+    if os.environ.get("CC_TEST_DB_DISPOSABLE") == "1":
+        if "_test" not in (engine.url.database or ""):       # belt and braces: never wipe anything that is not a test DB
+            raise RuntimeError("CC_TEST_DB_DISPOSABLE is set but the database name does not look like a test database")
+        async def wipe():
+            async with engine.begin() as conn:
+                names = (await conn.execute(text(
+                    "SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
+                ))).scalars().all()
+                if names:
+                    await conn.execute(text("TRUNCATE " + ", ".join(names) + " RESTART IDENTITY CASCADE"))
+            await engine.dispose()
+        asyncio.set_event_loop(event_loop)
+        event_loop.run_until_complete(wipe())
+    yield
 
 
 @pytest.fixture(scope="session")
