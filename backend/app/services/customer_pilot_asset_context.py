@@ -125,7 +125,7 @@ async def followup_assets(db, conv, run, turns, purpose, cfg):
     choices = pilot.context_catalogue(turns)
     designs = [a for a in choices if sample_resource.get(a['id'], a['id']) not in used][:12]
     descriptions = {
-        'design_catalogue': 'Complete premade design PDF. Use for design discovery; invite ready-made or unique design choice.',
+        'design_catalogue': 'Our design collection, the complete PDF. Use for design discovery; invite them to choose from our designs or something unique.',
         'self_transfer': 'Approved native self-transfer demonstration. Use only for a relevant unresolved DIY/process question.',
     }
     resources = [{'id': k, 'description': v} for k, v in descriptions.items() if k not in used]

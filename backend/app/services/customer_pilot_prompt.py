@@ -20,8 +20,8 @@ logger = structlog.get_logger(__name__)
 DEVELOPER_BYTE_CAP = 90_000
 DEVELOPER_BYTE_BUDGET = 88_000
 # The base brain keeps its original, tighter envelope so its prompt stays byte-identical.
-BASE_BYTE_CAP = 60_000
-BASE_BYTE_BUDGET = 59_000
+BASE_BYTE_CAP = 62_000
+BASE_BYTE_BUDGET = 61_000
 RELEASABLE_FACTS = ('version', 'purpose', 'use_of_knowledge', 'amex_style')
 
 
