@@ -42,6 +42,7 @@ def main():
     n = 0
     for gi, group in enumerate(plan["groups"]):
         env = dict(os.environ)
+        env["CC_TEST_DB_DISPOSABLE"] = "1"      # conftest empties the tables at the start of each test file
         env["DATABASE_URL"] = "postgresql+asyncpg://carboncraft:%s@carboncraft_postgres:5432/%s" % (pw, group["db"])
         if group["profile"].startswith("qualification_test_"):
             env["QUALIFICATION_TEST_DB"] = "1"      # opt-in flag of the qualification analytics suite (it also checks the DB name)

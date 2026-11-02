@@ -111,7 +111,8 @@ trap 'exit 130' INT TERM
 
 for db in "${DBS[@]}"; do
   case "$db" in carboncraft_db|postgres) echo "refusing $db" >&2; exit 2 ;; esac
-  $PG -c "CREATE DATABASE \"$db\"" >/dev/null || { echo "could not create $db" >&2; exit 2; }
+  $PG -c "CREATE DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" SET synchronous_commit = off" >/dev/null \
+    || { echo "could not create $db" >&2; exit 2; }     # synchronous_commit is set on this throwaway DB only, never server-wide
 done
 
 echo "run $RUN_ID: $NW worker(s), databases: ${#DBS[@]}"
@@ -119,7 +120,7 @@ START=$(date +%s)
 MODE_ISO="${CC_TEST_ISOLATION:-group}"       # group = one pytest process per worker/DB; file = one per file
 pids=()
 for ((w = 1; w <= NW; w++)); do
-  nice -n 10 docker run --rm --name "cc-test-$RUN_ID-w$w" --user root --network carboncraft_network \
+  { nice -n 10 docker run --rm --name "cc-test-$RUN_ID-w$w" --user root --network carboncraft_network \
     --memory 3g --cpus 1.5 --cpu-shares 128 \
     -v "$ROOT:/repo:ro" -v "$HERE:/tools:ro" -v "$OUT:/out" --tmpfs /repo/backend/uploads:rw,size=256m -w /repo/backend \
     -e RAZORPAY_KEY_ID=rzp_test_notreal -e RAZORPAY_KEY_SECRET=notreal-secret -e RAZORPAY_WEBHOOK_SECRET=notreal-webhook \
@@ -127,14 +128,15 @@ for ((w = 1; w <= NW; w++)); do
     -e POSTGRES_PASSWORD -e SECRET_KEY="testing-not-a-real-key-0123456789abcdef" \
     -e REDIS_URL="redis://carboncraft_redis:6379/15" ${CC_TEST_TIMEOUT:+-e CC_TEST_TIMEOUT} \
     --entrypoint python "$IMG" /tools/test_worker.py --plan /out/plan.json --worker "$w" --isolation "$MODE_ISO" \
-      -- "${EXTRA[@]}" >"$OUT/w$w.log" 2>&1 &
+      -- "${EXTRA[@]}" >"$OUT/w$w.log" 2>&1; date +%s >"$OUT/w$w.end"; } &
   pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p"; done
 ELAPSED=$(( $(date +%s) - START ))
+ENDS=""; for ((w = 1; w <= NW; w++)); do [ -f "$OUT/w$w.end" ] && ENDS="$ENDS $(( $(cat "$OUT/w$w.end") - START ))s"; done
 
 python3 "$HERE/test_tools.py" report --out "$OUT" --known "$ROOT/backend/tests/KNOWN_FAILURES.txt" --elapsed "$ELAPSED" \
-  --info "$NW workers, $MODE_ISO isolation, run $RUN_ID" --durations "$DURATIONS" $([ $VERBOSE -eq 1 ] && echo --verbose) "${TESTS[@]}"
+  --info "$NW workers finished after${ENDS}, run $RUN_ID" --durations "$DURATIONS" $([ $VERBOSE -eq 1 ] && echo --verbose) "${TESTS[@]}"
 RC=$?
 for ((w = 1; w <= NW; w++)); do
   grep -qE "Traceback|crashed|Killed" "$OUT/w$w.log" 2>/dev/null && ! ls "$OUT"/w${w}_*.xml >/dev/null 2>&1 && \
