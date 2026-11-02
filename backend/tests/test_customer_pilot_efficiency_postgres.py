@@ -86,7 +86,7 @@ async def test_onboarding_guide_first_wait_and_original_question_retained(pilot,
     prompt = AsyncMock(side_effect=AssertionError('No inference before guide delay'))
     monkeypatch.setattr(live, 'prompt_for', prompt)
     cid, mid, info = await start_onboarding(pilot)
-    assert len(pilot.sent) == 1 and pilot.sent[0]['type'] == 'image'
+    assert len(pilot.sent) == 1 and pilot.sent[0]['type'] == 'interactive'  # the tracked guide card
     assert info['pending_intro'] and info['first_reply']
     assert info['due_at'] - info['guide_sent_at'] == timedelta(seconds=180)
     assert await pilot.claim() is None

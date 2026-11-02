@@ -161,7 +161,7 @@ async def test_bare_hello_keeps_the_welcome_hold_but_a_real_question_does_not(pi
     await pilot.incoming(cid, 'What does the AMEX gold card cost?')
     job = await pilot.claim()
     assert job and 'AMEX gold' in job['prompt']                                 # answered at once, inside the hold
-    assert pilot.sent[0]['type'] == 'image' and len(pilot.sent) == 1            # the guide went once
+    assert pilot.sent[0]['type'] == 'interactive' and len(pilot.sent) == 1      # the guide card went once
 
 
 @needs_db

@@ -36,7 +36,10 @@ async def state(db, cfg, session):
     delay = cfg.get('welcome_delay_seconds', 0)
     from app.services.customer_pilot_orders import bypass_welcome
     support = await bypass_welcome(db, session, cfg)
-    enabled = not support and cfg.get('welcome_video', True) and type(delay) is int and 0 < delay <= 600
+    # Owner brain: no cold guide and no hold. Her first reply carries the guide card after her own words.
+    from app.services.customer_pilot_brain import brain_for
+    owner = brain_for(cfg, session.conversation_id) == 'owner'
+    enabled = not owner and not support and cfg.get('welcome_video', True) and type(delay) is int and 0 < delay <= 600
     return {'enabled': bool(enabled), 'first_reply': not bool(conversational),
         'support': support,
         'pending_intro': bool(guide and not conversational),
@@ -107,7 +110,7 @@ async def prepare(db, cfg, conv, session, run):
     run.proposal = {'_source': SOURCE, 'request_human': False,
         '_runtime': {'inference_skipped': True, 'reason': 'deterministic_order_guide'}}
     db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=0, status='pending',
-        payload=pilot.resource_payload('order_guide')))
+        payload=pilot.tracked_resource_payload('order_guide')))
     await db.commit()
     await pilot.dispatch(db, run.id)
     conv, session = await pilot.lock_session(db, session.id)

@@ -228,9 +228,9 @@ async def test_video_first_native_diy_and_buttons_have_trusted_payloads(pilot):
     result = await pilot.complete(job, proposal(reply="*DIY kit* mein guide included hai 🛠️", resource_ids=["self_transfer"], button_ids=["pricing", "human"]))
     assert result["status"] == "sent"
     assert len(pilot.sent) == 3
-    assert pilot.sent[0]["type"] == "image"
-    assert pilot.sent[0]["image"]["link"] == "https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"
-    assert "https://www.youtube.com/watch?v=742ZIBOSYqs" in pilot.sent[0]["image"]["caption"]
+    assert pilot.sent[0]["type"] == "interactive"  # the tracked guide card, first for the base brain
+    assert pilot.sent[0]["interactive"]["header"]["image"]["link"] == "https://i.ytimg.com/vi/742ZIBOSYqs/maxresdefault.jpg"
+    assert pilot.sent[0]["interactive"]["action"]["parameters"]["url"].startswith("https://api-dashboard.carboncraft.in/api/v1/greeting-links/")
     assert "interactive" not in pilot.sent[1]
     assert pilot.sent[2]["video"]["link"] == "https://media.carboncraft.in/videos/self-transfer-v1.mp4"
     assert all("_resource" not in item for item in pilot.sent)
@@ -753,5 +753,5 @@ async def test_fresh_test_hides_old_context_but_keeps_history_and_invalidates_jo
     job=await pilot.claim()
     assert 'Hi, fresh test' in job['prompt'] and 'OLD_CUSTOMER_CHOICE' not in job['prompt']
     await pilot.complete(job,proposal(reply='Welcome to CarbonCraft 👋',button_ids=['pricing']))
-    assert pilot.sent[-2]['image']['caption'].startswith('🎥')
+    assert pilot.sent[-2]['interactive']['body']['text'].startswith('🎥')
     assert pilot.sent[-1]['type']=='text'

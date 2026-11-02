@@ -23,7 +23,7 @@ from app.models import Brand, Channel, Conversation, Customer, Message, MessageT
 from app.models.conversation import ConversationChannel, ConversationStatus
 from app.models.customer_pilot import PilotSession as Session, PilotRun as Run, PilotTask as Task, PilotOutbound as Outbound
 from app.models.qualification import QualificationSession, QualificationOutbox
-from app.services.customer_pilot_policy import PilotProposal, QuoteSpec, compute_quote, format_quote, redact_sensitive_text, render_reply
+from app.services.customer_pilot_policy import OwnerPilotProposal, PilotProposal, QuoteSpec, compute_quote, format_quote, redact_sensitive_text, render_reply
 from app.services import customer_pilot_brain
 from app.utils.phone import to_wa_send_number
 
@@ -91,6 +91,15 @@ def resource_payload(key):
             "link": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
             "caption": "*DIY chip-transfer guide* 🛠️\nStep-by-step demonstration using the kit. Your original card stays with you."}}
     raise ValueError("Unknown approved resource")
+
+
+def tracked_resource_payload(key):
+    """Mira's own sends of the founder's guide: a tracked link card with a fresh signed URL per send.
+
+    Staff drafts and manual sends keep resource_payload's untracked image; a card is a different message shape.
+    """
+    from app.services import customer_pilot_guide as guide
+    return guide.tracked_payload(key) if key in guide.GUIDE_KEYS else resource_payload(key)
 
 
 BUTTONS = {"pricing": "Prices", "designs": "View designs", "services": "Compare services",
@@ -426,6 +435,9 @@ def clean_context_text(value):
     value = value.replace("Simulation only — no payment request, order, or pickup has been created.", "")
     value = re.sub(r"https?://[^\s]*card-details/[^\s]+", "[secure details link already sent]", value)
     value = re.sub(r"https?://(?:rzp\.io|rzp\.to|pages\.razorpay\.com)/[^\s]+", "[payment link already sent]", value)
+    # The tracked guide link and its inbox marker mean nothing to the model; a tap is not a view.
+    value = re.sub(r"\n*\[Greeting sequence:[^\]]*\]", "", value)
+    value = re.sub(r"https://api-dashboard\.carboncraft\.in/api/v1/greeting-links/\S+", "[founder video link already sent]", value)
     return redact_sensitive_text(value).strip()
 
 
@@ -508,6 +520,13 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
         data['latest_customer_script'] = flow.latest_customer_script(turns)
         if current and (current.proposal or {}).get('_preview_turn'):
             data['preview_turn'] = True
+        from app.services import customer_pilot_guide
+        guide_state = await customer_pilot_guide.context(db, session, cutoff)
+        if guide_state is not None:
+            data['order_guide_state'] = guide_state
+        # Her first reply gets the guide card after her words; she is told so she writes the one line that introduces it.
+        data['guide_card_follows_your_reply'] = bool(onboarding['first_reply'] and not onboarding['support']
+            and not onboarding['guide_sent_at'] and cfg.get('welcome_video', True) and not (guide_state or {}).get('sent'))
         from app.services.customer_pilot_direct_close import context as direct_close_context
         if direct := await direct_close_context(db, cfg, conv, session, current):
             data['direct_close_context'] = direct
@@ -657,7 +676,9 @@ async def claim(db):
                 runtime={"inference_skipped": True, "reason": "deterministic_payment_confirmation"})
             # Bound claim latency to one deterministic provider dispatch.
             return None
-        schema = PilotProposal.model_json_schema()
+        # Chapter links exist for the owner brain only; the base brain's schema stays exactly as it was.
+        schema = (OwnerPilotProposal if customer_pilot_brain.brain_for(cfg, session.conversation_id) == 'owner'
+            else PilotProposal).model_json_schema()
         prompt = None
         if (run.proposal or {}).get('_followup_v2'):
             from app.services.customer_pilot_followups import dispatch_allowed, finish_without_send
@@ -778,7 +799,7 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             validate_followup_assets(checkin, context['available_assets'])
             proposal = as_reply(checkin, session.summary)
         else:
-            proposal = PilotProposal.model_validate(raw)
+            proposal = (OwnerPilotProposal if owner_run else PilotProposal).model_validate(raw)
             if isinstance(raw, dict) and raw.get('thinking') is not None and proposal.thinking is None:
                 # The private record was too long or malformed and was dropped so the reply still goes out.
                 # Counted by the weekly review; the customer is not affected.
@@ -956,20 +977,36 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
     onboarding = await onboarding_state(db, cfg, session)
     if onboarding['support']:
         resource_ids = [key for key in resource_ids if key != 'order_guide']
-    if onboarding['first_reply'] and not onboarding['support'] and not onboarding['guide_sent_at'] and cfg.get("welcome_video", True) and not proposal.request_human and "order_guide" not in resource_ids:
+    guide_due = bool(onboarding['first_reply'] and not onboarding['support'] and not onboarding['guide_sent_at']
+        and cfg.get("welcome_video", True) and not proposal.request_human and "order_guide" not in resource_ids)
+    if owner_run and not followup_v2:
+        # Owner brain: one chapter link at most, never one this customer already has; the guide card follows her
+        # words in her first reply, and waits for a later turn when this reply carries a payment QR.
+        from app.services.customer_pilot_asset_context import history as asset_history
+        from app.services.customer_pilot_guide import CHAPTER_KEYS, GUIDE
+        had = {key for key, value in (await asset_history(db, conv, excluding_run=run.id,
+            cutoff=context_start(cfg, session) if str(session.id) in cfg.get('context_resets', {}) else None)).items()
+            if value['status'] != 'failed'}
+        chapters = [key for key in resource_ids if key in CHAPTER_KEYS and key not in had][:1]
+        resource_ids = [key for key in resource_ids if key not in CHAPTER_KEYS] + chapters
+        if guide_due and not payment_payload and GUIDE not in had:
+            resource_ids.append(GUIDE)
+    elif guide_due:
         resource_ids.insert(0, "order_guide")
     if followup_v2:
         from app.services.customer_pilot_asset_context import outreach_payloads
         payloads = outreach_payloads(proposal, body, assets)
     else:
-        payloads = [resource_payload(key) for key in resource_ids if key == "order_guide"]
+        # Base brain: the guide card leads. Owner brain: it comes last, after everything the customer asked for.
+        payloads = [tracked_resource_payload(key) for key in resource_ids if key == "order_guide" and not owner_run]
         from app.services.customer_pilot_direct_qr import expand
         # Her words only when a QR really follows; a refused close sends the notice alone.
         payloads.extend(([reply_payload(own_words, [])] if own_words and payment_payload and not notice else [])
             + (expand(payment_payload) if payment_payload else [reply_payload(body, proposal.button_ids)]))
-        payloads.extend(resource_payload(key) for key in resource_ids if key != "order_guide")
+        payloads.extend(tracked_resource_payload(key) for key in resource_ids if key != "order_guide")
         from app.services.customer_pilot_media import design_payload
         payloads.extend(design_payload(assets[design_id]) for design_id in proposal.design_ids)
+        payloads.extend(tracked_resource_payload(key) for key in resource_ids if key == "order_guide" and owner_run)
     for index, payload in enumerate(payloads):
         db.add(Outbound(id=uuid4(), run_id=run.id, ordinal=index, status="pending", payload=payload))
     from app.services.customer_pilot_tasks import record_task
@@ -1212,6 +1249,7 @@ async def dispatch(db, rid):
         interactive = row.payload.get("interactive")
         content = (row.payload.get('_template_summary', 'Order details form sent.') if row.payload.get('template') else image.get("caption", "") if image else
             interactive["body"]["text"] + ("\n" + interactive["action"]["parameters"]["url"] if interactive["type"] == "cta_url" else "")
+            + ("\n" + row.payload["_log_suffix"] if row.payload.get("_log_suffix") else "")
             if interactive else row.payload["text"]["body"])
         message = Message(id=uuid4(), conversation_id=conv.id, sender_type=SenderType.AI,
             message_type=MessageType.DOCUMENT if row.payload.get("document") else MessageType.VIDEO if row.payload.get("video") else MessageType.IMAGE if image else MessageType.TEXT,
@@ -1220,6 +1258,8 @@ async def dispatch(db, rid):
         db.add(message)
         session.last_reply_at = conv.last_ai_reply_at = now()
         await db.commit()
+        from app.services.customer_pilot_guide import note_sent
+        note_sent(row.payload, provider_id)  # After the commit; never awaited, never able to fail the turn.
         try:
             await broadcast(message, conv)
         except Exception:

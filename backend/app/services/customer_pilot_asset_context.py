@@ -20,6 +20,9 @@ def registry():
         resources[key] = {'id': key, 'type': payload['type']}
         if media.get('link'):
             aliases[media['link']] = key
+    # Chapter cards are sent by Mira's owner brain only, but a sent one must count as already sent.
+    from app.services.customer_pilot_guide import CHAPTER_KEYS
+    resources.update({key: {'id': key, 'type': 'interactive'} for key in CHAPTER_KEYS})
     sample_resource = {v: k for k, v in SAMPLE_RESOURCES.items()}
     for aid, item in assets.items():
         key = sample_resource.get(aid, aid)

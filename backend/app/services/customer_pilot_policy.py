@@ -15,7 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic_core import PydanticCustomError
 from app.services.customer_pilot_payment_payload import ShippingAddress
 from app.services.customer_pilot_amex_resources import ApprovedResource
+from app.services.order_guide_chapters import CHAPTERS
 
+CHAPTER_RESOURCES = tuple(CHAPTERS)  # owner brain only; see OwnerPilotProposal
 
 POLICY_VERSION = "founder-IN-2026-10-01-mx-v2"
 
@@ -400,6 +402,12 @@ class PilotProposal(_StrictModel):
         if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_\-]{0,127}", item) for item in values):
             raise ValueError("Invalid design identifier")
         return values
+
+
+class OwnerPilotProposal(PilotProposal):
+    """The owner brain's proposal: the same contract plus chapter links into the founder's order guide."""
+
+    resource_ids: list[Literal[(*get_args(ApprovedResource), *CHAPTER_RESOURCES)]] = Field(max_length=3)
 
 
 @dataclass(frozen=True)
