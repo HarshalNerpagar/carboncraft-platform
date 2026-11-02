@@ -34,6 +34,10 @@ SAFE_BLOCK = frozenset({'legacy_ownership_review', 'quota_fallback_staff_review'
 # Of those, the ones that also need a fresh ready signal from Mira's runtime before she returns.
 NEEDS_READY = SAFE_BLOCK - {'legacy_ownership_review', 'worker_lease_expired'}
 PAYMENT_HOLD = re.compile(r'payment|dispute|bank|refund|charge ?back|not received|fraud|scam', re.I)
+# Tasks that mean a person must look: a payment dispute, damaged or lost goods, an urgent delivery.
+PERSON_TASKS = ('payment_review', 'damage_loss', 'urgent_delivery')
+# Failures of the preparation itself (a restart, a quota or runtime stop) that left nothing behind.
+STALE_FAILURES = frozenset({'worker_lease_expired', 'quota_fallback_staff_review', 'runtime_unavailable'})
 
 
 def utcnow():
@@ -63,6 +67,19 @@ def human_hold_until(cfg, at=None):
         return None
     from app.services.customer_pilot_tasks import add_team_time, team_hours
     return add_team_time(at or utcnow(), timedelta(hours=hours), team_hours(cfg))
+
+
+async def stays_with_person(db, conv, session, reason, *, wide=True):
+    """A hold Mira must never end by herself: a payment dispute, a damage or urgent-delivery report, and (wide)
+    any chat that already has an order or a payment. Money and goods are a person's job."""
+    if PAYMENT_HOLD.search(str(reason or '')) or await db.scalar(select(Task.id).where(Task.session_id == session.id,
+            Task.kind.in_(PERSON_TASKS if wide else ('payment_review',)),
+            Task.status.in_(['open', 'in_progress'])).limit(1)):
+        return True
+    if not wide:
+        return False
+    from app.services.customer_pilot_payments import payment_context
+    return bool(await payment_context(db, conv))
 
 
 def mode(session):
@@ -202,6 +219,10 @@ async def takeover(db, conv, session, cfg, *, actor_id=None, reason='human_takeo
     previous_mode = current.get('mode')
     await _seed_pending(db, conv, session, current)
     _renew(current, at)
+    if previous_mode == 'human_only' and current.get('hold_until'):
+        # A teammate working a requested hold restarts its clock; the team hours count from their last move.
+        until = human_hold_until(cfg, at)
+        current['hold_until'] = until.isoformat() if until else None
     # Direct sending while held does not discard a deliberate human-only choice
     # or pretend an uncertain previous provider attempt has been reconciled.
     new_mode = previous_mode if previous_mode in {'human_only', 'blocked'} else 'temporary'
@@ -393,10 +414,28 @@ async def continuation_blocker(db, conv, session, cfg):
     return None
 
 
+async def _stale_failure(db, run):
+    """A restart or a quota or runtime stop that left nothing behind, replayed once when its block ends.
+
+    No reply, quote, payment, design or public proposal, and only plain staff tasks on it. Without this the
+    block that follows these three would end in pending_effect_review, which has no end.
+    """
+    proposal = run.proposal or {}
+    if (run.status != 'failed' or run.error not in STALE_FAILURES or run.quote
+        or int(proposal.get('_operator_retry_count', 0) or 0) >= 1
+        or any(not key.startswith('_') for key in proposal)
+        or any(proposal.get(key) for key in ('_source', '_payment_id', '_payment_confirmation', '_followup_id', '_followup_v2'))):
+        return False
+    if (await db.scalar(select(Outbound.id).where(Outbound.run_id == run.id).limit(1))
+        or await db.scalar(select(DesignJob.id).where(DesignJob.run_id == run.id).limit(1))):
+        return False
+    return all(t.kind == 'other' for t in await db.scalars(select(Task).where(Task.run_id == run.id)))
+
+
 async def _replayable_pending(db, run):
     """Only preparation with no attempted effects can be queued again."""
     from app.services.customer_pilot_recovery import clean_failed_reply
-    if await clean_failed_reply(db, run):
+    if await clean_failed_reply(db, run) or await _stale_failure(db, run):
         return True
     proposal = run.proposal or {}
     outputs = list(await db.scalars(select(Outbound).where(Outbound.run_id == run.id)))
@@ -537,6 +576,11 @@ async def _queue_pending(db, conv, session, current, at):
             await resolve_reply_incidents(db, session, 'Staff continued Mira; unsent reply preparation retried with fresh context.')
         if not safe:
             return 'pending_effect_review'
+        if not explicit_retry and await _stale_failure(db, run):
+            explicit_retry = True  # Counts as the one retry; a second stale failure goes to a person.
+            for task in await db.scalars(select(Task).where(Task.run_id == run.id, Task.status.in_(['open', 'in_progress']))):
+                task.status, task.resolution_note = 'resolved', 'Mira replayed the turn after the block ended.'
+                task.closed_at, task.closed_by = utcnow(), 'recovery'
         await db.execute(delete(Outbound).where(Outbound.run_id == run.id, Outbound.status == 'cancelled'))
         run.status, run.error, run.quote = 'queued', None, None
         run.lease_token, run.leased_until = None, None
@@ -629,10 +673,13 @@ async def _return_if_due(db, conv, session, cfg, at, *, recover_pending):
     if now_mode == 'human_only' and not moment(current.get('hold_until')):
         session.handback_due_at = None
         return False
-    if now_mode == 'human_only' and (PAYMENT_HOLD.search(str(current.get('reason') or ''))
-        or await db.scalar(select(Task.id).where(Task.session_id == session.id,
-            Task.kind == 'payment_review', Task.status.in_(['open', 'in_progress'])).limit(1))):
-        session.handback_due_at = None  # A payment dispute is a person's job; it never auto-returns.
+    if now_mode == 'human_only' and await stays_with_person(db, conv, session, current.get('reason')):
+        session.handback_due_at = None  # A payment dispute, damage, urgent delivery or any order is a person's job.
+        return False
+    if now_mode == 'human_only' and conv.assigned_to_id:
+        # A named teammate has this chat. Look again later; Mira returns once they let go.
+        current['hold_until'] = (at + timedelta(seconds=HUMAN_SECONDS)).isoformat()
+        _schedule(session, current)
         return False
     active = moment(current.get('human_activity_at'))
     if now_mode in {'human_only', 'blocked'} and active and at - active < timedelta(seconds=HUMAN_SECONDS):

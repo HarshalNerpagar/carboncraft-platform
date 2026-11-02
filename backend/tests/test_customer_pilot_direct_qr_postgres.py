@@ -136,7 +136,7 @@ async def test_upload_or_unknown_send_never_sends_following_text_or_retries(pilo
     async with async_session_maker() as db: await live.dispatch(db, UUID(job['id']))
     assert len(pilot.sent) == count
     _, rows = await ledger(cid)
-    assert rows[0].gateway_response['direct_qr']['text_state'] == 'prepared'
+    assert rows[0].gateway_response['direct_qr']['text_state'] == 'cancelled'  # never attempted, and now says so on the payment
 
 
 async def test_reviewed_private_qr_sends_two_steps_preserves_human_owner(pilot, monkeypatch):

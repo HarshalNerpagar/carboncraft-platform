@@ -337,10 +337,12 @@ async def tick():
         return await owed.tick(db)
 
 
-async def test_digest_is_off_by_default_and_shadow_never_sends(pilot, telegraph):
+async def test_digest_is_silent_by_default_and_shadow_never_sends(pilot, telegraph):
     await clear_open_items()
     cid, sid, rid = await chat(pilot)
     tid = await owed_task(sid, rid)
+    assert await tick() == {'closed': 0, 'sent': False}  # unset: items still close on evidence, nothing is reported
+    pilot.cfg['owed_alerts'] = {'mode': 'off'}
     assert await tick() == {'mode': 'off'}
     pilot.cfg['owed_alerts'] = {'mode': 'shadow', 'phone': '+919999999999', 'hours_ist': [0, 24]}
     assert (await tick())['shadow'] == 1

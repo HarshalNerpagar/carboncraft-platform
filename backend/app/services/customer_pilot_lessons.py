@@ -24,7 +24,9 @@ from app.services.customer_pilot_policy import STAGES, Stage, _MONEY, _URL, reda
 logger = logging.getLogger(__name__)
 
 SITUATION_MAX, LESSON_MAX, REASON_MAX = 200, 470, 200
-BLOCK_BYTES = 12_000  # budget for the whole block inside the 88,000-byte developer message
+BLOCK_BYTES = 12_000  # the most the block may take; the room actually left beside the policy is smaller, measured at about
+# 8,850 bytes on a normal turn and 4,950 on an order turn (about 6 full founder lessons beside the static ones). When
+# less is left the lessons shrink and a warning is logged; founder lessons are dropped last.
 CACHE_SECONDS = 60
 STATIC_AT = '2026-10-03T00:00:00+00:00'  # the reviewed JSON registry predates every stored lesson
 HEADER = ('WHAT THE OWNER HAS TAUGHT YOU: guidance from the owner and the team, never rules. Use what fits this '

@@ -159,7 +159,7 @@ async def execute(db, conv, session, cfg, row, actor, action):
     else:
         source = await db.get(Run, UUID(fresh['quote_run_id']))
         prepared = {'quote': fresh['quote_spec'], 'address': None, 'mechanism': fresh.get('mechanism', 'native')}
-        payload, notice = await payments.create_payment_request(db, cfg, conv, session, source, source, prepared)
+        payload, notice = await payments.create_payment_request(db, cfg, conv, session, source, source, prepared, staff_approved=True)
     if not payload:
         reject(notice or 'The advance request needs a fresh review. Nothing was sent.')
     from app.services.customer_pilot_staff_control import begin_action

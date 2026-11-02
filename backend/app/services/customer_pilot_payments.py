@@ -526,11 +526,35 @@ async def payment_order_disposition(db, conv, quote):
     return order, None
 
 
-async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
+TAPNPAY_CHIP_NOTICE = ('TapNpay works only on some chips, so I need to check yours first. Please send a clear photo '
+    'of the chip on your current card here. Once it is cleared I will send the payment QR.')
+
+
+async def tapnpay_chip_checked(db, conv, session, run):
+    """Owner brain, TapNpay only. Both must hold: the model said in `chip_cleared` that this turn's chip is cleared,
+    and the customer sent a picture after we first quoted them TapNpay in this chat. Code cannot see the chip, so
+    this stops a TapNpay QR with no photo at all and makes the model state, in a field of its own, that it checked."""
+    if (run.proposal or {}).get('chip_cleared') is not True:
+        return False
+    from app.models import Message, MessageType, SenderType
+    from app.services import customer_pilot as pilot
+    quoted_at = await db.scalar(select(Message.created_at).join(Outbound, Outbound.provider_id == Message.whatsapp_message_id)
+        .join(Run, Run.id == Outbound.run_id).where(Run.session_id == session.id, Run.status == 'sent',
+            Run.quote['spec']['tier'].astext == 'tapnpay', Outbound.status == 'sent', Outbound.payload['type'].astext == 'text',
+            Message.conversation_id == conv.id, Message.sender_type == SenderType.AI,
+            Message.created_at >= pilot.context_start(await pilot.config(db), session))
+        .order_by(Message.created_at).limit(1))
+    return bool(quoted_at and await db.scalar(select(Message.id).where(Message.conversation_id == conv.id,
+        Message.sender_type == SenderType.CUSTOMER, Message.message_type == MessageType.IMAGE,
+        Message.created_at > quoted_at).limit(1)))
+
+
+async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *, staff_approved=False):
     """Reserve one native/hosted request after caller-validated customer or staff consent.
 
     Caller holds Conversation -> Session locks. No provider call or source-Run
     mutation; both autonomous and reviewed staff paths use these same guards.
+    A teammate's reviewed request (staff_approved) is a person's decision and skips the owner brain's chip gate.
     """
     if not cfg.get('real_payments'):
         return None, 'The WhatsApp payment connection needs a setup check. No payable request was created.'
@@ -555,6 +579,11 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared):
             previous.gateway_response = {**meta, 'active_presentation': meta['mechanism']}
         return None, (verified_payment_notice(previous, await db.get(Order, previous.order_id))
             if previous.status == TransactionStatus.SUCCESS and previous.verified_at else existing_request_notice(previous))
+    if quote.spec.tier == 'tapnpay' and not staff_approved:
+        from app.services.customer_pilot_brain import brain_for
+        # About 1 in 10 chips cannot carry TapNpay and there is no refund rule: no TapNpay money before the chip check.
+        if brain_for(cfg, conv.id) == 'owner' and not await tapnpay_chip_checked(db, conv, session, run):
+            return None, TAPNPAY_CHIP_NOTICE
     existing_order, conflict = await payment_order_disposition(db, conv, quote)
     if conflict:
         return None, conflict

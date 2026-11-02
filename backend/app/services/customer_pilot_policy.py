@@ -11,7 +11,7 @@ import re
 from typing import Annotated, Literal, get_args
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from app.services.customer_pilot_payment_payload import ShippingAddress
 from app.services.customer_pilot_amex_resources import ApprovedResource
@@ -339,6 +339,9 @@ class PilotProposal(_StrictModel):
     turn_completion: TurnCompletion | None = None
     payment_decision: PaymentDecision | None = None
     payment_method: Literal['direct_upi_qr', 'hosted_link', 'native'] | None = None
+    # Owner brain: true only in the turn that asks for a TapNpay QR, once the customer's chip photo has been
+    # checked. The gateway still needs a customer picture after the TapNpay quote. Not part of `thinking`.
+    chip_cleared: bool | None = None
     thinking: Thinking | None = None
 
     @classmethod
@@ -351,8 +354,19 @@ class PilotProposal(_StrictModel):
         schema['properties']['turn_completion'].pop('default', None)
         schema['properties']['payment_decision'].pop('default', None)
         schema['properties']['payment_method'].pop('default', None)
+        schema['properties']['chip_cleared'].pop('default', None)
         schema['properties']['thinking'].pop('default', None)
         return schema
+
+    @field_validator('thinking', mode='wrap')
+    @classmethod
+    def thinking_never_costs_a_reply(cls, value, handler):
+        # The private record is for audit only. A too long or malformed one is dropped, never a reason to lose the
+        # customer's reply; complete() notes the drop on the run so the weekly review can count it.
+        try:
+            return handler(value)
+        except ValidationError:
+            return None
 
     @field_validator("shipping_address")
     @classmethod

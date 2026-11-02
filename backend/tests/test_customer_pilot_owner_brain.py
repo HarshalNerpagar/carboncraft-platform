@@ -450,8 +450,8 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
         "(chose a card by naming its price, tap never mentioned) 3499", "It's a bit expensive. Thanks anyway",
         'In Hindi or Hinglish default to ji and aap',
         # J2 blockers 2, 4, 5 and the small items
-        'Your reply goes out just before it, in their language: two short lines, the service you chose and why, and that one word changes it.',
-        "repeat it only for a Classic card when they wrote in another script, such as Bengali or Urdu, and then before the line about changing the service, never as your last line.",
+        'Your reply goes out just before it, in their language: two short lines, the service you chose and why, and, if it fits, that they can tell you if they want our team to do it instead.',
+        "repeat it only for a Classic card when they wrote in another script, such as Bengali or Urdu, and then before the line about our team doing it, never as your last line.",
         'An ok after a price on a card they chose is a choice too: make the offer. Only an ok with nothing chosen and nothing open gets silence.',
         'A choice means a card they have seen and said yes to. Naming a look in a first message is interest: show it, price it, say plainly it goes on their own bank card, and ask. Bring up the QR with someone new only if they asked to pay.',
         'If they reach the close without having seen a card, show up to three looks in that reply. If they ask to pay anyway, the QR still goes on its own: a direct close takes no sample with it.',

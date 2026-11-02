@@ -86,7 +86,7 @@ class WorkerSettings:
                  cron(ig_bridge_tick_task, second={15, 35, 55}, unique=True, timeout=120),
                  # WhatsApp payment approval: a no-op unless mode is shadow or live.
                  cron(payment_approval_tick_task, second=20, unique=True, timeout=60),
-                 # Owed-item digest to the team: a no-op unless customer_pilot.owed_alerts.mode is shadow or live.
+                 # Owed items close on evidence; the team digest goes out only when customer_pilot.owed_alerts.mode is live (mode off stops it).
                  cron(owed_tick_task, second=50, unique=True, timeout=60),
                  # Invariant watcher: customers with nobody responsible, logged every 5 minutes.
                  cron(stuck_snapshot_task, minute=set(range(0, 60, 5)), second=40, unique=True, timeout=60)]

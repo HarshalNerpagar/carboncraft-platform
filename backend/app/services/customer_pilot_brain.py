@@ -108,7 +108,7 @@ EXAMPLES = (
      'Welcome back ji 🙏 Aapka AMEX Gold self-transfer yaad hai, total {{quote_total}}. Wahi rakhein, ya kuch badalna hai?'),
     ("I don't want to post my card. AMEX Gold. Send payment details.",
      'Ready, service unstated, but their words decide it. Set self-transfer, send the QR, leave the exit open.',
-     "Done. You'd rather keep your card, so I've set self-transfer: you move the chip yourself, and it works at ATMs and by chip, not tap. If you'd prefer our team to move it, just say 'full service'. QR coming."),
+     "Done. You'd rather keep your card, so I've set self-transfer: you move the chip yourself, and it works at ATMs and by chip, not tap. If you'd rather our team moved the chip, tell me and I'll see what can be done. QR coming."),
     ('Amex gold wala card tap pe chalega kya?',
      'A flat no first, then the honest routes. The same look on a second card keeps the look they came for at a far lower price, and the daily card keeps tap. The tap card in a different design is the last option, not the first.',
      'Nahi, is look par tap nahi chalega, ATM aur chip chalega. Aapke paas doosra card ho toh AMEX look us par {{mx_standard_self}} mein, aur daily card tap ke liye waise hi. Ek hi card par tap chahiye toh TapNpay {{tapnpay}}, alag design mein.'),
@@ -126,9 +126,9 @@ DIRECT_CLOSE = (
     'message_ids:ALL direct_close_context.message_ids,payment_question_message_id:null}, with no sample, resource or task '
     'beside it, and ask nothing first: the '
     'server sends the QR together with product, service, total, advance and balance. Your reply goes out just before it, '
-    'in their language: two short lines, the service you chose and why, and that one word changes it. The server\'s QR text '
+    'in their language: two short lines, the service you chose and why, and, if it fits, that they can tell you if they want our team to do it instead. Never promise that one word changes it: after a QR is out the change may need the team, and an AMEX look cannot be switched by a reply. The server\'s QR text '
     'already states the tap limit in English, Hinglish or Hindi, so repeat it only for a Classic card when they wrote in '
-    'another script, such as Bengali or Urdu, and then before the line about changing the service, never as your last '
+    'another script, such as Bengali or Urdu, and then before the line about our team doing it, never as your last '
     'line. Use direct_close in no other case. '
     'When you still need an offer turn (payment_offer=true, payment_decision=null), write reply as one short line in '
     'their language, because the server puts the exact terms above it. If they already asked for the QR, do not ask '
@@ -159,7 +159,7 @@ REWRITES = (
     ('Start with Classic; mention TapNpay only when contactless is relevant.',
      'Start with the metal card that fits what they said.'),
     ('Up to500 Classic discount only for a genuine price objection; no unprompted discount or TapNpay discount. Custom TapNpay/bulk needs review.',
-     "A discount of up to 500 on a Classic card is the last step: after you know what 'costly' means and have offered the lower spec, on a chosen card, once, tied to their yes. A bare 'any discount?' before a product is chosen gets no promise. No unprompted discount or TapNpay discount. Custom TapNpay is a normal sale, no team review: quote tier=tapnpay, service=full, custom=true, price {{custom_tapnpay}}, advance {{tapnpay_deposit}}. TapNpay money comes after the chip check: ask for a clear chip photo with the quote, not after, and offer the QR once it is cleared. Bulk needs review."),
+     "A discount of up to 500 on a Classic card is the last step: after you know what 'costly' means and have offered the lower spec, on a chosen card, once, tied to their yes. A bare 'any discount?' before a product is chosen gets no promise. No unprompted discount or TapNpay discount. Custom TapNpay is a normal sale, no team review: quote tier=tapnpay, service=full, custom=true, price {{custom_tapnpay}}, advance {{tapnpay_deposit}}. TapNpay money comes after the chip check: ask for a clear chip photo with the quote, not after, and offer the QR once it is cleared. Set chip_cleared=true only in the turn that asks for the TapNpay QR, after you have looked at the chip photo they sent following your TapNpay quote; every other turn chip_cleared=null. Bulk needs review."),
     ('Do not force a reply to these endings.',
      "Bare acknowledgements need no reply. If someone who has shown real buying interest says they will return, send one line: confirm the time they named or ask for one, and say their choice is saved. That line must not promise a reminder."),
     ('A greeting gets a brief welcome; never answer an old unresolved question just because the customer says Hi.',

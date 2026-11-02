@@ -85,9 +85,10 @@ DESIGN_INDEX_HEADER = '\nDESIGN NAME INDEX (design_name_index: design_id to name
 def design_index_block(context, fixed_bytes):
     """Owner brain: the catalogue's id-to-name list as a stable, cacheable developer block.
 
-    Whole index when it fits beside the policy and facts under the byte budget (it does today, with 12,000 bytes
-    still free for lessons); otherwise only the names of the designs already shortlisted for this turn. The lessons
-    block, which is the first thing to shrink, keeps whatever room is left.
+    Whole index when it fits beside the policy and facts under the byte budget (it does today; the room left for
+    lessons is about 8,850 bytes on a normal turn and 4,950 on an order turn, not the 12,000 their budget allows);
+    otherwise only the names of the designs already shortlisted for this turn. The lessons block, which is the
+    first thing to shrink, keeps whatever room is left.
     """
     from app.services import customer_pilot as pilot
     names = {item['id']: item['name'] for item in pilot.catalogue()}

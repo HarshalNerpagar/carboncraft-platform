@@ -193,9 +193,11 @@ async def note_hold(db, session, *, kind, title, summary, due_in=None):
 # ---------------------------------------------------------------- the digest
 
 def conf(cfg):
+    """The digest mode. Unset or unrecognised is 'close': items still close on evidence, nothing is sent or logged.
+    Only an explicit mode 'off' stops the tick altogether; 'shadow' also logs the digest, 'live' sends it."""
     c = (cfg or {}).get('owed_alerts')
     c = c if isinstance(c, dict) else {}
-    return (c['mode'] if c.get('mode') in ('shadow', 'live') else 'off'), c
+    return (c['mode'] if c.get('mode') in ('off', 'shadow', 'live') else 'close'), c
 
 
 def in_hours(c, t):
@@ -247,7 +249,7 @@ async def send(db, cfg, c, report):
 
 
 async def tick(db):
-    """Close on evidence, then send at most one digest per two hours. Never raises."""
+    """Close on evidence, then (shadow or live) report at most one digest per two hours. Never raises."""
     try:
         return await _tick(db)
     except Exception as exc:
@@ -272,6 +274,9 @@ async def _tick(db):
         return {'busy': True}
     closed = await close_on_evidence(db, t)
     out = {'closed': closed, 'sent': False}
+    if mode == 'close':
+        await db.commit()
+        return out
     if not in_hours(c, t):
         await db.commit()
         return {**out, 'outside_hours': True}

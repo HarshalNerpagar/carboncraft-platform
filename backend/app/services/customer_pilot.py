@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import structlog
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import DateTime, case, cast, select, update
@@ -25,6 +26,8 @@ from app.models.qualification import QualificationSession, QualificationOutbox
 from app.services.customer_pilot_policy import PilotProposal, QuoteSpec, compute_quote, format_quote, redact_sensitive_text, render_reply
 from app.services import customer_pilot_brain
 from app.utils.phone import to_wa_send_number
+
+logger = structlog.get_logger(__name__)
 
 
 def now():
@@ -189,6 +192,21 @@ async def lock_session(db, sid):
     return conv, session
 
 
+async def cancel_unsent_outbound(db, run_ids):
+    """Cancel every outbound row of these runs that never left. A QR row that never left must also say so on its
+    payment: a bulk update alone leaves the QR 'prepared', and every later QR for that payment is refused as an
+    earlier send needing a check. Caller holds the locks and commits."""
+    from app.services.customer_pilot_direct_qr import is_qr
+    from app.services.customer_pilot_payments import mark_dispatch
+    await db.flush()  # mark_dispatch re-reads the payment row and would drop unflushed changes
+    rows = (await db.execute(select(Outbound).where(Outbound.run_id.in_(run_ids), Outbound.status == 'pending'))).scalars().all()
+    for row in rows:
+        if is_qr(row.payload):
+            await mark_dispatch(db, row.payload, 'cancelled')
+            await db.flush()  # the next mark re-reads the payment row
+    await db.execute(update(Outbound).where(Outbound.run_id.in_(run_ids), Outbound.status == 'pending').values(status='cancelled'))
+
+
 async def cancel_pending(db, session, reason):
     preserved_receipts = []
     if reason in {'staff_approved_action', 'staff_context_changed', 'newer_inbound'}:
@@ -212,7 +230,7 @@ async def cancel_pending(db, session, reason):
         Run.id.not_in(preserved_ids))
         .values(status="cancelled", error=reason, lease_token=None))
     ids = select(Run.id).where(Run.session_id == session.id, Run.id.not_in(preserved_ids))
-    await db.execute(update(Outbound).where(Outbound.run_id.in_(ids), Outbound.status == "pending").values(status="cancelled"))
+    await cancel_unsent_outbound(db, ids)
     uncertain = select(Outbound.run_id).where(Outbound.status.in_(["attempting", "unknown"]))
     await db.execute(update(Run).where(Run.session_id == session.id, Run.status == "sending",
         Run.id.not_in(uncertain), Run.id.not_in(preserved_ids)).values(status="cancelled", error=reason, lease_token=None))
@@ -494,6 +512,39 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
     return (prompt, images) if include_images else prompt
 
 
+async def guarded_tick(db, step, call):
+    """One housekeeping step of claim. If it raises, only that step's work is rolled back and the failure is
+    logged with the step and the error type, never a message or customer data. The claim carries on, so one bad
+    sweep cannot stop every reply and the staff panel behind it."""
+    try:
+        await call()
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        logger.error('customer_pilot_tick_failed', step=step, error_type=type(exc).__name__)
+
+
+async def preparation_failed(db, rid, sid, step, exc):
+    """Preparing one run raised. That chat goes to a person; every other chat carries on.
+
+    Only for steps before any send. Re-locks in the usual order, and never touches a run someone else moved on.
+    """
+    await db.rollback()
+    logger.error('customer_pilot_tick_failed', step=step, error_type=type(exc).__name__)
+    conv, session = await lock_session(db, sid)
+    run = (await db.execute(select(Run).where(Run.id == rid).with_for_update().execution_options(populate_existing=True))).scalar_one()
+    if run.status == 'queued':
+        if session.revision != run.revision or session.owner != 'pilot' or session.status != 'active':
+            run.status = 'cancelled'
+        elif (run.proposal or {}).get('_followup_v2'):
+            from app.services.customer_pilot_followups import finish_without_send
+            await finish_without_send(db, run, 'prompt_build_failed', status='failed')  # A check-in never pauses the chat.
+        else:
+            from app.services.customer_pilot_recovery import handoff
+            await handoff(db, conv, session, run, 'prompt_build_failed')
+    await db.commit()
+
+
 async def claim(db):
     cfg = await config(db)
     if cfg.get("enabled") is not True or runtime_blocked(cfg):
@@ -520,7 +571,7 @@ async def claim(db):
         from app.services.customer_pilot_recovery import handoff
         if run.status == "sending":
             await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == "attempting").values(status="unknown"))
-            await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == "pending").values(status="cancelled"))
+            await cancel_unsent_outbound(db, [rid])
             await handoff(db, conv, session, run, 'interrupted_dispatch', status='unknown')
         elif (run.proposal or {}).get('_followup_v2'):
             from app.services.customer_pilot_followups import finish_without_send
@@ -529,16 +580,16 @@ async def claim(db):
             await handoff(db, conv, session, run, 'worker_lease_expired')
     await db.commit()
     from app.services.customer_pilot_handback import sweep as sweep_handbacks
-    await sweep_handbacks(db, cfg)
-    await db.commit()
+    await guarded_tick(db, 'sweep_handbacks', lambda: sweep_handbacks(db, cfg))
     from app.services.customer_pilot_fallback import fresh_ready, sweep_fallback
-    if fresh_ready(cfg):
-        await sweep_fallback(db, cfg, limit=5)  # Parked chats get their one attempt, a few at a time.
-        await db.commit()
+    # Off until the founder turns it on: a quota recovery would otherwise queue every parked chat within minutes.
+    if fresh_ready(cfg) and cfg.get('fallback_replay_enabled') is True:
+        await guarded_tick(db, 'sweep_fallback', lambda: sweep_fallback(db, cfg, limit=5))  # A few parked chats at a time.
     from app.services.customer_pilot_followups import enqueue_due
     await enqueue_due(db, cfg)
+    await db.commit()  # A failing tick below rolls back only its own work.
     from app.services.customer_pilot_onboarding import prepare as prepare_onboarding, recover as recover_onboarding
-    await recover_onboarding(db, cfg)
+    await guarded_tick(db, 'recover_onboarding', lambda: recover_onboarding(db, cfg))
     candidates = (await db.execute(select(Run.id, Run.session_id).where(Run.status == "queued",
         Run.proposal['_onboarding_due_at'].astext.is_(None)
         | (cast(Run.proposal['_onboarding_due_at'].astext, DateTime(timezone=True)) <= now()),
@@ -568,10 +619,16 @@ async def claim(db):
                 return None
             continue
         from app.services import customer_pilot_flow as flow
-        if run.created_at > now() - timedelta(seconds=await flow.debounce_seconds(db, cfg, run, now())):
+        step = 'debounce_seconds'
+        try:
+            if run.created_at > now() - timedelta(seconds=await flow.debounce_seconds(db, cfg, run, now())):
+                continue
+            step = 'deterministic_ack'
+            if await flow.deterministic_ack(db, cfg, conv, session, run):
+                continue  # A bare ok/thanks the gateway would only accept as silence needs no inference.
+        except Exception as exc:
+            await preparation_failed(db, rid, sid, step, exc)
             continue
-        if await flow.deterministic_ack(db, cfg, conv, session, run):
-            continue  # A bare ok/thanks the gateway would only accept as silence needs no inference.
         run.status, run.lease_token, run.leased_until = "running", uuid4().hex, now() + timedelta(seconds=150)
         if (run.proposal or {}).get("_payment_confirmation"):
             from app.services.customer_pilot_followups import dispatch_allowed as followup_allowed
@@ -585,6 +642,7 @@ async def claim(db):
             # Bound claim latency to one deterministic provider dispatch.
             return None
         schema = PilotProposal.model_json_schema()
+        prompt = None
         if (run.proposal or {}).get('_followup_v2'):
             from app.services.customer_pilot_followups import dispatch_allowed, finish_without_send
             if not await dispatch_allowed(db, cfg, conv, session, run):
@@ -593,10 +651,16 @@ async def claim(db):
             from app.services.customer_pilot_followup_prompt import FollowupProposal, prompt_for as followup_prompt
             prompt, images = await followup_prompt(db, run), []
             schema = FollowupProposal.model_json_schema()
-        else:
-            prompt, images = await prompt_for(db, session, include_images=True)
-        from app.services.customer_pilot_prompt import inference_payload
-        job = inference_payload(prompt, images, schema, cfg["model"])
+        step = 'prompt_for'
+        try:
+            if prompt is None:
+                prompt, images = await prompt_for(db, session, include_images=True)
+            step = 'inference_payload'
+            from app.services.customer_pilot_prompt import inference_payload
+            job = inference_payload(prompt, images, schema, cfg["model"])
+        except Exception as exc:
+            await preparation_failed(db, rid, sid, step, exc)
+            continue
         lessons_version = job.pop('lessons_version', None)
         if job.get('reasoning_effort'):
             run.proposal = {**(run.proposal or {}), '_brain': 'owner', '_effort': job['reasoning_effort'],
@@ -666,7 +730,9 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
     recovery = (run.proposal or {}).get('_recovery')
     # Which brain and thinking depth produced this decision, kept on every outcome.
     trace = {'_brain': (run.proposal or {}).get('_brain', 'base'), '_effort': (run.proposal or {}).get('_effort', 'low'),
-        **({'_lessons_version': run.proposal['_lessons_version']} if (run.proposal or {}).get('_lessons_version') else {})}
+        **({'_lessons_version': run.proposal['_lessons_version']} if (run.proposal or {}).get('_lessons_version') else {}),
+        # Kept on the finished run: enqueue_preview_turn allows one preview turn per customer silence.
+        **({'_preview_turn': True} if (run.proposal or {}).get('_preview_turn') else {})}
     owner_run = trace['_brain'] == 'owner'
     if owner_run:
         metrics = {**(metrics or {}), 'brain': 'owner'}
@@ -697,6 +763,10 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             proposal = as_reply(checkin, session.summary)
         else:
             proposal = PilotProposal.model_validate(raw)
+            if isinstance(raw, dict) and raw.get('thinking') is not None and proposal.thinking is None:
+                # The private record was too long or malformed and was dropped so the reply still goes out.
+                # Counted by the weekly review; the customer is not affected.
+                trace['_thinking_dropped'] = True
         followup_id = (run.proposal or {}).get("_followup_id")
         if followup_id:
             from app.models.customer_pilot import PilotFollowup
@@ -709,6 +779,11 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             or ((proposal.design_ids or proposal.resource_ids) and not followup_v2) or proposal.tasks or proposal.shipping_address or proposal.quote or proposal.order_change):
             validation_reason = 'followup_action_not_allowed'
             raise ValueError("Follow-up cannot initiate other actions")
+        if (run.proposal or {}).get('_preview_turn'):
+            # A preview turn answers the picture the customer just saw: the total and one next step. It may not
+            # order the next picture, or each delivered preview would queue another turn with nobody writing.
+            # The assets are dropped; her reply stays and is sent.
+            proposal.design_request, proposal.design_ids, proposal.resource_ids = None, [], []
         if proposal.design_request and (not cfg.get("design_generation_enabled") or proposal.request_human):
             validation_reason = 'design_generation_unavailable'
             raise ValueError("Design generation unavailable")
@@ -980,7 +1055,7 @@ async def dispatch(db, rid):
             from app.services import customer_pilot_handback as handback
             if handback.enabled(cfg):
                 await handback.block(db, conv, session, cfg, reason='interrupted_dispatch')
-            await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == "pending").values(status="cancelled"))
+            await cancel_unsent_outbound(db, [rid])
             await db.commit()
             return
         if row.status != "pending":
@@ -1112,7 +1187,7 @@ async def dispatch(db, rid):
             if handback.enabled(cfg):
                 await handback.block(db, conv, session, cfg, reason='provider_result_unknown')
             await mark_dispatch(db, row.payload, "unknown")
-            await db.execute(update(Outbound).where(Outbound.run_id == rid, Outbound.status == "pending").values(status="cancelled"))
+            await cancel_unsent_outbound(db, [rid])
             await db.commit()
             return
         row.status, row.provider_id = "sent", provider_id

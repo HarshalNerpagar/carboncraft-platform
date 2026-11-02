@@ -2,8 +2,8 @@
 
 Applying does not return Mira itself. It stamps an expiry of "now" on each eligible hold, and the
 normal handback sweep then returns it through every ordinary guard: opt-out, uncertain sends,
-recent human activity, runtime readiness, and the 23 hour reply window. Payment disputes and holds a
-person typed a reason for are never touched.
+recent human activity, runtime readiness, and the 23 hour reply window. Payment disputes, damage or urgent
+delivery reports, chats with an order or a payment, and holds a person typed a reason for are never touched.
 """
 from datetime import timedelta
 from uuid import UUID
@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.models import Conversation
 from app.models.conversation import ConversationStatus
-from app.models.customer_pilot import PilotSession as Session, PilotTask as Task
+from app.models.customer_pilot import PilotSession as Session
 from app.services import customer_pilot as pilot
 from app.services import customer_pilot_handback as handback
 
@@ -29,8 +29,8 @@ async def classify(db, session, conv, at):
     reason = str(current.get('reason') or '')
     if conv.status == ConversationStatus.CLOSED:
         return 'skipped_closed', None
-    if handback.PAYMENT_HOLD.search(reason) or await db.scalar(select(Task.id).where(Task.session_id == session.id,
-        Task.kind == 'payment_review', Task.status.in_(['open', 'in_progress'])).limit(1)):
+    # The same rule the sweep applies when a requested hold ends: disputes, damage, urgent delivery, any order.
+    if await handback.stays_with_person(db, conv, session, reason, wide=kind == 'human_only'):
         return 'skipped_payment', None
     if kind == 'blocked' and reason not in handback.SAFE_BLOCK:
         return 'skipped_blocked_other', None

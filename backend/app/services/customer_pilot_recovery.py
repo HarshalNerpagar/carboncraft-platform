@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models import Message, MessageType, SenderType
 from app.models.customer_pilot import PilotOutbound, PilotTask, PilotDesignJob, PilotRun
@@ -133,8 +133,9 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     else:
         # Rejected preparation has no uncertain provider effects. Keep the
         # unanswered turn visible without disabling every future conversation.
-        notice = code == 'invalid_proposal' and clean
-        await handoff(db, conv, session, run, code, pause=not notice)
+        soft = code == 'invalid_proposal' and clean
+        notice = soft and await notice_allowed(db, session, previous)
+        await handoff(db, conv, session, run, code, pause=not soft)
         if notice:
             await queue_notice(db, session, run)
     await db.commit()
@@ -142,6 +143,27 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
         await pilot.dispatch(db, run.id)  # Normal outbox and guards; the run ends 'sent' or 'cancelled'.
         return {'status': run.status}
     return {'status': 'retry_queued' if retry else run.status}
+
+
+NOTICE_CHAT_HOURS = 6        # at most one notice per chat in this window
+NOTICE_HOURLY_LIMIT = 5      # and at most this many across all chats in an hour
+
+
+async def notice_allowed(db, session, previous):
+    """Whether the fixed line may go out. A refused turn is still handed to the team either way.
+
+    Never when the customer wrote nothing to answer (a preview turn or the intro), never twice to one chat in
+    6 hours, and never more than 5 an hour across chats, so a prompt or schema fault cannot message everyone.
+    """
+    if previous.get('_preview_turn') or previous.get('_onboarding_intro'):
+        return False
+    at = datetime.now(timezone.utc)
+    marker = PilotRun.proposal['_source'].astext == 'recovery_notice'
+    if await db.scalar(select(PilotRun.id).where(PilotRun.session_id == session.id, marker,
+            PilotRun.created_at >= at - timedelta(hours=NOTICE_CHAT_HOURS)).limit(1)):
+        return False
+    return (await db.scalar(select(func.count(PilotRun.id)).where(marker,
+        PilotRun.created_at >= at - timedelta(hours=1))) or 0) < NOTICE_HOURLY_LIMIT
 
 
 def roman_language(texts):

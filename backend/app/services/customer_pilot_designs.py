@@ -145,12 +145,16 @@ async def enqueue_preview_turn(db, cfg, conv, session, delivery):
     message = await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id)
         .where(Outbound.run_id == delivery.id, Outbound.status == 'sent', Message.conversation_id == conv.id)
         .order_by(Outbound.ordinal).limit(1))
-    if (not message
+    if (not message or not session.last_inbound_at
         or await db.scalar(select(Message.id).where(Message.conversation_id == conv.id,
             Message.sender_type == SenderType.CUSTOMER, Message.created_at > message.created_at).limit(1))
         or await db.scalar(select(Run.id).where(Run.session_id == session.id,
             Run.status.in_(['queued', 'running', 'sending'])).limit(1))
-        or await db.scalar(select(Run.id).where(Run.message_id == message.id))):
+        or await db.scalar(select(Run.id).where(Run.message_id == message.id))
+        # One preview turn per customer silence, so previews can never chain on their own.
+        or await db.scalar(select(Run.id).where(Run.session_id == session.id,
+            Run.proposal['_preview_turn'].astext == 'true',
+            Run.created_at >= session.last_inbound_at).limit(1))):
         return False
     db.add(Run(id=uuid4(), session_id=session.id, message_id=message.id, revision=session.revision, status='queued',
         proposal={'_preview_turn': True,

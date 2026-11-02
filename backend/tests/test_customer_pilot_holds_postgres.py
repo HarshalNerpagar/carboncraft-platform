@@ -171,7 +171,7 @@ async def test_the_hold_length_is_a_setting_and_zero_means_no_automatic_return(p
     assert await sweep(pilot, clock.at + timedelta(days=2)) == 0
 
 
-async def test_a_teammate_working_the_chat_pushes_the_return_out_and_it_is_checked_again(pilot, clock):
+async def test_a_teammate_working_the_chat_restarts_the_hold_and_it_is_checked_again(pilot, clock):
     cid, job = await request_person(pilot, clock)
     session = await session_of(cid)
     hold = hb.moment(session.handback_state['hold_until'])
@@ -182,8 +182,10 @@ async def test_a_teammate_working_the_chat_pushes_the_return_out_and_it_is_check
         await db.commit()
     assert await sweep(pilot, hold + timedelta(minutes=1)) == 0
     pushed = await session_of(cid)
-    assert pushed.handback_due_at == active + timedelta(minutes=15) and pushed.owner == 'human'
-    assert await sweep(pilot, active + timedelta(minutes=16)) == 1
+    restarted = add_team_time(active, timedelta(hours=4))  # real human work restarts the four team hours
+    assert pushed.handback_due_at == restarted and pushed.owner == 'human'
+    assert await sweep(pilot, restarted - timedelta(minutes=1)) == 0
+    assert await sweep(pilot, restarted + timedelta(minutes=1)) == 1
     assert (await session_of(cid)).owner == 'pilot'
 
 

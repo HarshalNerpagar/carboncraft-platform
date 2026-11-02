@@ -308,7 +308,7 @@ async def completion_state(db, session, run):
     proposal = (previous.proposal or {}) if previous else {}
     payload = (outbound.payload or {}) if outbound else {}
     staff_result = (staff_entry.result or {}) if staff_entry else {}
-    question_or_offer = bool('?' in (latest.content or '') or proposal.get('_payment_offer') or payload.get('_payment_offer'))
+    question_or_offer = bool(any(mark in (latest.content or '') for mark in ('?', '\u061f')) or proposal.get('_payment_offer') or payload.get('_payment_offer'))
     pending_approval = bool(question_or_offer or latest.message_type != MessageType.TEXT
         or (direct_human and semantic_action_required(latest.content or ''))
         # A queued preview is work we owe, not a finished design awaiting approval.

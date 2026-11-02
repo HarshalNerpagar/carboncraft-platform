@@ -42,6 +42,9 @@ async def pilot(monkeypatch):
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
+        # The recovery notice has an hourly cap across all chats; notices other tests left behind must not count here.
+        await conn.execute(text("UPDATE customer_pilot_runs SET created_at = created_at - interval '2 days' "
+                                "WHERE proposal->>'_source' = 'recovery_notice' AND created_at > now() - interval '1 day'"))
     import importlib
     http_pool = importlib.import_module("app.integrations.http_pool")
     clients = importlib.import_module("app.integrations.whatsapp_client")

@@ -45,6 +45,20 @@ DEFERRAL = re.compile(
     r"|\blet me (?:check|confirm)\b|\bget back to you\b|\blet you know\b"
     r"|\b(?:check|confirm) kar(?:ke|ta|ti|ungi|unga|enge)\b|\bbata(?:ungi|unga|yenge|denge)\b)", re.I)
 
+# A bare yes answers an ask even when the ask has no question mark ("Let me know if you want the QR"). These words
+# are kept for the model whenever our last line ends in one; a plain ok or thanks still closes the turn.
+AFFIRMATIVE_WORDS = frozenset({'yes', 'ha', 'haan', 'han', 'ji'})
+ASK_WORDS = re.compile(
+    r"\b(?:shall i|should i|do you want|would you like|want me to|let me know|tell me|confirm|proceed|ready to|"
+    r"kya (?:aap|main|hum|mai)|chahiye|chahte|chahenge|batao|bataiye|bata dijiye|bataein|karun|kar du|bhej du|bhejun|dikhau)\b", re.I)
+
+
+def ends_in_ask(text):
+    """Whether the last two sentences of our line ask something, with or without a question mark."""
+    sentences = re.split(r'(?<=[.!?\u061f\u0964])\s+', ' '.join((text or '').split()))
+    tail = ' '.join(sentences[-2:])
+    return bool(re.search(r'[?\u061f]', tail) or ASK_WORDS.search(tail))
+
 
 def word_count(text):
     return len((text or '').split())
@@ -238,6 +252,9 @@ async def deterministic_ack(db, cfg, conv, session, run):
         .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
     if last_seller and DEFERRAL.search(last_seller):
         return False
+    if last_seller and ends_in_ask(last_seller) and any(
+            AFFIRMATIVE_WORDS & set(re.findall(r"[a-z']+", m['text'].lower())) for m in messages):
+        return False  # A yes after an ask is an answer for her to act on, not a closing word.
     ids = [m['id'] for m in messages]
     decision = PilotProposal(reply='', memory_summary=(session.summary or '')[:2400], quote=None, design_ids=[],
         design_request=None, lead=None, resource_ids=[], button_ids=[], tasks=[], request_human=False,
