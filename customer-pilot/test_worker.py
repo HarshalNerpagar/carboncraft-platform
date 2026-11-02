@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -232,6 +233,83 @@ class WorkerTests(unittest.TestCase):
         infer.assert_called_once()
         self.assertEqual(bridge.post.call_args.args, ("/jobs/job-123/fail", {
             "lease_token": "lease-123", "error_code": "model_timeout"}))
+
+    def failure_category(self, stderr, event=None):
+        with tempfile.TemporaryDirectory() as root:
+            events, errors = Path(root)/"events", Path(root)/"errors"
+            events.write_text(json.dumps(event) if event else "")
+            errors.write_text(stderr)
+            return worker.read_metrics(events, errors, worker.time.monotonic(), "p").get("failure_category")
+
+    def test_request_ids_and_timestamps_do_not_look_like_status_codes(self):
+        for text in ("http error, request id req-9f2e-401-ab12", "status unknown x-request-id: req_4a401b9c",
+                "2026-11-02T08:09:26.401Z ERROR codex_core: request failed", "http status at 2026-11-02T08:09:26.429+05:30",
+                "status 1401", "status 4010", "http 401.5", "request failed: status 5xx at 08:09:26:401",
+                "http error, request id abc-429-def", "2026-11-02T08:09:26.429Z WARN stream closed"):
+            self.assertIsNone(self.failure_category(text), text)
+        self.assertIsNone(self.failure_category("", {"type": "error", "message": "model failed, request 3f401a9c at 08:09:26.429"}))
+
+    def test_real_authentication_and_rate_limit_text_is_still_recognised(self):
+        for text in ("unexpected status 401 Unauthorized", "HTTP 401", "http/1.1 401 error", '{"status":401}', "status code: 401.",
+                "Unauthorized", "Your access token has expired", "token expired", "invalid_grant",
+                "refresh token was already used", "Not logged in", "please sign in again"):
+            self.assertEqual(self.failure_category(text), "authentication", text)
+        self.assertEqual(self.failure_category("", {"type": "turn.failed", "error": {"message": "unexpected status 401"}}), "authentication")
+        for text in ("HTTP 429", "status code: 429", "http/2 429", "rate limit reached", "usage_limit_reached",
+                "You have hit your usage limit", "Too Many Requests"):
+            self.assertEqual(self.failure_category(text), "usage_limit", text)
+        self.assertEqual(self.failure_category("stream disconnected before completion"), "connection")
+
+    def run_failed_job(self, circuit, error, read):
+        bridge = Mock()
+        bridge.post.side_effect = [{"job": self.job}, {}, {}]  # claim, fail, and the usage-limit health report
+        with patch.object(worker, "infer", side_effect=worker.WorkerError(error)), patch.object(worker, "read_quota", read), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(worker.WorkerError) as raised:
+                worker.process_one(self.config, bridge, circuit)
+        return str(raised.exception), bridge.post.call_args_list[1].args[1]["error_code"]
+
+    def test_one_auth_failure_while_the_account_answers_is_transient_and_never_trips_the_circuit(self):
+        circuit = worker.Circuit(self.home)
+        read = Mock(return_value={"plan_type": "pro"})
+        raised, reported = self.run_failed_job(circuit, "model_authentication", read)
+        read.assert_called_once()
+        self.assertEqual((raised, reported), ("model_connection", "model_connection"))  # the code the backend retries once
+        self.assertTrue(circuit.ready())
+        self.assertEqual(circuit.update()["state"], "ready")
+        # The worker loop also feeds the raised error to the circuit; that must not trip it either.
+        circuit.update(error=raised)
+        self.assertTrue(circuit.ready())
+
+    def test_auth_failure_trips_the_circuit_when_the_account_read_fails(self):
+        for failure in (ValueError("quota_read_timeout"), OSError("codex missing"), {}):
+            circuit = worker.Circuit(tempfile.mkdtemp(dir=self.home))
+            read = Mock(side_effect=failure) if isinstance(failure, Exception) else Mock(return_value=failure)
+            raised, reported = self.run_failed_job(circuit, "model_authentication", read)
+            self.assertEqual((raised, reported), ("model_authentication",) * 2)
+            self.assertFalse(circuit.ready())
+            self.assertEqual(circuit.update()["state"], "authentication")
+
+    def test_only_an_auth_failure_reads_the_account(self):
+        circuit = worker.Circuit(self.home)
+        read = Mock(return_value={"plan_type": "pro"})
+        self.assertEqual(self.run_failed_job(circuit, "model_timeout", read), ("model_timeout",) * 2)
+        read.assert_not_called()
+        self.assertEqual(self.run_failed_job(circuit, "model_usage_limit", read)[1], "model_usage_limit")
+        read.assert_not_called()
+        self.assertFalse(circuit.ready())  # a real usage limit still stops everything, as before
+
+    def test_the_account_read_holds_no_circuit_lock_and_leaves_other_threads_running(self):
+        circuit = worker.Circuit(self.home)
+        seen = []
+        def read(config):
+            probe = threading.Thread(target=lambda: seen.append(worker.Circuit(self.home).ready()), daemon=True)
+            probe.start()
+            probe.join(3)
+            seen.append(probe.is_alive())
+            return {"plan_type": "pro"}
+        self.run_failed_job(circuit, "model_authentication", read)
+        self.assertEqual(seen, [True, False])  # another worker thread read the circuit while the read ran
 
     def test_ambiguous_completion_never_reports_fail_or_retries_model(self):
         bridge = Mock()

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import stat
 import subprocess
@@ -234,6 +235,22 @@ def kill_process_group(process):
     process.wait()
 
 
+def _status_number(code):
+    """A bare status number counts only beside HTTP/status wording and as its own token.
+
+    A request id (req-9f-401-ab), a fraction of a second (08:09:26.429) or a longer number never counts.
+    """
+    return re.compile(r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:[_ ]?code)?)\b[^\d\n]{0,20}"
+        r"(?<![\w/-])(?<!\d[.:])" + code + r"(?![\w/-])(?![.:]\d)")
+
+
+STATUS_401, STATUS_429 = _status_number("401"), _status_number("429")
+AUTH_WORDS = re.compile(r"unauthori[sz]ed|token (?:has |was |is )?expired|expired (?:access |refresh )?token|invalid[_ ]grant"
+    r"|refresh[_ ]token|not logged in|please (?:log|sign) ?in|(?:log|sign)(?:ged|ed)? ?in again"
+    r"|authentication (?:failed|required|error)|invalid (?:api key|credentials?)")
+LIMIT_WORDS = re.compile(r"rate limit|usage limit|usage_limit_reached|too many requests")
+
+
 def read_metrics(events_path, errors_path, started, prompt):
     """Keep numeric usage and fixed event/error categories, never response text."""
     metrics = {"input_bytes": len(prompt.encode("utf-8")), "elapsed_ms": round((time.monotonic() - started) * 1000)}
@@ -256,9 +273,9 @@ def read_metrics(events_path, errors_path, started, prompt):
                         metrics[key] = value
         except (ValueError, TypeError, AttributeError):
             continue
-    if "429" in failure_text or "rate limit" in failure_text or "usage limit" in failure_text:
+    if LIMIT_WORDS.search(failure_text) or STATUS_429.search(failure_text):
         metrics["failure_category"] = "usage_limit"
-    elif "unauthorized" in failure_text or "401" in failure_text or "token expired" in failure_text:
+    elif AUTH_WORDS.search(failure_text) or STATUS_401.search(failure_text):
         metrics["failure_category"] = "authentication"
     elif "websocket" in failure_text or "stream disconnected" in failure_text or "connection" in failure_text:
         metrics["failure_category"] = "connection"
@@ -468,6 +485,14 @@ def flush_usage(config, bridge):
             break  # Avoid extending a service outage with repeated requests.
 
 
+def account_answers(config):
+    """One bounded account read, no inference. The caller holds no lock while it runs."""
+    try:
+        return bool(read_quota(config))
+    except Exception:
+        return False
+
+
 def process_one(config, bridge, circuit=None):
     # Claim may now execute one deterministic payment/guide provider send.
     response = bridge.post("/claim", {}, timeout=180)
@@ -493,7 +518,12 @@ def process_one(config, bridge, circuit=None):
         else:
             proposal, latency = infer(config, job)
     except WorkerError as error:
-        code = str(error)
+        code, failure = str(error), error
+        if code == "model_authentication" and circuit and account_answers(config):
+            # One sign-in error while the account still answers is a blip, not an outage. Do not trip the
+            # circuit; report the code the backend already retries once.
+            log("auth_failure_transient", job_id=identifier)
+            code, failure = "model_connection", WorkerError("model_connection")
         if circuit:
             circuit.update(error=code)
         log("inference_failed", job_id=identifier, model=job["model"], error_code=code, **numeric_usage(job))
@@ -510,7 +540,7 @@ def process_one(config, bridge, circuit=None):
             # Publish the account transition immediately, not at the next poll.
             # The failed run's fallback callback owns its metrics and first replay.
             circuit.report(bridge)
-        raise
+        raise failure
     # A transport error here has ambiguous delivery. Do not retry inference or
     # mark failure: backend lease/outbox recovery owns this reconciliation.
     completion = {

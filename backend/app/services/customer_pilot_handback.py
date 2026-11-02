@@ -30,14 +30,15 @@ BLOCK_SECONDS = 30 * 60
 # resume guards. Anything not listed (uncertain sends, opt-outs) never expires by itself.
 SAFE_BLOCK = frozenset({'legacy_ownership_review', 'quota_fallback_staff_review', 'subscription_usage_fallback',
     'worker_lease_expired', 'model_failed', 'model_timeout', 'model_connection', 'model_start_failed',
-    'runtime_unavailable'})
+    'runtime_unavailable', 'model_authentication'})
 # Of those, the ones that also need a fresh ready signal from Mira's runtime before she returns.
 NEEDS_READY = SAFE_BLOCK - {'legacy_ownership_review', 'worker_lease_expired'}
 PAYMENT_HOLD = re.compile(r'payment|dispute|bank|refund|charge ?back|not received|fraud|scam', re.I)
 # Tasks that mean a person must look: a payment dispute, damaged or lost goods, an urgent delivery.
 PERSON_TASKS = ('payment_review', 'damage_loss', 'urgent_delivery')
 # Failures of the preparation itself (a restart, a quota or runtime stop) that left nothing behind.
-STALE_FAILURES = frozenset({'worker_lease_expired', 'quota_fallback_staff_review', 'runtime_unavailable'})
+STALE_FAILURES = frozenset({'worker_lease_expired', 'quota_fallback_staff_review', 'runtime_unavailable',
+    'model_authentication'})
 
 
 def utcnow():
@@ -415,10 +416,10 @@ async def continuation_blocker(db, conv, session, cfg):
 
 
 async def _stale_failure(db, run):
-    """A restart or a quota or runtime stop that left nothing behind, replayed once when its block ends.
+    """A restart or a quota, runtime or sign-in stop that left nothing behind, replayed once when its block ends.
 
     No reply, quote, payment, design or public proposal, and only plain staff tasks on it. Without this the
-    block that follows these three would end in pending_effect_review, which has no end.
+    block that follows these four would end in pending_effect_review, which has no end.
     """
     proposal = run.proposal or {}
     if (run.status != 'failed' or run.error not in STALE_FAILURES or run.quote

@@ -232,12 +232,18 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
     elif pilot.runtime_blocked(cfg):
         # Account limits are operational failures, not a reason to silently leave
         # queued customer messages unanswered. Retire queued work into staff tasks.
-        rows = (await db.execute(select(Run.session_id, Run.id).where(Run.status == "queued").limit(100))).all()
+        # A short sign-in cooldown is waited out: customer turns stay queued until they are 15 minutes old.
+        waiting = pilot.short_auth_wait(cfg)
+        rows = (await db.execute(select(Run.session_id, Run.id).where(Run.status == "queued")
+            .order_by(Run.created_at).limit(100))).all()
         for sid, rid in rows:
             await db.commit()
             conv, session = await pilot.lock_session(db, sid)
             run = await db.get(Run, rid, populate_existing=True)
             if run.status != "queued" or not await pilot.scoped(db, cfg, conv):
+                continue
+            if (waiting and not (run.proposal or {}).get('_followup_v2')
+                    and run.created_at > pilot.now() - pilot.AUTH_WAIT_LIMIT):
                 continue
             if (run.proposal or {}).get('_followup_v2'):
                 from app.services.customer_pilot_followups import finish_without_send

@@ -71,7 +71,8 @@ async def sweep(pilot, at):
     ('legacy_ownership_review', False, True), ('worker_lease_expired', False, True),
     ('model_timeout', True, True), ('model_timeout', False, False),
     ('quota_fallback_staff_review', True, True), ('quota_fallback_staff_review', False, False),
-    ('runtime_unavailable', True, True), ('runtime_unavailable', False, False)])
+    ('runtime_unavailable', True, True), ('runtime_unavailable', False, False),
+    ('model_authentication', True, True), ('model_authentication', False, False)])
 async def test_safe_blocks_end_after_thirty_minutes_and_runtime_blocks_wait_for_readiness(pilot, reason, fresh, returns):
     cid, sid, mid = await prepare_chat(pilot)
     at = hb.utcnow()

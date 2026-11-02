@@ -44,6 +44,21 @@ def runtime_blocked(cfg):
     return health.get("state") in {"usage_limit", "authentication"} and (health.get("cooldown_until") or 0) > now().timestamp()
 
 
+AUTH_WAIT_SECONDS = 600      # a sign-in cooldown this short is waited out, not failed
+AUTH_WAIT_LIMIT = timedelta(minutes=15)   # a turn that has waited this long goes to the team after all
+
+
+def short_auth_wait(cfg):
+    """True while a sign-in (authentication) cooldown has 10 minutes or less left.
+
+    New turns then stay queued and are answered when the circuit clears. Only authentication: a usage limit keeps
+    its menu-bot fallback, and bridge_unavailable never blocked claims in the first place.
+    """
+    health = cfg.get("runtime_health") or {}
+    remaining = (health.get("cooldown_until") or 0) - now().timestamp()
+    return health.get("state") == "authentication" and 0 < remaining <= AUTH_WAIT_SECONDS
+
+
 def catalogue():
     from app.services.customer_pilot_media import samples
     path = Path(__file__).with_name("customer_pilot_catalogue.json")
@@ -323,7 +338,7 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
     await retire_legacy(db, conv, "founder_pilot")
     if session.owner != "pilot" or session.status != "active":
         return True
-    if runtime_blocked(cfg):
+    if runtime_blocked(cfg) and not short_auth_wait(cfg):
         await cancel_pending(db, session, "runtime_unavailable")
         run = Run(id=uuid4(), session_id=session.id, message_id=message.id, revision=session.revision,
             status="failed", error="runtime_unavailable")
