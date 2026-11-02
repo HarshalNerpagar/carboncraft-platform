@@ -247,6 +247,22 @@
     # REMORA.IN (perfume e-commerce)
     # ===========================================
     # Vite SPA frontend at /srv/remora-frontend, Express API on host :3001
+    @remora_dashboard host dashboard.remora.in
+    handle @remora_dashboard {
+        encode zstd gzip {
+            minimum_length 512
+        }
+        request_body {
+            max_size 2MB
+        }
+        reverse_proxy 172.18.0.1:3035 {
+            header_up Host {host}
+            transport http {
+                dial_timeout 10s
+                response_header_timeout 60s
+            }
+        }
+    }
     @remora host remora.in www.remora.in
     handle @remora {
         encode zstd gzip {
