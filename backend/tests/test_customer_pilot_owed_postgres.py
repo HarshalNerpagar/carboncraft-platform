@@ -1,11 +1,10 @@
 """Owed items: owner and clock, the deferral rule, silence that keeps a debt, close on evidence,
-the digest, and the stuck snapshot. Disposable PostgreSQL only; nothing real is sent."""
+and the stuck snapshot. The per-person alerts are in test_customer_pilot_owed_alerts_postgres.py. Disposable PostgreSQL only; nothing real is sent."""
 import json
 import re
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -308,27 +307,27 @@ async def test_old_items_without_an_owner_are_never_touched(pilot):
     assert (await state_of(tid))[:2] == ('open', None)
 
 
-# ---------------------------------------------------------------- the digest
+# ---------------------------------------------------------------- shared helpers (the alerts themselves: test_customer_pilot_owed_alerts_postgres.py)
 
 async def clear_open_items():
     async with async_session_maker() as db:
         await db.execute(update(Task).where(Task.status.in_(OPEN)).values(status='resolved'))
-        await db.execute(update(Task).where(Task.notified_at.is_not(None)).values(notified_at=None))
+        await db.execute(update(Task).where(Task.notified_at.is_not(None)).values(notified_at=None, escalated_at=None))
         await db.commit()
 
 
 @pytest.fixture
 def telegraph(pilot, monkeypatch):
-    """A fake WhatsApp client that records template sends; module state reset per test."""
+    """A fake WhatsApp client that records template sends; alert module state reset per test."""
+    from app.services import customer_pilot_owed_alerts as alerts
     sent = []
     async def send_template_message(to, name, language, components):
         sent.append((to, name, language, components))
-        return {'messages': [{'id': 'wamid.digest'}]}
-    import importlib
-    clients = importlib.import_module('app.integrations.whatsapp_client')
-    monkeypatch.setattr(clients, 'whatsapp_client_for', lambda _: NS(send_template_message=send_template_message))
-    monkeypatch.setattr(owed, '_backoff_until', None)
-    monkeypatch.setattr(owed, '_shadow_logged_at', None)
+        return {'messages': [{'id': 'wamid.alert'}]}
+    monkeypatch.setattr(alerts, 'whatsapp_client_for', lambda _: NS(send_template_message=send_template_message))
+    monkeypatch.setattr(alerts, '_backoff_until', None)
+    monkeypatch.setattr(alerts, '_failures', {})
+    monkeypatch.setattr(alerts, '_shadow_seen', set())
     return sent
 
 
@@ -337,77 +336,16 @@ async def tick():
         return await owed.tick(db)
 
 
-async def test_digest_is_silent_by_default_and_shadow_never_sends(pilot, telegraph):
+async def test_alerts_are_silent_by_default_and_off_stops_the_tick(pilot, telegraph):
     await clear_open_items()
     cid, sid, rid = await chat(pilot)
     tid = await owed_task(sid, rid)
-    assert await tick() == {'closed': 0, 'sent': False}  # unset: items still close on evidence, nothing is reported
+    assert await tick() == {'closed': 0, 'sent': False}  # unset: items still close on evidence, nothing is sent
     pilot.cfg['owed_alerts'] = {'mode': 'off'}
     assert await tick() == {'mode': 'off'}
-    pilot.cfg['owed_alerts'] = {'mode': 'shadow', 'phone': '+919999999999', 'hours_ist': [0, 24]}
-    assert (await tick())['shadow'] == 1
     assert telegraph == []
     async with async_session_maker() as db:
         assert (await db.get(Task, tid)).notified_at is None
-
-
-async def test_live_digest_has_no_customer_text_and_goes_at_most_every_two_hours(pilot, telegraph):
-    await clear_open_items()
-    pilot.cfg['owed_alerts'] = {'mode': 'live', 'phone': '+919999999999', 'hours_ist': [0, 24]}
-    a, sa, ra = await chat(pilot, name='Private Person One')
-    b, sb, rb = await chat(pilot, name='Private Person Two')
-    number = await order(pilot, a, verified=False)
-    first = await owed_task(sa, ra, 'callback', ago=H(5))
-    second = await owed_task(sb, rb, 'other', ago=H(3))
-    async with async_session_maker() as db:  # past due, so it counts as overdue and escalates once
-        await db.execute(update(Task).where(Task.id == second).values(due_at=live.now() - M(30)))
-        await db.commit()
-    result = await tick()
-    assert result['sent'] is True and result['total'] == 2
-    ((to, name, language, components),) = telegraph
-    assert (to, name, language) == ('+919999999999', 'owed_digest_v1', 'en')
-    values = [p['text'] for p in components[0]['parameters']]
-    assert values[1] == '1' and '1 call requests' in values[0] and '1 questions' in values[0]
-    assert number in values[2] and 'ref ' in values[2]
-    assert 'Private' not in ' '.join(values) and 'Owed to the customer' not in ' '.join(values)
-    async with async_session_maker() as db:
-        rows = {t.id: t for t in await db.scalars(select(Task).where(Task.id.in_([first, second])))}
-        assert all(t.notified_at for t in rows.values())
-        assert rows[second].escalated_at and not rows[first].escalated_at
-        escalated = rows[second].escalated_at
-    assert (await tick())['sent'] is False  # inside the two hour gap
-    async with async_session_maker() as db:
-        await db.execute(update(Task).where(Task.id.in_([first, second])).values(notified_at=live.now() - H(3)))
-        await db.commit()
-    assert (await tick())['sent'] is True and len(telegraph) == 2
-    async with async_session_maker() as db:
-        assert (await db.get(Task, second)).escalated_at == escalated  # escalated once, not again
-
-
-async def test_digest_waits_outside_team_hours_and_backs_off_after_a_failure(pilot, telegraph, monkeypatch):
-    await clear_open_items()
-    cid, sid, rid = await chat(pilot)
-    await owed_task(sid, rid)
-    hour = live.now().astimezone(IST).hour
-    pilot.cfg['owed_alerts'] = {'mode': 'live', 'phone': '+919999999999', 'hours_ist': [hour + 1, hour + 2] if hour < 22 else [0, 1]}
-    assert (await tick())['outside_hours'] is True and telegraph == []
-    pilot.cfg['owed_alerts']['hours_ist'] = [0, 24]
-    import importlib
-    clients = importlib.import_module('app.integrations.whatsapp_client')
-    monkeypatch.setattr(clients, 'whatsapp_client_for', lambda _: NS(send_template_message=AsyncMock(side_effect=RuntimeError('template not approved'))))
-    assert (await tick())['send_failed'] is True
-    assert (await tick())['backoff'] is True  # not retried every minute
-    async with async_session_maker() as db:
-        assert (await db.scalar(select(Task.notified_at).where(Task.status.in_(OPEN)))) is None
-
-
-async def test_test_mode_items_are_not_in_the_digest(pilot, telegraph):
-    await clear_open_items()
-    cid, sid, rid = await chat(pilot)
-    await owed_task(sid, rid, 'order_simulation')
-    async with async_session_maker() as db:
-        report = await owed.digest(db, live.now())
-    assert report is None
 
 
 # ---------------------------------------------------------------- the stuck snapshot

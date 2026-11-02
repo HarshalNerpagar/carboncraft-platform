@@ -20,7 +20,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 TEAM_HOURS = (10, 21)  # IST, start inclusive, end exclusive
 BUYING_DUE = timedelta(minutes=10)
 DEFAULT_DUE = timedelta(hours=1)
-# Who owes the work. Stored only: sending to separate people comes later.
+# Who owes the work. customer_pilot_owed_alerts sends each item to this person on WhatsApp.
 OWNER_BY_KIND = {'callback': 'hitesh', 'payment_review': 'father', 'order_ready': 'piyush',
     'design_review': 'piyush', 'damage_loss': 'founder', 'urgent_delivery': 'sayali'}
 DEFAULT_OWNER = 'sayali'

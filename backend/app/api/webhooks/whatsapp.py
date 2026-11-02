@@ -296,6 +296,12 @@ async def process_incoming_messages(
             if await intercept(message, parsed, channel):
                 continue
 
+            # Owed-item alerts: every message from a staff number (Done taps and any text) is consumed
+            # here and never reaches customer, conversation, media or Mira handling.
+            from app.services.customer_pilot_owed_alerts import intercept as staff_intercept
+            if await staff_intercept(message, parsed, channel):
+                continue
+
             # A saved sibling/retransmission must not need another CDN download.
             # The second dedup check below runs under the conversation lock.
             async with async_session_maker() as db:

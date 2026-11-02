@@ -2,9 +2,9 @@
 
 A task is an owed item once it has an owner (see ``customer_pilot_tasks.record_task``). This
 module keeps the promises honest: a reply that says the team will act must have an open
-item, a silent turn never closes a debt, items close only on evidence, one digest tells
-the team what is still open, and ``stuck_snapshot`` counts every way a customer can be
-left with nobody responsible. Nothing here sends to a customer or touches ownership.
+item, a silent turn never closes a debt, items close only on evidence, each item is sent once
+to its owner on WhatsApp (see ``customer_pilot_owed_alerts``), and ``stuck_snapshot`` counts every
+way a customer can be left with nobody responsible. Nothing here sends to a customer or touches ownership.
 """
 import re
 from datetime import datetime, timedelta, timezone
@@ -14,7 +14,7 @@ import structlog
 from sqlalchemy import func, select, text
 
 from app.core.database import async_session_maker
-from app.models import Channel, Conversation, Message, SenderType
+from app.models import Conversation, Message, SenderType
 from app.models.conversation import ConversationStatus
 from app.models.customer_pilot import PilotOutbound as Outbound, PilotRun as Run, PilotSession as Session, PilotTask as Task
 from app.models.order import Order
@@ -24,18 +24,13 @@ from app.services.customer_pilot_tasks import IST, OPEN, add_team_time, blocking
 
 log = structlog.get_logger(__name__)
 
-TEMPLATE = 'owed_digest_v1'
 LOCK_KEY = 7_310_202_611_03
-DIGEST_GAP = timedelta(hours=2)
 SILENT_DUE = timedelta(minutes=10)
 DEFERRAL_WINDOW = timedelta(hours=72)
 RECENT = timedelta(hours=23)
 QUIET = timedelta(minutes=5)
 DEFERRAL_TITLE = 'Mira told the customer the team will follow up'
 STAFF_HOLD_TITLE = 'Chat on staff hold'
-KIND_LABEL = {'callback': 'call requests', 'payment_review': 'payment checks', 'order_ready': 'paid orders',
-    'urgent_delivery': 'urgent deliveries', 'damage_loss': 'damage reports', 'design_review': 'design checks',
-    'other': 'questions'}
 # Tasks that are not work for the team: test-mode drafts and audit records.
 NOT_OWED = ('order_simulation', 'lead_review')
 
@@ -190,11 +185,11 @@ async def note_hold(db, session, *, kind, title, summary, due_in=None):
     return task
 
 
-# ---------------------------------------------------------------- the digest
+# ---------------------------------------------------------------- the alerts
 
 def conf(cfg):
-    """The digest mode. Unset or unrecognised is 'close': items still close on evidence, nothing is sent or logged.
-    Only an explicit mode 'off' stops the tick altogether; 'shadow' also logs the digest, 'live' sends it."""
+    """The alert mode. Unset or unrecognised is 'close': items still close on evidence, nothing is sent or logged.
+    Only an explicit mode 'off' stops the tick altogether; 'shadow' logs the alerts it would send, 'live' sends them."""
     c = (cfg or {}).get('owed_alerts')
     c = c if isinstance(c, dict) else {}
     return (c['mode'] if c.get('mode') in ('off', 'shadow', 'live') else 'close'), c
@@ -203,9 +198,6 @@ def conf(cfg):
 def in_hours(c, t):
     hours = team_hours({'owed_alerts': c})
     return hours[0] <= t.astimezone(IST).hour < hours[1]
-
-_backoff_until = None
-_shadow_logged_at = None
 
 
 async def owed_items(db):
@@ -216,40 +208,8 @@ async def owed_items(db):
         .order_by(Task.created_at)))
 
 
-async def digest(db, t):
-    """Counts and references only, never customer text. None when nothing is owed."""
-    rows = await owed_items(db)
-    if not rows:
-        return None
-    counts = {}
-    for task, _ in rows:
-        label = KIND_LABEL.get(task.kind, 'other items')
-        counts[label] = counts.get(label, 0) + 1
-    overdue = [task for task, _ in rows if task.due_at and task.due_at <= t]
-    oldest = []
-    for task, conversation_id in rows[:3]:
-        number = await db.scalar(select(Order.order_number).where(Order.conversation_id == conversation_id,
-            Order.order_number.is_not(None)).order_by(Order.created_at.desc()).limit(1))
-        hours = max(0, int((t - task.created_at).total_seconds() // 3600))
-        oldest.append(f"{number or 'ref ' + str(conversation_id)[:6]} ({hours}h)")
-    summary = ', '.join(f'{n} {label}' for label, n in sorted(counts.items(), key=lambda item: -item[1]))
-    return {'summary': summary, 'overdue': len(overdue), 'oldest': ', '.join(oldest),
-        'tasks': [task for task, _ in rows], 'overdue_tasks': overdue, 'total': len(rows)}
-
-
-async def send(db, cfg, c, report):
-    from app.integrations.whatsapp_client import whatsapp_client_for
-    from app.services.payment_approval import _digits, flat
-    to = '+' + _digits(c.get('phone'))
-    client = whatsapp_client_for(await db.get(Channel, UUID(cfg['channel_id'])))
-    values = [report['summary'], str(report['overdue']), report['oldest']]
-    result = await client.send_template_message(to, TEMPLATE, 'en', [
-        {'type': 'body', 'parameters': [{'type': 'text', 'text': flat(v)} for v in values]}])
-    return (((result or {}).get('messages') or [{}])[0]).get('id')
-
-
 async def tick(db):
-    """Close on evidence, then (shadow or live) report at most one digest per two hours. Never raises."""
+    """Close on evidence, then (shadow or live) alert each owner once per item. Never raises."""
     try:
         return await _tick(db)
     except Exception as exc:
@@ -262,7 +222,6 @@ async def tick(db):
 
 
 async def _tick(db):
-    global _backoff_until, _shadow_logged_at
     cfg = await pilot.config(db)
     mode, c = conf(cfg)
     if mode == 'off':
@@ -280,34 +239,9 @@ async def _tick(db):
     if not in_hours(c, t):
         await db.commit()
         return {**out, 'outside_hours': True}
-    last = await db.scalar(select(func.max(Task.notified_at)))
-    report = await digest(db, t)
-    if report is None or (last and t - last < DIGEST_GAP):
-        await db.commit()
-        return out
-    if mode == 'shadow':
-        if not _shadow_logged_at or t - _shadow_logged_at >= DIGEST_GAP:
-            _shadow_logged_at = t
-            log.info('owed_digest_shadow', total=report['total'], overdue=report['overdue'], summary=report['summary'])
-        await db.commit()
-        return {**out, 'shadow': report['total']}
-    if _backoff_until and t < _backoff_until:
-        await db.commit()
-        return {**out, 'backoff': True}
-    try:
-        provider_id = await send(db, cfg, c, report)
-    except Exception as exc:
-        _backoff_until = t + timedelta(minutes=10)
-        log.warning('owed_digest_send_failed', error_type=type(exc).__name__)
-        await db.commit()
-        return {**out, 'send_failed': True}
-    for task in report['tasks']:
-        task.notified_at = t
-    for task in report['overdue_tasks']:
-        task.escalated_at = task.escalated_at or t
-    log.info('owed_digest_sent', total=report['total'], overdue=report['overdue'], provider_id=bool(provider_id))
-    await db.commit()
-    return {**out, 'sent': True, 'total': report['total']}
+    await db.flush()  # autoflush is off: an item closed just now must not be read back as open
+    from app.services import customer_pilot_owed_alerts as alerts
+    return await alerts.run(db, cfg, c, mode, t, out)
 
 
 async def owed_tick_task(ctx):
