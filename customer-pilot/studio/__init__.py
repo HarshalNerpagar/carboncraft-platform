@@ -12,7 +12,7 @@ os.environ["MKL_NUM_THREADS"] = "3"
 DEFAULT_MODELS = "/usr/local/lib/carboncraft-pilot/studio-models"
 
 # The only codes that leave this package. The worker maps them to WorkerError codes one to one.
-CODES = ("design_source_low_res", "design_source_no_face", "design_studio_failed")
+CODES = ("design_source_low_res", "design_source_no_face", "design_source_group_photo", "design_studio_failed")
 
 
 class StudioError(Exception):

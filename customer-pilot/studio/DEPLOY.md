@@ -17,6 +17,8 @@ L=/usr/local/lib/carboncraft-pilot
 2. Then deploy this worker (section 2 to 6). With the flags off nothing changes for customers: no `render` field means `generated`.
 3. Then switch the `design_studio` flags on one at a time (`real_photo`, then `likeness_fallback`, then `failure_turn`).
 
+   **Rollback goes the other way (worker first, then backend), see the end of this note.**
+
 Pick a quiet minute for the restart (section 5): it interrupts a running design job, which the backend lease then retries.
 Check first: `journalctl -u carboncraft-pilot-design -n 5 --no-pager` and `ls /var/lib/carboncraft-pilot/design-work` (empty means idle).
 
@@ -71,7 +73,8 @@ for f in __init__.py __main__.py geometry.py photo.py cli.py MODELS.json require
 done
 $L/studio-venv/bin/python -m compileall -q $L/studio     # the sandbox cannot write .pyc later
 install -m 0644 -o root -g root $SRC/customer-pilot/design_worker.py $L/design_worker.py
-# worker.py and runtime_health.py are unchanged by this work; copy them only if your diff shows a change.
+install -m 0644 -o root -g root $SRC/customer-pilot/worker.py $L/worker.py   # adds the startup studio check
+# runtime_health.py is unchanged.
 ```
 
 `design_worker.py` finds `studio/` next to itself, so `$L/studio` is the package directory. `test_studio.py` stays in the repo.
@@ -87,7 +90,7 @@ Image.fromarray(skimage.data.astronaut()).resize((1024, 1024)).save('/var/lib/ca
 EOF
 echo '{"op":"photo","source_path":"/var/lib/carboncraft-pilot/studio-smoke/in.jpg","blank_path":"'$L'/design-assets/CC-BLANK-02.png","finish_id":"CC-BLANK-02","treatment":"colour","out_path":"/var/lib/carboncraft-pilot/studio-smoke/out.png"}' |
 systemd-run --wait --pipe --collect -q -p User=carboncraft-pilot -p ProtectSystem=strict -p ProtectHome=true -p PrivateTmp=true \
-  -p NoNewPrivileges=true -p MemoryMax=4G -p TasksMax=128 -p ReadWritePaths=/var/lib/carboncraft-pilot \
+  -p NoNewPrivileges=true -p MemoryMax=3G -p TasksMax=128 -p ReadWritePaths=/var/lib/carboncraft-pilot \
   -E HOME=/var/lib/carboncraft-pilot -E PYTHONPATH=$L -E STUDIO_MODELS=$L/studio-models -E NUMBA_CACHE_DIR=/var/lib/carboncraft-pilot/studio-cache \
   -p WorkingDirectory=$L $L/studio-venv/bin/python -m studio
 # expect one line {"ok":true,"report":{...,"master_intact":true,...}}
@@ -104,8 +107,8 @@ The in-repo unit already has them (`customer-pilot/carboncraft-pilot-design.serv
 |---|---|
 | `Environment=STUDIO_PYTHON=$L/studio-venv/bin/python` | studio subprocess interpreter |
 | `Environment=STUDIO_MODELS=$L/studio-models` | verified model directory |
-| `Environment=CUSTOMER_PILOT_DESIGN_SLOTS=2` | two claim loops (1 to 3; unset means 1 as today) |
-| `MemoryMax=1G` to `MemoryMax=4G` | see below |
+| `CUSTOMER_PILOT_DESIGN_SLOTS` | **left unset (1 slot) on purpose.** The slot code is in the worker (1 to 3), but two slots can race to deliver the same finished preview in the backend. Set it to 2 only after the backend has a delivery lease, and raise `MemoryMax` to 4G then |
+| `MemoryMax=1G` to `MemoryMax=3G` | see below |
 | `TasksMax=64` to `TasksMax=128` | each render runs about 11 threads, plus Codex |
 
 Memory, measured 2026-11-02 on this box (8 CPUs, `OMP_NUM_THREADS=3`):
@@ -118,8 +121,9 @@ Memory, measured 2026-11-02 on this box (8 CPUs, `OMP_NUM_THREADS=3`):
 | `MemoryMax=1G` | the render is OOM-killed, so `design_studio_failed` |
 
 A Codex image run plus its review has never reached 1 GB (`memory.events` for the unit shows `max 0`, `oom_kill 0` since 18 Oct),
-so with two slots the worst case is two studio renders at once, 2 x 1.55 GB, plus the worker and some page cache. **Recommended
-`MemoryMax=4G`** (about 0.8 GB headroom). With three slots use 6G. The host has 24 GB with about 14 GB available.
+so with one slot the worst case is one studio render (1.55 GB) plus the worker, and the Codex photo check only starts after the
+render has exited. **Recommended `MemoryMax=3G`.** With two slots (future) the worst case is two renders at once, 2 x 1.55 GB, so
+use 4G; with three slots 6G. The host has 24 GB with about 14 GB available.
 
 ```bash
 diff -u /etc/systemd/system/carboncraft-pilot-design.service $SRC/customer-pilot/carboncraft-pilot-design.service   # review
@@ -128,28 +132,43 @@ systemctl daemon-reload
 systemctl restart carboncraft-pilot-design
 sleep 5; systemctl is-active carboncraft-pilot-design
 systemctl show carboncraft-pilot-design -p MemoryMax -p TasksMax -p Environment | tr ' ' '\n' | grep -E "STUDIO|SLOTS|Max"
-journalctl -u carboncraft-pilot-design -n 10 --no-pager     # expect {"event": "design_slots", "slots": 2}
+journalctl -u carboncraft-pilot-design -n 10 --no-pager     # expect configuration_valid and NO studio_unavailable line
 ```
+
+### Startup check
+
+`worker.py --check` (the unit's `ExecStartPre`) now looks at the studio when `STUDIO_PYTHON` is set: interpreter present, `studio/`
+package present, model files present and matching `MODELS.json`. A problem logs `{"event": "studio_unavailable", "reason": ...}`
+once per start (`python_missing`, `package_missing`, `model_missing`, `model_hash_mismatch`, `check_failed`) and never stops the
+service: generated jobs keep running and real-photo jobs fail as `design_studio_failed`.
 
 ## 6. After the restart
 
 - With `design_studio.real_photo` off nothing should look different. Watch one normal generated preview complete.
 - Turn the flag on, send a test photo order from a staff phone, and look for `design_inference_completed` with `image_count: 0`
   and a `design-previews/<job>/attempt-N/provenance.json` with `"render": "real_photo_..."`.
+- After each real-photo render one narrow Codex check (effort low, 75 s) looks for leftover UI/sticker/text, a cut face, a non-person or
+  a partly included second person. It never judges likeness. A reject is `design_photo_unsuitable` (no retry). If the check cannot
+  run (timeout, Codex error, usage limit) the render is still delivered and `render_report.reviewed` is `false`.
+- `render_report.reference_index` is the 0-based position, in the order the backend sent them, of the reference that was used.
 - A failed attempt leaves `failure.json` (mode 0600) next to the missing preview: error code, event types, redacted stderr tail.
 - Watch `memory.current` of the unit for a day: `cat /sys/fs/cgroup/system.slice/carboncraft-pilot-design.service/memory.current`.
 
 ## Rollback
+
+**Order: worker first (back to the old file), then the backend.** A rolled-back backend answers 422 to the new worker's
+`face_changed` and `render_report`, which loses finished previews, so the old worker must be running before the old backend is.
 
 1. Turn the flags off first (`design_studio` in `system_settings.customer_pilot`): new jobs become `generated` again.
 2. Restore the worker and the unit:
    ```bash
    B=<the backup directory from section 1>
    install -m 0644 -o root -g root $B/design_worker.py $L/design_worker.py
+   install -m 0644 -o root -g root $B/worker.py $L/worker.py
    install -m 0644 -o root -g root $B/carboncraft-pilot-design.service /etc/systemd/system/carboncraft-pilot-design.service
    systemctl daemon-reload && systemctl restart carboncraft-pilot-design
    ```
-3. Only after that, if the backend must also go back, roll it back. The old worker never sends the new fields; the new worker
-   must never run against the old backend (section 0).
+3. Check one normal generated preview completes with the old worker, and only then roll the backend back. The old worker never
+   sends the new fields; the new worker must never run against the old backend (section 0).
 4. `$L/studio`, `$L/studio-venv` and `$L/studio-models` can stay; the old worker ignores them. To remove: `rm -rf` those three.
    A real-photo job already queued and picked up by the old worker is simply drawn by Codex from its brief.

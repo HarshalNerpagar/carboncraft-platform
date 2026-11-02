@@ -483,6 +483,72 @@ class WorkerTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+class StudioCheckTests(unittest.TestCase):
+    """Startup check of the real-photo lane: informative, never fatal."""
+
+    def layout(self, root, hash_ok=True, python=True):
+        models = Path(root) / "models"
+        models.mkdir()
+        (models / "u2net_human_seg.onnx").write_bytes(b"weights")
+        digest = __import__("hashlib").sha256(b"weights").hexdigest() if hash_ok else "0" * 64
+        studio = Path(worker.__file__).resolve().parent / "studio"
+        manifest = json.dumps({"models": [{"file": "u2net_human_seg.onnx", "sha256": digest}]})
+        interpreter = Path(root) / "python"
+        if python:
+            interpreter.write_text("#!/bin/sh\n")
+            interpreter.chmod(0o755)
+        return models, interpreter, studio, manifest
+
+    def run_check(self, env, manifest=None, studio_exists=True):
+        original = Path.read_bytes
+        real_is_file = Path.is_file
+
+        def fake_read(path):
+            if path.name == "MODELS.json" and manifest is not None:
+                return manifest.encode()
+            return original(path)
+
+        def fake_is_file(path):
+            if path.name == "__init__.py" and path.parent.name == "studio":
+                return studio_exists
+            return real_is_file(path)
+        with patch.dict(os.environ, env, clear=False), patch.object(Path, "read_bytes", fake_read), \
+             patch.object(Path, "is_file", fake_is_file), patch.object(worker, "log") as log:
+            result = worker.studio_check()
+        return result, [c.args + (c.kwargs,) for c in log.call_args_list]
+
+    def test_not_configured_is_silent(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("STUDIO_PYTHON", None)
+            with patch.object(worker, "log") as log:
+                self.assertTrue(worker.studio_check())
+            log.assert_not_called()
+
+    def test_healthy_studio_is_silent(self):
+        with tempfile.TemporaryDirectory() as root:
+            models, python, _, manifest = self.layout(root)
+            result, logs = self.run_check({"STUDIO_PYTHON": str(python), "STUDIO_MODELS": str(models)}, manifest)
+        self.assertTrue(result)
+        self.assertEqual(logs, [])
+
+    def test_each_problem_is_logged_once_as_studio_unavailable_and_never_raises(self):
+        with tempfile.TemporaryDirectory() as root:
+            models, python, _, manifest = self.layout(root)
+            bad_manifest = self.layout(tempfile.mkdtemp(dir=root), hash_ok=False)[3]
+            cases = {
+                "python_missing": ({"STUDIO_PYTHON": str(Path(root) / "nope"), "STUDIO_MODELS": str(models)}, manifest, True),
+                "package_missing": ({"STUDIO_PYTHON": str(python), "STUDIO_MODELS": str(models)}, manifest, False),
+                "model_missing": ({"STUDIO_PYTHON": str(python), "STUDIO_MODELS": str(Path(root) / "empty")}, manifest, True),
+                "model_hash_mismatch": ({"STUDIO_PYTHON": str(python), "STUDIO_MODELS": str(models)}, bad_manifest, True),
+                "check_failed": ({"STUDIO_PYTHON": str(python), "STUDIO_MODELS": str(models)}, "not json", True),
+            }
+            for reason, (env, man, exists) in cases.items():
+                with self.subTest(reason=reason):
+                    result, logs = self.run_check(env, man, exists)
+                    self.assertFalse(result)
+                    self.assertEqual(logs, [("studio_unavailable", {"reason": reason})])
+
+
 class ImageInputTests(unittest.TestCase):
     setUp = WorkerTests.setUp
     fake_process = WorkerTests.fake_process

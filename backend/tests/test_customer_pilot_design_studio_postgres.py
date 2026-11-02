@@ -54,7 +54,7 @@ async def image_message(cid, tmp_path, monkeypatch):
         return message.id
 
 
-async def start(pilot, tmp_path, monkeypatch, *, studio=None, photo=True, render='generated', brief=BRIEF, owner=False):
+async def start(pilot, tmp_path, monkeypatch, *, studio=None, photo=True, photos=1, render='generated', brief=BRIEF, owner=False):
     """A chat where Mira has acknowledged a design request and the worker has claimed attempt 1."""
     monkeypatch.setattr(designs, 'UPLOADS', tmp_path)
     monkeypatch.setattr(media, 'UPLOADS', tmp_path)
@@ -64,7 +64,7 @@ async def start(pilot, tmp_path, monkeypatch, *, studio=None, photo=True, render
     if owner:
         pilot.cfg['owner_brain'] = dict(OWNER)
     cid = await pilot.conversation()
-    refs = [str(await image_message(cid, tmp_path, monkeypatch))] if photo else []
+    refs = [str(await image_message(cid, tmp_path, monkeypatch)) for _ in range(photos if photo else 0)]
     await pilot.incoming(cid, 'Please put my photo on a card')
     source = await pilot.claim()
     request = {'brief': brief, 'finish_id': 'CC-BLANK-01', 'reference_message_ids': refs, 'render': render}
@@ -114,44 +114,96 @@ async def turns(cid, marker='_design_failure_turn'):
 
 # ---- B1: the render field ---------------------------------------------------------------------------------
 
-def test_render_is_required_in_the_model_schema_and_defaults_for_old_jobs():
-    schema = PilotProposal.model_json_schema()['$defs']['DesignRequest']
-    assert 'render' in schema['required'] and 'default' not in schema['properties']['render']
-    assert schema['properties']['render']['enum'] == ['generated', 'real_photo_laser', 'real_photo_colour']
+def test_render_is_required_in_the_studio_schema_and_absent_without_it():
+    on = designs.proposal_schema({'design_studio': {'real_photo': True}})['$defs']['DesignRequest']
+    assert 'render' in on['required'] and 'default' not in on['properties']['render']
+    assert on['properties']['render']['enum'] == ['generated', 'real_photo_laser', 'real_photo_colour']
+    for cfg in ({}, {'design_studio': {'real_photo': False, 'failure_turn': True}}):
+        off = designs.proposal_schema(cfg)['$defs']['DesignRequest']
+        assert 'render' not in off['properties'] and 'render' not in off['required']
+        assert set(off['required']) == set(off['properties'])
     old = {'brief': BRIEF, 'finish_id': 'CC-BLANK-01'}
     assert DesignRequest.model_validate(old).render == 'generated'
     assert PrivateDesignRequest.model_validate(old).render == 'generated'
 
 
-def test_real_photo_needs_exactly_one_photo_and_nothing_else():
+def test_private_real_photo_is_one_photo_and_nothing_else():
     one, other = str(uuid4()), str(uuid4())
     base = {'brief': BRIEF, 'finish_id': 'CC-BLANK-01', 'render': 'real_photo_laser'}
-    assert DesignRequest.model_validate({**base, 'reference_message_ids': [one]}).render == 'real_photo_laser'
-    for refs in ([], [one, other]):
-        with pytest.raises(ValidationError):
-            DesignRequest.model_validate({**base, 'reference_message_ids': refs})
+    assert DesignRequest.model_validate({**base, 'reference_message_ids': [one, other]}).render == 'real_photo_laser'  # checked after the flag
     private = {**base, 'reference_message_ids': [one]}
     assert PrivateDesignRequest.model_validate(private).render == 'real_photo_laser'
-    with pytest.raises(ValidationError):
-        PrivateDesignRequest.model_validate({**private, 'reference_preview_ids': [str(uuid4())]})
-    with pytest.raises(ValidationError):
-        PrivateDesignRequest.model_validate({**private, 'output_kind': 'engraving_artwork'})
+    for bad in ({'reference_message_ids': []}, {'reference_message_ids': [one, other]}, {'reference_preview_ids': [str(uuid4())]},
+                {'output_kind': 'engraving_artwork'}):
+        with pytest.raises(ValidationError):
+            PrivateDesignRequest.model_validate({**private, **bad})
     with pytest.raises(ValidationError):
         DesignRequest.model_validate({**private, 'render': 'real_photo_neon'})
+
+
+# What the studio-free code looked like at ed80213: hashes of its policy text, schemas and developer messages. With every
+# design_studio flag off the live code must reproduce them exactly. (The two developer hashes cover the approved facts too:
+# regenerate them with the facts if those change.)
+ED80213 = {
+    'system_prompt': 'd100ecd02247cac01fe4d35bd6494d39b1ba17efee6c084ba289d20629bba395',
+    'owner_policy': 'df7920989cbf44066a186b2f83417e9269d34bc9a95ef41e4cb824d078fd24dd',
+    'situational': '38e86eb3fb3bfa2c6cf3655fc29bb3727b2bf9c679ee3bc323614d0af1e0ed7d',
+    'schema': '9c5f2d25eb339abad6583ad9a42bd2b90c0a9ddd8d8938cf95f1a681c7c9aeaf',
+    'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
+    'base_developer': 'f8646c76b88982222bcea8a9d20d72da60e60ead80da38a8ae84d3392d4186f1',
+    'owner_developer': 'e1740e86bb52bf8e818dcc2632c9e2b4b712b2c5bf1087d0a020f661213923bb'}
+
+
+def _hash(value):
+    import hashlib
+    return hashlib.sha256((value if isinstance(value, str) else json.dumps(value, sort_keys=True)).encode()).hexdigest()
+
+
+def test_with_every_flag_off_the_prompts_and_schemas_are_exactly_what_they_were():
+    from app.services.customer_pilot_collaboration import PrivateReply
+    from app.services.customer_pilot_prompt import CONTEXT_MARKER, inference_payload
+    from app.services import customer_pilot_brain
+    assert _hash(live.SYSTEM_PROMPT) == ED80213['system_prompt'] and _hash(live.OWNER_POLICY) == ED80213['owner_policy']
+    assert _hash(live.OWNER_SITUATIONAL) == ED80213['situational']
+    assert _hash(designs.proposal_schema({})) == ED80213['schema']
+    assert _hash(PrivateReply.model_json_schema()) == ED80213['private_schema']
+    for cfg in ({}, {'design_studio': {}}, {'design_studio': {'real_photo': False, 'likeness_fallback': False, 'failure_turn': False}}):
+        assert live.studio_policy(live.SYSTEM_PROMPT, cfg, False) == live.SYSTEM_PROMPT
+        assert live.studio_policy(live.OWNER_POLICY, cfg, False) == live.OWNER_POLICY
+    ctx = json.dumps({'business_memory': live.business_memory(), 'conversation': []})
+    base = inference_payload(live.SYSTEM_PROMPT + '\n' + CONTEXT_MARKER + ctx, [], {'type': 'object'}, 'm')
+    octx = json.dumps({'business_memory': customer_pilot_brain.adapt_business(live.business_memory()), 'conversation': [],
+        'approved_catalogue': [], '_owner_control': {'effort': 'high', 'timeout': 90}})
+    owner = inference_payload(live.OWNER_POLICY + '\n' + CONTEXT_MARKER + octx, [], {'type': 'object'}, 'm')
+    assert _hash(base['developer_instructions']) == ED80213['base_developer']
+    assert _hash(owner['developer_instructions']) == ED80213['owner_developer']
+
+
+def test_with_the_real_photo_flag_on_both_policies_carry_the_render_rules_and_nothing_else_moves():
+    on = {'design_studio': {'real_photo': True}}
+    assert live.studio_policy(live.SYSTEM_PROMPT, on, False) == live.SYSTEM_PROMPT + live.RENDER_RULES
+    assert live.studio_policy(live.OWNER_POLICY, on, False) == live.OWNER_POLICY + live.RENDER_RULES
+    assert live.studio_policy(live.SYSTEM_PROMPT, on, True) == live.SYSTEM_PROMPT      # the staff panel never gets it
+    assert 'team' in live.RENDER_RULES and 'Never say the team has' in live.RENDER_RULES
 
 
 @needs_db
 @asyncio_mark
 async def test_flag_off_rewrites_real_photo_to_generated_before_enqueue(pilot, tmp_path, monkeypatch):
     cid, source, claimed = await start(pilot, tmp_path, monkeypatch, studio=None, render='real_photo_laser')
-    assert claimed['render'] == 'generated' and len(claimed['references']) == 1
+    assert 'render' not in claimed and len(claimed['references']) == 1       # today's claim: the worker draws
     async with async_session_maker() as db:
         saved = await db.get(Run, UUID(source['id']))
         assert saved.proposal['design_request']['render'] == 'generated'
     # An explicit false is the same as absent.
     pilot.cfg['design_studio'] = {'real_photo': False}
     cid, source, claimed = await start(pilot, tmp_path, monkeypatch, studio={'real_photo': False}, render='real_photo_colour')
-    assert claimed['render'] == 'generated'
+    assert 'render' not in claimed
+    # Nothing is refused with the flag off, not even a real-photo ask with no photo: it is simply drawn.
+    cid, source, claimed = await start(pilot, tmp_path, monkeypatch, studio=None, photo=False, render='real_photo_laser')
+    assert 'render' not in claimed and claimed['references'] == []
+    async with async_session_maker() as db:
+        assert (await db.get(Run, UUID(source['id']))).proposal['design_request']['render'] == 'generated'
 
 
 @needs_db
@@ -170,8 +222,7 @@ async def test_flag_on_real_photo_is_claimed_with_its_one_photo(pilot, tmp_path,
 async def test_flag_off_keeps_todays_claim_and_context_shapes(pilot, tmp_path, monkeypatch):
     cid, source, claimed = await start(pilot, tmp_path, monkeypatch)
     assert set(claimed) == {'id', 'lease_token', 'brief', 'finish_id', 'model', 'references', 'attempt', 'mockup_layout',
-        'output_kind', 'repair_feedback', 'render'}
-    assert claimed['render'] == 'generated'
+        'output_kind', 'repair_feedback'}                                          # exactly today's claim: no render, no flag
     await pilot.incoming(cid, 'Is it ready?')
     job = await pilot.claim()
     data = context_of(job)
@@ -236,7 +287,7 @@ async def test_no_escalation_when_it_should_not_happen(pilot, tmp_path, monkeypa
     assert (await reject(first, issues=issues, face=face))['status'] == 'retry_queued'
     await skip_wait(source['id'])
     second = await claim_now()
-    assert (second['render'], second['attempt']) == ('generated', 2)               # today's ordinary retry
+    assert (second.get('render', 'generated'), second['attempt']) == ('generated', 2)   # today's ordinary retry
     assert second['repair_feedback'] == issues
 
 
@@ -298,10 +349,92 @@ async def test_a_real_photo_review_never_fails_a_job_and_the_report_is_kept(pilo
 async def test_the_real_photo_arrives_with_its_own_caption(pilot, tmp_path, monkeypatch):
     cid, source, claimed = await start(pilot, tmp_path, monkeypatch, studio={'real_photo': True}, render='real_photo_laser')
     async with async_session_maker() as db:
-        await designs.complete(db, UUID(claimed['id']), claimed['lease_token'], png())
+        await designs.complete(db, UUID(claimed['id']), claimed['lease_token'], png(),
+            render_report={'render': 'real_photo_laser', 'faces': 1})
+    pilot.cfg['design_studio'] = {}                                               # the caption follows the report, not the flags
+    async with async_session_maker() as db:
         await designs.claim(db)
     caption = [m for m in pilot.sent if m['type'] == 'image'][-1]['image']['caption']
     assert 'Your photo on the card' in caption and 'Generated concept' not in caption
+
+
+@needs_db
+@asyncio_mark
+async def test_a_real_photo_picture_without_the_studios_report_is_a_failure_not_a_delivery(pilot, tmp_path, monkeypatch):
+    cid, source, claimed = await start(pilot, tmp_path, monkeypatch, studio={'real_photo': True}, render='real_photo_laser')
+    async with async_session_maker() as db:
+        out = await designs.complete(db, UUID(claimed['id']), claimed['lease_token'], png())
+    assert out == {'status': 'retry_queued'} and (await job_row(claimed['id'])).error == 'design_studio_failed'
+    await skip_wait(source['id'])
+    again = await claim_now()
+    async with async_session_maker() as db:
+        out = await designs.complete(db, UUID(again['id']), again['lease_token'], png())
+    assert out == {'status': 'failed'} and not [m for m in pilot.sent if m['type'] == 'image']
+    # A drawn picture needs no report.
+    cid, source, drawn = await start(pilot, tmp_path, monkeypatch, studio={'real_photo': True})
+    async with async_session_maker() as db:
+        assert (await designs.complete(db, UUID(drawn['id']), drawn['lease_token'], png())) == {'status': 'ready'}
+
+
+@needs_db
+@asyncio_mark
+async def test_the_studio_gets_every_photo_in_order_and_is_told_about_the_fallback(pilot, tmp_path, monkeypatch):
+    cid, source, first = await start(pilot, tmp_path, monkeypatch, studio={'likeness_fallback': True}, photos=3)
+    assert first['likeness_fallback'] is True and first['render'] == 'generated' and len(first['references']) == 3
+    await reject(first, issues=['Face changed'], face=True)
+    second = await claim_now()
+    assert second['render'] == 'real_photo_laser'
+    assert [r['source_id'] for r in second['references']] == [r['source_id'] for r in first['references']]
+
+
+@needs_db
+@asyncio_mark
+@pytest.mark.parametrize('code', ['design_source_low_res', 'design_source_no_face', 'design_source_group_photo', 'design_photo_unsuitable'])
+async def test_source_problems_do_not_retry_and_do_not_offer_the_same_photo_again(pilot, tmp_path, monkeypatch, code):
+    cid, source, claimed = await failed_chat(pilot, tmp_path, monkeypatch, code=code)
+    await claim_now()
+    (turn,) = await turns(cid)
+    monkeypatch.setattr(live, 'now', lambda: turn.created_at + timedelta(seconds=30))
+    item = context_of(await pilot.claim())['design_previews'][0]
+    assert item['error'] == code and item['meaning'] == designs.MEANINGS[code] and item['real_photo_available'] is False
+
+
+@needs_db
+@asyncio_mark
+@pytest.mark.parametrize('photos', [0, 2])
+async def test_real_photo_with_the_wrong_number_of_photos_is_refused_with_feedback(pilot, tmp_path, monkeypatch, photos):
+    monkeypatch.setattr(designs, 'UPLOADS', tmp_path)
+    pilot.cfg.update(design_generation_enabled=True, design_studio={'real_photo': True})
+    cid = await pilot.conversation()
+    refs = [str(await image_message(cid, tmp_path, monkeypatch)) for _ in range(photos)]
+    await pilot.incoming(cid, 'Put my photo on a card')
+    job = await pilot.claim()
+    request = {'brief': BRIEF, 'finish_id': 'CC-BLANK-01', 'reference_message_ids': refs, 'render': 'real_photo_laser'}
+    out = await pilot.complete(job, proposal(reply='Aapki apni photo card par laga deti hoon.', design_request=request))
+    assert out['status'] == 'retry_queued'                                           # refused, and nothing was promised
+    assert not pilot.sent
+    now = live.now()
+    monkeypatch.setattr(live, 'now', lambda: now + timedelta(seconds=60))
+    retry = await pilot.claim()
+    assert 'real_photo_needs_one_photo' in retry['prompt'] and 'exactly one customer photo' in retry['prompt']
+
+
+@needs_db
+@asyncio_mark
+async def test_the_staff_panel_prompt_never_carries_the_turn_instruction(pilot, tmp_path, monkeypatch):
+    from app.services.customer_pilot_prompt import CONTEXT_MARKER
+    cid, source, claimed = await failed_chat(pilot, tmp_path, monkeypatch)
+    await claim_now()
+    (turn,) = await turns(cid)
+    async with async_session_maker() as db:
+        session = await db.get(Session, turn.session_id)
+        staff_prompt, _ = await live.prompt_for(db, session, include_images=True, read_only=True)
+        customer_prompt, _ = await live.prompt_for(db, session, include_images=True)
+    policy, raw = staff_prompt.split(CONTEXT_MARKER, 1)
+    data = json.loads(raw)                                                           # parses, as collaboration needs
+    assert 'THIS TURN' not in staff_prompt and 'design_failure_turn' not in data and live.RENDER_RULES not in policy
+    assert customer_prompt.endswith('\nTHIS TURN:\n' + brain.FAILURE_TURN) and live.RENDER_RULES in customer_prompt
+
 
 
 def test_the_task_does_not_promise_the_team_when_the_failure_turn_is_on():
@@ -335,7 +468,14 @@ async def test_staff_design_claim_carries_the_render(pilot, tmp_path, monkeypatc
     await requested(pilot)
     async with async_session_maker() as db:
         job = await staff_designs.claim(db)
-    assert job['job_kind'] == 'staff_design' and job['render'] == 'generated'
+    assert job['job_kind'] == 'staff_design' and 'render' not in job              # flags off: today's staff claim
+    async with async_session_maker() as db:
+        row = await db.get(staff_designs.Entry, UUID(job['id']))
+        row.status, row.lease_token = 'queued', None
+        await db.commit()
+    pilot.cfg['design_studio'] = {'real_photo': True}
+    async with async_session_maker() as db:
+        assert (await staff_designs.claim(db))['render'] == 'generated'
     request = PrivateDesignRequest.model_validate({'brief': BRIEF, 'finish_id': 'CC-BLANK-01', 'render': 'real_photo_laser',
         'reference_message_ids': [str(uuid4())]})
     assert designs.without_unavailable_photo_render({}, request).render == 'generated'
@@ -607,8 +747,9 @@ async def test_the_desk_task_does_not_say_the_team_has_it(pilot, tmp_path, monke
 
 
 def test_the_colour_rule_reads_briefs_not_finishes():
+    assert not designs.face_changed({'issues': ['The brand identity in the logo is unclear']})
     assert designs.wants_colour('UV printed photo') and designs.wants_colour('in natural colours')
     assert not designs.wants_colour('engraved portrait on black and gold card')
     assert not designs.wants_colour('')
-    assert designs.face_changed({'issues': ['Identity differs']}) and not designs.face_changed({'issues': ['Text is blurry']})
+    assert designs.face_changed({'issues': ['Hairstyle differs']}) and not designs.face_changed({'issues': ['Text is blurry']})
     assert designs.face_changed({'issues': [], 'face_changed': True}) and not designs.face_changed({'issues': ['face'], 'face_changed': False})

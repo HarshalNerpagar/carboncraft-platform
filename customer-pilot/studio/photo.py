@@ -28,6 +28,9 @@ TREATMENTS = {"laser": "engraved", "colour": "uv_colour"}
 MODEL_FILES = ("face_detection_yunet_2023mar.onnx", "u2net_human_seg.onnx")
 MAX_PNG_BYTES = 4_800_000          # stays under the worker's 5 MB archive/transport bound
 MIN_CHANGED_PX = 5000              # a render that drew (almost) nothing is a failure, not a preview
+FACE_FRAC, MAX_UP = 0.40, 3.0      # face height as a share of the card, and the largest allowed upscale
+FACE_ON_PERSON = 0.35              # mean person-matte inside a face box; a "face" on a card, logo or artwork has none
+GROUP_RATIO = 0.60                 # a second face this tall (relative to the largest) makes it a group photo
 
 _HASHED = {}
 
@@ -224,7 +227,7 @@ def clean_edge(rgb, alpha, notes, width=None, pull=None):
 
 
 # ---------------------------------------------------------------- framing
-def frame_source(blank, rgb, alpha, face, face_frac=0.40, max_up=3.0, face_cx=0.68, top_margin=40):
+def frame_source(blank, rgb, alpha, face, face_frac=FACE_FRAC, max_up=MAX_UP, face_cx=0.68, top_margin=40):
     """Return canvas-aligned rgb, alpha, edge-fade, framing report. Everything in blank (full image) coordinates."""
     H, W = blank.H, blank.W
     h, w = rgb.shape[:2]
@@ -376,26 +379,88 @@ def render_photo(source_bytes, blank_path, finish_id, treatment, **opts):
         raise StudioError("design_studio_failed") from None
 
 
-def _render(source_bytes, blank_path, finish_id, treatment, **opts):
-    t0 = time.time()
-    if treatment not in TREATMENTS or finish_id not in FINISHES or not isinstance(source_bytes, (bytes, bytearray)):
-        raise StudioError("design_studio_failed")
-    directory = verify_models()
+def _distinct(faces):
+    """Drop detections that sit mostly on top of a stronger one: two real people's faces do not overlap like that."""
+    kept = []
+    for f in faces:                                   # already ordered strongest first
+        area = f["w"] * f["h"]
+        same = False
+        for k in kept:
+            ix = min(f["x"] + f["w"], k["x"] + k["w"]) - max(f["x"], k["x"])
+            iy = min(f["y"] + f["h"], k["y"] + k["h"]) - max(f["y"], k["y"])
+            if ix > 0 and iy > 0 and ix * iy > 0.25 * min(area, k["w"] * k["h"]):
+                same = True
+                break
+        if not same:
+            kept.append(f)
+    return kept
+
+
+def analyse(models, source, cardh):
+    """Look at one reference. Returns a dict with status ok | group | low_res | no_face (+ arrays when ok)."""
     notes = []
-    blank = Blank(blank_path, finish_id)
-    models = get_models(directory)
-    rgb = load_source(bytes(source_bytes))
+    try:
+        rgb = load_source(source)
+    except StudioError as error:
+        return dict(status="low_res" if error.code == "design_source_low_res" else "no_face")
     src_size = [int(rgb.shape[1]), int(rgb.shape[0])]
     rgb = strip_overlays(rgb, notes)
     faces = models.faces(rgb)
     if not faces:
-        raise StudioError("design_source_no_face")
-    face = faces[0]
-    if len(faces) > 1:
-        notes.append("multiple_faces")
+        return dict(status="no_face")
     alpha0 = models.matte(rgb)
     if float((alpha0 > 0.5).mean()) < 0.01:
+        return dict(status="no_face")
+    H, W = alpha0.shape
+    valid = []
+    for f in faces:
+        x0, y0 = int(max(f["x"], 0)), int(max(f["y"], 0))
+        x1, y1 = int(min(f["x"] + f["w"], W)), int(min(f["y"] + f["h"], H))
+        if x1 > x0 and y1 > y0 and float(alpha0[y0:y1, x0:x1].mean()) >= FACE_ON_PERSON:
+            valid.append(f)
+    if not valid:
+        return dict(status="no_face")
+    valid = _distinct(valid)
+    face = valid[0]
+    tallest = max(f["h"] for f in valid)
+    if len(valid) > 1 and sorted((f["h"] for f in valid), reverse=True)[1] >= GROUP_RATIO * tallest:
+        return dict(status="group", faces=len(valid))
+    if len(valid) > 1:
+        notes.append("other_faces_small")
+    if FACE_FRAC * cardh / face["h"] > MAX_UP:
+        return dict(status="low_res", faces=len(valid))
+    return dict(status="ok", rgb=rgb, alpha0=alpha0, face=face, faces=len(valid), notes=notes, src_size=src_size)
+
+
+# a group photo is the most useful thing to tell the customer, then a too-small face, then no face
+_WORST = {"group": "design_source_group_photo", "low_res": "design_source_low_res", "no_face": "design_source_no_face"}
+
+
+def _render(source_bytes, blank_path, finish_id, treatment, **opts):
+    t0 = time.time()
+    sources = [source_bytes] if isinstance(source_bytes, (bytes, bytearray)) else list(source_bytes)
+    if (treatment not in TREATMENTS or finish_id not in FINISHES or not 1 <= len(sources) <= 3
+            or any(not isinstance(b, (bytes, bytearray)) for b in sources)):
+        raise StudioError("design_studio_failed")
+    directory = verify_models()
+    blank = Blank(blank_path, finish_id)
+    models = get_models(directory)
+    cardh = blank.card_box[3] - blank.card_box[1]
+    chosen, index, seen = None, 0, []
+    for index, raw in enumerate(sources):          # in the order given: the first clean single-person photo wins
+        found = analyse(models, bytes(raw), cardh)
+        if found["status"] == "ok":
+            chosen = found
+            break
+        seen.append(found["status"])
+    if chosen is None:
+        for status in ("group", "low_res", "no_face"):
+            if status in seen:
+                raise StudioError(_WORST[status])
         raise StudioError("design_source_no_face")
+    notes = chosen["notes"]
+    rgb, alpha0, face = chosen["rgb"], chosen["alpha0"], chosen["face"]
+    src_size = chosen["src_size"]
     alpha = refine_matte(alpha0, rgb, face, **({"shrink": opts["shrink"]} if "shrink" in opts else {}))
     if opts.get("clean_edge", True):
         rgb, alpha = clean_edge(rgb, alpha, notes)
@@ -421,7 +486,7 @@ def _render(source_bytes, blank_path, finish_id, treatment, **opts):
             and check["bevel_and_outside_identical"]) or check["changed_px"] < MIN_CHANGED_PX or len(png) > MAX_PNG_BYTES:
         raise StudioError("design_studio_failed")
     report = dict(
-        treatment=treatment, finish_id=finish_id, faces=len(faces), face_px=int(face["h"]), face_score=round(float(face["score"]), 3),
+        treatment=treatment, finish_id=finish_id, reference_index=index, faces=chosen["faces"], face_px=int(face["h"]), face_score=round(float(face["score"]), 3),
         upscale=round(rep["scale"], 3), wanted_upscale=round(rep["wanted_scale"], 3), low_res=False,
         source_w=src_size[0], source_h=src_size[1], changed_px=check["changed_px"], master_intact=True,
         notes=",".join(notes), seconds=round(time.time() - t0, 2), png_sha256=hashlib.sha256(png).hexdigest())

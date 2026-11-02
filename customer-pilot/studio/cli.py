@@ -14,10 +14,11 @@ import tempfile
 from . import StudioError
 
 MAX_SOURCE_BYTES = 8_000_000
-KEYS = {"op", "source_path", "blank_path", "finish_id", "treatment", "out_path"}
+KEYS = {"op", "blank_path", "finish_id", "treatment", "out_path"}
 
 
 def _request():
+    """`source_path` (one reference) or `source_paths` (up to three, in order: the first clean single-person photo wins)."""
     raw = sys.stdin.buffer.read(65_537)
     if len(raw) > 65_536:
         raise StudioError("design_studio_failed")
@@ -25,9 +26,16 @@ def _request():
         req = json.loads(raw)
     except ValueError:
         raise StudioError("design_studio_failed") from None
-    if (not isinstance(req, dict) or set(req) != KEYS or req["op"] != "photo"
+    if not isinstance(req, dict) or req.get("op") != "photo":
+        raise StudioError("design_studio_failed")
+    single, many = "source_path" in req, "source_paths" in req
+    if single == many or set(req) != KEYS | {"source_path" if single else "source_paths"}:
+        raise StudioError("design_studio_failed")
+    paths = [req["source_path"]] if single else req["source_paths"]
+    if (not isinstance(paths, list) or not 1 <= len(paths) <= 3 or any(not isinstance(p, str) or not p for p in paths)
             or any(not isinstance(req[k], str) or not req[k] for k in KEYS)):
         raise StudioError("design_studio_failed")
+    req["paths"] = paths
     return req
 
 
@@ -60,11 +68,14 @@ def main():
             req = _request()
             from . import photo
             photo.block_network()
-            with open(req["source_path"], "rb") as handle:
-                source = handle.read(MAX_SOURCE_BYTES + 1)
-            if not 0 < len(source) <= MAX_SOURCE_BYTES:
-                raise StudioError("design_studio_failed")
-            png, report = photo.render_photo(source, req["blank_path"], req["finish_id"], req["treatment"])
+            sources = []
+            for path in req["paths"]:
+                with open(path, "rb") as handle:
+                    data = handle.read(MAX_SOURCE_BYTES + 1)
+                if not 0 < len(data) <= MAX_SOURCE_BYTES:
+                    raise StudioError("design_studio_failed")
+                sources.append(data)
+            png, report = photo.render_photo(sources, req["blank_path"], req["finish_id"], req["treatment"])
             _write_atomic(req["out_path"], png)
             line = {"ok": True, "report": report}
         except StudioError as error:

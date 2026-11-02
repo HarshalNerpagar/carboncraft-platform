@@ -217,6 +217,7 @@ INSTRUCTIONS = {
     'turn_completion_with_reply': 'A reply and turn_completion cannot be combined. Write the reply and set turn_completion=null.',
     'unknown_design': 'Use only design ids from the supplied catalogue, or no design.',
     'quote_or_trusted_reply_value': 'Use only the trusted price placeholders and a valid quote, or no quote.',
+    'real_photo_needs_one_photo': 'A real-photo render needs exactly one customer photo in reference_message_ids. Otherwise use render generated and do not promise their own photo.',
     'failure_turn_needs_reply': 'The preview failed and the customer is waiting. Write a short reply that says plainly what happened and the next step.',
     'design_generation_unavailable': 'Do not request a design preview now. Answer in text.',
     'design_reference_invalid': 'Use only message ids that appear in the conversation as design references, or none.',

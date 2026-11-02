@@ -17,10 +17,10 @@ Environment=CUSTOMER_PILOT_CODEX_HOME=/var/lib/carboncraft-pilot/.codex
 Environment=CUSTOMER_PILOT_WORK_DIR=/var/lib/carboncraft-pilot/design-work
 Environment=CUSTOMER_PILOT_CODEX_BIN=/usr/local/bin/carboncraft-codex
 Environment=CUSTOMER_PILOT_POLL_SECONDS=3
-# Real-photo lane (studio): a separate venv and root-owned, hash-verified models. Two jobs may run at once.
+# Real-photo lane (studio): a separate venv and root-owned, hash-verified models. worker.py --check logs studio_unavailable
+# (never fatal) when either is missing. Slots stay at 1 (unset): more than one needs a backend delivery lease first.
 Environment=STUDIO_PYTHON=/usr/local/lib/carboncraft-pilot/studio-venv/bin/python
 Environment=STUDIO_MODELS=/usr/local/lib/carboncraft-pilot/studio-models
-Environment=CUSTOMER_PILOT_DESIGN_SLOTS=2
 ExecStartPre=/usr/bin/python3 /usr/local/lib/carboncraft-pilot/worker.py --check
 ExecStart=/usr/bin/python3 /usr/local/lib/carboncraft-pilot/design_worker.py
 Restart=on-failure
@@ -47,9 +47,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadWritePaths=/var/lib/carboncraft-pilot
 # The process needs code only from this subtree; hide production and audit data.
 InaccessiblePaths=-/opt/carboncraft -/opt/carboncraft-ads -/etc/carboncraft
-# One studio render peaks at 1.1-1.3 GB RSS (1.55 GB for a 2000 px source); 1G kills it. Two slots can both be
-# rendering, so 2 x 1.55 GB + the worker and a Codex run: 4G.
-MemoryMax=4G
+# One studio render peaks at 1.1-1.3 GB RSS (1.55 GB for a 2000 px source); 1G kills it. One slot runs one job at a
+# time (render, then a short Codex check): 3G leaves headroom. With CUSTOMER_PILOT_DESIGN_SLOTS=2 use 4G.
+MemoryMax=3G
 TasksMax=128
 LimitFSIZE=10485760
 StandardOutput=journal

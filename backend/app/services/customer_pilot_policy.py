@@ -205,6 +205,16 @@ class TaskProposal(_StrictModel):
         return redact_sensitive_text(value)
 
 
+def strip_render(schema):
+    """The model schema without `render`, exactly as it was before the preview studio, for every design request shape."""
+    for name in ('DesignRequest', 'PrivateDesignRequest'):
+        item = (schema.get('$defs') or {}).get(name)
+        if item:
+            item['properties'].pop('render', None)
+            item['required'] = [key for key in item.get('required', []) if key != 'render']
+    return schema
+
+
 class DesignRequest(_StrictModel):
     brief: str = Field(min_length=8, max_length=4000)
     finish_id: Literal["CC-BLANK-01", "CC-BLANK-02", "CC-BLANK-03", "CC-BLANK-04"]
@@ -238,12 +248,6 @@ class DesignRequest(_StrictModel):
         # Website lettering is ordinary artwork content. References are loaded
         # only through scoped asset IDs; the image runner disables external fetch.
         return value
-
-    @model_validator(mode='after')
-    def real_photo_needs_one_photo(self):
-        if self.render != 'generated' and len(self.reference_message_ids) != 1:
-            raise ValueError('A real-photo render needs exactly one reference photo')
-        return self
 
 
 class LeadAssessment(_StrictModel):

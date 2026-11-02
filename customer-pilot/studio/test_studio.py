@@ -55,6 +55,22 @@ def jpeg_of(array, quality=92):
     return buffer.getvalue()
 
 
+def plain_picture(size=700):
+    y, x = np.mgrid[0:size, 0:size]
+    return np.stack([x * 255 // size, y * 255 // size, np.full((size, size), 90)], axis=2).astype(np.uint8)
+
+
+def people(*sizes, gap=40):
+    """Astronaut portraits of the given pixel sizes side by side on white (a stand-in for a group photo)."""
+    height = max(sizes)
+    canvas = np.full((height + 2 * gap, sum(sizes) + gap * (len(sizes) + 1), 3), 255, np.uint8)
+    x = gap
+    for size in sizes:
+        canvas[gap:gap + size, x:x + size] = astronaut((size, size))
+        x += size + gap
+    return canvas
+
+
 def astronaut(size=None):
     """Public-domain test portrait, scaled so the face is large enough for a good render."""
     im = Image.fromarray(skimage.data.astronaut())
@@ -95,6 +111,46 @@ class StudioRenderTests(unittest.TestCase):
         with self.assertRaises(StudioError) as caught:
             photo.render_photo(small, self.blank_path("CC-BLANK-02"), "CC-BLANK-02", "colour")
         self.assertEqual(caught.exception.code, "design_source_low_res")
+
+    def test_two_comparable_faces_are_a_group_photo_and_a_small_second_face_is_not(self):
+        path = self.blank_path("CC-BLANK-02")
+        with self.assertRaises(StudioError) as caught:
+            photo.render_photo(jpeg_of(people(900, 800)), path, "CC-BLANK-02", "colour")
+        self.assertEqual(caught.exception.code, "design_source_group_photo")
+        data, report = photo.render_photo(jpeg_of(people(1000, 380)), path, "CC-BLANK-02", "colour")
+        self.assertEqual(report["faces"], 2)
+        self.assertIn("other_faces_small", report["notes"])
+
+    def test_references_are_tried_in_order_and_the_first_single_person_photo_wins(self):
+        path = self.blank_path("CC-BLANK-02")
+        good, group, plain, tiny = jpeg_of(astronaut()), jpeg_of(people(900, 800)), jpeg_of(plain_picture()), jpeg_of(astronaut((190, 190)))
+        for sources, index in (([good], 0), ([plain, good], 1), ([group, tiny, good], 2), ([good, plain], 0)):
+            with self.subTest(index=index, n=len(sources)):
+                _, report = photo.render_photo(sources, path, "CC-BLANK-02", "laser")
+                self.assertEqual(report["reference_index"], index)
+        for sources, code in (([plain, group], "design_source_group_photo"), ([plain, tiny], "design_source_low_res"),
+                              ([tiny, group, plain], "design_source_group_photo"), ([plain, plain], "design_source_no_face")):
+            with self.subTest(code=code):
+                with self.assertRaises(StudioError) as caught:
+                    photo.render_photo(sources, path, "CC-BLANK-02", "laser")
+                self.assertEqual(caught.exception.code, code)
+        with self.assertRaises(StudioError):
+            photo.render_photo([good] * 4, path, "CC-BLANK-02", "laser")
+        with self.assertRaises(StudioError):
+            photo.render_photo([], path, "CC-BLANK-02", "laser")
+
+    def test_a_detected_face_with_no_person_behind_it_is_not_a_face(self):
+        """A card, logo or artwork that fools the detector: no person in the matte means no_face, not a blank render."""
+        with mock.patch.object(photo.Models, "matte", return_value=np.zeros((1024, 1024), np.float32)):
+            with self.assertRaises(StudioError) as caught:
+                photo.render_photo(self.source, self.blank_path("CC-BLANK-02"), "CC-BLANK-02", "colour")
+        self.assertEqual(caught.exception.code, "design_source_no_face")
+        matte = np.ones((1024, 1024), np.float32)
+        matte[:700, :] = 0.0                                   # the person is below the face, the face area itself is empty
+        with mock.patch.object(photo.Models, "matte", return_value=matte):
+            with self.assertRaises(StudioError) as caught:
+                photo.render_photo(self.source, self.blank_path("CC-BLANK-02"), "CC-BLANK-02", "colour")
+        self.assertEqual(caught.exception.code, "design_source_no_face")
 
     def test_a_picture_without_a_person_has_no_face(self):
         y, x = np.mgrid[0:700, 0:700]
@@ -212,6 +268,27 @@ class StudioCliTests(unittest.TestCase):
             self.assertEqual(self.run_cli(self.request(directory, jpeg_of(astronaut((190, 190))))),
                              {"ok": False, "error": "design_source_low_res"})
             self.assertFalse(Path(directory, "out.png").exists())
+
+    def test_several_references_in_order_and_the_report_says_which_was_used(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plain = Path(directory, "plain.jpg")
+            plain.write_bytes(jpeg_of(plain_picture()))
+            good = self.request(directory, jpeg_of(astronaut()))
+            request = {k: v for k, v in good.items() if k != "source_path"}
+            request["source_paths"] = [str(plain), good["source_path"]]
+            reply = self.run_cli(request)
+            self.assertTrue(reply["ok"])
+            self.assertEqual(reply["report"]["reference_index"], 1)
+            group = Path(directory, "group.jpg")
+            group.write_bytes(jpeg_of(people(900, 800)))
+            request["source_paths"] = [str(plain), str(group)]
+            self.assertEqual(self.run_cli(request), {"ok": False, "error": "design_source_group_photo"})
+            for bad in ([], [str(plain)] * 4, "x", [1]):
+                request["source_paths"] = bad
+                self.assertEqual(self.run_cli(request), {"ok": False, "error": "design_studio_failed"})
+            request["source_paths"] = [str(plain)]
+            request["source_path"] = str(plain)                # both forms at once is a bad request
+            self.assertEqual(self.run_cli(request), {"ok": False, "error": "design_studio_failed"})
 
     def test_bad_requests_and_missing_files_never_leak_a_traceback(self):
         with tempfile.TemporaryDirectory() as directory:

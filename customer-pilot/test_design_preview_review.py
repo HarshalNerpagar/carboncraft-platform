@@ -12,12 +12,15 @@ import design_worker as design
 import worker
 
 
+OWN_THREAD = '01234567-aaaa-bbbb-cccc-0123456789ab'
+
+
 class DesignPreviewReviewTests(unittest.TestCase):
     def exercise_generation(self, review, *, private=False, expected_error=None, correction=False, image_value=None,
-                            events=None, stderr=b'', extra_files=(), expected_image=None):
+                            events=None, stderr=b'', extra_files=(), expected_image=None, job_extra=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            generated = root / 'codex' / 'generated_images' / 'concept.png'
+            generated = root / 'codex' / 'generated_images' / OWN_THREAD / 'concept.png'
             generated.parent.mkdir(parents=True)
             image = b'\x89PNG\r\n\x1a\nmock-generated-pixels'
             generated.write_bytes(image)
@@ -27,7 +30,7 @@ class DesignPreviewReviewTests(unittest.TestCase):
                 target.write_bytes(data)
             cfg = SimpleNamespace(home=root / 'home', codex_home=root / 'codex', work_dir=root / 'work')
             job = {'id': 'preview-test', 'lease_token': 'lease', 'model': 'gpt-6.1-sol',
-                   'finish_id': 'CC-BLANK-01', 'brief': 'Preserve the customer portrait and ARJUN lettering.'}
+                   'finish_id': 'CC-BLANK-01', 'brief': 'Preserve the customer portrait and ARJUN lettering.', **(job_extra or {})}
             if private:
                 job['job_kind'] = 'staff_design'
             instructions = []
@@ -47,8 +50,8 @@ class DesignPreviewReviewTests(unittest.TestCase):
                     value = review if result.name == 'review-result.json' else {'image_path': path}
                     result.write_text(json.dumps(value))
                     if result.name != 'review-result.json':
-                        if events is not None:
-                            (result.parent / 'events').write_text('\n'.join(events))
+                        lines = events if events is not None else [json.dumps({'type': 'thread.started', 'thread_id': OWN_THREAD})]
+                        (result.parent / 'events').write_text('\n'.join(lines))
                         (result.parent / 'errors').write_bytes(stderr)
                 return SimpleNamespace(communicate=communicate, returncode=0)
 
@@ -158,15 +161,25 @@ class DesignPreviewReviewTests(unittest.TestCase):
         self.assertEqual(job['_visual_review'], changed)
         self.assertEqual(provenance['status'], 'rejected_visual_review')
 
-    def test_a_changed_face_can_never_be_a_usable_preview(self):
+    def test_with_likeness_fallback_a_changed_face_can_never_be_a_usable_preview(self):
         for review in ({'severity': 'none', 'issues': [], 'face_changed': True},
                        {'severity': 'review', 'issues': ['Slight margin drift.'], 'face_changed': True}):
             with self.subTest(severity=review['severity']):
-                job, provenance, stored, _ = self.exercise_generation(review)
+                job, provenance, stored, _ = self.exercise_generation(review, job_extra={'likeness_fallback': True})
                 self.assertEqual(provenance['status'], 'rejected_visual_review')
                 self.assertEqual(job['_visual_review']['severity'], 'reject')
                 self.assertTrue(job['_visual_review']['face_changed'])
                 self.assertTrue(job['_visual_review']['issues'])
+
+    def test_without_likeness_fallback_the_verdict_is_left_alone_and_the_preview_stays_deliverable(self):
+        for extra in ({}, {'likeness_fallback': False}, {'likeness_fallback': 'yes'}):
+            for review, status in (({'severity': 'none', 'issues': [], 'face_changed': True}, 'concept_ready'),
+                                   ({'severity': 'review', 'issues': ['Slight margin drift.'], 'face_changed': True}, 'concept_ready_with_cleanup')):
+                with self.subTest(extra=extra, severity=review['severity']):
+                    job, provenance, stored, _ = self.exercise_generation(review, job_extra=extra)
+                    self.assertEqual(provenance['status'], status)
+                    self.assertEqual(job['_visual_review'], review)
+                    self.assertEqual(stored, review)
 
     def test_review_schema_requires_face_changed(self):
         schemas = []
@@ -257,7 +270,22 @@ class DesignPreviewReviewTests(unittest.TestCase):
     def test_evidence_failure_never_masks_the_original_error(self):
         with patch.object(design.json, 'dump', side_effect=OSError('disk full')):
             self.exercise_generation({'severity': 'none', 'issues': [], 'face_changed': False}, image_value='',
-                expected_error='design_tool_unavailable')
+                events=[json.dumps({'type': 'turn.started'})], expected_error='design_tool_unavailable')
+
+    def test_the_model_cannot_pick_an_image_from_another_runs_thread_folder(self):
+        clean = {'severity': 'none', 'issues': [], 'face_changed': False}
+        other = '99999999-aaaa-bbbb-cccc-999999999999'
+        theirs = b'\x89PNG\r\n\x1a\nanother-jobs-pixels'
+        with patch.object(worker, 'log') as log:
+            # a fresh image of a concurrent run sits next to ours; the model names it, our thread folder is empty
+            self.exercise_generation(clean, expected_error='design_output_path_invalid',
+                events=[json.dumps({'type': 'thread.started', 'thread_id': other})],
+                image_value=None, extra_files=[])
+        self.assertNotIn('design_output_recovered', [call.args[0] for call in log.call_args_list])
+
+    def test_a_run_without_a_thread_can_not_claim_any_image_by_path(self):
+        clean = {'severity': 'none', 'issues': [], 'face_changed': False}
+        self.exercise_generation(clean, events=[json.dumps({'type': 'turn.started'})], expected_error='design_output_path_invalid')
 
     def test_attempt_three_is_accepted_and_four_is_not(self):
         for attempt, ok in ((1, True), (2, True), (3, True), (4, False), (0, False), ('3', False)):

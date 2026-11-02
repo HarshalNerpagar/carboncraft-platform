@@ -24,7 +24,7 @@ RETRYABLE = {'design_visual_review_failed', 'design_timeout', 'design_generation
 
 # Preview studio (system_settings.customer_pilot.design_studio). Absent or false means today's behaviour.
 REAL_PHOTO = ('real_photo_laser', 'real_photo_colour')
-FACE_WORDS = re.compile(r'\b(?:faces?|facial|likeness|portrait|eyes|nose|jaw|hairstyle|identity)\b', re.I)
+FACE_WORDS = re.compile(r'\b(?:faces?|facial|likeness|portrait|eyes|nose|jaw|hairstyle)\b', re.I)
 # A brief that asks for UV or colour gets the colour photo; anything else is laser. "Gold colour finish" is not an ask.
 COLOUR_WORDS = re.compile(r'\buv\b|\bcolou?r(?:ed|ful)\b|natural[- ]colou?rs?|(?:full|true|real|original|actual|vibrant|multi)[- ]?colou?rs?'
     r'|\bin\s+(?:full\s+)?colou?rs?\b|\bwith\s+(?:its\s+|their\s+|the\s+)?(?:natural\s+|original\s+)?colou?rs\b'
@@ -32,8 +32,12 @@ COLOUR_WORDS = re.compile(r'\buv\b|\bcolou?r(?:ed|ful)\b|natural[- ]colou?rs?|(?
 MEANINGS = {
     'design_source_low_res': 'The face in their photo is too small to look good on a card. Ask for a clearer, closer photo and say why.',
     'design_source_no_face': 'No clear face was found in their photo. Ask for a clear front-facing photo.',
+    'design_source_group_photo': 'The real-photo version shows one person and this photo has several. Ask which person, or offer an AI version of the group.',
+    'design_photo_unsuitable': 'The photo did not come out clean on the card. Ask for a plain photo of just them, or offer an AI version.',
     'design_studio_failed': 'The image system had a problem and was busy. Say so plainly; offer to try again.',
     'design_reference_unavailable': 'Their photo could not be opened. Ask them to send it again.'}
+# Source problems: the same photo again would fail the same way, so a failure with one of these never offers it.
+SOURCE_CODES = ('design_source_low_res', 'design_source_no_face', 'design_source_group_photo', 'design_photo_unsuitable')
 MEANING_FACE_CHANGED = 'The AI version changed the face, so it was held back.'
 MEANING_OTHER = 'The picture did not come out right, or the image system was slow. Say so plainly and offer the next best thing.'
 
@@ -51,6 +55,19 @@ def face_changed(review):
     if isinstance(review.get('face_changed'), bool):
         return review['face_changed']
     return any(FACE_WORDS.search(str(issue)) for issue in review.get('issues') or [])
+
+
+def proposal_schema(cfg, model=None):
+    """The model's schema for a customer turn: with the real-photo render off it is the schema from before the studio."""
+    from app.services.customer_pilot_policy import PilotProposal, strip_render
+    schema = (model or PilotProposal).model_json_schema()
+    return schema if studio(cfg, 'real_photo') else strip_render(schema)
+
+
+def delivered_real_photo(source):
+    """True when the studio's own report says the finished picture is the customer's photo, whatever the flags say now."""
+    reports = execution(source).get('render_reports') or []
+    return bool(reports and str(reports[-1].get('render', '')).startswith('real_photo'))
 
 
 def wants_colour(brief):
@@ -149,7 +166,7 @@ async def context(db, session, cfg):
             item['render'] = effective_render(cfg, request, state)
             item['reference_message_ids'] = list(request.get('reference_message_ids') or [])  # the photo a retry would use
             item['real_photo_available'] = bool(studio(cfg, 'real_photo') and request.get('reference_message_ids')
-                and job.error not in ('design_source_low_res', 'design_source_no_face'))
+                and job.error not in SOURCE_CODES)
         if studio(cfg, 'failure_turn') and job.error:
             earlier = [f.get('review') for f in failures if f.get('code') == 'design_visual_review_failed']
             item['meaning'] = MEANINGS.get(job.error) or (MEANING_FACE_CHANGED if any(face_changed(r) for r in earlier)
@@ -210,6 +227,9 @@ async def fail_locked(db, conv, session, job, code, *, review=None):
 
 PREVIEW_TURN_DELAY_SECONDS = 20  # let the picture land and be seen before Mira writes
 TAKEOVER_REQUEUE_WINDOW = timedelta(hours=1)
+# Deploy order: this backend first (it accepts face_changed and render_report; the old one answers 422 to the new
+# worker), then the worker (it accepts attempt 3 and the render field), then the flags. Roll back in reverse.
+# An old worker refuses attempt 3, so the ladder only reaches it for a job the backend escalated itself.
 PHOTO_CAPTION = ("🎨 *Your photo on the card: preview*\n\nThis is your own photo placed on the card, face unchanged. "
     "We prepare the final layout for your approval before we make it.")
 FAILURE_NOTICE = ("Your preview needs a correction before I can share it. I\u2019ve saved the request for our team; "
@@ -400,8 +420,7 @@ async def claim(db):
             payload = (pilot.reply_payload(OWNER_FAILURE_NOTICE if (brain.brain_for(cfg, conv.id) == 'owner' or studio(cfg, 'failure_turn'))
                 else FAILURE_NOTICE, []) if failure_notice else
                 {"_local_media": job.filename, "type": "image", "image": {
-                    "caption": PHOTO_CAPTION if effective_render(cfg, (source.proposal or {}).get('design_request'),
-                        execution(source)) != 'generated' else
+                    "caption": PHOTO_CAPTION if delivered_real_photo(source) else
                     "🎨 *Your customised design: preview*\n\nGenerated concept for your metal card. We prepare the final layout for your approval before engraving."}})
             db.add(Outbound(id=uuid4(), run_id=delivery.id, ordinal=0, status="pending", payload=payload))
             job.status, job.delivery_run_id = "sending", delivery.id
@@ -422,22 +441,31 @@ async def claim(db):
         except (ValueError, OSError, HTTPException, httpx.HTTPError, Image.DecompressionBombError, Image.DecompressionBombWarning):
             await fail_locked(db, conv, session, job, 'design_reference_unavailable')
             continue
+        render = effective_render(cfg, request.model_dump(mode='json'), state)
         state.update(attempts=state.get('attempts', 0) + 1, retry_at=None,
             references=[{k: r[k] for k in ('source_id', 'source_kind', 'sha256', 'width', 'height')} for r in references])
+        # What this attempt was told to make, so a picture that comes back without the studio's report is not trusted.
+        state['claimed_render'] = render
+        if render == 'generated':
+            state.pop('claimed_render')
         save_execution(source, state)
         job.status, job.lease_token = "running", uuid4().hex
         job.leased_until = pilot.now() + timedelta(seconds=480)
         await db.commit()
-        render = effective_render(cfg, request.model_dump(mode='json'), state)
         if render != 'generated':
-            # One customer photo goes on the card unchanged; the first same-chat photo is the one.
-            references = [r for r in references if r['source_kind'] == 'message'][:1]
-        return {"id": str(job.id), "lease_token": job.lease_token, "brief": job.brief,
+            # Their photos, in order, and nothing else: the studio takes the first one with a single clear face.
+            references = [r for r in references if r['source_kind'] == 'message'][:3]
+        job_payload = {"id": str(job.id), "lease_token": job.lease_token, "brief": job.brief,
             "finish_id": job.finish_id, "model": cfg["model"], 'references': references,
-            'attempt': state['attempts'], 'render': render,
+            'attempt': state['attempts'],
             'mockup_layout': request.mockup_layout, 'output_kind': 'mockup',
             'repair_feedback': [] if render != 'generated' else
                 (state.get('failures', [{}])[-1].get('review') or {}).get('issues', [])}
+        if studio(cfg, 'real_photo') or studio(cfg, 'likeness_fallback'):
+            job_payload['render'] = render
+        if studio(cfg, 'likeness_fallback'):
+            job_payload['likeness_fallback'] = True  # the worker forces a reject on a changed face only then
+        return job_payload
     await db.commit()
     return None
 
@@ -477,9 +505,18 @@ def validated_png(encoded):
         raise HTTPException(422, "Invalid preview image") from None
 
 
+def designs_claimed_render(source):
+    return execution(source).get('claimed_render') or 'generated'
+
+
 async def complete(db, jid, token, encoded, *, visual_review=None, render_report=None):
     conv, session, job = await leased(db, jid, token)
     content = validated_png(encoded)
+    if not render_report and designs_claimed_render(await db.get(Run, job.run_id)) != 'generated':
+        # A real-photo picture without the studio's report is not the studio's work.
+        await fail_locked(db, conv, session, job, 'design_studio_failed')
+        await db.commit()
+        return {'status': 'retry_queued' if job.status == 'queued' else 'failed'}
     if render_report:
         # What the studio measured, kept with the other facts about this job. The last three are enough.
         source = await db.get(Run, job.run_id)

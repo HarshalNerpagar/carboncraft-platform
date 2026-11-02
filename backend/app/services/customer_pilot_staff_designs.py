@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.models import Agent
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
 from app.services import customer_pilot as pilot, customer_pilot_collaboration as staff
-from app.services.customer_pilot_designs import validated_png, without_unavailable_photo_render
+from app.services.customer_pilot_designs import studio, validated_png, without_unavailable_photo_render
 from app.services.customer_pilot_design_context import PrivateDesignRequest, resolve_references
 from app.services.message_media import CACHE_ROOT, atomic_write
 
@@ -65,8 +65,11 @@ async def claim(db):
         await db.commit()
         # The effective render rides along; a real-photo render is only honoured while the studio is on.
         request = without_unavailable_photo_render(cfg, request)
+        data = request.model_dump(mode='json')
+        if not (studio(cfg, 'real_photo') or studio(cfg, 'likeness_fallback')):
+            data.pop('render')
         return {'id': str(row.id), 'lease_token': row.lease_token, 'job_kind': 'staff_design',
-            'model': cfg['model'], **request.model_dump(mode='json'), 'references': references}
+            'model': cfg['model'], **data, 'references': references}
     await db.commit()
     return None
 

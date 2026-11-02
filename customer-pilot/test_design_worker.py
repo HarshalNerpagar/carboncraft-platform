@@ -96,24 +96,27 @@ def photo_config(root):
 
 
 class RealPhotoLaneTests(unittest.TestCase):
+    extra_report = {}
     REPORT = {'faces': 1, 'face_px': 269, 'upscale': 0.939, 'low_res': False, 'seconds': 3.4, 'png_sha256': 'x', 'notes': ''}
 
-    def run_lane(self, job, studio=None, **patches):
+    def run_lane(self, job, studio=None, review=('ok', '')):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cfg = photo_config(root)
             seen = {}
 
             def fake_studio(config, source, blank, finish_id, treatment, out, errors):
-                seen.update(source=Path(source).read_bytes(), finish=finish_id, treatment=treatment)
+                seen.update(source=Path(source[0]).read_bytes(), count=len(source), finish=finish_id, treatment=treatment)
                 out.write_bytes(PNG)
-                return dict(self.REPORT)
+                return {**self.REPORT, **self.extra_report}
             blank = root / 'blank.png'
             blank.write_bytes(b'blank')
             with patch.object(design, 'blank_for', return_value=(blank, {'sha256': 'blank-sha', 'finish': 'm'})), \
                  patch.object(design, 'run_studio', side_effect=studio or fake_studio), \
-                 patch.object(design.subprocess, 'Popen', side_effect=AssertionError('Codex must not start')), \
+                 patch.object(design, 'photo_review', side_effect=lambda *a: seen.setdefault('review_args', a) and review) as reviewer, \
+                 patch.object(design.subprocess, 'Popen', side_effect=AssertionError('Codex must not start for the render')), \
                  patch.object(worker, 'check_subscription_auth', side_effect=AssertionError('no Codex auth needed')):
+                seen['reviewer'] = reviewer
                 try:
                     encoded = design.generate(cfg, job)
                 except worker.WorkerError as error:
@@ -139,16 +142,46 @@ class RealPhotoLaneTests(unittest.TestCase):
                 self.assertEqual(provenance['studio']['faces'], 1)
                 self.assertEqual(job['_visual_review'], {'severity': 'none', 'issues': []})
                 self.assertEqual(job['_render_report'], {'render': render, 'faces': 1, 'face_px': 269, 'upscale': 0.939,
-                                                         'low_res': False, 'seconds': job['_render_report']['seconds']})
+                                                         'low_res': False, 'reference_index': 0, 'reviewed': True,
+                                                         'seconds': job['_render_report']['seconds']})
                 self.assertEqual(job['_metrics']['image_count'], 0)
                 self.assertEqual(worker.numeric_usage(job)['image_count'], 0)
+
+    def test_all_references_go_to_the_studio_and_the_review_sees_the_one_it_used(self):
+        raw = [b'\xff\xd8\xffref-%d' % i for i in range(3)]
+        refs = [{'base64': base64.b64encode(r).decode(), 'mime_type': 'image/jpeg', 'sha256': hashlib.sha256(r).hexdigest(),
+                 'source_id': 'm%d' % i, 'source_kind': 'message', 'width': 9, 'height': 9} for i, r in enumerate(raw)]
+        job = {**photo_job(), 'references': refs}
+        self.extra_report = {'reference_index': 1}
+        try:
+            encoded, seen, files = self.run_lane(job)
+        finally:
+            self.extra_report = {}
+        self.assertEqual(seen['count'], 3)
+        config, jb, workspace, temp, source, output = seen['review_args']
+        self.assertEqual(Path(source).name, 'reference-2.jpg')   # the second reference (index 1) was the one used
+        self.assertEqual(job['_render_report']['reference_index'], 1)
+        self.assertEqual(json.loads(files['provenance.json'])['studio']['reference_index'], 1)
+
+    def test_the_photo_check_can_reject_and_that_is_final(self):
+        error, _, files = self.run_lane(photo_job(), review=('unsuitable', 'A sticker fragment is left on the card.'))
+        self.assertEqual(str(error), 'design_photo_unsuitable')
+        self.assertEqual(json.loads(files['provenance.json'])['status'], 'rejected_photo_review')
+        self.assertEqual(json.loads(files['failure.json'])['error_code'], 'design_photo_unsuitable')
+
+    def test_a_check_that_could_not_run_delivers_the_render_unreviewed(self):
+        job = photo_job()
+        encoded, _, files = self.run_lane(job, review=None)
+        self.assertEqual(base64.b64decode(encoded), PNG)
+        self.assertIs(job['_render_report']['reviewed'], False)
+        self.assertIsNone(json.loads(files['provenance.json'])['photo_review'])
 
     def test_a_private_design_still_waits_for_staff_send(self):
         _, _, files = self.run_lane(photo_job(job_kind='staff_design'))
         self.assertEqual(json.loads(files['provenance.json'])['status'], 'awaiting_staff_review')
 
     def test_studio_errors_become_worker_errors_and_leave_evidence(self):
-        for code in ('design_source_low_res', 'design_source_no_face', 'design_studio_failed'):
+        for code in ('design_source_low_res', 'design_source_no_face', 'design_source_group_photo', 'design_studio_failed'):
             with self.subTest(code=code):
                 def failing(*args):
                     args[-1].write_bytes(b'Traceback (most recent call last) with sk-abcdef1234567890')
@@ -208,7 +241,7 @@ class StudioSubprocessTests(unittest.TestCase):
         env = {'STUDIO_PYTHON': sys.executable}
         with patch.object(design, 'STUDIO_ROOT', base), patch.dict(os.environ, env), \
              patch.object(design, 'STUDIO_TIMEOUT', timeout or 20):
-            return design.run_studio(cfg, root / 'source.jpg', root / 'blank.png', 'CC-BLANK-02', 'laser', out, root / 'errors'), out
+            return design.run_studio(cfg, [root / 'source.jpg', root / 'second.jpg'], root / 'blank.png', 'CC-BLANK-02', 'laser', out, root / 'errors'), out
 
     def test_request_and_environment_reach_the_subprocess_and_report_comes_back(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -217,6 +250,7 @@ class StudioSubprocessTests(unittest.TestCase):
                 import json, os, sys
                 req = json.loads(sys.stdin.read())
                 assert req['op'] == 'photo' and req['finish_id'] == 'CC-BLANK-02' and req['treatment'] == 'laser'
+                assert len(req['source_paths']) == 2 and 'source_path' not in req
                 assert os.getcwd() == os.environ['PYTHONPATH'], (os.getcwd(), os.environ['PYTHONPATH'])
                 assert os.environ['OMP_NUM_THREADS'] == '3' and os.environ['STUDIO_MODELS']
                 assert 'CUSTOMER_PILOT_TOKEN_FILE' not in os.environ and 'OPENAI_API_KEY' not in os.environ
@@ -230,6 +264,7 @@ class StudioSubprocessTests(unittest.TestCase):
         cases = {
             'low': ("print('{\"ok\": false, \"error\": \"design_source_low_res\"}')", 'design_source_low_res'),
             'face': ("print('{\"ok\": false, \"error\": \"design_source_no_face\"}')", 'design_source_no_face'),
+            'group': ("print('{\"ok\": false, \"error\": \"design_source_group_photo\"}')", 'design_source_group_photo'),
             'failed': ("print('{\"ok\": false, \"error\": \"design_studio_failed\"}')", 'design_studio_failed'),
             'unknown code': ("print('{\"ok\": false, \"error\": \"boom with customer text\"}')", 'design_studio_failed'),
             'garbage': ("print('Traceback (most recent call last)')", 'design_studio_failed'),
@@ -268,6 +303,76 @@ class StudioSubprocessTests(unittest.TestCase):
             with patch.object(design, 'STUDIO_ROOT', root):
                 with self.assertRaisesRegex(worker.WorkerError, '^design_studio_failed$'):
                     design.run_studio(photo_config(root), root / 's.jpg', root / 'b.png', 'CC-BLANK-02', 'colour', root / 'o.png', root / 'e')
+
+
+
+class PhotoReviewTests(unittest.TestCase):
+    """The narrow Codex vision check, with Codex faked at the process boundary."""
+
+    def review(self, answer=None, returncode=0, timeout=False, model='gpt-6.1-sol', auth_error=False, raw=None):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cfg = photo_config(root)
+            temp = root / 'temp'
+            workspace = temp / 'workspace'
+            workspace.mkdir(parents=True)
+            source, output = workspace / 'reference-1.jpg', temp / 'studio-out.png'
+            source.write_bytes(b'src')
+            output.write_bytes(PNG)
+            job = {'model': model, 'attempt': 3, '_metrics': {'input_bytes': 5}}
+            seen = {}
+
+            def command(config, incoming, ws, schema, result, image_paths):
+                seen.update(effort=incoming['reasoning_effort'], images=list(image_paths), schema=json.loads(schema.read_text()))
+                return ['codex', '--output-last-message', str(result), '-']
+
+            def process(cmd, **kwargs):
+                result = Path(cmd[cmd.index('--output-last-message') + 1])
+
+                def communicate(instruction, timeout=None):
+                    seen.update(instruction=instruction.decode(), timeout=timeout)
+                    if timeout_flag:
+                        raise design.subprocess.TimeoutExpired('codex', timeout)
+                    if raw is not None:
+                        result.write_text(raw)
+                    elif answer is not None:
+                        result.write_text(json.dumps(answer))
+                return SimpleNamespace(communicate=communicate, returncode=returncode, pid=1)
+            timeout_flag = timeout
+            patches = [patch.object(worker, 'model_command', side_effect=command), patch.object(design.subprocess, 'Popen', side_effect=process),
+                       patch.object(worker, 'read_metrics', return_value={'input_tokens': 10}),
+                       patch.object(worker, 'kill_process_group'),
+                       patch.object(worker, 'check_subscription_auth', side_effect=worker.WorkerError('subscription_auth_required') if auth_error else None)]
+            for p in patches:
+                p.start()
+            try:
+                verdict = design.photo_review(cfg, job, workspace, temp, source, output)
+            finally:
+                for p in patches:
+                    p.stop()
+            return verdict, seen, job
+
+    def test_question_is_narrow_effort_low_with_source_and_output_only(self):
+        verdict, seen, job = self.review({'verdict': 'ok', 'issue': ''})
+        self.assertEqual(verdict, ('ok', ''))
+        self.assertEqual((seen['effort'], seen['timeout']), ('low', 75))
+        self.assertEqual([p.name for p in seen['images']], ['reference-1.jpg', 'studio-out.png'])
+        self.assertEqual(seen['schema']['required'], ['verdict', 'issue'])
+        self.assertIn('Do NOT judge likeness', seen['instruction'])
+        self.assertEqual(job['_metrics']['input_tokens'], 10)
+
+    def test_unsuitable_is_reported_with_its_reason(self):
+        verdict, _, _ = self.review({'verdict': 'unsuitable', 'issue': 'Instagram buttons are left on the card.'})
+        self.assertEqual(verdict, ('unsuitable', 'Instagram buttons are left on the card.'))
+
+    def test_any_failure_to_run_means_not_reviewed_never_an_error(self):
+        cases = {'timeout': dict(timeout=True), 'codex error': dict(returncode=1, answer={'verdict': 'unsuitable', 'issue': 'x'}),
+                 'no answer': dict(), 'garbage': dict(raw='not json'), 'bad verdict': dict(answer={'verdict': 'maybe', 'issue': ''}),
+                 'wrong shape': dict(answer={'verdict': 'ok'}), 'auth': dict(auth_error=True, answer={'verdict': 'ok', 'issue': ''}),
+                 'unknown model': dict(model='gpt-9', answer={'verdict': 'ok', 'issue': ''})}
+        for name, kwargs in cases.items():
+            with self.subTest(case=name):
+                self.assertIsNone(self.review(**kwargs)[0])
 
 
 class SlotTests(unittest.TestCase):

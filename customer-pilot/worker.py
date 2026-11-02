@@ -227,6 +227,41 @@ def model_command(config, job, workspace, schema_path, result_path, image_paths=
     return command + ["-"]
 
 
+def studio_check():
+    """Startup check of the real-photo lane, only where STUDIO_PYTHON is configured. Never fatal: a missing or damaged
+    studio is logged once as studio_unavailable and generated jobs keep running; real-photo jobs then fail as
+    design_studio_failed. Returns True when the lane looks usable (or is not configured)."""
+    python = os.environ.get("STUDIO_PYTHON")
+    if not python:
+        return True
+    reason = None
+    try:
+        package = Path(__file__).resolve().parent / "studio"
+        if not Path(python).is_file() or not os.access(python, os.X_OK):
+            reason = "python_missing"
+        elif not (package / "__init__.py").is_file():
+            reason = "package_missing"
+        else:
+            models = Path(os.environ.get("STUDIO_MODELS") or "/usr/local/lib/carboncraft-pilot/studio-models")
+            for entry in json.loads((package / "MODELS.json").read_bytes())["models"]:
+                path = models / entry["file"]
+                if path.is_symlink() or not path.is_file():
+                    reason = "model_missing"
+                    break
+                digest = hashlib.sha256()
+                with path.open("rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(chunk)
+                if digest.hexdigest() != entry["sha256"]:
+                    reason = "model_hash_mismatch"
+                    break
+    except (OSError, ValueError, KeyError, TypeError):
+        reason = "check_failed"
+    if reason:
+        log("studio_unavailable", reason=reason)
+    return reason is None
+
+
 def kill_process_group(process):
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -603,6 +638,10 @@ def main():
         if not config.codex_bin.is_file() or not os.access(config.codex_bin, os.X_OK):
             raise WorkerError("codex_binary_unavailable")
         if args.check:
+            try:
+                studio_check()
+            except Exception:
+                log("studio_unavailable", reason="check_failed")  # never stops the service
             log("configuration_valid")
             return 0
         circuit = Circuit(config.home)
