@@ -112,16 +112,23 @@ def qr_text(quote, kind, tap):
 
 
 def assemble(meta, p, quote, rendered, language):
-    """What the customer receives, built the way complete() and prepare_offer() build it."""
+    """What the customer receives, in send order, built the way complete() and prepare_offer() build it.
+
+    Returns a list of (kind, text): 'text' for a message, 'qr_image' for the QR picture (no text of its own).
+    On a direct close her own rendered words go out first, then the QR image, then the code-built QR text; an
+    accepted offer sends the QR and its text only; an offer turn sends one terms message.
+    """
     from app.services.customer_pilot_payments import reply_carries_terms, review_payload, tap_limit_line
     if not (p.payment_offer and not p.request_human and quote):
-        return rendered
+        return [('text', rendered)]
     tap = tap_limit_line(quote.spec.tier, language)
     if p.payment_decision:
-        return qr_text(quote, p.payment_decision.kind, tap)
+        explanation = qr_text(quote, p.payment_decision.kind, tap).split('\n', 1)[1]
+        first = [('text', rendered)] if p.payment_decision.kind == 'direct_close' and rendered else []
+        return first + [('qr_image', ''), ('text', explanation)]
     run = SimpleNamespace(id=meta['run_id'])
-    return review_payload(run, quote, None, direct=True, ask=rendered, tap=tap,
-                          terms_in_ask=reply_carries_terms(p.reply, quote))['text']['body']
+    return [('text', review_payload(run, quote, None, direct=True, ask=rendered, tap=tap,
+                                    terms_in_ask=reply_carries_terms(p.reply, quote))['text']['body'])]
 
 
 def checkout_gate(meta, p, quote, fail):
@@ -220,10 +227,20 @@ def validate(meta, brain, proposal):
     language = language_of(list(reversed(meta.get('customer_texts') or [])))
     result['rendered'] = rendered
     try:
-        result['sent_as'] = assemble(meta, p, quote, rendered, language)
+        messages = assemble(meta, p, quote, rendered, language)
     except Exception as exc:
-        result['sent_as'] = rendered
+        messages = [('text', rendered)]
         result['assemble_error'] = type(exc).__name__ + ' ' + str(exc)[:80]
+    result['messages'] = [{'kind': kind, 'text': text} for kind, text in messages]
+    result['qr_sent'] = any(kind == 'qr_image' for kind, _ in messages)
+    if p.payment_decision and p.payment_decision.kind == 'direct_close':  # her words must reach them in their own language and script
+        result['words_language'] = language_of([rendered])
+        result['words_script'] = script_of_text(rendered)
+    # sent_as: every text the customer reads, in send order, with the QR picture marked; checks read all of it.
+    pieces = []
+    for kind, text in messages:  # the QR picture and its text read as one block, as before; other messages are a blank line apart
+        pieces.append(('[QR image]' if kind == 'qr_image' else text) + ('\n' if kind == 'qr_image' else '\n\n'))
+    result['sent_as'] = ''.join(pieces).rstrip('\n')
     result['language'] = language
     result['checks'] = checks(meta, p, quote, result['sent_as'])
     return result

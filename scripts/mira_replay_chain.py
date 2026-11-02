@@ -142,13 +142,14 @@ def run_chain(chain, helper, out, results, lock, args):
             if first_reply:  # complete() puts the order guide in front of a first reply
                 add('ai', GUIDE, 'image')
                 sent_resources.append('order_guide')
-            add('ai', shown, 'image' if shown.startswith('[QR image]') else 'text')
+            for message in verdict.get('messages') or [{'kind': 'text', 'text': shown}]:  # one turn per message, in send order
+                add('ai', '[QR image]' if message['kind'] == 'qr_image' else message['text'], 'image' if message['kind'] == 'qr_image' else 'text')
             sent_resources.extend(r for r in proposal.get('resource_ids') or [] if r not in sent_resources)
             if proposal.get('quote'):
                 last_quote = proposal['quote']
                 checkout = {'spec': last_quote, 'quote_turn': len(turns) - 1,
                             'formal': bool(proposal.get('payment_offer') and not proposal.get('payment_decision'))}
-        if proposal.get('payment_decision') and shown.startswith('[QR image]'):
+        if proposal.get('payment_decision') and verdict.get('qr_sent'):
             record({**row, 'ended': 'closed_qr_sent', 'final': True})
             return
         record(row)

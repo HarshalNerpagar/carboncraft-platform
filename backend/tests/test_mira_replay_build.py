@@ -109,6 +109,7 @@ def test_offline_gate_checks_explicit_request_and_accept_offer_against_the_open_
     job = build.build_job(with_quote(QUOTED), 'owner', build.DEFAULTS)
     good = check.validate(job['_replay'], 'owner', proposal_for(job))
     assert good['gateway_reason'] is None and good['rendered_ok'] and good['sent_as'].startswith('[QR image]\n*Advance: ₹1,000*')
+    assert [m['kind'] for m in good['messages']] == ['qr_image', 'text']        # an accepted request: no words before the QR
     assert 'Yeh ATM aur chip se chalega, tap se nahi.' in good['sent_as']  # classic card, Roman Hinglish customer
     cod = check.validate(job['_replay'], 'owner', proposal_for(job, quote=SELF | {'payment_plan': 'cod'}))
     assert cod['gateway_reason'] == 'checkout_quote_terms_changed'
@@ -135,6 +136,9 @@ def test_offline_gate_refuses_a_tapnpay_direct_close_and_renders_the_tap_line_fo
     assert refused['gateway_reason'] == 'checkout_tapnpay_chip_check_first'
     classic = check.validate(meta, 'owner', proposal_for(job, quote=SELF, payment_decision=decision))
     assert classic['gateway_reason'] is None and 'Yeh ATM aur chip se chalega, tap se nahi.' in classic['sent_as']
+    # a direct close sends her own words first, then the QR picture, then the code-built text; an accepted offer sends the last two only
+    assert [m['kind'] for m in classic['messages']] == ['text', 'qr_image', 'text'] and classic['qr_sent'] is True
+    assert classic['messages'][0]['text'] == 'Done ji, QR bhej rahi hoon.' and classic['sent_as'].startswith('Done ji, QR bhej rahi hoon.\n\n[QR image]\n*Advance: ₹1,000*')
     offer = check.validate(meta, 'owner', proposal_for(job, quote=tap, payment_decision=None, reply='Bas ek haan likh dijiye.'))
     assert 'chalega' not in offer['sent_as'] and 'Tap-to-pay' not in offer['sent_as']
 
