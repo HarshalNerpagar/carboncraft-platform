@@ -147,8 +147,8 @@ def _payload(taught, **data):
 
 
 def test_block_sits_after_links_and_before_situational_sections_and_never_breaks_the_cap(monkeypatch):
-    # Few enough to fit whole beside the policy and the follow-up section; the HUMAN VOICE rule took about 2 KB of the room.
-    entries = [line(i, i < 3) for i in range(1, 22)]
+    # Few enough to fit whole beside the policy and the follow-up section; the HUMAN VOICE rule and the founder guide section took about 3.3 KB of the room.
+    entries = [line(i, i < 3) for i in range(1, 18)]
     taught = {'block': lessons.render(entries), 'entries': entries}
     job = inference_payload(_payload(taught, is_followup=True), [], {'type': 'object'}, 'gpt-6.1-sol')
     text = job['developer_instructions']
