@@ -20,7 +20,7 @@ from app.models.customer_pilot import PilotDesignJob as Job, PilotOutbound as Ou
 from app.services import customer_pilot as live, customer_pilot_designs as designs, customer_pilot_media as media
 from app.services import customer_pilot_brain as brain, customer_pilot_recovery as recovery
 from app.services.customer_pilot_design_context import PrivateDesignRequest
-from app.services.customer_pilot_policy import DesignRequest, PilotProposal
+from app.services.customer_pilot_policy import DesignRequest, OwnerPilotProposal, PilotProposal
 from test_customer_pilot_postgres import pilot, proposal, _ISOLATED
 
 needs_db = pytest.mark.skipif(not _ISOLATED, reason='Disposable PostgreSQL required')
@@ -127,6 +127,34 @@ def test_render_is_required_in_the_studio_schema_and_absent_without_it():
     assert PrivateDesignRequest.model_validate(old).render == 'generated'
 
 
+def test_the_owner_proposal_follows_the_same_render_rule():
+    on = designs.proposal_schema({'design_studio': {'real_photo': True}}, OwnerPilotProposal)['$defs']['DesignRequest']
+    assert 'render' in on['required'] and 'render' in on['properties']
+    off = designs.proposal_schema({}, OwnerPilotProposal)['$defs']['DesignRequest']
+    assert 'render' not in off['properties'] and 'render' not in off['required']
+    assert 'resource_ids' in designs.proposal_schema({}, OwnerPilotProposal)['properties']   # still the owner's own schema
+
+
+@needs_db
+@asyncio_mark
+@pytest.mark.parametrize('flag', [False, True])
+async def test_the_owner_brain_schema_carries_render_only_with_the_flag_and_its_real_photo_turn_works(pilot, tmp_path, monkeypatch, flag):
+    pilot.cfg['owner_brain'] = dict(OWNER)
+    pilot.cfg['design_generation_enabled'] = True
+    pilot.cfg['design_studio'] = {'real_photo': flag}
+    cid = await pilot.conversation()
+    ref = str(await image_message(cid, tmp_path, monkeypatch))
+    await pilot.incoming(cid, 'Put my photo on a card')
+    job = await pilot.claim()
+    assert job.get('reasoning_effort')                                              # an owner-brain job
+    assert ('real_photo_laser' in json.dumps(job['schema'])) is flag
+    request = {'brief': BRIEF, 'finish_id': 'CC-BLANK-01', 'reference_message_ids': [ref], 'render': 'real_photo_laser'}
+    assert (await pilot.complete(job, proposal(design_request=request)))['status'] == 'sent'
+    async with async_session_maker() as db:
+        saved = await db.get(Run, UUID(job['id']))
+        assert saved.proposal['design_request']['render'] == ('real_photo_laser' if flag else 'generated')
+
+
 def test_private_real_photo_is_one_photo_and_nothing_else():
     one, other = str(uuid4()), str(uuid4())
     base = {'brief': BRIEF, 'finish_id': 'CC-BLANK-01', 'render': 'real_photo_laser'}
@@ -141,17 +169,18 @@ def test_private_real_photo_is_one_photo_and_nothing_else():
         DesignRequest.model_validate({**private, 'render': 'real_photo_neon'})
 
 
-# What the studio-free code looked like at ed80213: hashes of its policy text, schemas and developer messages. With every
+# What the studio-free code looked like at f55851e (hashes taken from a clean `git archive f55851e`, not the working tree): hashes of its policy text, schemas and developer messages. With every
 # design_studio flag off the live code must reproduce them exactly. (The two developer hashes cover the approved facts too:
 # regenerate them with the facts if those change.)
 ED80213 = {
     'system_prompt': 'd100ecd02247cac01fe4d35bd6494d39b1ba17efee6c084ba289d20629bba395',
-    'owner_policy': 'df7920989cbf44066a186b2f83417e9269d34bc9a95ef41e4cb824d078fd24dd',
+    'owner_policy': '4a687db848727cc9a2a8ed26766ab08c2751f87b4efd04bb82e6c2bc37abf012',
     'situational': '38e86eb3fb3bfa2c6cf3655fc29bb3727b2bf9c679ee3bc323614d0af1e0ed7d',
     'schema': '9c5f2d25eb339abad6583ad9a42bd2b90c0a9ddd8d8938cf95f1a681c7c9aeaf',
+    'owner_schema': '46b97db88356827572f9d8874939664703108b7b40092f41cb595e93e2953121',
     'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
     'base_developer': 'f8646c76b88982222bcea8a9d20d72da60e60ead80da38a8ae84d3392d4186f1',
-    'owner_developer': 'e1740e86bb52bf8e818dcc2632c9e2b4b712b2c5bf1087d0a020f661213923bb'}
+    'owner_developer': '884f8168f3c17cb3e8c7a70e64d641e0d9f9e16128f8216b480d570e9a2985ff'}
 
 
 def _hash(value):
@@ -166,6 +195,7 @@ def test_with_every_flag_off_the_prompts_and_schemas_are_exactly_what_they_were(
     assert _hash(live.SYSTEM_PROMPT) == ED80213['system_prompt'] and _hash(live.OWNER_POLICY) == ED80213['owner_policy']
     assert _hash(live.OWNER_SITUATIONAL) == ED80213['situational']
     assert _hash(designs.proposal_schema({})) == ED80213['schema']
+    assert _hash(designs.proposal_schema({}, OwnerPilotProposal)) == ED80213['owner_schema']
     assert _hash(PrivateReply.model_json_schema()) == ED80213['private_schema']
     for cfg in ({}, {'design_studio': {}}, {'design_studio': {'real_photo': False, 'likeness_fallback': False, 'failure_turn': False}}):
         assert live.studio_policy(live.SYSTEM_PROMPT, cfg, False) == live.SYSTEM_PROMPT
