@@ -197,8 +197,9 @@ async def fail_locked(db, conv, session, job, code, *, review=None):
     state.update(failures=failures, attempts=max(1, state.get('attempts', 1)))
     job.error, job.lease_token = code, None
     if (render == 'generated' and code == 'design_visual_review_failed' and state['attempts'] < 3
-        and studio(cfg, 'likeness_fallback') and face_changed(review) and request.get('reference_message_ids')):
+        and studio(cfg, 'likeness_fallback') and face_changed(review) and len(request.get('reference_message_ids') or []) == 1):
         # The AI version changed their face: the next attempt is their real photo on the card, and it is the last.
+        # Only with exactly one photo; with several, Mira picks one in the failure turn (real_photo_available).
         state['render_override'] = 'real_photo_colour' if wants_colour(job.brief) else 'real_photo_laser'
         job.status = 'queued'
         state['retry_at'] = pilot.now().isoformat()
@@ -448,6 +449,7 @@ async def claim(db):
         state['claimed_render'] = render
         if render == 'generated':
             state.pop('claimed_render')
+        state.pop('render_reports', None)  # a caption can only come from this attempt's own report
         save_execution(source, state)
         job.status, job.lease_token = "running", uuid4().hex
         job.leased_until = pilot.now() + timedelta(seconds=480)

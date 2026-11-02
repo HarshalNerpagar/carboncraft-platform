@@ -132,7 +132,7 @@ class DesignPreviewReviewTests(unittest.TestCase):
                        {'severity': 'none', 'issues': [], 'face_changed': 'no'},
                        {'severity': 'none', 'issues': [], 'face_changed': None}):
             with self.subTest(review=review):
-                job, provenance, stored, _ = self.exercise_generation(review, expected_error='design_review_failed')
+                job, provenance, stored, _ = self.exercise_generation(review, expected_error='design_review_failed', job_extra={'likeness_fallback': True})
                 self.assertEqual(provenance['status'], 'pending_visual_review')
                 self.assertNotIn('_visual_review', job)
                 self.assertIsNone(stored)
@@ -152,12 +152,12 @@ class DesignPreviewReviewTests(unittest.TestCase):
 
     def test_reviewer_must_report_face_changed_and_it_travels_with_the_review(self):
         clean = {'severity': 'none', 'issues': [], 'face_changed': False}
-        job, _, stored, instructions = self.exercise_generation(clean)
+        job, _, stored, instructions = self.exercise_generation(clean, job_extra={'likeness_fallback': True})
         self.assertEqual(job['_visual_review'], clean)
         self.assertEqual(stored, clean)
         self.assertIn('face_changed', instructions[-1])
         changed = {'severity': 'reject', 'issues': ['The portrait shows a different person.'], 'face_changed': True}
-        job, provenance, stored, _ = self.exercise_generation(changed)
+        job, provenance, stored, _ = self.exercise_generation(changed, job_extra={'likeness_fallback': True})
         self.assertEqual(job['_visual_review'], changed)
         self.assertEqual(provenance['status'], 'rejected_visual_review')
 
@@ -181,6 +181,29 @@ class DesignPreviewReviewTests(unittest.TestCase):
                     self.assertEqual(job['_visual_review'], review)
                     self.assertEqual(stored, review)
 
+    def test_with_likeness_fallback_off_the_reviewer_gets_exactly_the_ed80213_schema_and_instruction(self):
+        import hashlib
+        old_schema = ('{"type": "object", "properties": {"severity": {"type": "string", "enum": ["none", "review", "reject"]}, '
+                      '"issues": {"type": "array", "items": {"type": "string", "maxLength": 300}, "maxItems": 5}}, '
+                      '"required": ["severity", "issues"], "additionalProperties": false}')
+        old_instruction = ('92f80b045f7e9d951424b1538788511a976dcdfc246adcb36afd66e4fea44927', 4809)   # sha256 and length at ed80213
+        original = Path.write_text
+        for extra in ({}, {'likeness_fallback': False}):
+            for review in ({'severity': 'none', 'issues': []}, {'severity': 'review', 'issues': ['Minor cleanup.']}):
+                schemas = []
+
+                def spy(path, data, *args, **kwargs):
+                    if path.name == 'review-schema.json':
+                        schemas.append(data)
+                    return original(path, data, *args, **kwargs)
+                with self.subTest(extra=extra, severity=review['severity']), patch.object(Path, 'write_text', spy):
+                    job, _, stored, instructions = self.exercise_generation(review, job_extra=extra)
+                self.assertEqual(schemas[0], old_schema)
+                self.assertEqual((hashlib.sha256(instructions[-1].encode()).hexdigest(), len(instructions[-1])), old_instruction)
+                self.assertNotIn('face_changed', instructions[-1])
+                self.assertEqual(job['_visual_review'], review)          # the reviewer's own dict, untouched
+                self.assertEqual(stored, review)
+
     def test_review_schema_requires_face_changed(self):
         schemas = []
         original = Path.write_text
@@ -190,7 +213,7 @@ class DesignPreviewReviewTests(unittest.TestCase):
                 schemas.append(json.loads(data))
             return original(path, data, *args, **kwargs)
         with patch.object(Path, 'write_text', spy):
-            self.exercise_generation({'severity': 'none', 'issues': [], 'face_changed': False})
+            self.exercise_generation({'severity': 'none', 'issues': [], 'face_changed': False}, job_extra={'likeness_fallback': True})
         self.assertEqual(schemas[0]['properties']['face_changed'], {'type': 'boolean'})
         self.assertIn('face_changed', schemas[0]['required'])
 

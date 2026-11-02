@@ -378,13 +378,38 @@ async def test_a_real_photo_picture_without_the_studios_report_is_a_failure_not_
 
 @needs_db
 @asyncio_mark
-async def test_the_studio_gets_every_photo_in_order_and_is_told_about_the_fallback(pilot, tmp_path, monkeypatch):
-    cid, source, first = await start(pilot, tmp_path, monkeypatch, studio={'likeness_fallback': True}, photos=3)
+async def test_the_fallback_is_announced_and_never_picks_between_several_photos(pilot, tmp_path, monkeypatch):
+    cid, source, first = await start(pilot, tmp_path, monkeypatch, studio={'likeness_fallback': True, 'real_photo': True}, photos=3)
     assert first['likeness_fallback'] is True and first['render'] == 'generated' and len(first['references']) == 3
     await reject(first, issues=['Face changed'], face=True)
-    second = await claim_now()
-    assert second['render'] == 'real_photo_laser'
-    assert [r['source_id'] for r in second['references']] == [r['source_id'] for r in first['references']]
+    await skip_wait(source['id'])
+    second = await claim_now()                                  # no escalation: three photos, Mira chooses one explicitly
+    assert (second['render'], second['attempt'], len(second['references'])) == ('generated', 2, 3)
+    async with async_session_maker() as db:
+        assert 'render_override' not in designs.execution(await db.get(Run, UUID(source['id'])))
+    await reject(second, issues=['Face changed again'], face=True)
+    assert (await job_row(first['id'])).status == 'failure_notice_pending'
+
+
+@needs_db
+@asyncio_mark
+async def test_a_new_attempt_starts_without_the_last_attempts_reports(pilot, tmp_path, monkeypatch):
+    cid, source, first = await start(pilot, tmp_path, monkeypatch, studio={'real_photo': True}, render='real_photo_laser')
+    async with async_session_maker() as db:
+        await designs.complete(db, UUID(first['id']), first['lease_token'], png(),
+            render_report={'render': 'real_photo_laser', 'faces': 1})
+        run = await db.get(Run, UUID(source['id']))
+        assert designs.execution(run)['render_reports']
+        job = await db.get(Job, UUID(first['id']))
+        # A job put back in the queue (for instance after a takeover) and claimed again, with the flag now off.
+        job.status, job.filename = 'queued', None
+        await db.commit()
+    pilot.cfg['design_studio'] = {}
+    again = await claim_now()
+    assert again['id'] == first['id'] and 'render' not in again
+    async with async_session_maker() as db:
+        state = designs.execution(await db.get(Run, UUID(source['id'])))
+        assert 'render_reports' not in state and not designs.delivered_real_photo(await db.get(Run, UUID(source['id'])))
 
 
 @needs_db
