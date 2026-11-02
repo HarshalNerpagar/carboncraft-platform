@@ -147,8 +147,8 @@ def _payload(taught, **data):
 
 
 def test_block_sits_after_links_and_before_situational_sections_and_never_breaks_the_cap(monkeypatch):
-    # Few enough to fit whole beside the policy and the follow-up section; the HUMAN VOICE rule, the founder guide section and the 2 November rulings took about 4.5 KB of the room.
-    entries = [line(i, i < 3) for i in range(1, 9)]
+    # Few enough to fit whole beside the policy and the follow-up section (the raised 125 KB envelope leaves about 35 KB; 17 lines are the set that fitted before the 2 November rulings).
+    entries = [line(i, i < 3) for i in range(1, 18)]
     taught = {'block': lessons.render(entries), 'entries': entries}
     job = inference_payload(_payload(taught, is_followup=True), [], {'type': 'object'}, 'gpt-6.1-sol')
     text = job['developer_instructions']
@@ -162,10 +162,10 @@ def test_block_sits_after_links_and_before_situational_sections_and_never_breaks
     full = {'block': lessons.render(huge), 'entries': huge}
     assert len(full['block'].encode()) <= lessons.BLOCK_BYTES
     size = len(plain['developer_instructions'].encode())
-    # fit_business_facts binds the real budget, so the spare room stays inside it (about 1.9 KB today; it was 3 KB).
+    # fit_business_facts binds the real budget, so the spare room must stay inside it (about 35 KB is free today).
     from app.services.customer_pilot_prompt import DEVELOPER_BYTE_BUDGET
-    spare = min(3000, DEVELOPER_BYTE_BUDGET - size)
-    assert spare > len(HEADER) + 400
+    spare = 3000
+    assert DEVELOPER_BYTE_BUDGET - size > 10 * spare
     monkeypatch.setattr('app.services.customer_pilot_prompt.DEVELOPER_BYTE_BUDGET', size + spare)
     tight = inference_payload(_payload(full), [], {'type': 'object'}, 'gpt-6.1-sol')['developer_instructions']
     assert HEADER in tight and size < len(tight.encode()) <= size + spare and tight.startswith(plain['developer_instructions'])

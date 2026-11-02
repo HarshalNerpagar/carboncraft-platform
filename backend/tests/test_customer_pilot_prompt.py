@@ -59,6 +59,6 @@ def test_real_public_and_private_instructions_fit_the_worker_contract():
                            (private_base_policy(SYSTEM_PROMPT) + PRIVATE_POLICY, PrivateReply.model_json_schema())]:
         job = inference_payload(policy + CONTEXT_MARKER + json.dumps({'business_memory': business_memory()}),
             [], schema, 'gpt-6-astra')
-        # BASE_BYTE_CAP was 60,000 before the 2 November rulings; the staff path was already 101 bytes under it with facts released.
+        # BASE_BYTE_CAP was 62,000 (60,000 before the 2 November rulings); it now equals the owner envelope, 125,000, so no staff fact is released.
         assert len(job['developer_instructions'].encode('utf-8')) <= BASE_BYTE_CAP
         assert '"website":"https://carboncraft.in"' in job['developer_instructions']

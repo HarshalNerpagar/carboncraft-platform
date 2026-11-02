@@ -35,8 +35,11 @@ MODEL_TIMEOUT_SECONDS = 45
 # is 150 seconds, so 125 is the ceiling that still leaves time to post the answer.
 EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 CHAT_TIMEOUT_RANGE = (30, 125)
-MAX_POLICY_BYTES = 90_000
-MAX_POLICY_ARGV_BYTES = 120_000  # one argv item is limited to 131,072 bytes on Linux
+# The policy is one argv item, "developer_instructions=" + its JSON string. Linux limits a single argv string to
+# 131,072 bytes including the NUL (32 pages), so the escaped form is the binding limit; 130,000 leaves a margin.
+# The backend (customer_pilot_prompt.py DEVELOPER_BYTE_CAP / DEVELOPER_ARGV_CAP) mirrors these two numbers.
+MAX_POLICY_BYTES = 125_000
+MAX_POLICY_ARGV_BYTES = 130_000
 WORKER_SLOTS = 4
 STAFF_TIMEOUT_SECONDS = 90  # Private review remains within the 150-second backend lease.
 LEARNING_TIMEOUT_SECONDS = 90  # Read-only background review, within its 120-second lease.
@@ -342,6 +345,13 @@ def prepare_images(job, workspace):
     return paths
 
 
+def validate_policy(policy):
+    """Reject a policy before launch: raw bytes, and the escaped argv item Codex would be started with."""
+    if (not isinstance(policy, str) or len(policy.encode("utf-8")) > MAX_POLICY_BYTES
+        or len(("developer_instructions=" + json.dumps(policy, ensure_ascii=False)).encode("utf-8")) > MAX_POLICY_ARGV_BYTES):
+        raise WorkerError("policy_invalid")
+
+
 def infer(config, job, should_continue=None):
     timeout = requested_timeout(job, ENGINEERING_TIMEOUT_SECONDS if job.get("job_kind") == "engineering" else
         LEARNING_TIMEOUT_SECONDS if job.get("job_kind") == "learning" else
@@ -353,10 +363,7 @@ def infer(config, job, should_continue=None):
         raise WorkerError("prompt_invalid")
     if not isinstance(schema, dict) or len(json.dumps(schema).encode("utf-8")) > MAX_OUTPUT_BYTES:
         raise WorkerError("schema_invalid")
-    policy = job.get("developer_instructions", "")
-    if (not isinstance(policy, str) or len(policy.encode("utf-8")) > MAX_POLICY_BYTES
-        or len(("developer_instructions=" + json.dumps(policy, ensure_ascii=False)).encode("utf-8")) > MAX_POLICY_ARGV_BYTES):
-        raise WorkerError("policy_invalid")
+    validate_policy(job.get("developer_instructions", ""))
     if should_continue and not should_continue():
         raise WorkerError('model_superseded')
     check_subscription_auth(config)
