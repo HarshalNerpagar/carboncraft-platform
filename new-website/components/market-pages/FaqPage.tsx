@@ -287,7 +287,7 @@ const CATEGORIES: Category[] = [
         key: "deposit",
         q: "Why do I pay a booking amount first? Is my money safe?",
         plain:
-          "Every card is made only for you. The advance shown at checkout books your order and is credited towards the full price. Eligible Classic online catalogue offers may book with ₹500; other booking amounts are shown before payment. You get the advance back in full until engraving starts. Payment always goes to CarbonCraft through Razorpay — never to any personal UPI number. And we never message you first asking for money.",
+          "Every card is made only for you. Classic catalogue orders book with a ₹1,000 advance, credited towards the full price. TapNpay and any optional pickup fee are shown before payment. Existing orders keep their original booking terms. You get the advance back in full until engraving starts. Payment always goes to CarbonCraft through Razorpay — never to any personal UPI number. And we never message you first asking for money.",
         body: (
           <>
             <p>

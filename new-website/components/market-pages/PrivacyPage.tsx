@@ -99,8 +99,8 @@ export default function PrivacyPolicyPage({market="IN"}:{market?:"IN"|"AE"}) {
         },
         {
           id: "booking-offers",
-          title: "Booking offers",
-          body: <p>We use a random browser cookie for up to 60 days to keep your booking offer consistent and compare which offers help customers order. The identifier contains no name, phone number or bank details. We save the offer against checkout and payment records so we can honour the quoted amount. Clearing cookies or using another device can show a different offer.</p>,
+          title: "Booking and payment records",
+          body: <p>We keep booking and payment records so we can honour agreed amounts and existing order terms. Older bookings may retain the offer originally quoted; new Classic catalogue bookings use a standard ₹1,000 advance. We no longer assign different booking offers using a browser cookie.</p>,
         },
         {
           id: "your-rights",

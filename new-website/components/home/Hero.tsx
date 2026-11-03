@@ -3,8 +3,6 @@
 // showcase (HeroShowcase) leads the first impression: each render's own baked shadow floats
 // directly on the paper background, with no decorative panel (above the copy on mobile, right
 // column on desktop, 55/45). Client only for the view_lp analytics ping.
-import { useAdvanceOffer } from "@/components/advance/AdvanceOfferProvider";
-import { offerDeposit } from "@/lib/advance-offer";
 import { type Market, marketPath, formatAED, UAE_REGULAR_PRICE, UAE_PRICE } from "@/lib/market";
 import { useEffect } from "react";
 import { COPY, PRICING, formatINR } from "@/lib/constants";
@@ -14,7 +12,6 @@ import { HeroShowcase } from "./HeroShowcase";
 import type { HomepageDesign } from "./featured-designs";
 
 export function Hero({ designs, market = "IN" }: { designs: HomepageDesign[]; market?: Market }) {
-  const advance = offerDeposit(useAdvanceOffer());
   useEffect(() => {
     track({ name: "view_lp", campaign: "home" });
   }, []);
@@ -35,21 +32,11 @@ export function Hero({ designs, market = "IN" }: { designs: HomepageDesign[]; ma
 
           <div className="mt-5">
             <PriceLockup
-              prefix={market === "AE" ? "from" : "start with"}
-              price={market === "AE" ? formatAED(UAE_PRICE) : formatINR(advance)}
-              anchor={market === "AE" ? formatAED(UAE_REGULAR_PRICE) : undefined}
+              prefix="from"
+              price={market === "AE" ? formatAED(UAE_PRICE) : formatINR(PRICING.classic.self)}
+              anchor={market === "AE" ? formatAED(UAE_REGULAR_PRICE) : formatINR(PRICING.classic.anchor)}
               size="lg"
             />
-            {market === "IN" && (
-              <>
-                <p className="mt-2 text-sm text-ink sm:text-base">
-                  Classic cards from <strong>{formatINR(PRICING.classic.self)} total</strong>. Balance before dispatch.
-                </p>
-                <p className="mt-2 max-w-md text-xs leading-relaxed text-text-muted sm:text-sm">
-                  Classic catalogue bookings with online balance payment. Refundable until engraving starts.
-                </p>
-              </>
-            )}
           </div>
 
           {/* Dual-intent CTAs (owner review, CarbonCoSkins pattern): the two buyer
@@ -60,7 +47,7 @@ export function Hero({ designs, market = "IN" }: { designs: HomepageDesign[]; ma
               variant="primary"
               className="flex-1 px-4 text-sm sm:w-auto sm:flex-none sm:px-6 sm:text-base"
             >
-              {market === "AE" ? COPY.ctaPremade : "Choose your design"}
+              {COPY.ctaPremade}
             </Button>
             <Button
               href={marketPath("/custom", market)}

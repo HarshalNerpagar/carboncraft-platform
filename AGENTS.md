@@ -1,6 +1,6 @@
-## 8 October — signed Classic website advance comparison
+## 4 November — standard Classic website advance restored
 
-Founder authorised the50/50₹500/₹1,000Classic catalogue online-balance test and reconfirmed keeping comparison after seeing control₹1,000. Full prices unchanged; COD/custom/TapNpay/existing orders preserve terms. Respect the signed quote and stored order.advance_amount rather than assuming every website advance is₹1,000. Same common copy/open hero layout in both groups; primary capture remains verified first payment only. Private random browser identifier is not verified person/ad-exposure identity. No ad/budget/control/greeting/scheduler change. [Verified launch](docs/implementation/advance-offer-experiment-2026-10-08.md).
+Founder ended the ₹500/₹1,000 website comparison and requested the pre-experiment hero: main card price from ₹2,999, struck-through ₹5,999, and “Pre-made designs”. New Classic website advances are ₹1,000; do not issue experiment assignments or honor old experiment cookies for new payment orders. Full prices and COD/custom/TapNpay/UAE terms remain unchanged; optional full-service pickup remains an additional ₹400. Preserve signed historical quotes for already-issued payment completion and respect stored order.advance_amount for existing orders. No ad/budget/control/greeting/scheduler change. Pre-change website checkpoint: 1316b75ec7ea37e54b2f724e6844affa26e57673; retained image tag: carboncraft-website-rollback:pre-standard-advance-20261104. [Experiment history and closure](docs/implementation/advance-offer-experiment-2026-10-08.md).
 
 # CarbonCraft project memory
 

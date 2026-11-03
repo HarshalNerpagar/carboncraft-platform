@@ -1,7 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { requestPolicy, validateBase } = require('../../check-website-funnel.cjs');
+const { CASES, requestPolicy, validateBase } = require('../../check-website-funnel.cjs');
 const base = 'https://carboncraft.in';
+test('the release gate requires 1000 for fresh visits and both retired cookie states', () => {
+  assert.equal(CASES.length, 9);
+  assert.ok(CASES.every(fixture => fixture.advance === 1000));
+  for (const cookieState of ['fresh', 'control_1000', 'treatment_500']) {
+    const fixtures = CASES.filter(fixture => fixture.cookieState === cookieState);
+    assert.equal(fixtures.length, 3);
+    assert.ok(fixtures.some(fixture => !fixture.verified));
+    assert.deepEqual(new Set(fixtures.map(fixture => fixture.width)), new Set([390, 1280]));
+  }
+});
 test('only two exact same-origin POST payment routes receive payment fixtures', () => {
   assert.equal(requestPolicy(base, 'POST', base + '/api/razorpay/order', 'fetch'), 'mock_gateway');
   assert.equal(requestPolicy(base, 'POST', base + '/api/orders/create', 'fetch'), 'mock_finalize');

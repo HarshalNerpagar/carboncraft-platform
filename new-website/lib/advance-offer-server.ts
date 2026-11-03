@@ -1,17 +1,9 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { ADVANCE_COOKIE, ADVANCE_EXPERIMENT, ADVANCE_MAX_AGE, type AdvanceOffer, offerDeposit } from "./advance-offer";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { ADVANCE_EXPERIMENT, ADVANCE_MAX_AGE, type AdvanceOffer, offerDeposit } from "./advance-offer";
 import { WEBSITE_API_KEY } from "./api-config";
 
 const prefix = "carboncraft-advance-offer-v1:";
 const sign = (payload: string) => createHmac("sha256", WEBSITE_API_KEY).update(prefix + payload).digest("hex");
-
-export function issueAdvanceOffer(now = Math.floor(Date.now() / 1000)): AdvanceOffer | null {
-  if (!WEBSITE_API_KEY) return null;
-  const visitor_id = randomUUID();
-  const variant = parseInt(createHmac("sha256", WEBSITE_API_KEY).update(visitor_id).digest("hex").slice(0, 8), 16) % 2 ? "treatment_500" : "control_1000";
-  const payload = Buffer.from(JSON.stringify({ experiment: ADVANCE_EXPERIMENT, visitor_id, variant, issued_at: now })).toString("base64url");
-  return { experiment: ADVANCE_EXPERIMENT, visitor_id, variant, token: `${payload}.${sign(payload)}` };
-}
 
 export function readAdvanceOffer(token: unknown, checkAge = true, now = Math.floor(Date.now() / 1000)): AdvanceOffer | null {
   if (!WEBSITE_API_KEY || typeof token !== "string" || token.length > 600) return null;
@@ -27,20 +19,11 @@ export function readAdvanceOffer(token: unknown, checkAge = true, now = Math.flo
   } catch { return null; }
 }
 
-export function requestAdvanceOffer(req: Request, supplied?: unknown): AdvanceOffer | null {
-  const cookie = (req.headers.get("cookie") || "").split(";").map(v => v.trim()).find(v => v.startsWith(ADVANCE_COOKIE + "="));
-  const fromCookie = readAdvanceOffer(cookie?.slice(ADVANCE_COOKIE.length + 1));
-  const fromQuote = readAdvanceOffer((supplied as {token?:unknown})?.token);
-  // A signed quote survives disabled cookies and gateway app switches. Preserve it
-  // rather than silently repricing a previously displayed offer after cookie drift.
-  return fromQuote || fromCookie;
-}
-
 export function applyAdvanceOffer(order: Record<string, unknown>, offer: AdvanceOffer | null): Record<string, unknown> {
   const cart = { ...order };
   delete cart.advance_offer;
-  if (!offer || cart.market === "AE" || cart.kind === "balance") return cart;
-  cart.advance_offer = offer;
+  if (cart.market === "AE" || cart.kind === "balance") return cart;
+  if (offer) cart.advance_offer = offer;
   const details = cart.paymentDetails as Record<string, unknown> | undefined;
   if (cart.tier !== "classic" || cart.kind !== "catalog" || cart.paymentOption !== "advance" || !details) return cart;
   const base = offerDeposit(offer);

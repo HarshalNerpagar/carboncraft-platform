@@ -13,7 +13,9 @@ const BASE_CASES = [
   { name: 'monopoly_desktop_verified', creative: 'monopoly-p05', width: 1280, verified: true },
   { name: 'mobile_unverified_callback', creative: 'unregistered-release-fixture', width: 390, verified: false },
 ];
-const CASES = BASE_CASES.flatMap(c => ["control_1000", "treatment_500"].map(variant => ({...c, variant, advance: variant === "treatment_500" ? 500 : 1000, name:c.name+"_"+variant})));
+const CASES = BASE_CASES.flatMap(fixture => ["fresh", "control_1000", "treatment_500"].map(cookieState => ({
+  ...fixture, cookieState, advance: 1000, name: fixture.name + "_" + cookieState,
+})));
 
 function validateBase(base) {
   const url = new URL(base);
@@ -69,18 +71,18 @@ async function checkFunnel(base, { pixelId = EXPECTED_PIXEL } = {}) {
         page.setDefaultTimeout(15000);
         page.on('pageerror', () => errors.push('browser_runtime_error'));
         const query = new URLSearchParams({ campaign: 'cc-web-d02', arm: 'prospecting', utm_source: 'meta', utm_medium: 'paid_social', utm_campaign: 'cc-web-d02', utm_content: fixture.creative, campaign_id: '120250620846170429', adset_id: '120000000000002', ad_id: '120000000000003' });
-        stage = 'offer_assignment';
-        // Obtain an actual signed assignment using document GETs only. All analytics
-        // are intercepted; clearing the isolated test cookie cannot affect customers.
-        let assigned = false;
-        for (let attempt = 0; attempt < 32; attempt++) {
-          await context.clearCookies();
-          await page.goto(origin, {waitUntil:'domcontentloaded'});
-          const variant = await page.locator('[data-advance-variant]').getAttribute('data-advance-variant');
-          if (variant === fixture.variant) { assigned = true; break; }
+        stage = 'standard_advance';
+        if (fixture.cookieState !== 'fresh') {
+          await context.addCookies([{ name: 'cc_advance_offer_v1', value: `retired_${fixture.cookieState}`, url: origin }]);
         }
-        assert.ok(assigned, 'could not obtain the required signed offer');
-        assert.ok(await page.getByText('Classic cards from', {exact:false}).isVisible());
+        await page.goto(origin, { waitUntil: 'domcontentloaded' });
+        assert.equal(await page.locator('[data-advance-variant]').getAttribute('data-advance-variant'), 'legacy');
+        assert.equal((await context.cookies()).some(cookie => cookie.name === 'cc_advance_offer_v1'), false);
+        const hero = await page.locator('#hero').innerText();
+        assert.match(hero, /₹2,999/);
+        assert.match(hero, /₹5,999/);
+        assert.doesNotMatch(hero, /start with|Classic cards from/i);
+        assert.ok(await page.locator('#hero').getByRole('link', { name: 'Pre-made designs', exact: true }).isVisible());
         stage = 'catalogue_pixel';
         const response = await page.goto(`${origin}/designs?${query}`, { waitUntil: 'domcontentloaded' });
         assert.equal(response.status(), 200);
@@ -113,6 +115,9 @@ async function checkFunnel(base, { pixelId = EXPECTED_PIXEL } = {}) {
         assert.equal(calls[0].type, 'gateway'); assert.equal(calls[1].type, 'finalize');
         assert.equal(calls[0].body.amount, fixture.advance * 100);
         assert.equal(calls[1].body.paymentDetails.payNow, fixture.advance);
+        assert.equal(calls[0].body.order.advance_offer, undefined);
+        assert.equal(calls[1].body.advance_offer, undefined);
+        assert.equal((await context.cookies()).some(cookie => cookie.name === 'cc_advance_offer_v1'), false);
         stage = 'attribution_retained';
         const acq = calls[0].body.order.acquisition;
         assert.deepEqual(calls[1].body.acquisition, acq);
@@ -130,7 +135,7 @@ async function checkFunnel(base, { pixelId = EXPECTED_PIXEL } = {}) {
           assert.equal(purchases[0][2].value, fixture.advance); assert.equal(purchases[0][2].currency, 'INR'); assert.equal(purchases[0][3].eventID, EVENT_ID);
         }
         assert.equal(errors.length, 0);
-        results.push({ case: fixture.name, passed: true, viewport: fixture.width, expected_purchase_count: fixture.verified ? 1 : 0, advance: fixture.advance, sticky_offer: true, raw_ad_identity: true, journey_context: true, whatsapp_marker: true, pageviews: true, blocked_requests: blockedRequests, mocked_requests: mockedRequests });
+        results.push({ case: fixture.name, passed: true, viewport: fixture.width, expected_purchase_count: fixture.verified ? 1 : 0, advance: fixture.advance, standard_advance: true, experiment_cookie_removed: true, raw_ad_identity: true, journey_context: true, whatsapp_marker: true, pageviews: true, blocked_requests: blockedRequests, mocked_requests: mockedRequests });
       } catch (_) {
         // Never log raw payloads, query strings, error stacks or browser values.
         results.push({ case: fixture.name, passed: false, failed_stage: stage, browser_errors: errors.length, blocked_requests: blockedRequests, mocked_requests: mockedRequests });
@@ -149,4 +154,4 @@ if (require.main === module) {
     console.log(JSON.stringify(result, null, 2)); process.exitCode = result.passed ? 0 : 1;
   }).catch(() => { console.error(JSON.stringify({ passed: false, failed_stage: 'probe_setup' })); process.exitCode = 1; });
 }
-module.exports = { checkFunnel, requestPolicy, validateBase };
+module.exports = { CASES, checkFunnel, requestPolicy, validateBase };

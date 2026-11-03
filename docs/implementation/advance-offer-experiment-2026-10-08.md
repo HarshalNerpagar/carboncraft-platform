@@ -1,5 +1,17 @@
 # Classic advance experiment — live 8 October 2026
 
+## Closed by founder request — 4 November 2026
+
+The founder ended the comparison and restored the previous homepage hero: **from ₹2,999**, the **₹5,999** struck-through anchor, and **Pre-made designs**. New Classic website bookings use a fixed **₹1,000 advance**, with the existing optional ₹400 full-service pickup fee added separately. Full prices and custom, COD, TapNpay, UAE, balance-payment and existing-order terms are unchanged.
+
+The document proxy no longer enrolls visitors, strips incoming offer headers, and expires old experiment cookies. New payment creation ignores old assignments, normalizes eligible Classic advances to ₹1,000, and rejects stale ₹500 requests before contacting the payment backend. Historical signature verification remains solely for completion of already-issued payments; existing orders continue to use their stored advance. New analytics drop obsolete exposure events and strip experiment labels while preserving normal acquisition and conversion instrumentation.
+
+The pre-change website source checkpoint is **1316b75ec7ea37e54b2f724e6844affa26e57673**. Its production image is retained as **carboncraft-website-rollback:pre-standard-advance-20261104** (`sha256:516a2d379176a964f427dd3edab8229e0af41fe94d267a5a4b77e4b3eb42dab9`). This is a website-only rollback point; unrelated Mira work remains separate. The launch details below are historical, not instructions to resume the experiment.
+
+Release verified on **4 November 2026 at 01:12 IST**, image `sha256:b0893dbc7197864a2dcbf78925ff7e6705511bf6d33d90edd4cd6cb0606af424`, receipt `output/website-releases/20261103T194034Z-3790941/`. Validation passed: 61 website unit tests, 14 release-policy tests, TypeScript, scoped ESLint, candidate and production tracking checks, and nine mocked checkout scenarios on each candidate/production surface (fresh visitors and both retired cookie states, mobile/desktop, verified/unverified callbacks). No real payment requests or external conversion events were sent by the probes. The hero source exactly matches its pre-experiment `bfeddd3` version.
+
+The standard Turbopack build failed in the unchanged Spline Sans Mono Google-font resolver. This release used `npm run build -- --webpack` through a temporary Dockerfile/Compose build override, preserving canonical production build arguments, the prebuild tracking validator, the shared release lock, immutable-image gates and automatic rollback. No dependency, font, tracked Dockerfile, backend service or ad configuration changes were needed. The initial candidate was correctly blocked because the old funnel probe still required random offer assignment; the updated gate instead enforces a fixed ₹1,000 advance and cookie retirement without weakening acquisition, journey or verified-Purchase assertions.
+
 Founder authorised implementation after the lower-advance research, requested a website commit before code changes, and subsequently reconfirmed **“Keep the 50/50 comparison (recommended)”** after seeing the ₹1,000 control. Website checkpoint **bfeddd3** preceded all experiment edits. Implementation commits e1c9440/308f4c8/230e224 preserve that checkpoint and unrelated work.
 
 ## Customer behaviour
