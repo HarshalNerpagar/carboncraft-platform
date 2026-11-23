@@ -31,6 +31,11 @@ _ARGV_FIXED = len('developer_instructions=""')
 RELEASABLE_FACTS = ('version', 'purpose', 'use_of_knowledge', 'amex_style')
 
 
+def diet(cfg, key):
+    """A token-diet switch in the customer_pilot config row, under `diet`. Off unless set to exactly true."""
+    return ((cfg or {}).get('diet') or {}).get(key) is True
+
+
 def private_base_policy(policy):
     """Keep shared business/behavior rules, omit incompatible customer actions.
 
@@ -188,6 +193,12 @@ def inference_payload(prompt, images, schema, model):
             'developer_instructions': developer, 'prompt_version': BRAIN_VERSION,
             'images': images, 'schema': compact_schema(schema), 'model': model,
             'reasoning_effort': control['effort'], 'timeout_seconds': control['timeout'], 'lessons_version': version}
+    if context.pop('_base_index_cached', None):
+        # diet.base_index_cached: the base brain's index joins the cached developer message exactly as the owner's
+        # does, after the facts and links. The same bytes for every chat and every turn; gone from the user message.
+        facts = json.dumps(business, ensure_ascii=False, separators=(',', ':'))
+        tail += design_index_block(context, len((head + facts + tail).encode('utf-8')), wire_bytes(head + facts + tail))
+        context.pop('design_name_index', None)
     developer = head + fit_business_facts(head, business, tail) + tail
     return {'prompt': CONTEXT_MARKER + json.dumps(context, ensure_ascii=False, separators=(',', ':')) + turn,
         'developer_instructions': developer, 'prompt_version': VERSION,

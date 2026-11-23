@@ -334,6 +334,53 @@ def test_base_brain_prompt_keeps_the_index_in_the_context_unchanged():
     assert 'DESIGN NAME INDEX' not in job['developer_instructions']
 
 
+# --- Diet 1: diet.base_index_cached puts the base index in the cached developer message ----------------
+
+def base_prompt(data):
+    base = {'business_memory': live.business_memory(), 'conversation': [], 'approved_catalogue': [], **data}
+    return live.SYSTEM_PROMPT + '\n' + MARKER + json.dumps(base)
+
+
+def test_base_index_flag_moves_the_whole_index_after_the_links():
+    names = {item['id']: item['name'] for item in live.catalogue()}
+    job = inference_payload(base_prompt({'design_name_index': names, '_base_index_cached': True}), [], {}, 'm')
+    developer = job['developer_instructions']
+    assert json.dumps(names, ensure_ascii=False, separators=(',', ':')) in developer
+    assert developer.index('APPROVED PUBLIC LINKS') < developer.index('DESIGN NAME INDEX')
+    assert developer.endswith(json.dumps(names, ensure_ascii=False, separators=(',', ':')))
+    assert len(developer.encode('utf-8')) <= DEVELOPER_BYTE_BUDGET
+    assert 'design_name_index' not in context_of(job) and '_base_index_cached' not in context_of(job)
+
+
+def test_base_developer_message_is_byte_identical_across_conversations_with_the_flag():
+    one = inference_payload(base_prompt({'conversation': [turn('Amex gold price?')], 'approved_catalogue': [{'id': 'cc-n361'}],
+        'design_name_index': {'cc-n361': 'Quiet Power'}, '_base_index_cached': True}), [], {}, 'm')
+    two = inference_payload(base_prompt({'conversation': [turn('Hi'), turn('Namaste', 'ai')], 'memory': 'another chat',
+        'design_name_index': {}, '_base_index_cached': True}), [], {}, 'm')
+    assert one['developer_instructions'] == two['developer_instructions']   # one cacheable prefix for every chat
+    assert one['prompt'] != two['prompt']
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_base_index_flag_gives_two_real_conversations_the_same_developer_message(pilot):
+    jobs = {}
+    for flag in (False, True):
+        pilot.cfg['diet'] = {'base_index_cached': flag}
+        jobs[flag] = []
+        for text in ('Amex gold price?', 'Can you make a lion design from my photo? Hindi mein bataiye'):
+            await pilot.incoming(await pilot.conversation(), text)
+            jobs[flag].append(await pilot.claim())
+    on, off = jobs[True], jobs[False]
+    assert on[0]['developer_instructions'] == on[1]['developer_instructions']
+    assert 'DESIGN NAME INDEX' in on[0]['developer_instructions']
+    assert all('design_name_index' not in context_of(job) for job in on)
+    assert on[0]['prompt'] != on[1]['prompt']
+    assert 'DESIGN NAME INDEX' not in off[0]['developer_instructions']             # flag off: exactly as before
+    assert on[0]['developer_instructions'].startswith(off[0]['developer_instructions'])
+
+
+
 # --- F2: pay-ask prompt line and refusal feedback ----------------------------------------------------
 
 def test_pay_ask_line_is_owner_only():
