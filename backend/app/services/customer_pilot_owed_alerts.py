@@ -289,6 +289,16 @@ async def _say(channel, to, body):
         log.warning('owed_alert_reply_failed', error_type=type(exc).__name__)
 
 
+def mark_done(task, person, t, channel='WhatsApp'):
+    """Close an open owed item as done by `person` (the Done tap, on WhatsApp or the Telegram ops hub).
+    False when it was already closed (nothing changes)."""
+    if task.status not in OPEN:
+        return False
+    task.status, task.closed_at, task.closed_by = 'resolved', t, f'done:{person}'
+    task.resolution_note = f'Marked done on {channel} by {person.title()} at {stamp(t)} IST.'
+    return True
+
+
 async def _done(message, channel, people, sender, reply_id):
     try:
         task_id = UUID(reply_id[len(PREFIX):])
@@ -304,9 +314,7 @@ async def _done(message, channel, people, sender, reply_id):
             await db.rollback()
             return True  # unknown task or not the owner's number: nothing changes, nothing is said
         person = routed[0]
-        if task.status in OPEN:
-            task.status, task.closed_at, task.closed_by = 'resolved', t, f'done:{person}'
-            task.resolution_note = f'Marked done on WhatsApp by {person.title()} at {stamp(t)} IST.'
+        if mark_done(task, person, t):
             await db.commit()
             log.info('owed_done', task_id=str(task_id), person=person)
             reply = DONE_REPLY
