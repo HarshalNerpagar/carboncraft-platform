@@ -204,6 +204,9 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
     if not body.quota and (cfg.get("runtime_health") or {}).get("quota"):
         health["quota"] = cfg["runtime_health"]["quota"]
     cfg["runtime_health"] = health
+    if body.quota:
+        from app.services.customer_pilot_quota_governor import apply as govern
+        cfg = govern(cfg, body.quota.model_dump(exclude_none=True))
     settings.customer_pilot = cfg
     if body.quota:
         from app.services.customer_pilot_usage import record_quota

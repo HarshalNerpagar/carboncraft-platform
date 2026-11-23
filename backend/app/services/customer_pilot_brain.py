@@ -268,8 +268,8 @@ def adapt_business(business):
 def brain_for(cfg, conversation_id):
     """Stable assignment per conversation, so nobody flips brains mid-chat."""
     settings = cfg.get('owner_brain') or {}
-    if settings.get('enabled') is not True:
-        return 'base'
+    if settings.get('enabled') is not True or settings.get('force_base') is True:
+        return 'base'  # force_base: the quota governor at >= 95% used
     percent = settings.get('percent', 0)
     if str(conversation_id) in set(settings.get('always', [])):
         return 'owner'
