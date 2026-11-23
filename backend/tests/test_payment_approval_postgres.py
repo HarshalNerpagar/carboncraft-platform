@@ -563,7 +563,8 @@ async def test_a_dispute_task_is_the_founders_and_names_the_amount(env):
 async def test_a_father_item_escalates_only_when_no_approval_waits_on_him(env):
     from app.services import customer_pilot_owed_alerts as alerts
     c, row = await asked(env)
-    old, young = NS(created_at=env.clock - timedelta(hours=3)), NS(created_at=env.clock - timedelta(minutes=30))
+    old = NS(created_at=env.clock - timedelta(hours=3), session_id=None, kind='payment_review')
+    young = NS(created_at=env.clock - timedelta(minutes=30), session_id=None, kind='payment_review')
     async with async_session_maker() as db:
         assert await alerts.escalation_due(db, old, c.cid, {}, env.clock) is False  # he is being asked right now
     await tap(env, row, 'l')
@@ -574,6 +575,19 @@ async def test_a_father_item_escalates_only_when_no_approval_waits_on_him(env):
         assert await alerts.escalation_due(db, old, c.cid, {}, env.clock) is True
         assert await alerts.escalation_due(db, young, c.cid, {}, env.clock) is False
         assert await alerts.escalation_due(db, young, c.cid, {'escalate_after_minutes': 15}, env.clock) is True
+
+
+async def test_a_father_item_already_answered_by_a_verified_payment_is_not_escalated(env):
+    from app.services import customer_pilot_owed_alerts as alerts
+    c, row = await asked(env)
+    async with async_session_maker() as db:
+        session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == c.cid))
+    item = NS(created_at=env.clock - timedelta(hours=3), session_id=session.id, kind='payment_review')
+    await tap(env, row, 'r')  # verified after the item was opened: the item is answered, only not yet swept
+    async with async_session_maker() as db:
+        assert await alerts.escalation_due(db, item, c.cid, {}, env.clock + timedelta(hours=1)) is False
+        assert await alerts.escalation_due(db, NS(created_at=env.clock - timedelta(hours=3), session_id=session.id,
+            kind='urgent_delivery'), c.cid, {}, env.clock + timedelta(hours=1)) is True  # evidence that cannot close it
 
 
 async def test_check_later_returns_later_and_parks_after_the_limit(env):

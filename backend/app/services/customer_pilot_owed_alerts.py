@@ -173,9 +173,14 @@ def escalate_after(c):
 
 
 async def escalation_due(db, task, conversation_id, c, t):
-    """A skipped owner's item goes to the founder once it is old enough and no approval for this chat's
-    orders is still waiting on the approver's tap (that flow asks him itself)."""
+    """A skipped owner's item goes to the founder once it is old enough, no approval for this chat's orders is
+    still waiting on the approver's tap (that flow asks him itself), and no closing evidence has arrived since it
+    was opened (the evidence sweep in ``owed.close_on_evidence`` only reaches the oldest open items)."""
     if t - task.created_at < escalate_after(c):
+        return False
+    session = await db.get(owed.Session, task.session_id) if task.session_id else None
+    evidence = await owed.evidence_times(db, session) if session else {}
+    if any(evidence.get(by) and evidence[by] > task.created_at and task.kind in kinds for by, kinds in owed.EVIDENCE):
         return False
     waiting = await db.scalar(select(PA.id).join(Order, Order.id == PA.order_id).where(
         Order.conversation_id == conversation_id, PA.mode == 'live', PA.status.in_(WAITING_ON_APPROVER)).limit(1))
