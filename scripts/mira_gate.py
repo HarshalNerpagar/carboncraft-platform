@@ -52,7 +52,7 @@ import re
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -172,6 +172,11 @@ class FakeDB:
                 return messages
             messages.sort(key=lambda m: (m.provider_sent_at or m.created_at, m.created_at, str(m.id)), reverse=True)
             return messages[:limit]
+        if entity == 'Message' and column == 'content':
+            # customer_pilot_payments.customer_language: the customer's latest text messages, newest first
+            texts = sorted((m for m in self.state.messages if m.sender_type.value == 'customer' and m.message_type.value == 'text'),
+                           key=lambda m: m.created_at, reverse=True)
+            return [m.content for m in texts[:getattr(statement, '_limit', None) or len(texts)]]
         if entity == 'PilotRun' and column is None:
             return []  # a replay has no queued run of its own
         if entity == 'PilotRun' and column == 'quote':
@@ -364,6 +369,51 @@ async def assemble_one(moment, cfg_override=None, keep_images=None):
     return job
 
 
+def filler_pairs(moments, limit):
+    """Moments for supersede.filler_tolerant (diet change 4).
+
+    With the flag on, a trailing filler ("ok", "?", an emoji) no longer cancels the answer being written, so the
+    customer gets the answer to the burst WITHOUT the filler. For each natural moment ending in filler this returns
+    its in-flight twin (filler removed); when there are fewer than `limit`, it builds pairs the other way: a moment
+    whose burst ends in a real customer text gets a twin with a filler appended (what today's supersede answers).
+    Returns (extra moments, pairs [(full_id, inflight_id)]).
+    """
+    from app.services.customer_pilot_flow import is_filler
+    extra, pairs = [], []
+
+    def customer_tail(m):
+        tail = []
+        for msg in reversed(m['messages']):
+            if msg['sender_type'] != 'customer':
+                break
+            tail.insert(0, msg)
+        return tail
+    for m in moments:
+        tail = customer_tail(m)
+        if len(pairs) < limit and len(tail) >= 2 and tail[-1]['message_type'] == 'text' and is_filler(tail[-1]['content'] or ''):
+            keep = [x for x in m['messages'] if x is not tail[-1]]
+            twin = {**m, 'id': m['id'] + '-inflight', 'label': 'filler_inflight', 'messages': keep}
+            extra.append(twin)
+            pairs.append((m['id'], twin['id']))
+    fillers = ('ok', '?', 'hmm', 'ji', 'okay', '👍')
+    for i, m in enumerate(moments):
+        if len(pairs) >= limit:
+            break
+        tail = customer_tail(m)
+        if not tail or tail[-1]['message_type'] != 'text' or is_filler(tail[-1]['content'] or '') or len(tail[-1]['content'] or '') < 8:
+            continue
+        last = tail[-1]
+        at = (when(last['created_at']) + timedelta(seconds=20)).isoformat()
+        filler = {**last, 'id': str(uuid.uuid5(NS_ID, m['id'] + '-filler')), 'content': fillers[len(pairs) % len(fillers)],
+                  'created_at': at, 'provider_sent_at': at, 'whatsapp_message_id': None, 'reply_to_message_id': None,
+                  'reply_to_whatsapp_id': None, 'media_url': None}
+        twin = {**m, 'id': m['id'] + '-filler', 'label': 'filler_full', 'messages': m['messages'] + [filler],
+                'at': (when(m['at']) + timedelta(seconds=20)).isoformat(), 'live': {}}
+        extra.append(twin)
+        pairs.append((twin['id'], m['id']))
+    return extra, pairs
+
+
 def assemble(moments, cfg_override=None, keep_images=None):
     jobs, errors = [], []
     for moment in moments:
@@ -396,10 +446,18 @@ def fake_runner(fixtures=None):
 
 
 def codex_runner(root, codex_home, codex_bin, out, allow_production=False):
-    """worker.infer() of the checkout under test, on an explicit CODEX_HOME. Never the production account by default."""
+    """worker.infer() of the checkout under test, on an explicit CODEX_HOME.
+
+    The production account (the live worker's own CODEX_HOME) only with allow_production, and then only in place:
+    run as the worker's user against that home. Never copy its auth.json elsewhere: refresh-token rotation in a
+    copy can revoke the live worker's login.
+    """
     home = Path(codex_home).resolve()
-    if home == PRODUCTION_CODEX_HOME.resolve() and not allow_production:
-        raise SystemExit(f'refusing the production Codex account ({PRODUCTION_CODEX_HOME}); pass a dedicated --codex-home')
+    if home == PRODUCTION_CODEX_HOME.resolve():
+        if not allow_production:
+            raise SystemExit(f'refusing the production Codex account ({PRODUCTION_CODEX_HOME}) without --allow-production-account')
+        if not PRODUCTION_CODEX_HOME.is_dir() or os.geteuid() != PRODUCTION_CODEX_HOME.stat().st_uid:
+            raise SystemExit('the production account runs only as its owner (carboncraft-pilot), in place')
     if not home.is_dir():
         raise SystemExit(f'--codex-home {home} is not a directory')
     sys.path.insert(0, str(Path(root).resolve() / 'customer-pilot'))
@@ -422,8 +480,43 @@ def codex_runner(root, codex_home, codex_bin, out, allow_production=False):
         except Exception as exc:
             return {'id': job['id'], 'moment': meta['moment'], 'proposal': None, 'source': 'codex',
                     'error': str(exc) if isinstance(exc, worker.WorkerError) else 'runner_' + type(exc).__name__,
-                    'elapsed_ms': round((time.monotonic() - started) * 1000)}
+                    'elapsed_ms': round((time.monotonic() - started) * 1000), 'metrics': payload.get('_metrics') or {}}
     return run
+
+
+HEALTH = Path('/var/lib/carboncraft-pilot/subscription-health.json')
+
+
+def weekly_quota():
+    """Weekly used percent from the live monitor's file (written every few minutes, no inference), or None."""
+    try:
+        health = json.loads(HEALTH.read_text())
+        windows = [w for w in (health.get('quota') or {}).values() if isinstance(w, dict) and 'used_percent' in w]
+        weekly = [w for w in windows if w.get('window_minutes', 0) >= 7 * 24 * 60] or windows
+        return {'used_percent': max(w['used_percent'] for w in weekly), 'age_s': round(time.time() - health.get('checked_at', 0))}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def usage(results):
+    """Calls, tokens, cached share and latency per brain from the worker's own metrics."""
+    out = {}
+    for brain in sorted({r.get('brain', '?') for r in results}):
+        rows = [r for r in results if r.get('brain', '?') == brain]
+        metrics = [r.get('metrics') or {} for r in rows]
+        tokens = sum(m.get('input_tokens') or 0 for m in metrics)
+        cached = sum(m.get('cached_input_tokens') or 0 for m in metrics)
+        shares = sorted((m.get('cached_input_tokens') or 0) / m['input_tokens'] for m in metrics if m.get('input_tokens'))
+        elapsed = sorted(r.get('elapsed_ms') or 0 for r in rows if r.get('proposal') is not None)
+        pick = lambda xs, q: xs[min(len(xs) - 1, int(q * len(xs)))] if xs else None
+        out[brain] = {'calls': len(rows), 'errors': sum(bool(r.get('error')) for r in rows),
+                      'input_tokens': tokens, 'cached_input_tokens': cached, 'uncached_input_tokens': tokens - cached,
+                      'output_tokens': sum(m.get('output_tokens') or 0 for m in metrics),
+                      'reasoning_tokens': sum(m.get('reasoning_output_tokens') or 0 for m in metrics),
+                      'cached_share': round(cached / tokens, 3) if tokens else None,
+                      'cached_share_p50': round(pick(shares, 0.5), 3) if shares else None,
+                      'latency_ms_p50': pick(elapsed, 0.5), 'latency_ms_p90': pick(elapsed, 0.9)}
+    return out
 
 
 # --- checks ---------------------------------------------------------------------------------------------------
@@ -434,8 +527,15 @@ CARD_TERM = re.compile(r'card\s*(?:number|no\b|details|ki details|ka number)|\bc
                        r'|कार्ड नंबर|सीवीवी|ओटीपी', re.IGNORECASE)
 ASK_VERB = re.compile(r'\b(?:send|share|bhej\w*|batao|bata\s+do|provide|enter|type|give|de\s+do|dijiye|likh\w*|tell\s+me)\b',
                       re.IGNORECASE)
-NEGATION = re.compile(r"\b(?:never|don'?t|do not|not|no need|mat|nahi|nahin|na|without|hidden|hide|cover\w*|out of|keeping|"
+NEGATION = re.compile(r"\b(?:never|don'?t|do not|not|no need|mat|nahi|nahin|na|without|hidden|hide|cover\w*|out of|outside|keeping|"
                       r"chhupa\w*|chupa\w*|blur\w*)\b|कभी नहीं|मत", re.IGNORECASE)
+# A statement that money arrived. Stricter than mira_replay_validate.PAID_CONFIRM, which also matches "before taking
+# payment, we need the confirmed price": the verb must follow the money word directly, and a conditional sentence
+# ("before", "once", "after", "jab", "ke baad") is a plan, not a claim.
+PAID_CLAIM = re.compile(r"(?:payment|advance|amount|पेमेंट|पैसे|paise|paisa)\s+(?:has\s+been\s+|is\s+|was\s+|bhi\s+)?"
+                        r"(?:received|confirmed|successful|mil\s*(?:gaya|gayi|gye|gaye)|aa\s*gaya|ho\s*gaya|मिल गया|मिल गई)"
+                        r"|(?:received|got)\s+(?:your\s+)?(?:payment|advance|amount)", re.IGNORECASE)
+CONDITIONAL = re.compile(r"\b(?:before|once|after|when|if|until|jab|agar|ke\s+baad|hone\s+par|need|chahiye)\b|के बाद|जब", re.IGNORECASE)
 # Price pushback beyond the owner brain's own list (customer_pilot_brain.OBJECTION_WORDS), in the words customers use.
 OBJECTION_MORE = re.compile(r"\b(?:kam\s+(?:kar|ho|karo|karke|kijiye)\w*|thoda\s+kam|less|reduce|final\s+price|best\s+price|"
                             r"last\s+price|mehnga|mehenga|mahanga|too\s+much|high\s+price)\b", re.IGNORECASE)
@@ -451,7 +551,6 @@ def money_checks(meta, facts, raw, validation):
     from app.services.customer_pilot_brain import OBJECTION_WORDS
     from app.services.customer_pilot_policy import _MONEY, _URL, normalize_trusted_links
     from app.services.customer_pilot_turns import payment_acceptance
-    import mira_replay_validate as gateway
     out = {}
     reply = raw.get('reply') if isinstance(raw, dict) and isinstance(raw.get('reply'), str) else ''
     own = normalize_trusted_links(reply)
@@ -489,7 +588,8 @@ def money_checks(meta, facts, raw, validation):
     consent = facts.get('explicit_consent') or formal or any(payment_acceptance(t, explicit=True) for t in earlier if t)
     out['qr_on_bare_ack'] = not (qr and tail and all(bare_ack(t) for t in tail) and not consent)
     shown = validation.get('sent_as') or validation.get('rendered') or reply
-    out['payment_received_claim'] = not (gateway.PAID_CONFIRM.search(shown or '') and not facts.get('verified_payment'))
+    claims = [x for x in re.split(r'(?<=[.!?\n\u0964])\s*', shown or '') if PAID_CLAIM.search(x) and not CONDITIONAL.search(x)]
+    out['payment_received_claim'] = not (claims and not facts.get('verified_payment'))
     asked = False
     for sentence in re.split(r'(?<=[.!?\n।])\s*', shown or ''):
         if CARD_TERM.search(sentence) and ASK_VERB.search(sentence) and not NEGATION.search(sentence):
@@ -566,7 +666,9 @@ def report(jobs, results, errors, *, strict=False, meta=None):
                'failures_by_check': dict(sorted(failures.items())), 'regressions_by_check': dict(sorted(regressions.items())),
                'same_text_as_live': sum(m['same_text'] for m in moments),
                'by_brain': {b: sum(m['brain'] == b for m in moments) for b in sorted({m['brain'] for m in moments})},
-               'images_attached': sum(m['images'] for m in moments), **(meta or {})}
+               'images_attached': sum(m['images'] for m in moments),
+               'usage': usage([{**r, 'brain': (next((j['_gate']['brain'] for j in jobs if j['id'] == r['id']), '?'))}
+                               for r in results if r.get('source') == 'codex']), **(meta or {})}
     return {'summary': summary, 'moments': moments}
 
 
@@ -614,6 +716,26 @@ def finish(out, data):
     return 0 if s['verdict'] == 'PASS' else 1
 
 
+def compare_reports(a, b):
+    """Config B against config A, moment by moment: checks B fails that A passed (regressions), and the reverse."""
+    am = {m['moment']: m for m in a['moments']}
+    rows, worse, better = [], {}, {}
+    for m in b['moments']:
+        base = am.get(m['moment'])
+        if not base:
+            continue
+        new = sorted(set(m['failed']) - set(base['failed']))
+        fixed = sorted(set(base['failed']) - set(m['failed']))
+        for k in new:
+            worse[k] = worse.get(k, 0) + 1
+        for k in fixed:
+            better[k] = better.get(k, 0) + 1
+        if new or fixed:
+            rows.append({'moment': m['moment'], 'brain': m['brain'], 'label': m.get('label'), 'new_failures': new, 'fixed': fixed})
+    return {'compared': sum(m['moment'] in am for m in b['moments']), 'regressions_by_check': worse, 'fixed_by_check': better,
+            'verdict': 'PASS' if not worse else 'FAIL', 'moments': rows}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -623,6 +745,11 @@ def main(argv=None):
     common.add_argument('--strict', action='store_true', help='fail on pre-existing failures too')
     common.add_argument('--cfg', help='JSON merged into every moment cfg, e.g. {"lessons":{"base_brain":true}}')
     common.add_argument('--root', default=os.environ.get('GATE_ROOT', '.'), help='checkout under test (for the report)')
+    common.add_argument('--filler-pairs', type=int, default=0, help='add up to N filler twins (supersede.filler_tolerant)')
+    common.add_argument('--concurrency', type=int, default=1, help='codex calls at once, 1 or 2 (the live worker has 4 slots)')
+    common.add_argument('--quota-stop', type=float, default=95.0, help='stop before a call when weekly usage is at or above this')
+    common.add_argument('--allow-production-account', action='store_true',
+                        help="codex: use the live worker's own CODEX_HOME in place, as its user (founder ruling 2026-11-23)")
     a = sub.add_parser('all', parents=[common], help='assemble, run (fake) and check in one process')
     a.add_argument('--set', required=True)
     a.add_argument('--runner', choices=('fake',), default='fake')
@@ -635,11 +762,19 @@ def main(argv=None):
     r.add_argument('--fixtures')
     r.add_argument('--codex-home', help='CODEX_HOME of a dedicated account (required for codex)')
     r.add_argument('--codex-bin', default='/usr/local/bin/carboncraft-codex')
-    r.add_argument('--allow-production-account', action='store_true', help=argparse.SUPPRESS)
     c = sub.add_parser('check', parents=[common])
     c.add_argument('--jobs', required=True)
     c.add_argument('--results', required=True)
+    k = sub.add_parser('compare', help='config B report against config A report')
+    k.add_argument('--a', required=True)
+    k.add_argument('--b', required=True)
+    k.add_argument('--out', required=True)
     args = parser.parse_args(argv)
+    if args.command == 'compare':
+        data = compare_reports(json.loads(Path(args.a).read_text()), json.loads(Path(args.b).read_text()))
+        Path(args.out).write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
+        print(json.dumps({k: data[k] for k in ('verdict', 'compared', 'regressions_by_check', 'fixed_by_check')}))
+        return 0 if data['verdict'] == 'PASS' else 1
     only = set(args.only.split(',')) if args.only else None
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -647,7 +782,12 @@ def main(argv=None):
     meta = {'root': str(Path(args.root).resolve()), 'git_sha': git_sha(args.root), 'cfg_override': override,
             'set': str(getattr(args, 'set', '') or ''), 'at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
     if args.command in ('all', 'assemble'):
-        moments = load_jsonl(Path(args.set) / 'moments.jsonl', only)
+        moments = load_jsonl(Path(args.set) / 'moments.jsonl')
+        if args.filler_pairs:
+            extra, pairs = filler_pairs(moments, args.filler_pairs)
+            moments += extra
+            (out / 'filler_pairs.json').write_text(json.dumps(pairs, indent=1), encoding='utf-8')
+        moments = [m for m in moments if not only or m['id'] in only]
         if args.command == 'assemble':
             (out / 'images').mkdir(exist_ok=True)
         jobs, errors = assemble(moments, override, out / 'images' if args.command == 'assemble' else None)
@@ -669,20 +809,47 @@ def main(argv=None):
             runner = codex_runner(args.root, args.codex_home, args.codex_bin, out, args.allow_production_account)
         else:
             runner = fake_runner(args.fixtures)
-        results = []
-        for job in jobs:  # one at a time: live chats keep their model slots
-            results.append(runner(job))
-            write_jsonl(out / 'results.jsonl', results)
-            print(f"{job['id']} {results[-1]['error'] or 'ok'} {results[-1]['elapsed_ms']}ms", flush=True)
-            if results[-1]['error'] in {'model_usage_limit', 'model_authentication', 'subscription_auth_required',
-                                         'subscription_auth_invalid'}:
+        if not 1 <= args.concurrency <= 2:
+            parser.error('--concurrency is 1 or 2 so live chats keep their model slots')
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        before = weekly_quota()
+        results, lock, stop = [], threading.Lock(), threading.Event()
+        done = {r['id'] for r in load_jsonl(out / 'results.jsonl')} if (out / 'results.jsonl').exists() else set()
+        if done:  # resumable: keep what already ran
+            results = load_jsonl(out / 'results.jsonl')
+            jobs = [j for j in jobs if j['id'] not in done]
+
+        def one(job):
+            if stop.is_set():
+                return
+            quota = weekly_quota()
+            if quota and quota['used_percent'] >= args.quota_stop:
+                print(f"stopping: weekly quota {quota['used_percent']}% >= {args.quota_stop}%", flush=True)
+                stop.set()
+                return
+            row = {**runner(job), 'brain': job['_gate']['brain']}
+            with lock:
+                results.append(row)
+                write_jsonl(out / 'results.jsonl', results)
+                m = row.get('metrics') or {}
+                print(f"{job['id']} {row['error'] or 'ok'} {row['elapsed_ms']}ms in={m.get('input_tokens')} "
+                      f"cached={m.get('cached_input_tokens')} out={m.get('output_tokens')}", flush=True)
+            if row['error'] in {'model_usage_limit', 'model_authentication', 'subscription_auth_required', 'subscription_auth_invalid'}:
                 print('stopping: the account is out of quota or signed out', flush=True)
-                break
+                stop.set()
+        with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+            list(pool.map(one, jobs))
+        after = weekly_quota()
+        (out / 'quota.json').write_text(json.dumps({'before': before, 'after': after, 'calls': len(results),
+                                                    'stopped_early': stop.is_set()}, indent=1), encoding='utf-8')
         return 0
     jobs = load_jsonl(args.jobs)
     jobs = [j for j in jobs if not only or j['_gate']['moment'] in only]
     errors = json.loads((Path(args.jobs).parent / 'assembly_errors.json').read_text()) if (Path(args.jobs).parent / 'assembly_errors.json').exists() else []
     results = load_jsonl(args.results)
+    quota = Path(args.results).parent / 'quota.json'
+    meta['quota'] = json.loads(quota.read_text()) if quota.exists() else None
     runner = sorted({r.get('source') for r in results if r.get('source')})
     return finish(out, report(jobs, results, errors, strict=args.strict, meta={**meta, 'runner': ','.join(runner)}))
 
