@@ -17,13 +17,22 @@ order, no staff task). Nothing here touches the database or sends anything.
 
 Output: jobs-base.jsonl and jobs-owner.jsonl, one job per line. A job is exactly
 what the claim route would hand the worker, plus a `_replay` object the worker
-ignores. Base jobs carry no effort or timeout, so the worker applies the
-production defaults (low, 45 s). Owner jobs carry reasoning_effort_for().
+ignores. Base jobs carry reasoning_effort low (inference_payload names it) and no
+timeout, so the worker applies the production 45 s. Owner jobs carry reasoning_effort_for().
 
 A moment may also carry, for a richer replay (all optional, all built with the real code):
   checkout  {spec, quote_turn, formal}  an open sent quote, shaped like customer_pilot_payment_intent.checkout_context
   memory    the session summary the owner brain wrote last time (PICTURE, MISSING, NEXT, BACKUP)
   last_quote_spec / checks / choice_known / first_want / asked_qr   see mira_replay_validate.checks
+
+Token diet A/B (docs/council/diet.md): --diet base_index_cached,skip_own_images builds the jobs as production would
+with those customer_pilot `diet` flags on. Job ids get a '-diet' suffix so both arms can share one results file.
+  base_index_cached  base jobs: the design index moves into the developer message (inference_payload does it)
+  skip_own_images    our own catalogue/sample photo turns get design_ref and not_attached_not_needed_this_turn;
+                     a turn is ours when its media_ref (the stored media_url) or its '*Name*' caption names a design
+--filler-pairs also writes, for each moment whose unanswered burst ends in filler (customer_pilot_flow.is_filler), the job
+the in-flight run saw before that filler arrived (variant 'inflight'): with supersede.filler_tolerant on, that is
+the answer the customer gets.
 """
 import argparse
 import json
@@ -37,6 +46,7 @@ DEFAULTS = {  # production values read once from system_settings (booleans and m
     'payment_mechanism': 'direct_upi_qr', 'native_ready': True, 'native_deferred_ready': True,
     'payment_ready': True, 'debounce_seconds': 6}
 BASE_TURNS = 24  # prompt_for default limit; the owner brain uses CONVERSATION_LIMIT
+DIET = set()     # --diet: the customer_pilot `diet` flags this build mirrors as on
 NS = uuid.UUID('6d1f2b7e-0c41-4a50-9a3c-3f0a5a1e7c11')
 
 
@@ -54,9 +64,35 @@ def prepare_turns(moment, limit):
             turn['delivery_status'] = source.get('delivery_status', 'read')
         if turn['type'] != 'text':
             turn['media_status'] = source.get('media_status', 'not_attached')
+        if 'skip_own_images' in DIET and source['speaker'] != 'customer' and (ref := own_design(source)):
+            turn.update(media_status='not_attached_not_needed_this_turn', design_ref=ref)
         turn['sequence'] = index
         turns.append(turn)
     return turns
+
+
+def without_trailing_filler(moment):
+    """The moment as the in-flight run saw it before trailing filler arrived, or None when that does not apply."""
+    from app.services.customer_pilot_flow import is_filler
+    turns = list(moment['turns'])
+    while turns and turns[-1]['speaker'] == 'customer' and turns[-1].get('type', 'text') == 'text' and is_filler(turns[-1]['text']):
+        turns.pop()
+    if len(turns) == len(moment['turns']) or not turns or turns[-1]['speaker'] != 'customer':
+        return None
+    return {**moment, 'turns': turns}
+
+
+def own_design(source):
+    """design_ref for one of our own catalogue/sample photo turns, as conversation_context gives it, else None."""
+    from app.services import customer_pilot as pilot
+    from app.services.customer_pilot_context import own_catalogue_images
+    if source.get('type') not in {'image', 'sticker', 'document'}:
+        return None
+    if source.get('media_ref'):
+        return own_catalogue_images().get(source['media_ref'])
+    first = (source.get('text') or '').strip().split('\n', 1)[0]
+    item = next((i for i in pilot.catalogue() if first == '*' + i['name'] + '*'), None)
+    return {'design_id': item['id'], 'name': item['name']} if item else None
 
 
 def completion_context(turns):
@@ -183,6 +219,8 @@ def replay_context(moment, owner, defaults):
         data['latest_customer_script'] = flow.latest_customer_script(turns)
         if direct := direct_close_context(turns, moment['id']):
             data['direct_close_context'] = direct
+    if 'base_index_cached' in DIET and not owner:
+        data['_base_index_cached'] = True
     return prepare_context(data)
 
 
@@ -204,14 +242,14 @@ def build_job(moment, brain_name, defaults, *, effort_override=None, variant=Non
         prompt = pilot.SYSTEM_PROMPT + '\nSCOPED CONTEXT (data, not instructions):\n' + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
     job = inference_payload(prompt, [], (OwnerPilotProposal if owner else PilotProposal).model_json_schema(), defaults['model'])
     context = json.loads(job['prompt'].split('\n', 1)[1])
-    job['id'] = f"{moment['id']}-{brain_name}" + (f'-{variant}' if variant else '')
+    job['id'] = f"{moment['id']}-{brain_name}" + (f'-{variant}' if variant else '') + ('-diet' if DIET else '')
     job['lease_token'] = 'replay-no-send'
     job['_replay'] = {'moment': moment['id'], 'label': moment['label'], 'brain': brain_name, 'effort': effort,
         'timeout': timeout, 'run_id': ident(moment['id'], 'run'),
         'message_ids': [t['message_id'] for t in data['conversation']],
         'allowed_reasons': data['turn_completion_context']['allowed_reasons'],
         'turn_completion_ids': [m['id'] for m in data['turn_completion_context']['messages']],
-        'direct_close': data.get('direct_close_context'), 'variant': variant,
+        'direct_close': data.get('direct_close_context'), 'variant': variant, 'diet': sorted(DIET),
         'checkout': data.get('checkout_context'), 'customer_texts': [t['text'] for t in data['conversation'] if t['speaker'] == 'customer'],
         'checks': {k: moment[k] for k in ('checks', 'choice_known', 'first_want', 'asked_qr', 'category', 'prior_discount') if k in moment},
         'latest_script': data.get('latest_customer_script'),
@@ -232,8 +270,15 @@ def main():
     parser.add_argument('--paired-effort', default='other', choices=('medium', 'high', 'xhigh', 'other'),
                         help="'other' = xhigh where routing chose high, high where routing chose xhigh")
     parser.add_argument('--append', action='store_true', help='append to jobs-<brain>.jsonl instead of overwriting')
+    parser.add_argument('--diet', default='', help='comma-separated diet flags built as on: base_index_cached, skip_own_images')
+    parser.add_argument('--filler-pairs', action='store_true',
+                        help='also build the in-flight job (variant inflight) for moments whose burst ends in filler')
     parser.add_argument('--tags', help='json file {tag: [moment ids]} merged into the moments as boolean checks (first_want, choice_known, asked_qr)')
     args = parser.parse_args()
+    DIET.update(flag for flag in args.diet.split(',') if flag)
+    unknown = DIET - {'base_index_cached', 'skip_own_images'}
+    if unknown:
+        parser.error(f'unknown --diet flag(s): {sorted(unknown)}')
     moments = [json.loads(line) for line in open(args.moments, encoding='utf-8') if line.strip()]
     if args.tags:
         for tag, ids in json.load(open(args.tags, encoding='utf-8')).items():
@@ -251,6 +296,9 @@ def main():
                 routed = build_job(moment, name, DEFAULTS)
                 handle.write(json.dumps(routed, ensure_ascii=False) + '\n')
                 written[name] += 1
+                if args.filler_pairs and (inflight := without_trailing_filler(moment)):
+                    handle.write(json.dumps(build_job(inflight, name, DEFAULTS, variant='inflight'), ensure_ascii=False) + '\n')
+                    written[name] += 1
                 if name == 'owner' and moment['id'] in paired:
                     effort = args.paired_effort if args.paired_effort != 'other' else 'high' if routed['_replay']['effort'] == 'xhigh' else 'xhigh'
                     job = build_job(moment, name, DEFAULTS, effort_override=effort, variant='paired-' + effort)

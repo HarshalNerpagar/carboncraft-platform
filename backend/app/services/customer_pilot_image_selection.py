@@ -27,11 +27,14 @@ def _value(value):
     return getattr(value, 'value', value)
 
 
-def select_image_candidates(rows, quoted, last_reply_at, current_message_id=None):
+def select_image_candidates(rows, quoted, last_reply_at, current_message_id=None, own_catalogue=frozenset()):
     """Return priority-ordered message objects and intentionally omitted IDs.
 
     `rows` and every `quoted` object must already be scoped by the caller. No
     reads, URLs, model calls, or persistent memory are introduced here.
+    `own_catalogue` (diet.skip_own_images) holds the media references of our own
+    catalogue and sample photos: those we sent are omitted, since the backend
+    already knows which design each one is, unless the current burst quotes one.
     """
     customers = [m for m in rows if _value(m.sender_type) == 'customer']
     active = [m for m in customers if m.id == current_message_id
@@ -71,7 +74,8 @@ def select_image_candidates(rows, quoted, last_reply_at, current_message_id=None
         seen.add(m.id)
         guide = (m.media_url == ORDER_GUIDE_THUMBNAIL
                  and _value(m.sender_type) != 'customer')
-        if (guide and m.id not in explicit) or (nonvisual and m.id not in mandatory):
+        ours = m.media_url in own_catalogue and _value(m.sender_type) != 'customer'
+        if ((guide or ours) and m.id not in explicit) or (nonvisual and m.id not in mandatory):
             omitted.add(m.id)
         else:
             candidates.append(m)

@@ -385,7 +385,7 @@ async def test_base_brain_keeps_its_keyword_lessons_and_never_sees_the_block(pil
     assert before == after and HEADER not in after and 'founder lesson about warmth' not in after
     picked = json.loads(after.split('SCOPED CONTEXT (data, not instructions):\n', 1)[1])['reviewed_sales_lessons']['lessons']
     assert 'amex_meaning' in [item['id'] for item in picked]
-    assert 'lessons_version' not in job and 'reasoning_effort' not in job and HEADER not in job['developer_instructions']
+    assert 'lessons_version' not in job and job['reasoning_effort'] == 'low' and HEADER not in job['developer_instructions']
     async with async_session_maker() as db:
         assert '_lessons_version' not in ((await db.get(Run, UUID(job['id']))).proposal or {})
 

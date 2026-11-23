@@ -80,6 +80,25 @@ def normalize_image(raw):
     raise ValueError('image_too_large')
 
 
+def own_catalogue_images():
+    """Every media reference our catalogue and sample photos are sent under, to the design it shows.
+
+    The spellings the asset history recognises (customer_pilot_asset_context.registry): the reviewed image URL,
+    its local send cache, and a sample's bundled file in uploads or by its public uploads URL.
+    """
+    from app.services.customer_pilot import catalogue
+    refs = {}
+    for item in catalogue():
+        ref = {'design_id': item['id'], 'name': item['name']}
+        if item.get('image_url'):
+            refs[item['image_url']] = ref
+            refs['local:pilot-catalogue-v1-' + hashlib.sha256(item['image_url'].encode()).hexdigest() + '.jpg'] = ref
+        if item.get('filename'):
+            refs['local:' + item['filename']] = ref
+            refs['https://api-dashboard.carboncraft.in/uploads/' + item['filename']] = ref
+    return refs
+
+
 async def read_message_image(message):
     reference = message.media_url
     if isinstance(reference, str) and reference.startswith('local:'):
@@ -178,11 +197,18 @@ async def conversation_context(db, session, cutoff, cfg, *, preserve_unanswered=
     # An automatic guide does not answer the customer's earlier photo/question.
     # Preserve the entire unanswered burst until Mira's delayed introduction.
     last_answer = None if preserve_unanswered else session.last_reply_at
+    from app.services.customer_pilot_prompt import diet
+    # diet.skip_own_images: our own catalogue and sample photos travel as a design reference, not as pixels.
+    own = own_catalogue_images() if diet(cfg, 'skip_own_images') else {}
     candidates, omitted = select_image_candidates(
-        rows, quoted, last_answer, current.message_id if current else None)
+        rows, quoted, last_answer, current.message_id if current else None, own_catalogue=frozenset(own))
     for mid in omitted:
         for d in descriptors.get(mid, []):
             d['media_status'] = 'not_attached_not_needed_this_turn'
+    for m in {m.id: m for m in rows + targets}.values():
+        if m.sender_type != SenderType.CUSTOMER and m.media_url in own:
+            for d in descriptors.get(m.id, []):
+                d['design_ref'] = own[m.media_url]
     images, seen = [], set()
     for m in candidates:
         if m.id in seen or m.message_type not in {MessageType.IMAGE, MessageType.STICKER, MessageType.DOCUMENT}:

@@ -24,7 +24,7 @@ def context_of(job):
 
 def test_base_job_matches_production_defaults():
     job = build.build_job(moment([('customer', 'AMEX gold card price kya hai?')]), 'base', build.DEFAULTS)
-    assert 'reasoning_effort' not in job and 'timeout_seconds' not in job  # worker applies low and 45 s
+    assert job['reasoning_effort'] == 'low' and 'timeout_seconds' not in job  # low named explicitly; worker applies 45 s
     assert job['prompt_version'] == 'context-v2-20260929'
     assert job['schema']['required'] == list(PilotProposal.model_json_schema()['required']) or job['schema']['required']
     context = context_of(job)
@@ -158,3 +158,30 @@ def test_a_tap_sentence_before_a_danda_is_not_a_tap_question():
     assert flat['checks']['tap_question'] is True
     asked = check.validate(job['_replay'], 'owner', proposal_for(job, payment_offer=False, payment_decision=None, quote=None, reply='क्या आप टैप से पेमेंट करते हैं?'))
     assert asked['checks']['tap_question'] is False
+
+
+def test_diet_build_mirrors_both_flags(monkeypatch):
+    from app.services import customer_pilot as pilot
+    item = pilot.catalogue()[0]
+    m = moment([('customer', 'AMEX gold dikhao'), ('ai', '*' + item['name'] + '*\nGold · real sample photo'),
+                ('customer', 'price for this one?')])
+    m['turns'][1]['type'] = 'image'
+    plain = build.build_job(m, 'base', build.DEFAULTS)
+    monkeypatch.setattr(build, 'DIET', {'base_index_cached', 'skip_own_images'})
+    diet = build.build_job(m, 'base', build.DEFAULTS)
+    assert diet['id'] == plain['id'] + '-diet' and diet['_replay']['diet'] == ['base_index_cached', 'skip_own_images']
+    assert 'DESIGN NAME INDEX' in diet['developer_instructions'] and 'DESIGN NAME INDEX' not in plain['developer_instructions']
+    photo, before = context_of(diet)['conversation'][1], context_of(plain)['conversation'][1]
+    assert photo['design_ref'] == {'design_id': item['id'], 'name': item['name']}
+    assert photo['media_status'] == 'not_attached_not_needed_this_turn'
+    assert 'design_ref' not in before and before['media_status'] == 'not_attached'
+
+
+def test_filler_pairs_rebuild_what_the_in_flight_run_saw():
+    m = moment([('ai', 'Namaste'), ('customer', 'AMEX gold price?'), ('customer', 'ok'), ('customer', '\U0001F44D')])
+    trimmed = build.without_trailing_filler(m)
+    assert [t['text'] for t in trimmed['turns']] == ['Namaste', 'AMEX gold price?']
+    assert build.without_trailing_filler(moment([('customer', 'AMEX gold price?')])) is None
+    assert build.without_trailing_filler(moment([('ai', 'Shall I send it?'), ('customer', 'ok')])) is None
+    job = build.build_job(trimmed, 'base', build.DEFAULTS, variant='inflight')
+    assert job['id'].endswith('-inflight') and 'ok' not in [t['text'] for t in context_of(job)['conversation']]

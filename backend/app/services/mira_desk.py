@@ -435,7 +435,7 @@ async def build(db, *, now_at=None, lane='needs', sort='recent', within='all', l
         # Silence we owe the customer for is a debt, not a closed turn: it stays on the desk.
         silent_owed = bool(run and run.status == 'no_reply' and (run.proposal or {}).get('_silent_owed'))
         if run and not silent_owed and (run.status in {'no_reply', 'queued', 'running', 'sending'}
-                or (run.status not in {'failed', 'unknown'} and (not run.error or run.error == 'newer_inbound'))):
+                or (run.status not in {'failed', 'unknown'} and (not run.error or run.error in {'newer_inbound', 'filler_covered'}))):
             continue  # Deliberately ended, still in flight, or superseded by a newer turn.
         if silent_owed:
             cause = ' Mira stayed quiet on purpose, but the team still owes this customer an answer.'
