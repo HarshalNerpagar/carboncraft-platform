@@ -750,8 +750,10 @@ async def claim(db):
         except Exception as exc:
             await preparation_failed(db, rid, sid, step, exc)
             continue
+        # Both brains now name their effort; only the owner brain's payload carries a lessons version.
+        owner_job = 'lessons_version' in job
         lessons_version = job.pop('lessons_version', None)
-        if job.get('reasoning_effort'):
+        if owner_job:
             run.proposal = {**(run.proposal or {}), '_brain': 'owner', '_effort': job['reasoning_effort'],
                 '_lessons_version': lessons_version or 'none'}
         await db.commit()

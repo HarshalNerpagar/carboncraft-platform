@@ -24,7 +24,7 @@ def context_of(job):
 
 def test_base_job_matches_production_defaults():
     job = build.build_job(moment([('customer', 'AMEX gold card price kya hai?')]), 'base', build.DEFAULTS)
-    assert 'reasoning_effort' not in job and 'timeout_seconds' not in job  # worker applies low and 45 s
+    assert job['reasoning_effort'] == 'low' and 'timeout_seconds' not in job  # low named explicitly; worker applies 45 s
     assert job['prompt_version'] == 'context-v2-20260929'
     assert job['schema']['required'] == list(PilotProposal.model_json_schema()['required']) or job['schema']['required']
     context = context_of(job)

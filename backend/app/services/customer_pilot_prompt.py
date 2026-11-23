@@ -29,6 +29,8 @@ BASE_BYTE_CAP = DEVELOPER_BYTE_CAP
 BASE_BYTE_BUDGET = DEVELOPER_BYTE_BUDGET
 _ARGV_FIXED = len('developer_instructions=""')
 RELEASABLE_FACTS = ('version', 'purpose', 'use_of_knowledge', 'amex_style')
+# The base brain's thinking depth, named in every base job so it no longer rests on the worker's default (also low).
+BASE_REASONING_EFFORT = 'low'
 
 
 def diet(cfg, key):
@@ -202,4 +204,4 @@ def inference_payload(prompt, images, schema, model):
     developer = head + fit_business_facts(head, business, tail) + tail
     return {'prompt': CONTEXT_MARKER + json.dumps(context, ensure_ascii=False, separators=(',', ':')) + turn,
         'developer_instructions': developer, 'prompt_version': VERSION,
-        'images': images, 'schema': compact_schema(schema), 'model': model}
+        'images': images, 'schema': compact_schema(schema), 'model': model, 'reasoning_effort': BASE_REASONING_EFFORT}

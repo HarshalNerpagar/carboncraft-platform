@@ -92,7 +92,8 @@ def _prompt(policy_text, **data):
 
 def test_base_payload_is_unchanged():
     job = inference_payload(_prompt(live.SYSTEM_PROMPT), [], {'type': 'object'}, 'gpt-6.1-sol')
-    assert set(job) == {'prompt', 'developer_instructions', 'prompt_version', 'images', 'schema', 'model'}
+    assert set(job) == {'prompt', 'developer_instructions', 'prompt_version', 'images', 'schema', 'model', 'reasoning_effort'}
+    assert job['reasoning_effort'] == 'low'   # explicit since diet 3, the worker default it used to rely on
     assert job['prompt_version'] == BASE_VERSION
     assert job['developer_instructions'].startswith(live.SYSTEM_PROMPT.rstrip() + '\nAPPROVED BUSINESS FACTS:\n')
     assert job['developer_instructions'].endswith('Never invent payment, account or secure-form links.')
@@ -584,7 +585,7 @@ async def test_base_brain_is_untouched_without_owner_config(pilot, monkeypatch):
         await db.commit()
     job = await pilot.claim()
     data = context_of(job)
-    assert 'reasoning_effort' not in job and 'timeout_seconds' not in job and job['prompt_version'] == BASE_VERSION
+    assert job['reasoning_effort'] == 'low' and 'timeout_seconds' not in job and job['prompt_version'] == BASE_VERSION
     assert job['developer_instructions'].startswith(live.SYSTEM_PROMPT.rstrip())
     assert len(data['memory']) == 1200
     assert not {'now_ist', 'hours_since_customer_before_this_message', 'direct_close_context', '_owner_control'} & set(data)

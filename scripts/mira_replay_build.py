@@ -17,8 +17,8 @@ order, no staff task). Nothing here touches the database or sends anything.
 
 Output: jobs-base.jsonl and jobs-owner.jsonl, one job per line. A job is exactly
 what the claim route would hand the worker, plus a `_replay` object the worker
-ignores. Base jobs carry no effort or timeout, so the worker applies the
-production defaults (low, 45 s). Owner jobs carry reasoning_effort_for().
+ignores. Base jobs carry reasoning_effort low (inference_payload names it) and no
+timeout, so the worker applies the production 45 s. Owner jobs carry reasoning_effort_for().
 
 A moment may also carry, for a richer replay (all optional, all built with the real code):
   checkout  {spec, quote_turn, formal}  an open sent quote, shaped like customer_pilot_payment_intent.checkout_context

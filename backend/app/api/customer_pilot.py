@@ -103,7 +103,8 @@ async def claim(db=Depends(worker_db)):
     job = await pilot.claim(db)
     if job:
         issued = await issue_attempt(db, job)
-        if issued and issued.get('reasoning_effort'):
+        from app.services.customer_pilot_brain import VERSION as OWNER_PROMPT_VERSION
+        if issued and issued.get('prompt_version') == OWNER_PROMPT_VERSION:
             from app.services import customer_pilot_typing as pilot_typing
             pilot_typing.start(issued['id'])  # owner brain only; fire and forget, never affects the turn
         return {"job": issued}

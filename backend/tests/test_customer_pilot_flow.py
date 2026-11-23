@@ -847,6 +847,23 @@ async def test_claim_route_and_status_poll_start_the_indicator_only_while_active
     started.assert_not_called()
 
 
+@needs_db
+@pytest.mark.asyncio
+async def test_base_job_names_low_effort_and_stays_a_base_run(pilot, monkeypatch):
+    # Diet 3: the base brain's effort is explicit now; it must not make a base run look like an owner run.
+    from app.api import customer_pilot as route
+    started = MagicMock()
+    monkeypatch.setattr(typing_ind, 'start', started)
+    await pilot.incoming(await pilot.conversation(), 'Amex gold price?')
+    async with async_session_maker() as db:
+        job = (await route.claim(db))['job']
+    assert job['reasoning_effort'] == 'low' and 'timeout_seconds' not in job
+    started.assert_not_called()                                                  # the typing indicator stays owner-only
+    async with async_session_maker() as db:
+        stored = (await db.get(Run, UUID(job['id']))).proposal or {}
+    assert '_brain' not in stored and '_effort' not in stored and '_lessons_version' not in stored
+
+
 @pytest.mark.asyncio
 async def test_start_returns_at_once_and_swallows_everything(monkeypatch):
     typing_ind._sent.clear()
