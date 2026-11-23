@@ -380,6 +380,33 @@ async def test_base_index_flag_gives_two_real_conversations_the_same_developer_m
     assert on[0]['developer_instructions'].startswith(off[0]['developer_instructions'])
 
 
+# --- Diet 2: diet.skip_own_images names our own catalogue/sample photos instead of re-attaching them -------
+
+@needs_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('flag', [False, True])
+async def test_our_own_catalogue_photo_travels_as_a_design_reference(pilot, flag):
+    pilot.cfg['diet'] = {'skip_own_images': flag}
+    import hashlib
+    design = live.catalogue()[0]   # the fixture's one approved design; sent photos are cached under this name
+    sent_as = 'local:pilot-catalogue-v1-' + hashlib.sha256(design['image_url'].encode()).hexdigest() + '.jpg'
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Amex black sample dikhao')
+    photo_id = uuid4()
+    async with async_session_maker() as db:
+        photo = Message(id=photo_id, conversation_id=cid, sender_type=SenderType.AI, message_type=MessageType.IMAGE,
+            media_url=sent_as, content='*' + design['name'] + '*', whatsapp_message_id='out.' + uuid4().hex)
+        db.add(photo)
+        await db.commit()
+    await pilot.incoming(cid, 'How much for this one?')
+    job = await pilot.claim()
+    seen = next(t for t in context_of(job)['conversation'] if t['message_id'] == str(photo_id))
+    if flag:
+        assert job['images'] == [] and seen['media_status'] == 'not_attached_not_needed_this_turn'
+        assert seen['design_ref'] == {'design_id': design['id'], 'name': design['name']}
+    else:
+        assert 'design_ref' not in seen and seen['media_status'] != 'not_attached_not_needed_this_turn'
+
 
 # --- F2: pay-ask prompt line and refusal feedback ----------------------------------------------------
 

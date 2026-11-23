@@ -99,6 +99,52 @@ class ImageSelectionTests(unittest.TestCase):
         selected, omitted=self.select([doc,incoming])
         self.assertEqual(selected,[doc]);self.assertFalse(omitted)
 
+    # diet.skip_own_images: our catalogue and sample photos are never re-attached unless quoted now.
+    OWN = frozenset({'local:pilot-sample-1.jpg', 'https://carboncraft.in/a/mockup.webp'})
+
+    def own_select(self, rows, quotes=None, own=OWN):
+        return select_image_candidates(rows, quotes or {}, self.reply, rows[-1].id, own_catalogue=own)
+
+    def test_own_catalogue_and_sample_photos_are_not_reattached(self):
+        sample=self.message(image=True, customer=False, old=True, url='local:pilot-sample-1.jpg')
+        mockup=self.message(image=True, customer=False, old=True, url='https://carboncraft.in/a/mockup.webp')
+        incoming=self.message('How much for this design?')
+        selected, omitted=self.own_select([sample,mockup,incoming])
+        self.assertEqual(selected,[]);self.assertEqual(omitted,{sample.id,mockup.id})
+
+    def test_flag_off_keeps_todays_selection(self):
+        sample=self.message(image=True, customer=False, old=True, url='local:pilot-sample-1.jpg')
+        incoming=self.message('How much for this design?')
+        selected, omitted=self.own_select([sample,incoming], own=frozenset())
+        self.assertEqual(selected,[sample]);self.assertFalse(omitted)
+
+    def test_customer_photos_previews_and_staff_uploads_keep_todays_behaviour(self):
+        customer=self.message(image=True, old=True, url='local:pilot-sample-1.jpg')  # same name, but the customer sent it
+        preview=self.message(image=True, customer=False, old=True, url='local:pilot-preview-' + 'a' * 32 + '.png')
+        staff=self.message(image=True, customer=False, old=True, url='local:0123abcd.jpg')
+        incoming=self.message('Is this okay?')
+        selected, omitted=self.own_select([customer,preview,staff,incoming])
+        self.assertEqual(selected,[staff,preview,customer]);self.assertFalse(omitted)
+
+    def test_quoted_own_sample_is_still_attached(self):
+        sample=self.message(image=True, customer=False, old=True, url='local:pilot-sample-1.jpg')
+        incoming=self.message('This one in silver?')
+        selected, omitted=self.own_select([sample,incoming],{incoming.id:sample})
+        self.assertEqual(selected,[sample]);self.assertFalse(omitted)
+
+    def test_own_catalogue_images_cover_the_names_we_send_under(self):
+        import hashlib
+        from app.services import customer_pilot as live, customer_pilot_media as media
+        from app.services.customer_pilot_context import own_catalogue_images
+        refs = own_catalogue_images()
+        sample = media.samples()[0]
+        self.assertEqual(refs['local:' + sample['filename']], {'design_id': sample['id'], 'name': sample['name']})
+        item = next(i for i in live.catalogue() if i.get('image_url'))
+        cached = 'local:pilot-catalogue-v1-' + hashlib.sha256(item['image_url'].encode()).hexdigest() + '.jpg'
+        self.assertEqual(refs[cached]['design_id'], item['id'])        # how customer_pilot_media.catalogue_image stores a send
+        self.assertEqual(refs[item['image_url']]['design_id'], item['id'])
+        self.assertNotIn(ORDER_GUIDE_THUMBNAIL, refs)
+
 
 if __name__ == '__main__':
     unittest.main()
