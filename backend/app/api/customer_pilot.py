@@ -217,8 +217,9 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
         from app.services.customer_pilot_recovery import resolve_capacity_alerts
         await resolve_capacity_alerts(db)
     await db.commit()
-    # A usage limit never moves chats anywhere: claims stop, turns wait in the queue, and one team alert exists
-    # (customer_pilot_recovery.capacity_alert). The 500-chat sweep to the old menu bot is gone (2026-11-23 false flip).
+    # A usage limit moves no chat inside this request (the pre-council 500-chat sweep held row locks here and timed the
+    # worker out). With quota_fallback_enabled the queue-worker tick (customer_pilot_fallback.quota_fallback_tick_task)
+    # moves owed chats to the old flow in small batches; otherwise turns wait in the queue. One team alert either way.
     if pilot.runtime_blocked(cfg) and body.state == "authentication":
         # A sign-in failure is not waited out forever: once a queued turn is 15 minutes old it becomes a staff task.
         # Rows another request holds are skipped, never waited on; the next report (30 s) picks them up.

@@ -56,8 +56,9 @@ def usage_limited(cfg):
 def short_auth_wait(cfg):
     """True while a sign-in (authentication) cooldown has 10 minutes or less left.
 
-    New turns then stay queued and are answered when the circuit clears. A usage limit always holds its turns
-    (usage_limited); the old menu bot never answers for Mira. bridge_unavailable never blocked claims.
+    New turns then stay queued and are answered when the circuit clears. A confirmed usage limit goes to the old
+    WhatsApp flow (customer_pilot_fallback.quota_fallback) or, with quota_fallback_enabled false, holds its turns
+    (usage_limited). bridge_unavailable never blocked claims.
     """
     health = cfg.get("runtime_health") or {}
     remaining = (health.get("cooldown_until") or 0) - now().timestamp()
@@ -172,8 +173,26 @@ async def fail_run(db, rid, token, code, metrics=None):
         await finish_without_send(db, run, code)
         await db.commit()
         return {'status': run.status}
+    if code == "model_usage_limit" and not (run.proposal or {}).get('_design_failure_turn'):
+        # The worker reports model_usage_limit only for a CONFIRMED limit (a throttle is model_rate_limited). With
+        # quota_fallback_enabled the chat goes to the old WhatsApp flow and this turn is replayed there once.
+        from app.services.customer_pilot_fallback import activate, quota_fallback
+        limited = {**cfg, "runtime_health": {**(cfg.get("runtime_health") or {}), "state": "usage_limit",
+            "cooldown_until": max(int(now().timestamp()) + 300, (cfg.get("runtime_health") or {}).get("cooldown_until") or 0)}}
+        if quota_fallback(limited):
+            legacy_id = await activate(db, limited, conv, session)
+            if session.owner in {"legacy", "human"}:
+                run.proposal = {"_source": "subscription_usage_fallback", "_runtime": metrics or {}}
+                if legacy_id:
+                    from app.services.customer_pilot_recovery import capacity_alert
+                    await capacity_alert(db, limited, session, run)
+                await db.commit()
+                if legacy_id:
+                    from app.services.qualification_live import enqueue_session
+                    await enqueue_session(legacy_id)
+                return {"status": "fallback" if legacy_id else "paused"}
     if code in {"model_usage_limit", "model_rate_limited"} and not (run.proposal or {}).get('_design_failure_turn'):
-        # An account limit holds this turn in the queue; it never moves the chat to the old menu bot.
+        # Otherwise an account limit holds this turn in the queue (a throttle for a minute, a limit until ready).
         from app.services.customer_pilot_recovery import hold_for_capacity
         held = await hold_for_capacity(db, cfg, conv, session, run, code, metrics)
         if held:
@@ -336,17 +355,31 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
     from app.services import customer_pilot_handback as handback
     await handback.observe_inbound(db, conv, session, cfg, message,
         received=received, delayed=delayed_inbound)
-    from app.services.customer_pilot_fallback import restore_on_inbound, retire_legacy, staff_review
+    from app.services.customer_pilot_fallback import activate, quota_fallback, restore_on_inbound, retire_legacy, staff_review
+    parked_quota = quota_fallback(cfg)  # a confirmed usage limit with quota_fallback_enabled (absent = on)
     if session.owner == "legacy":
-        # A chat an earlier quota fallback parked with the old flow comes back to Mira on its next message. The menu
-        # bot never answers it again: while the account is limited, the turn waits in the queue like any other.
+        # A parked chat stays with the old flow only while a confirmed limit lasts (or a sign-in failure is being
+        # handled); otherwise it comes back to Mira on this message, and a held turn waits in her queue.
         authentication = (cfg.get("runtime_health") or {}).get("state") == "authentication"
-        await restore_on_inbound(db, cfg, conv, session, legacy, require_ready=authentication)
+        await restore_on_inbound(db, cfg, conv, session, legacy, require_ready=authentication or parked_quota)
         if session.owner == "legacy":
             if authentication:
                 await retire_legacy(db, conv, "authentication_unavailable")
                 await staff_review(db, conv, session, message, "subscription authentication needs repair")
+                return True
+            if parked_quota:
+                # Recheck payments, ownership and uncertainty on each inbound.
+                legacy_id = await activate(db, cfg, conv, session, message, replay=False)
+                return legacy_id is None
             return True
+    if parked_quota and session.owner == "pilot" and session.status == "active":
+        legacy_id = await activate(db, cfg, conv, session, message, replay=False)
+        if legacy_id:
+            run = await db.scalar(select(Run).where(Run.session_id == session.id).order_by(Run.created_at.desc()).limit(1))
+            if run:
+                from app.services.customer_pilot_recovery import capacity_alert
+                await capacity_alert(db, cfg, session, run)
+        return legacy_id is None
     # Retire ONLY this conversation's deterministic-flow outbox.
     await retire_legacy(db, conv, "founder_pilot")
     if session.owner != "pilot" or session.status != "active":
@@ -699,9 +732,10 @@ async def claim(db):
     await db.commit()
     from app.services.customer_pilot_handback import sweep as sweep_handbacks
     await guarded_tick(db, 'sweep_handbacks', lambda: sweep_handbacks(db, cfg))
-    from app.services.customer_pilot_fallback import fresh_ready, sweep_fallback
-    # Off until the founder turns it on: a quota recovery would otherwise queue every parked chat within minutes.
-    if fresh_ready(cfg) and cfg.get('fallback_replay_enabled') is True:
+    from app.services.customer_pilot_fallback import fresh_ready, replay_enabled, sweep_fallback
+    # Parked chats come back to Mira promptly after a confirmed limit ends (fallback_replay_enabled, absent = on;
+    # the queue-worker tick does the same in larger batches). Only turns under 23 h are queued; answered ones are not.
+    if fresh_ready(cfg) and replay_enabled(cfg):
         await guarded_tick(db, 'sweep_fallback', lambda: sweep_fallback(db, cfg, limit=5))  # A few parked chats at a time.
     from app.services.customer_pilot_followups import enqueue_due
     await enqueue_due(db, cfg)

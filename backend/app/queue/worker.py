@@ -18,6 +18,7 @@ from app.services.instagram_webhook_inbox import recover_instagram_webhooks_task
 from app.services.ig_bridge import tick_task as ig_bridge_tick_task
 from app.services.payment_approval import payment_approval_tick_task
 from app.services.customer_pilot_owed import owed_tick_task, stuck_snapshot_task
+from app.services.customer_pilot_fallback import quota_fallback_tick_task
 from app.services.dtdc_service import process_dtdc_task
 from app.services.greeting_sequence import send_greeting_designs_task
 from app.queue.tasks import (
@@ -88,6 +89,9 @@ class WorkerSettings:
                  cron(payment_approval_tick_task, second=20, unique=True, timeout=60),
                  # Owed items close on evidence; each is alerted to its owner only when customer_pilot.owed_alerts.mode is live (mode off stops the tick).
                  cron(owed_tick_task, second=50, unique=True, timeout=60),
+                 # Confirmed usage limit: move owed chats to the old flow in small batches (never inside /runtime-health);
+                 # after it, bring parked chats back to Mira. A no-op otherwise.
+                 cron(quota_fallback_tick_task, second={2, 17, 32, 47}, unique=True, timeout=60),
                  # Invariant watcher: customers with nobody responsible, logged every 5 minutes.
                  cron(stuck_snapshot_task, minute=set(range(0, 60, 5)), second=40, unique=True, timeout=60)]
     functions = [
