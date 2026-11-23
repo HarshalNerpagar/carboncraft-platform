@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import mira_gate as gate  # noqa: E402
+import mira_gate_build_set as builder  # noqa: E402
 
 from app.models.order import Order  # noqa: E402
 from app.services import customer_pilot_prompt  # noqa: E402
@@ -173,3 +174,33 @@ def test_codex_runner_refuses_the_production_account_and_needs_a_real_home(tmp_p
     with pytest.raises(SystemExit, match='not a directory'):
         gate.codex_runner('.', str(tmp_path / 'missing'), '/usr/local/bin/carboncraft-codex', tmp_path)
 
+
+def test_set_builder_selects_one_moment_per_chat_masks_and_feeds_the_gate():
+    pool = [{'id': str(uuid.uuid4()), 'conversation_id': f'c{i % 7}', 'brain': 'owner' if i % 3 == 0 else 'base',
+             'burst': ['Ok', 'bahut mehnga hai', 'COD milega?', 'QR bhejo', 'मुझे कार्ड चाहिए', 'chip wala card', 'refund chahiye'][i % 7],
+             'payment_offer': i % 2 == 0, 'decision': 'accept_offer' if i % 5 == 0 else None, 'quote': {'discount': 0},
+             'prior_quote': True, 'paid_after': i % 4 == 0, 'images': 0} for i in range(40)]
+    chosen, available = builder.select_moments(pool, 120, 'salt')
+    assert len({r['conversation_id'] for r in chosen}) == len(chosen) == 7  # one per chat, topped up to what exists
+    assert builder.select_moments(pool, 120, 'salt')[0] == chosen  # deterministic
+    assert available['bare_ok_after_quote'] and available['hindi'] and available['cod']
+    mask = builder.Masker('Ravi Kumar')
+    assert mask.text('Ravi here, 98765 43210, ravi.k@okaxis, pin 422001, kumar ji') == '[name] here, [phone], [email], pin [pin], [name] ji'
+    ids = {'id': str(uuid.uuid4()), 'quote_run_id': '12345678-1234-1234-1234-123456789012', 'sent_at': '2026-11-20T10:00:00.123456+00:00'}
+    assert mask.deep(ids) == ids and mask.deep({'note': 'at 2026-11-20T10:00:00.123456+00:00'})['note'].endswith('.123456+00:00')
+    convo = str(uuid.uuid4())
+    row = {'id': str(uuid.uuid4()), 'session_id': str(uuid.uuid4()), 'conversation_id': convo, 'created_at': T0.isoformat(),
+           'session_created': (T0 - timedelta(hours=1)).isoformat(), 'customer_name': 'Ravi Kumar',
+           'proposal': {**proposal(reply='Ravi ji, {{classic_self}}.'), '_brain': 'base', 'rendered_reply': 'Ravi ji, ₹2,999.'},
+           'quote': None, 'memory': 'Ravi wants a card', 'lead': None,
+           'messages': [{'id': str(uuid.uuid4()), 'sender_type': 'customer', 'message_type': 'text', 'content': 'I am Ravi, call 9876543210',
+                         'created_at': (T0 - timedelta(minutes=1)).isoformat(), 'whatsapp_message_id': 'wamid.real',
+                         'media_url': 'https://lookaside.example/x'}],
+           'checkout': None, 'prior_discount': None, 'invitation': None, 'request_sent': False, 'payment': None, 'tasks': None,
+           'resources': ['order_guide'], 'first_reply': False, 'lessons': [LESSON]}
+    built = builder.moment_from(row, {'label': 'price_objection', 'categories': ['price_objection']}, 1)
+    text = json.dumps(built)
+    assert 'Ravi' not in text and '9876543210' not in text and 'wamid.real' not in text and 'lookaside' not in text
+    assert built['live']['proposal']['reply'] == '[name] ji, {{classic_self}}.' and built['facts']['resources_sent'] == ['order_guide']
+    jobs, errors = gate.assemble([built])
+    assert errors == [] and context_of(jobs[0])['memory'] == '[name] wants a card'
