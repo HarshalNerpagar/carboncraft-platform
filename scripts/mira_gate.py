@@ -269,7 +269,7 @@ def patched(state, cfg, brain):
     replacements = {
         ('app.services.customer_pilot', 'config'): constant(cfg),
         ('app.services.customer_pilot', 'now'): lambda: state.at,
-        ('app.services.customer_pilot_brain', 'brain_for'): lambda cfg_, conversation_id: brain,
+        ('app.services.customer_pilot_brain', 'brain_for'): lambda cfg_, conversation_id, session=None: brain,
         ('app.services.customer_pilot_brain', 'now_ist'): lambda moment=None: real_now_ist(moment or state.at),
         ('app.services.customer_pilot_context', 'conversation_context'): conversation_context,
         ('app.services.customer_pilot_onboarding', 'state'): constant({

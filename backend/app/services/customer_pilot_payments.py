@@ -675,7 +675,7 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
         from app.services.customer_pilot_brain import brain_for
         # About 1 in 10 chips cannot carry TapNpay and there is no refund rule: no TapNpay money before the chip check.
         # Both brains (cfg chip_check.base_brain, default on); the owner brain must also state chip_cleared.
-        owner = brain_for(cfg, conv.id, session) == owner
+        owner = brain_for(cfg, conv.id, session) == 'owner'
         if (owner or chip_check_for_base(cfg)) and not await tapnpay_chip_checked(db, conv, session, run, model_statement=owner):
             return None, TAPNPAY_CHIP_NOTICE
     existing_order, conflict = await payment_order_disposition(db, conv, quote)

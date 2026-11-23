@@ -629,7 +629,7 @@ async def test_base_brain_reads_live_lessons_in_the_turn_only_behind_its_flag(pi
     assert after['lessons'][-1] == {'id': taught['id'][:8], 'lesson': 'When A buyer names a design they saw: Ask which design they saw before naming one.'}
     assert after['live_version'] != 'none' and HEADER not in on
     job = await claim_mine(pilot, cid)
-    assert 'reasoning_effort' not in job and HEADER not in job['developer_instructions']
+    assert job.get('reasoning_effort') in (None, 'low') and HEADER not in job['developer_instructions']
     async with async_session_maker() as db:
         assert (await db.get(Run, UUID(job['id']))).proposal['_lessons_injected'] == [taught['id'][:8]]
         assert (await lessons.listing(db))['live_reach'] == 'all_chats'

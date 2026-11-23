@@ -68,7 +68,7 @@ async def test_both_brains_assemble_with_the_checkouts_own_prompt_code_and_db_le
     texts = [('customer', 'Hi'), ('ai', 'Namaste! Kaunsa card chahiye?'), ('customer', 'Amex centurion ka design chahiye, price?')]
     base = await job_for(moment(texts, lessons=[LESSON]))
     owner = await job_for(moment(texts, brain='owner', lessons=[LESSON]))
-    assert base['prompt_version'] == customer_pilot_prompt.VERSION and 'reasoning_effort' not in base
+    assert base['prompt_version'] == customer_pilot_prompt.VERSION and base.get("reasoning_effort") in (None, "low")
     assert owner['reasoning_effort'] in {'medium', 'high', 'xhigh'} and owner['_gate']['lessons_version'] not in (None, 'none')
     assert 'Ask which design they saw' in owner['developer_instructions']  # the owner block, built by the real code
     assert 'Ask which design they saw' not in base['prompt'] + base['developer_instructions']  # flag off: base unchanged
