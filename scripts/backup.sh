@@ -12,6 +12,10 @@
 #   - Redis snapshot backup
 #   - Uploads directory backup
 #   - Configuration files backup
+#   - Git state of /opt/carboncraft every tier (HEAD, status, uncommitted diff);
+#     a full `git bundle --all` in the weekly and manual tiers
+#   - Mira worker state (/var/lib/carboncraft-pilot minus regenerable images),
+#     every tier except hourly
 #   - SHA256 checksums for integrity verification
 #   - Comprehensive logging
 #
@@ -71,6 +75,32 @@ declare -A RETENTION=(
 declare -A INCLUDE_UPLOADS=(
     ["hourly"]=false
     ["daily"]=false
+    ["weekly"]=true
+    ["monthly"]=true
+    ["manual"]=true
+)
+
+# Git repository. A full `git bundle --all` is ~2.5 GB and does not compress, so
+# only weekly and manual carry it (the newest weekly is always kept by the global
+# cap). Every tier records HEAD, status and the uncommitted diff (a few KB),
+# because live production code has sat uncommitted before (council P4, Nov 2026).
+REPO_DIR="/opt/carboncraft"
+declare -A INCLUDE_GIT_BUNDLE=(
+    ["hourly"]=false
+    ["daily"]=false
+    ["weekly"]=true
+    ["monthly"]=false
+    ["manual"]=true
+)
+
+# Mira worker state: Codex sign-in (.codex/auth.json), usage receipts, health and
+# circuit files, bridge token, work dirs (~60 MB compressed). Regenerable images
+# and caches are excluded. Contains a live OAuth refresh token, like config.tar.gz
+# contains .env: do not restore auth.json blindly, prefer a fresh sign-in.
+PILOT_STATE_DIR="/var/lib/carboncraft-pilot"
+declare -A INCLUDE_PILOT_STATE=(
+    ["hourly"]=false
+    ["daily"]=true
     ["weekly"]=true
     ["monthly"]=true
     ["manual"]=true
@@ -207,6 +237,77 @@ backup_config() {
     fi
 }
 
+backup_git_state() {
+    local dir=$1
+    local full=$2
+    log_info "Recording git state of ${REPO_DIR}..."
+
+    if ! git -C "${REPO_DIR}" rev-parse HEAD >/dev/null 2>&1; then
+        log_error "Git state FAILED: ${REPO_DIR} is not a git checkout"
+        return 1
+    fi
+
+    # output/ and backups/ are not git-ignored and are huge; keep them out of the listing.
+    # GIT_OPTIONAL_LOCKS=0: never take index.lock, so a concurrent commit is not disturbed.
+    {
+        echo "head=$(git -C "${REPO_DIR}" rev-parse HEAD)"
+        echo "branch=$(git -C "${REPO_DIR}" rev-parse --abbrev-ref HEAD)"
+        echo "--- git status --porcelain (output/ and backups/ excluded; untracked files are listed, not copied)"
+        GIT_OPTIONAL_LOCKS=0 git -C "${REPO_DIR}" status --porcelain -- . ':(exclude)output' ':(exclude)backups'
+    } > "${dir}/git-head.txt" 2>>"${LOG_FILE}"
+
+    if ! git -C "${REPO_DIR}" diff --binary HEAD > "${dir}/git-uncommitted.diff" 2>>"${LOG_FILE}"; then
+        log_error "Git uncommitted diff FAILED"
+        return 1
+    fi
+
+    if [ "${full}" = "true" ]; then
+        log_info "Creating git bundle (--all)..."
+        if git -C "${REPO_DIR}" bundle create "${dir}/repo.bundle" --all 2>>"${LOG_FILE}" \
+            && git -C "${REPO_DIR}" bundle verify "${dir}/repo.bundle" >/dev/null 2>>"${LOG_FILE}"; then
+            log_info "Git bundle complete: $(du -h "${dir}/repo.bundle" | cut -f1)"
+        else
+            log_error "Git bundle FAILED!"
+            rm -f "${dir}/repo.bundle"
+            return 1
+        fi
+    fi
+
+    log_info "Git state complete ($(wc -c < "${dir}/git-uncommitted.diff") bytes uncommitted diff)"
+    return 0
+}
+
+backup_pilot_state() {
+    local backup_file=$1
+    log_info "Backing up Mira worker state..."
+
+    if [ ! -d "${PILOT_STATE_DIR}" ]; then
+        log_warn "Pilot state directory not found at ${PILOT_STATE_DIR} - skipping"
+        return 0
+    fi
+
+    # sqlite files are copied live; Codex rebuilds its caches, and auth.json is
+    # rewritten atomically, so a torn copy only affects disposable caches.
+    # GNU tar exits 1 when a file changed while being read (the live worker writes
+    # receipts continuously); the archive is still complete, so only >1 is a failure.
+    local rc=0
+    tar -czf "${backup_file}" -C "${PILOT_STATE_DIR}" --warning=no-file-changed \
+        --exclude=./design-previews \
+        --exclude=./.codex/generated_images \
+        --exclude=./.codex/tmp \
+        --exclude=./.codex/plugins \
+        --exclude=./.codex/cache \
+        --exclude=./studio-cache \
+        . 2>>"${LOG_FILE}" || rc=$?
+    if [ "${rc}" -le 1 ] && [ -s "${backup_file}" ]; then
+        log_info "Pilot state backup complete: ${backup_file} ($(du -h "${backup_file}" | cut -f1))"
+        return 0
+    else
+        log_error "Pilot state backup FAILED (tar exit ${rc})!"
+        return 1
+    fi
+}
+
 create_combined_backup() {
     local tier=$1
     local backup_dir="${BACKUP_ROOT}/${tier}"
@@ -223,6 +324,8 @@ create_combined_backup() {
     local redis_ok=false
     local uploads_ok=false
     local config_ok=false
+    local git_ok=false
+    local pilot_ok=false
 
     if backup_postgres "${temp_dir}/postgres.dump"; then
         postgres_ok=true
@@ -246,10 +349,23 @@ create_combined_backup() {
         config_ok=true
     fi
 
+    if backup_git_state "${temp_dir}" "${INCLUDE_GIT_BUNDLE[$tier]}"; then
+        git_ok=true
+    fi
+
+    local pilot_skipped=false
+    if [ "${INCLUDE_PILOT_STATE[$tier]}" = "true" ]; then
+        if backup_pilot_state "${temp_dir}/pilot-state.tar.gz"; then
+            pilot_ok=true
+        fi
+    else
+        pilot_skipped=true
+    fi
+
     # Create manifest file
     cat > "${temp_dir}/manifest.json" << EOF
 {
-    "version": "1.1",
+    "version": "1.2",
     "timestamp": "${TIMESTAMP}",
     "tier": "${tier}",
     "hostname": "$(hostname)",
@@ -257,9 +373,13 @@ create_combined_backup() {
         "postgres": ${postgres_ok},
         "redis": ${redis_ok},
         "uploads": ${uploads_ok},
-        "config": ${config_ok}
+        "config": ${config_ok},
+        "git": ${git_ok},
+        "pilot_state": ${pilot_ok}
     },
-    "uploads_skipped_by_policy": ${uploads_skipped}
+    "uploads_skipped_by_policy": ${uploads_skipped},
+    "git_bundle_included": ${INCLUDE_GIT_BUNDLE[$tier]},
+    "pilot_state_skipped_by_policy": ${pilot_skipped}
 }
 EOF
 
