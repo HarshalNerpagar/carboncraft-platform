@@ -139,6 +139,7 @@ def clear_effects(transition: Optional[str] = None) -> None:
 PLUGIN_MODULES: tuple[str, ...] = (
     "app.services.ops.flows", "app.services.ops.intake", "app.services.ops.bridges", "app.services.ops.reminders",
     "app.services.ops.memory", "app.services.ops.telegram.outbox", "app.services.ops.brain.agent",
+    "app.services.ops.board", "app.services.ops.digest", "app.services.ops.telegram.dispatcher",
 )
 _plugins_loaded = False
 

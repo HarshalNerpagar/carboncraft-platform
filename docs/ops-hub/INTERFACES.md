@@ -348,3 +348,15 @@ cron(ops_minute_tick_task, second=5, unique=True, timeout=55),               # e
   `source=dashboard`, inside a SAVEPOINT that never breaks the PATCH.
 - If the order is hub-live (and `dashboard_sync` is on), it also moves the stage by `stages.stage_for_dashboard_status`.
 - No other behaviour changed.
+
+## 11. Added by the orchestrator before Stage-2 (frozen)
+- `app.services.ops.telegram.registry`: the handler registry. It provides `UpdateContext`, `on_callback(prefix)`,
+  `on_command(name, scopes, ephemeral, description, permission, in_menu)`, `on_message(priority, name, chats)` and
+  `on_event(kind)`. The gateway builds contexts and dispatches. Flows, brain and board only register, from their plugin
+  `register()`.
+- `app.services.ops.scheduler`: the periodic-job registry. It provides `every_minute(name)`, `daily(name, at="HH:MM")`
+  in IST, and `run_minute(db, now)`. The arq `ops_minute_tick` job, owned by the gateway, calls `run_minute`. Everyone
+  else registers jobs.
+- `PLUGIN_MODULES` gained `app.services.ops.board`, `app.services.ops.digest` and `app.services.ops.telegram.dispatcher`.
+  The gateway must call `engine.load_plugins()` before dispatching updates, so handlers are registered in the web
+  process too, not only before effects.
