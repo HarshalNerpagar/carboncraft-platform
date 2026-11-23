@@ -53,6 +53,11 @@ case "$RUNNER" in
     case "$(readlink -f "$CODEX_HOME_DIR")" in
       /var/lib/carboncraft-pilot/.codex) echo "refusing the production Codex account" >&2; exit 2 ;;
     esac
+    for path in "$OUT" "$(readlink -f "$CODEX_HOME_DIR")"; do  # the host step runs as carboncraft-pilot
+      case "$path" in /var/lib/carboncraft-gate|/var/lib/carboncraft-gate/*)
+        echo "$path is under the root-only /var/lib/carboncraft-gate; use a directory carboncraft-pilot can reach" >&2; exit 2 ;;
+      esac
+    done
     in_image assemble --set /set --out /out "${EXTRA[@]}" || true   # assembly errors are reported by check
     RUN=(runuser -u carboncraft-pilot -- env PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/scripts/mira_gate.py" run
          --jobs "$OUT/jobs.jsonl" --out "$OUT" --runner codex --codex-home "$CODEX_HOME_DIR" --root "$ROOT")
