@@ -115,7 +115,7 @@ Runner (unit file): `OPS_BRAIN_BASE_URL=http://127.0.0.1:8001`, `OPS_BRAIN_ENV_F
 | `tests/test_ops_brain_postgres.py` | 29 | text → proposal → tap (made, start+made chain, COD routed to Payments, Which-one + sibling close, duplicates, Different order), silence cases, questions, notes, commands, files (label → book, AWB match, Which order → pick, photo → made, payment screenshot, fetch to disk once), playbook lifecycle, queue gates/caps, claim/complete/continuation into the outbox, ungrounded answers dropped, sweep, bridge auth + endpoints, migration up/down = model |
 | `tests/test_ops_brain_runner.py` | 31 | CLI flags (tools off, schema, no API key, token never in argv), bad output / timeout / budget, usage-limit + auth circuits (persisted), daily cap to IST midnight, job bounds, no retry, worker loop, smoke, loopback-only bridge, env-file checks, runner/backend schema parity, log redaction |
 
-Targeted: **312 passed, 0 failed**. `--changed`: see the orchestrator reply (run on head).
+Targeted: **312 passed, 0 failed**. `scripts/test.sh --root /opt/carboncraft-worktrees/ops-brain --changed` (base dfeb668, 141 files incl. core): **4035 passed, 0 failed, 0 skipped**, "no new failures"; no baseline failures in the selection.
 
 ## Deploy steps (orchestrator)
 1. Merge; release the backend image as usual. **Migration:** `alembic upgrade ops_brain_001` (after `ops_hub_001`).
