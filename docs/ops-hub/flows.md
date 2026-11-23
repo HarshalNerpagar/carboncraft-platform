@@ -170,7 +170,11 @@ status, hold reason, time in stage, the last 3 notes) and these buttons: 🕒 Ti
 
 **Results:**
 - Targeted flows suite: **50 passed, 0 failed**.
-- `scripts/test.sh --changed`: see the final report.
+- `scripts/test.sh --changed` (base dfeb668, 139 files): **3761 passed, 1 failed**.
+  - The failure is `test_customer_pilot_public_preview_recovery_postgres.py::test_old_exact_uuid_brief_binds_source`.
+    The run was under heavy load (load average about 20, with 4 agents running suites at once).
+  - Rerun alone on this branch it gives 13/13 passed. It is load-flaky and not related to flows.
+- `ops/sentinels` unittest: 31 OK.
 
 ## Deploy steps
 1. Merge after core and gateway. There is **no migration**: flows uses only core's tables. No new env is needed for the
