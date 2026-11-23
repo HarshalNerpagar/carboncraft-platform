@@ -601,11 +601,20 @@ TAPNPAY_CHIP_NOTICE = ('TapNpay works only on some chips, so I need to check you
     'of the chip on your current card here. Once it is cleared I will send the payment QR.')
 
 
-async def tapnpay_chip_checked(db, conv, session, run):
-    """Owner brain, TapNpay only. Both must hold: the model said in `chip_cleared` that this turn's chip is cleared,
-    and the customer sent a picture after we first quoted them TapNpay in this chat. Code cannot see the chip, so
-    this stops a TapNpay QR with no photo at all and makes the model state, in a field of its own, that it checked."""
-    if (run.proposal or {}).get('chip_cleared') is not True:
+def chip_check_for_base(cfg):
+    """cfg chip_check.base_brain: the TapNpay chip gate also guards the base brain. Default on (a safety check);
+    an explicit false restores the owner-brain-only gate."""
+    setting = cfg.get('chip_check')
+    return not (isinstance(setting, dict) and setting.get('base_brain') is False)
+
+
+async def tapnpay_chip_checked(db, conv, session, run, *, model_statement=True):
+    """TapNpay only. The customer must have sent a picture after we first quoted them TapNpay in this chat. Owner
+    brain (model_statement): the model must also say in `chip_cleared` that this turn's chip is cleared. The base
+    brain's policy has no such field, so for it only an explicit chip_cleared=false blocks. Code cannot see the
+    chip, so this stops a TapNpay QR with no photo at all."""
+    cleared = (run.proposal or {}).get('chip_cleared')
+    if (model_statement and cleared is not True) or cleared is False:
         return False
     from app.models import Message, MessageType, SenderType
     from app.services import customer_pilot as pilot
@@ -656,7 +665,9 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
     if has_tapnpay(quote.spec) and not staff_approved:
         from app.services.customer_pilot_brain import brain_for
         # About 1 in 10 chips cannot carry TapNpay and there is no refund rule: no TapNpay money before the chip check.
-        if brain_for(cfg, conv.id) == 'owner' and not await tapnpay_chip_checked(db, conv, session, run):
+        # Both brains (cfg chip_check.base_brain, default on); the owner brain must also state chip_cleared.
+        owner = brain_for(cfg, conv.id) == 'owner'
+        if (owner or chip_check_for_base(cfg)) and not await tapnpay_chip_checked(db, conv, session, run, model_statement=owner):
             return None, TAPNPAY_CHIP_NOTICE
     existing_order, conflict = await payment_order_disposition(db, conv, quote)
     if conflict:
