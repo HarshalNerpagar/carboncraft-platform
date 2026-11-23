@@ -385,6 +385,7 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
     run = Run(id=uuid4(), session_id=session.id, message_id=message.id, revision=session.revision, status="queued",
         proposal={"_payment_confirmation": confirmation} if confirmation else None)
     db.add(run)
+    customer_pilot_brain.assign_brain(cfg, session)
     if usage_limited(cfg):
         # Held, not failed: claims resume when the worker reports the account ready. One team alert per outage.
         await db.flush()
@@ -481,7 +482,7 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
     from app.services.customer_pilot_payments import payment_context, request_delivery_context
     cfg = await config(db)
     # The private staff panel stays on the base policy.
-    owner = not read_only and customer_pilot_brain.brain_for(cfg, session.conversation_id) == 'owner'
+    owner = not read_only and customer_pilot_brain.brain_for(cfg, session.conversation_id, session) == 'owner'
     cutoff = context_start(cfg, session)
     from app.services.customer_pilot_context import conversation_context
     from app.services.customer_pilot_onboarding import state as onboarding_state
@@ -736,7 +737,7 @@ async def claim(db):
             return None
         # Chapter links exist for the owner brain only; the base brain's schema stays exactly as it was.
         from app.services.customer_pilot_designs import proposal_schema
-        schema = proposal_schema(cfg, OwnerPilotProposal if customer_pilot_brain.brain_for(cfg, session.conversation_id) == 'owner'
+        schema = proposal_schema(cfg, OwnerPilotProposal if customer_pilot_brain.brain_for(cfg, session.conversation_id, session) == 'owner'
             else PilotProposal)
         prompt = None
         if (run.proposal or {}).get('_followup_v2'):

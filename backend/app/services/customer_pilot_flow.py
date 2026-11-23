@@ -246,7 +246,7 @@ async def deterministic_ack(db, cfg, conv, session, run):
         Task.created_at >= pilot.context_start(cfg, session)).limit(1)):
         return False
     from app.services.customer_pilot_payment_intent import latest_sent_quote
-    if brain.brain_for(cfg, conv.id) == 'owner' and await latest_sent_quote(db, session):
+    if brain.brain_for(cfg, conv.id, session) == 'owner' and await latest_sent_quote(db, session):
         return False  # An ok on a priced card goes to her, not to silence.
     from app.models.conversation import ConversationStatus  # noqa: F401  (kept for symmetry with other gates)
     last_seller = await db.scalar(select(Message.content).where(Message.conversation_id == conv.id,
@@ -263,7 +263,7 @@ async def deterministic_ack(db, cfg, conv, session, run):
         design_request=None, lead=None, resource_ids=[], button_ids=[], tasks=[], request_human=False,
         payment_offer=False, shipping_address=None, turn_completion={'reason': 'acknowledgement', 'message_ids': ids})
     run.proposal = {**proposal, **decision.model_dump(), '_response_mode': 'no_reply',
-        '_brain': brain.brain_for(cfg, conv.id),
+        '_brain': brain.brain_for(cfg, conv.id, session),
         '_runtime': {'inference_skipped': True, 'reason': 'deterministic_ack'}}
     run.status, run.lease_token, run.leased_until, run.error = 'no_reply', None, None, None
     await record_turn_completion(db, session, 'acknowledgement')

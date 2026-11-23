@@ -3,9 +3,15 @@
 The governor replaces the hand-applied 70% rule and the restore task on the founder's Mac; the sticky brain stops a
 share change from flipping running chats between brains (P4 §1.1).
 """
-import pytest
+from types import SimpleNamespace as NS
 
+import pytest
+from sqlalchemy import select
+
+from app.core.database import async_session_maker
+from app.models.customer_pilot import PilotSession as Session
 from app.services import customer_pilot_brain as brain, customer_pilot_quota_governor as governor
+from test_customer_pilot_postgres import pilot, _ISOLATED  # noqa: F401
 
 NOW = 1_795_000_000
 DAY = 86400
@@ -112,8 +118,71 @@ def test_every_change_is_audited_in_a_bounded_history():
     assert {'at', 'events', 'level', 'used_percent', 'target', 'applied'} <= set(history[-1])
 
 
-def test_base_only_forces_the_base_brain_for_every_conversation():
-    config = cfg(percent=100)
-    assert brain.brain_for(config, 'c1') == 'owner'
-    config['owner_brain']['force_base'] = True
-    assert brain.brain_for(config, 'c1') == 'base'
+# ------------------------------------------------------------------ sticky brain
+
+def owner_ids(config, n=200):
+    return [str(i) for i in range(n) if brain.hashed_brain(config, str(i)) == 'owner']
+
+
+def test_a_share_change_reaches_new_conversations_only():
+    config = cfg(percent=20)
+    sessions = {str(i): NS(conversation_id=str(i), handback_state=None) for i in range(200)}
+    before = {cid: brain.assign_brain(config, s) for cid, s in sessions.items()}
+    assert set(c for c, b in before.items() if b == 'owner') == set(owner_ids(config))
+    config['owner_brain']['percent'] = 0  # the 70% rule, by hand or by the governor
+    assert all(brain.brain_for(config, cid, s) == before[cid] for cid, s in sessions.items())
+    fresh = NS(conversation_id=owner_ids(cfg(percent=20))[0], handback_state=None)
+    assert brain.assign_brain(config, fresh) == 'base' and brain.brain_for(config, fresh.conversation_id, fresh) == 'base'
+    config['owner_brain']['percent'] = 100
+    assert all(brain.brain_for(config, cid, s) == before[cid] for cid, s in sessions.items())
+
+
+def test_assignment_is_written_once_and_keeps_other_handback_keys():
+    session = NS(conversation_id='c1', handback_state={'mode': 'auto', 'skip_onboarding': True})
+    first = brain.assign_brain(cfg(percent=100), session)
+    assert first == 'owner' and session.handback_state == {'mode': 'auto', 'skip_onboarding': True, 'brain': 'owner'}
+    assert brain.assign_brain(cfg(percent=0), session) == 'owner'
+
+
+def test_kill_switch_base_only_and_always_list_still_override_the_stored_brain():
+    owner = NS(conversation_id='c1', handback_state={'brain': 'owner'})
+    base = NS(conversation_id='c2', handback_state={'brain': 'base'})
+    config = cfg(percent=50)
+    config['owner_brain']['enabled'] = False
+    assert brain.brain_for(config, 'c1', owner) == 'base'
+    config = cfg(percent=50)
+    config['owner_brain']['force_base'] = True  # governor at >= 95%
+    assert brain.brain_for(config, 'c1', owner) == 'base'
+    config = cfg(percent=0)
+    config['owner_brain']['always'] = ['c2']
+    assert brain.brain_for(config, 'c2', base) == 'owner'
+
+
+def test_sticky_off_is_exactly_the_old_hash_and_a_missing_session_never_changes_anything():
+    config = cfg(percent=0)
+    config['owner_brain']['sticky'] = False
+    session = NS(conversation_id='c1', handback_state={'brain': 'owner'})
+    assert brain.brain_for(config, 'c1', session) == 'base'
+    assert brain.brain_for(cfg(percent=0), 'c1') == 'base'
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not _ISOLATED, reason='Disposable *_customer_pilot_test database only')
+async def test_the_brain_is_recorded_at_the_first_queued_turn_and_survives_a_share_change(pilot):  # noqa: F811
+    pilot.cfg['owner_brain'] = {'enabled': True, 'percent': 100, 'salt': 'owner-1', 'always': []}
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'Price of a metal card?')
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        assert session.handback_state['brain'] == 'owner'
+    pilot.cfg['owner_brain']['percent'] = 0
+    await pilot.incoming(cid, 'And the TapNpay?')
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        assert session.handback_state['brain'] == 'owner'
+        assert brain.brain_for(pilot.cfg, cid, session) == 'owner'
+    other = await pilot.conversation()
+    await pilot.incoming(other, 'Hello')
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == other))
+        assert brain.brain_for(pilot.cfg, other, session) == 'base'

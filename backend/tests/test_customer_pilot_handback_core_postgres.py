@@ -50,7 +50,8 @@ async def test_disabled_takeover_does_not_change_state(pilot):
     async with async_session_maker() as db:
         conv, session = await lock(db, sid)
         assert not await hb.takeover(db, conv, session, {}, now_at=hb.utcnow())
-        assert session.owner == 'pilot' and session.handback_state is None
+        # Only the conversation's recorded brain (customer_pilot_brain.assign_brain) may be there.
+        assert session.owner == 'pilot' and set(session.handback_state or {}) <= {'brain'}
 
 
 async def test_pending_original_turn_rescued_once_without_another_inbound(pilot):

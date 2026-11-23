@@ -68,7 +68,7 @@ async def validate(db, cfg, conv, session, run, proposal, quote):
     from app.services.customer_pilot_brain import brain_for
     from app.services.customer_pilot_payment_intent import latest_sent_quote
     decision = proposal.payment_decision
-    if brain_for(cfg, session.conversation_id) != 'owner':
+    if brain_for(cfg, session.conversation_id, session) != 'owner':
         return None, 'direct_close_not_enabled'
     if (proposal.payment_method not in {None, 'direct_upi_qr'} or decision.payment_question_message_id is not None
         or decision.quote_run_id != str(run.id)):

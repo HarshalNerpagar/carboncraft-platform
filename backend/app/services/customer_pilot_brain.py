@@ -265,18 +265,49 @@ def adapt_business(business):
     return result
 
 
-def brain_for(cfg, conversation_id):
-    """Stable assignment per conversation, so nobody flips brains mid-chat."""
+def hashed_brain(cfg, conversation_id):
+    """The bucket the current owner_brain.percent gives this conversation. It moves when percent moves."""
     settings = cfg.get('owner_brain') or {}
-    if settings.get('enabled') is not True or settings.get('force_base') is True:
-        return 'base'  # force_base: the quota governor at >= 95% used
     percent = settings.get('percent', 0)
-    if str(conversation_id) in set(settings.get('always', [])):
-        return 'owner'
     if type(percent) is not int or not 0 <= percent <= 100:
         return 'base'
     digest = hashlib.sha256(f"{settings.get('salt', 'owner-1')}:{conversation_id}".encode()).digest()
     return 'owner' if int.from_bytes(digest[:4], 'big') % 100 < percent else 'base'
+
+
+def brain_for(cfg, conversation_id, session=None):
+    """Which brain answers this conversation.
+
+    The hash alone was never stable: changing owner_brain.percent re-buckets running chats mid-conversation (P4 §1.1).
+    With owner_brain.sticky (default on) the brain recorded at the conversation's first turn (assign_brain) holds, so a
+    share change reaches new conversations only. enabled=false and the quota governor's force_base (≥95% used) still
+    move everyone to base; the always list still gets the owner brain otherwise.
+    """
+    settings = cfg.get('owner_brain') or {}
+    if settings.get('enabled') is not True or settings.get('force_base') is True:
+        return 'base'
+    if str(conversation_id) in set(settings.get('always', [])):
+        return 'owner'
+    if settings.get('sticky', True) is True and session is not None:
+        stored = (session.handback_state or {}).get('brain')
+        if stored in {'owner', 'base'}:
+            return stored
+    return hashed_brain(cfg, conversation_id)
+
+
+def assign_brain(cfg, session):
+    """Record the brain at the conversation's first queued turn; never change it afterwards.
+
+    Recorded whatever the sticky flag says, so turning it on later finds every newer conversation already bucketed.
+    A chat that predates this gets the bucket it has now, which is exactly what it would answer with today. It lives in
+    handback_state (copied whole by every handback write, like skip_onboarding); a founder context reset clears it.
+    """
+    current = session.handback_state or {}
+    if current.get('brain') in {'owner', 'base'}:
+        return current['brain']
+    brain = hashed_brain(cfg, session.conversation_id)
+    session.handback_state = {**current, 'brain': brain}
+    return brain
 
 
 def greeting_for(cfg, conversation_id):

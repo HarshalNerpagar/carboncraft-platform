@@ -38,7 +38,7 @@ async def state(db, cfg, session):
     support = await bypass_welcome(db, session, cfg)
     # Owner brain: no cold guide and no hold. Her first reply carries the guide card after her own words.
     from app.services.customer_pilot_brain import brain_for
-    owner = brain_for(cfg, session.conversation_id) == 'owner'
+    owner = brain_for(cfg, session.conversation_id, session) == 'owner'
     enabled = not owner and not support and cfg.get('welcome_video', True) and type(delay) is int and 0 < delay <= 600
     return {'enabled': bool(enabled), 'first_reply': not bool(conversational),
         'support': support,

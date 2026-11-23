@@ -248,7 +248,7 @@ async def enqueue_preview_turn(db, cfg, conv, session, delivery):
     cancels it as newer_inbound, which is right.
     """
     from app.services import customer_pilot_brain as brain
-    if brain.brain_for(cfg, conv.id) != 'owner' or session.owner != 'pilot' or session.status != 'active':
+    if brain.brain_for(cfg, conv.id, session) != 'owner' or session.owner != 'pilot' or session.status != 'active':
         return False
     message = await db.scalar(select(Message).join(Outbound, Message.whatsapp_message_id == Outbound.provider_id)
         .where(Outbound.run_id == delivery.id, Outbound.status == 'sent', Message.conversation_id == conv.id)
@@ -341,7 +341,7 @@ async def requeue_after_takeover(db, cfg, limit=5):
         source = await db.get(Run, job.run_id)
         state = execution(source)
         if (job.status != 'cancelled' or job.error != 'human_takeover' or state.get('requeued_after_takeover')
-            or session.owner != 'pilot' or session.status != 'active' or brain.brain_for(cfg, conv.id) != 'owner'):
+            or session.owner != 'pilot' or session.status != 'active' or brain.brain_for(cfg, conv.id, session) != 'owner'):
             continue
         save_execution(source, {**state, 'requeued_after_takeover': True, 'retry_at': None})
         job.status, job.error, job.lease_token, job.leased_until = 'queued', None, None, None
@@ -418,7 +418,7 @@ async def claim(db):
             db.add(delivery)
             await db.flush()
             from app.services import customer_pilot_brain as brain
-            payload = (pilot.reply_payload(OWNER_FAILURE_NOTICE if (brain.brain_for(cfg, conv.id) == 'owner' or studio(cfg, 'failure_turn'))
+            payload = (pilot.reply_payload(OWNER_FAILURE_NOTICE if (brain.brain_for(cfg, conv.id, session) == 'owner' or studio(cfg, 'failure_turn'))
                 else FAILURE_NOTICE, []) if failure_notice else
                 {"_local_media": job.filename, "type": "image", "image": {
                     "caption": PHOTO_CAPTION if delivered_real_photo(source) else
