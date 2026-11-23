@@ -148,3 +148,5 @@ from app.models.dtdc_pickup import DtdcPickupAttempt
 from app.models.shiprocket_pickup import ShiprocketPickupIntent, ShiprocketPickupStep, ShiprocketOtpReservation
 from app.models.shiprocket_pickup_receipt import ShiprocketPickupReceipt
 from app.models.shiprocket_pickup_tracking import ShiprocketPickupTrackingEvent
+from app.models.ops import (OpsConfig, OpsStaff, OpsOrderState, OpsOrderEvent, OpsAction, OpsTgMessage, OpsTgUpdate,
+                             OpsOutbox, OpsMemory, OpsFile)

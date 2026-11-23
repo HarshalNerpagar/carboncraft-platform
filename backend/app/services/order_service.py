@@ -532,12 +532,14 @@ class OrderService:
         order_id: uuid.UUID,
         status: OrderStatus,
         notes: Optional[str] = None,
+        agent_id: Optional[uuid.UUID] = None,
     ) -> Order:
-        """Update order status with timestamp tracking."""
+        """Update order status with timestamp tracking (audited: order_audit_logs + ops_order_events)."""
         order = await self.get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
 
+        old_status = getattr(order.status, "value", order.status)
         order.status = status
         order.updated_at = datetime.utcnow()
 
@@ -557,6 +559,8 @@ class OrderService:
             new_note = f"[{timestamp}] Status → {status.value}: {notes}"
             order.internal_notes = f"{existing_notes}\n{new_note}".strip()
 
+        from app.services.ops.engine import record_dashboard_status_change
+        await record_dashboard_status_change(self.db, order, old_status, status.value, agent_id=agent_id, note=notes)
         await self.db.commit()
         await self.db.refresh(order)
 
@@ -567,18 +571,22 @@ class OrderService:
         order_id: uuid.UUID,
         tracking_number: str,
         courier: str = "Delhivery",
+        agent_id: Optional[uuid.UUID] = None,
     ) -> Order:
         """Add shipping tracking information."""
         order = await self.get_order(order_id)
         if not order:
             raise ValueError(f"Order {order_id} not found")
 
+        old_status = getattr(order.status, "value", order.status)
         order.tracking_number = tracking_number
         order.courier = courier
         order.status = OrderStatus.SHIPPED
         order.shipped_at = datetime.utcnow()
         order.updated_at = datetime.utcnow()
 
+        from app.services.ops.engine import record_dashboard_status_change
+        await record_dashboard_status_change(self.db, order, old_status, OrderStatus.SHIPPED.value, agent_id=agent_id)
         await self.db.commit()
         await self.db.refresh(order)
 

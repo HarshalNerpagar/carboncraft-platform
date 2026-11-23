@@ -1025,6 +1025,7 @@ async def update_order_status(
                 order_id=order_id,
                 tracking_number=data.tracking_number,
                 courier="Delhivery",  # Default courier
+                agent_id=current_agent.id,
             )
 
             # Send WhatsApp tracking notification to customer
@@ -1116,6 +1117,7 @@ async def update_order_status(
                 order_id=order_id,
                 status=data.status,
                 notes=data.notes,
+                agent_id=current_agent.id,
             )
 
         return _order_to_response(order)
@@ -1171,6 +1173,7 @@ async def add_order_tracking(
             order_id=order_id,
             tracking_number=data.tracking_number,
             courier=data.courier,
+            agent_id=current_agent.id,
         )
 
         # Send WhatsApp tracking notification to customer
