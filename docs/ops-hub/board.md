@@ -77,7 +77,7 @@ The ops JWT is HS256 with a key **derived** from `SECRET_KEY` (an HMAC with a fi
 | Run | Result |
 |---|---|
 | `scripts/test.sh tests/test_ops_board_pure.py tests/test_ops_board_api.py` | **44 passed, 0 failed** |
-| `scripts/test.sh --root … --changed` | see below |
+| `scripts/test.sh --root … --changed` (base dfeb668, 140 files selected) | **3767 passed, 0 failed, 0 skipped**, "no new failures" |
 | `npm run build` (tsc strict + vite, `VITE_ENVIRONMENT=production`) | passes; ops chunk 65 KB + 18 KB CSS; the admin chunk did not grow; `dist/` is not committed |
 | `npx eslint src/ops` | clean |
 
