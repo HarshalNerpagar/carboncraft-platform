@@ -104,10 +104,13 @@ export interface PilotLesson {
   source: 'founder' | 'staff' | 'self_review'; created_by: string | null; created_at: string;
   reviewed_by: string | null; reviewed_at: string | null; retired_reason: string | null;
   uses: number; last_used_at: string | null; conversation_id: string | null;
+  evaluation?: { evidence: string; counterexample: string; evaluation_scenario: string; report_id: string | null };
 }
+// Where live lessons reach: owner-brain chats only, or (flag lessons.base_brain) every Mira chat they fit.
+export type LessonReach = 'all_chats' | 'owner_brain_only';
 export type PilotLessonText = Pick<PilotLesson, 'situation' | 'lesson' | 'stages'>;
 const lessonPath = (id: string) => `/customer-pilot/lessons/${encodeURIComponent(id)}`;
-export async function getPilotLessons(signal?: AbortSignal): Promise<{ lessons: PilotLesson[]; built_in_count: number }> {
+export async function getPilotLessons(signal?: AbortSignal): Promise<{ lessons: PilotLesson[]; built_in_count: number; live_reach?: LessonReach }> {
   return (await api.get('/customer-pilot/lessons', { signal })).data;
 }
 export async function addPilotLesson(body: PilotLessonText): Promise<void> {

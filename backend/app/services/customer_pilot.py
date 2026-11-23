@@ -583,6 +583,15 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
             data['direct_close_context'] = direct
     from app.services.customer_pilot_learning import prepare_context
     data = prepare_context(data, owner=owner)
+    if not owner and not read_only:
+        # Flag lessons.base_brain (default off): live lessons join the base brain's per-turn lessons, never its policy.
+        from app.services.customer_pilot_lessons import base_lessons
+        if taught := await base_lessons(db, cfg, turns):
+            reviewed = data['reviewed_sales_lessons']
+            data['reviewed_sales_lessons'] = {**reviewed, 'lessons': reviewed['lessons'] + taught['items'],
+                                              'live_version': taught['version']}
+            if current:
+                current.proposal = {**(current.proposal or {}), '_lessons_injected': taught['ids']}
     if owner:
         brain_cfg = cfg.get('owner_brain') or {}
         data['_newer_inbound_cancels'] = await flow.recent_newer_inbound_cancels(db, session, now())

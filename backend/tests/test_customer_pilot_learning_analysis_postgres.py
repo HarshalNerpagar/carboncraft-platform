@@ -15,7 +15,7 @@ from app.models.customer_pilot import PilotSession as Session, PilotRun as Run, 
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
 from app.services import customer_pilot_learning as learning, customer_pilot_learning_analysis as analysis
 from test_customer_pilot_postgres import pilot, _ISOLATED
-from test_customer_pilot_learning_postgres import prepare_review, add_verified_order
+from test_customer_pilot_learning_postgres import prepare_review, add_verified_order, review_of, set_review
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason='Disposable database required')]
 
@@ -65,7 +65,7 @@ async def test_claim_complete_private_read_only_and_idempotent(pilot, monkeypatc
         assert await analysis.complete(db, job['id'], job['lease_token'], result, job['model'], 30, {'input_tokens': 123}) == {'status': 'ready'}
         assert await analysis.complete(db, job['id'], job['lease_token'], result, job['model'], 99, {'input_tokens': 999}) == {'status': 'ready'}
         settings = await db.get(SystemSettings, 1)
-        value = settings.customer_pilot['learning_review']['last_review']['analysis']
+        value = (await review_of(db))['last_review']['analysis']
         assert len(value['attempt_usage']) == 1 and value['attempt_usage'][0]['metrics']['input_tokens'] == 123
         assert 'Jane Customer' not in json.dumps(value['result'])
         assert 'prompt' not in value and value['coverage']['cases_sampled'] == 1
@@ -94,7 +94,7 @@ async def test_customer_and_private_work_have_priority(pilot, monkeypatch, kind)
             db.add(Entry(session_id=sid, actor_id=actor.id, request_key=uuid4().hex, kind='draft', status='queued', content='Review now'))
         await db.commit()
         assert await analysis.claim(db) is None
-        value = (await db.get(SystemSettings, 1)).customer_pilot['learning_review']['last_review']['analysis']
+        value = (await review_of(db))['last_review']['analysis']
         assert value['reason'] == 'customer_work_pending' and not value.get('attempts')
 
 
@@ -116,7 +116,7 @@ async def test_two_bounded_attempts_invalid_output_and_lost_lease_preserve_usage
             await analysis.complete(db, second['id'], second['lease_token'], proposal(), second['model'], 9)
         await db.rollback()
         assert await analysis.claim(db) is None
-        value = (await db.get(SystemSettings, 1)).customer_pilot['learning_review']['last_review']['analysis']
+        value = (await review_of(db))['last_review']['analysis']
         assert value['status'] == 'failed' and value['attempts'] == 2
         assert value['attempt_usage'][0]['metrics']['input_tokens'] == 100
         assert value['attempt_usage'][1]['outcome'] == 'lease_expired_usage_unknown'
@@ -128,15 +128,13 @@ async def test_oldest_history_report_finishes_without_overwriting_new_report(pil
     cid, actor, sid, rid, old, at = await prepared(pilot, monkeypatch)
     async with async_session_maker() as db:
         job = await analysis.claim(db)
-        settings = await db.get(SystemSettings, 1)
-        state = deepcopy(settings.customer_pilot['learning_review'])
+        state = deepcopy(await review_of(db))
         state['history'] = [state['last_review']]
         state['last_review'] = {**old, 'id': '01234567890123456789', 'window_end': (at + timedelta(seconds=1)).isoformat()}
-        settings.customer_pilot = {**settings.customer_pilot, 'learning_review': state}
-        await db.commit()
+        await set_review(db, state)
         assert await analysis.claim(db) is None
         await analysis.complete(db, job['id'], job['lease_token'], proposal(), job['model'], 5)
-        state = (await db.get(SystemSettings, 1)).customer_pilot['learning_review']
+        state = (await review_of(db))
         assert state['last_review']['id'] == '01234567890123456789'
         assert 'analysis' not in state['last_review']
         assert state['history'][0]['analysis']['status'] == 'ready'
@@ -191,7 +189,7 @@ async def test_no_evidence_does_not_issue_a_model_job(pilot, monkeypatch):
         await db.execute(update(Run).where(Run.id == rid).values(created_at=at - timedelta(days=4)))
         await db.commit()
         assert await analysis.claim(db) is None
-        value = (await db.get(SystemSettings, 1)).customer_pilot['learning_review']['last_review']['analysis']
+        value = (await review_of(db))['last_review']['analysis']
         assert value['status'] == 'no_evidence' and value['attempts'] == 0
 
 
@@ -229,5 +227,5 @@ async def test_moved_case_cannot_publish_a_scoped_analysis(pilot, monkeypatch):
         await db.commit()
         result = await analysis.complete(db, job['id'], job['lease_token'], proposal(), job['model'], 10)
         assert result['status'] == 'retry_wait'
-        value = (await db.get(SystemSettings, 1)).customer_pilot['learning_review']['last_review']['analysis']
+        value = (await review_of(db))['last_review']['analysis']
         assert value['reason'] == 'scope_or_model_changed' and 'result' not in value

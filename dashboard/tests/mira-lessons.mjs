@@ -64,8 +64,8 @@ try {
   await button('Learning review', false).click();
   await page.getByRole('heading', { name: 'What Mira has learned' }).waitFor();
   await page.getByRole('heading', { name: /Waiting for your review \(1\)/ }).waitFor();
-  await page.getByRole('heading', { name: /Live: Mira carries these in every chat \(1\)/ }).waitFor();
-  assert(await page.getByText('15 built-in lessons are always included.').isVisible());
+  await page.getByRole('heading', { name: /Live: used only in owner-brain chats \(1\)/ }).waitFor();
+  assert(await page.getByText('15 built-in lessons are used too.').isVisible());
   assert(await page.getByText('Taught by Mira’s review').isVisible() && await page.getByText(/cited 2 times/).isVisible());
   await button('Approve').click();
   assert.deepEqual(writes.at(-1), { method: 'POST', path: '/customer-pilot/lessons/c1/approve', body: null });

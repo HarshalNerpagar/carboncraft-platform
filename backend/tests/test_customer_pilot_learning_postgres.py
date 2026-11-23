@@ -6,7 +6,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from app.core.database import async_session_maker
 from app.models import Brand, Conversation, Customer, Message, MessageType, SenderType, SystemSettings
@@ -14,17 +14,30 @@ from app.models.customer_pilot import PilotSession as Session, PilotRun as Run, 
 from app.models.customer_pilot_collaboration import PilotStaffEntry as Entry
 from app.models.order import Order, OrderStatus, PaymentStatus, CardType, ServiceType
 from app.models.payment import Payment, PaymentType, TransactionStatus
-from app.services import customer_pilot as live, customer_pilot_learning as learning
+from app.services import customer_pilot as live, customer_pilot_learning as learning, customer_pilot_review_store as store
 from test_customer_pilot_postgres import pilot, _ISOLATED
 from test_customer_pilot_collaboration_postgres import prepare_chat
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason='Disposable database required')]
 
 
+async def review_of(db):
+    """learning_review as the backend reads it: the cold row, or the hot row until the cold row has it."""
+    return await store.review_state(db)
+
+
+async def set_review(db, state):
+    row = await store.cold_row(db, lock=True)
+    store.save_review(row, state)
+    await db.commit()
+
+
 async def prepare_review(pilot):
     cid, actor = await prepare_chat(pilot)
     at = live.now() + timedelta(seconds=1)
     async with async_session_maker() as db:
+        # Each test starts from the hot row's state: no cold copy left by an earlier test.
+        await db.execute(delete(SystemSettings).where(SystemSettings.id == store.COLD_ID))
         session = await db.scalar(select(Session).where(Session.conversation_id == cid))
         run = await db.scalar(select(Run).where(Run.session_id == session.id))
         run.status = 'sent'
@@ -57,7 +70,9 @@ async def test_due_review_is_idempotent_preserves_settings_and_has_no_customer_e
         assert await learning.run_due(db, at=at + timedelta(hours=1)) is None
         settings = await db.get(SystemSettings, 1)
         assert settings.customer_pilot['runtime_health'] == {'state': 'ready'}
-        assert settings.customer_pilot['learning_review']['next_due_at'] == (at + timedelta(days=3)).isoformat()
+        # The report lands in the cold row; the hot row keeps only what it had.
+        assert settings.customer_pilot['learning_review'] == {'enabled': True}
+        assert (await review_of(db))['next_due_at'] == (at + timedelta(days=3)).isoformat()
         assert (await db.get(Session, sid)).revision == before
         assert await db.scalar(select(func.count()).select_from(Message).where(Message.conversation_id == cid)) == count
     assert not pilot.sent
@@ -256,6 +271,6 @@ async def test_downtime_catchup_records_omitted_history_and_bounds_report_histor
         await db.commit()
         result = await learning.run_due(db, at=at)
         assert result['coverage']['older_history_omitted'] is True
-        settings = await db.get(SystemSettings, 1)
-        assert len(settings.customer_pilot['learning_review']['history']) <= learning.REPORT_HISTORY - 1
-        assert settings.customer_pilot['learning_review']['next_due_at'] == (at + timedelta(days=7)).isoformat()
+        state = await review_of(db)
+        assert len(state['history']) <= learning.REPORT_HISTORY - 1
+        assert state['next_due_at'] == (at + timedelta(days=7)).isoformat()

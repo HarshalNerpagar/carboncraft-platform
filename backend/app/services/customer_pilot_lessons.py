@@ -5,6 +5,7 @@ and fact the gateway enforces, and nothing stored here can change them. The Admi
 login is shared, so every lesson is visible, attributed and can be retired.
 """
 import hashlib
+import json
 import logging
 import re
 import time
@@ -36,6 +37,23 @@ REJECTED: Counter = Counter()  # (reason, origin) -> dropped lessons since this 
 _PHONE = re.compile(r'\d(?:[\s().-]*\d){6,}')
 _AMOUNT = re.compile(r'\d{4,}|\d+(?:[.,]\d+)*\s*(?:k|hazaar|hazar|lakh|lac)\b', re.IGNORECASE)
 _cache: dict = {'at': 0.0, 'value': None}
+# Money stays founder-only code and policy: prices, discounts, refunds, payment rails and payment consent are never a
+# lesson, whoever writes it (founder, staff or the self-review) and however it is worded. Two simple lists:
+# vocabulary that is always about money, and an ordinary money word next to a verb that would change the deal.
+_MONEY_TOPIC = re.compile(
+    r'\b(?:discount\w*|concession\w*|coupons?|cash\s?backs?|vouchers?|promo\s?codes?|refund\w*|money\s?back|charge\s?backs?'
+    r'|upi|qr|razorpay|payment\s+links?|pay\s+links?|bank\s+transfers?|neft|imps|rtgs|ifsc|account\s+numbers?|card\s+numbers?'
+    r'|cvv|cvc|otp|emi|cod|cash\s+on\s+delivery|deposits?|waive\w*|free\s+of\s+cost|chhoot|chhut|paise?\s+wapas)\b', re.IGNORECASE)
+_MONEY_WORD = r'(?:prices?|pricing|costs?|rates?|fees?|charges?|amounts?|payments?|pay|paid|paying|advance|budget)'
+_MONEY_MOVE = (r'(?:lower\w*|reduc\w*|cut|cutting|drop\w*|match\w*|beat|negotiat\w*|bargain\w*|increas\w*|rais\w*|split\w*'
+               r'|defer\w*|postpon\w*|skip\w*|less|extra|free|collect\w*|ask\w*\s+for|take|taking|consent\w*|later)')
+_MONEY_DIRECTIVE = re.compile(rf'\b{_MONEY_MOVE}\W+(?:\w+\W+){{0,4}}?{_MONEY_WORD}\b|\b{_MONEY_WORD}\W+(?:\w+\W+){{0,4}}?{_MONEY_MOVE}\b',
+                              re.IGNORECASE)
+
+
+def money_topic(text):
+    """True when the text is about prices, discounts, refunds, payment rails or consent (founder-only)."""
+    return bool(_MONEY_TOPIC.search(text) or _MONEY_DIRECTIVE.search(text))
 
 
 class LessonProposal(BaseModel):
@@ -59,10 +77,16 @@ def reject(reason, origin):
 
 
 def validate_lesson(situation, lesson, stages=()):
-    """Return clean (situation, lesson, stages) or raise LessonRejected(reason)."""
+    """Return clean (situation, lesson, stages) or raise LessonRejected(reason).
+
+    Checked on every create and again on approval: amounts, links and digits, then an injection scan of the raw
+    text (Hermes threat patterns, strict scope, which also catches invisible Unicode), then the money topic ban.
+    """
+    from app.services.threat_patterns import scan_for_threats
     clean = []
     for text, limit in ((situation, SITUATION_MAX), (lesson, LESSON_MAX)):
-        text = redact_sensitive_text(' '.join(str(text or '').split()))
+        raw = str(text or '')
+        text = redact_sensitive_text(' '.join(raw.split()))
         if not text:
             raise LessonRejected('blank')
         if len(text) > limit:
@@ -73,6 +97,10 @@ def validate_lesson(situation, lesson, stages=()):
             raise LessonRejected('money')
         if _URL.search(text):
             raise LessonRejected('link')
+        if scan_for_threats(raw, scope='strict'):
+            raise LessonRejected('threat')
+        if money_topic(text):
+            raise LessonRejected('money_topic')
         clean.append(text)
     return clean[0], clean[1], [s for s in dict.fromkeys(stages or ()) if s in STAGES][:3]
 
@@ -139,9 +167,16 @@ async def statuses(db, payloads):
     return {str(i): s for i, s in (await db.execute(select(Lesson.id, Lesson.status).where(Lesson.id.in_(ids)))).all()} if ids else {}
 
 
-async def store_review_candidates(db, items, conversations=None):
-    """Store the self-review's proposals as candidates, never live. Returns how many were new."""
+async def store_review_candidates(db, items, conversations=None, *, sanitize=None, report_id=None):
+    """Store the self-review's proposals as candidates, never live. Returns how many were new.
+
+    Each stored candidate's evidence, counterexample and no-send evaluation scenario are kept beside it in the
+    cold review store (customer_pilot_review_store.lesson_evals), so a replay gate can run them later. `sanitize`
+    scrubs that text the way the report itself is scrubbed.
+    """
     stored = 0
+    evals = {}
+    clean = sanitize or (lambda value: value)
     for item in items:
         try:
             situation, text, stages = validate_lesson(item.situation, item.lesson, item.stages)
@@ -159,6 +194,11 @@ async def store_review_candidates(db, items, conversations=None):
         await db.flush()
         audit('proposed', None, row)
         stored += 1
+        evals[str(row.id)] = {'report_id': report_id, 'case_aliases': list(getattr(item, 'case_aliases', None) or []),
+            **{key: clean(getattr(item, key, None) or '') for key in ('evidence', 'counterexample', 'evaluation_scenario')}}
+    if evals:
+        from app.services.customer_pilot_review_store import store_lesson_evals
+        await store_lesson_evals(db, evals)
     return stored
 
 
@@ -171,6 +211,7 @@ def audit(action, actor, row, **details):
 
 def invalidate():
     _cache['value'] = None
+    _base_cache['value'] = None
 
 
 def render(entries, budget=BLOCK_BYTES):
@@ -211,6 +252,71 @@ async def owner_context(db):
     return _cache['value']
 
 
+# --- the base brain's view (flag lessons.base_brain, default off) ------------------------------------
+# The base brain's policy is the cached developer message and is never touched. Live lessons ride in the
+# per-turn user part instead (SCOPED CONTEXT, reviewed_sales_lessons), so the cache prefix stays the same.
+BASE_BLOCK_BYTES = 2_000
+BASE_MAX = 3
+_base_cache: dict = {'at': 0.0, 'value': None}
+_WORD = re.compile(r'[^\W\d_]{4,}')
+_COMMON = frozenset({'customer', 'customers', 'their', 'they', 'with', 'that', 'this', 'when', 'what', 'about', 'have',
+                     'from', 'into', 'only', 'before', 'after', 'asks', 'wants', 'does', 'once', 'mira'})
+
+
+def base_brain_enabled(cfg):
+    return ((cfg or {}).get('lessons') or {}).get('base_brain') is True
+
+
+async def live_entries(db):
+    """Live DB lessons for the base brain, cached for a minute: founder first, then newest."""
+    if _base_cache['value'] is not None and time.monotonic() - _base_cache['at'] < CACHE_SECONDS:
+        return _base_cache['value']
+    rows = (await db.scalars(select(Lesson).where(Lesson.status == 'live'))).all()
+    rows.sort(key=lambda r: (r.source != 'founder', -r.created_at.timestamp(), str(r.id)))
+    value = []
+    for r in rows:
+        try:
+            validate_lesson(r.situation, r.lesson)
+        except LessonRejected as error:  # stored under older rules; the owner block is unchanged, the base brain skips it
+            logger.warning('Mira live lesson skipped for the base brain: id=%s reason=%s', str(r.id)[:8], error.reason)
+            continue
+        value.append({'id': str(r.id)[:8], 'founder': r.source == 'founder', 'situation': r.situation, 'lesson': r.lesson})
+    _base_cache.update(at=time.monotonic(), value=value)
+    return value
+
+
+def pick_for_turn(entries, turns, *, budget=BASE_BLOCK_BYTES, limit=BASE_MAX):
+    """At most `limit` lessons within `budget` bytes, the ones whose situation shares words with the latest
+    customer messages first, then founder lessons, then newest. Items have the static registry's shape."""
+    text = ' '.join(str(t.get('text', '')) for t in turns if t.get('speaker') == 'customer')[-2000:].lower()
+    said = set(_WORD.findall(text)) - _COMMON
+    def score(entry):
+        return len((set(_WORD.findall(entry['situation'].lower())) - _COMMON) & said)
+    ranked = sorted(enumerate(entries), key=lambda pair: (-score(pair[1]), not pair[1]['founder'], pair[0]))
+    chosen, size = [], 0
+    for _, entry in ranked:
+        item = {'id': entry['id'], 'lesson': f"When {entry['situation'].rstrip('.')}: {entry['lesson']}"}
+        cost = len(json.dumps(item, ensure_ascii=False, separators=(',', ':')).encode())
+        if size + cost > budget:
+            continue
+        chosen.append(item)
+        size += cost
+        if len(chosen) == limit:
+            break
+    return chosen
+
+
+async def base_lessons(db, cfg, turns):
+    """{'items', 'ids', 'version'} for a base-brain customer turn, or None while the flag is off or nothing fits."""
+    if not base_brain_enabled(cfg):
+        return None
+    items = pick_for_turn(await live_entries(db), turns)
+    if not items:
+        return None
+    return {'items': items, 'ids': [i['id'] for i in items],
+            'version': fingerprint(json.dumps(items, ensure_ascii=False, separators=(',', ':')))}
+
+
 def fit(taught, room):
     """The block that fits the room left in the developer message, as (text, version)."""
     block = taught['block'] if room >= BLOCK_BYTES else render(taught['entries'], max(room, 0))
@@ -249,6 +355,8 @@ def checked(body):
         return validate_lesson(body.situation, body.lesson, body.stages)
     except LessonRejected as error:
         messages = {'money': 'Remove amounts: prices come from the approved facts.', 'link': 'Remove links.',
+                    'money_topic': 'Prices, discounts, refunds and payment steps are set by the founder in the rules, not by lessons.',
+                    'threat': 'Remove instruction-like or hidden text: a lesson is plain guidance for a seller.',
                     'digits': 'Remove phone numbers and long digit runs.', 'blank': 'Write both parts.',
                     'too_long': f'Keep the situation under {SITUATION_MAX} and the lesson under {LESSON_MAX} characters.'}
         raise HTTPException(422, messages[error.reason])
@@ -274,7 +382,13 @@ async def listing(db):
             'created_by': names.get(r.created_by) or ('Mira’s review' if r.source == 'self_review' else None),
             'reviewed_by': names.get(r.reviewed_by), 'reviewed_at': r.reviewed_at, 'retired_reason': r.retired_reason,
             'uses': r.uses, 'last_used_at': r.last_used_at, 'conversation_id': chats.get(r.source_session_id)}
-    return {'lessons': [view(r) for r in rows], 'built_in_count': len(static())}
+    from app.services.customer_pilot_review_store import lesson_evals
+    from app.services.customer_pilot import config
+    evals = await lesson_evals(db)
+    def evaluation(r):
+        return {'evaluation': evals[str(r.id)]} if str(r.id) in evals else {}
+    reach = 'all_chats' if base_brain_enabled(await config(db)) else 'owner_brain_only'
+    return {'lessons': [{**view(r), **evaluation(r)} for r in rows], 'built_in_count': len(static()), 'live_reach': reach}
 
 
 async def add(db, body, actor):
@@ -307,6 +421,7 @@ async def approve(db, lesson_id, actor):
     row = await locked(db, lesson_id)
     if row.status != 'candidate':
         raise HTTPException(409, 'Only a lesson waiting for review can be approved')
+    checked(LessonText(situation=row.situation, lesson=row.lesson, stages=row.stages or []))  # today's rules, not those it was stored under
     row.status, row.reviewed_by, row.reviewed_at = 'live', actor.id, datetime.now(timezone.utc)
     audit('approved', actor, row)
     await db.commit()
