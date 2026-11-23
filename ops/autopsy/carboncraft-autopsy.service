@@ -1,0 +1,24 @@
+[Unit]
+Description=CarbonCraft nightly lost-sale autopsy (read-only extraction, Claude Code on the subscription, candidate lessons only)
+Documentation=file:/opt/carboncraft/docs/council/autopsy.md
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Starts as root: needs the docker socket for the read-only psql extraction and for the candidate step inside the
+# backend container (the backend's lessons service: threat scan + money-topic ban, status candidate, never live).
+# The model step runs in a child that drops to carboncraft-autopsy (no docker group, no DB, HOME in the state dir);
+# the OAuth token is read here from /etc/carboncraft/claude-autopsy.env and handed only to that child on stdin.
+User=root
+Environment=HOME=/root
+WorkingDirectory=/usr/local/lib/carboncraft-autopsy
+ExecStart=/usr/bin/python3 -B /usr/local/lib/carboncraft-autopsy/autopsy.py run --write-candidates
+TimeoutStartSec=3h
+Nice=10
+IOSchedulingClass=idle
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/carboncraft-autopsy
+PrivateTmp=yes
+NoNewPrivileges=yes

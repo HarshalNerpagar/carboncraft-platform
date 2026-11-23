@@ -169,6 +169,21 @@ def render(probe, action, st, now):
             f"Action ({probe.owner}): {probe.runbook}")
 
 
+AUTOPSY_LATEST = Path('/var/lib/carboncraft-autopsy/latest.txt')  # ops/autopsy writes it nightly at about 02:35 IST
+
+
+def autopsy_line(now, path=None):
+    """The nightly lost-sale autopsy's one-line summary, when it is fresh (36 h). Never raises."""
+    path = path or AUTOPSY_LATEST
+    try:
+        if now - path.stat().st_mtime > 36 * 3600:
+            return None
+        text = path.read_text().strip().splitlines()
+    except OSError:
+        return None
+    return f'Lost-sale autopsy {text[0][:400]}' if text else None
+
+
 def digest(state, by_id, now):
     lines = [f"CarbonCraft sentinels daily digest {datetime.fromtimestamp(now, IST):%a %d %b %H:%M} IST"]
     rows = sorted(((pid, s) for pid, s in state['probes'].items() if s.get('firing')),
@@ -187,6 +202,9 @@ def digest(state, by_id, now):
     broken = [(pid, s) for pid, s in state['probes'].items() if s.get('errors')]
     for pid, s in broken:
         lines.append(f"! {pid} probe failing ({s['errors']} runs): {s.get('last_error', '')[:160]}")
+    autopsy = autopsy_line(now)
+    if autopsy:
+        lines.append(autopsy)
     return '\n'.join(lines)
 
 

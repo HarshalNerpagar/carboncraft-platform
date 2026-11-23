@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the CarbonCraft lost-sale autopsy daily at 02:30 IST (yesterday's chats)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Kolkata
+AccuracySec=1min
+Persistent=true
+Unit=carboncraft-autopsy.service
+
+[Install]
+WantedBy=timers.target
