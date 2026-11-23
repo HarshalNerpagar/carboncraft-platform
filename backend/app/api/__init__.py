@@ -55,3 +55,7 @@ api_router.include_router(upi_public_router)
 # IG Lead Bridge public handoff link (/w/<code> → WhatsApp)
 from app.api.ig_handoff import router as ig_handoff_router
 api_router.include_router(ig_handoff_router)
+
+# Ops Hub brain worker bridge (bearer-auth; router carries its own /internal/ops/brain prefix)
+from app.api.ops_internal import router as ops_brain_worker_router
+api_router.include_router(ops_brain_worker_router)

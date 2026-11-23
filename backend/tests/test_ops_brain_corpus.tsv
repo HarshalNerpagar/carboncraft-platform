@@ -1,0 +1,114 @@
+# Ops brain parser corpus: synthetic lines in the team's real phrasing (T3 analysis + the WhatsApp export).
+# Phones are FAKE (+9190 range). Columns (tab separated): kind, refs (comma list or -), amount (or -), min confidence, text
+# kind "none" with min confidence 0 means: the bot must stay silent.
+made	9012345601	-	0.9	+91 90123 45601 remaining payment and shippment
+made	9012345602	-	0.9	+919012345602 remaining payment and shippment
+made	9012345603	-	0.9	9012345603 remaining payment and shipment
+made	9012345604	-	0.9	+91 90123-45604 Remaining payment and shippment
+made	9012345605	-	0.9	09012345605 remaining payment & shipment
+made	9012345606	-	0.9	+91 90123 45606 remaining payment and shippment 
+made	9012345607	-	0.8	+91 90123 45607 dr che 2 card jhalet hitesh remaining gheun ghe
+made	-	-	0.0	Remaining gheun shippment 🥲
+made	-	-	0.0	Remaining payment and shippment
+made	9012345608	-	0.8	90123 45608 card ready ahe
+made	9012345609	-	0.8	9012345609 cards zale
+made	CC-2611-0042	-	0.8	CC-2611-0042 made
+made	9012345610	-	0.8	९०१२३४५६१० कार्ड तयार आहे
+made	9012345611	-	0.8	9012345611 card ban gaya
+made	1721234567	-	0.9	+49 172 1234567 remaining payment and shippment
+made	9012345612	-	0.9	yache9012345612 remaining payment and shippment
+ship	9012345620	-	0.9	+91 90123 45620 shippment
+ship	9012345621	-	0.9	9012345621 shipment
+ship	9012345622	-	0.9	9012345622 shipment lav
+ship	9012345623	-	0.9	+91 90123 45623 remaining ale ahe shipment lav
+ship	-	-	0.0	Piyush yanchi print kadhun courier lav
+ship	-	-	0.0	Sayali yachi link bharun zalyavar shipment lav
+ship	9012345624	-	0.9	9012345624 courier lavun de
+ship	-	-	0.0	Dtdc ne bina cod lav
+ship	9012345625	-	0.9	9012345625 shipment bhejo
+ship	9012345626	-	0.9	9012345626 शिपमेंट लाव
+ship	CC-2611-0101	-	0.9	cc-2611-101 dispatch kara
+ship	9012345627	-	0.9	+91 9012345627 ship
+cod	9012345630	2400	0.9	9012345630 2400 cod lav
+cod	-	2400	0.0	yache 2400 cod lav
+cod	-	3599	0.0	Rs.3599 COD
+cod	-	5998	0.0	Rs.5998 COD karaych ahe
+cod	9012345631	3599	0.9	+91 90123 45631 COD Rs.3599
+cod	9012345632	-	0.9	9012345632 cod lav
+cod	9012345633	2999	0.9	9012345633 cod 2999 lavun de
+cod	-	-	0.0	Card ready ahe COD lavun de
+cod	9012345634	4500	0.9	9012345634 ₹4500 cod
+cod	9012345635	3599	0.9	9012345635 3,599/- COD
+cod	9012345636	1200	0.9	९०१२३४५६३६ १२०० cod lav
+cod	9012345637	2400	0.9	9012345637 COD lagao 2400
+refund	9012345640	-	0.9	+91 90123 45640 refund
+refund	-	-	0.0	refund magtoy
+refund	9012345641	800	0.9	9012345641 Tyache 800/- refund karayache ahe
+refund	9012345642	-	0.9	9012345642 refund pahijeye pickup nahi hot ahe tr
+refund	9012345643	-	0.9	9012345643 paise wapas chahiye
+refund	9012345644	-	0.9	९०१२३४५६४४ रिफंड
+pickup	9012345650	-	0.9	9012345650 Pickup
+pickup	-	-	0.0	Pickup
+pickup	-	-	0.0	@Sayali pickup arrange karaychay
+pickup	9012345651	-	0.9	Yache pn aaj laun de pickup 9012345651
+pickup	9012345652	-	0.9	9012345652 pick up karwao
+service	9012345660	-	0.85	+91 90123 45660 service option change to DIY
+service	9012345661	-	0.85	9012345661 DIY
+service	9012345662	-	0.85	9012345662 full service
+service	9012345663	-	0.85	+91 90123 45663 card banva self transfer service type change
+service	9012345664	-	0.85	9012345664 self transfer
+service	-	-	0.0	DIY
+service	-	-	0.0	Today's DIY
+make	9012345670	-	0.8	9012345670 card banava
+make	9012345671	-	0.8	9012345671 Diy banvaychay aajach
+make	-	-	0.0	Yane details share kelya ahe card banavun taka
+make	9012345672	-	0.8	9012345672 कार्ड बनवा
+return	9012345680	-	0.8	9012345680 COD return
+return	-	-	0.0	COD return
+return	9012345681	-	0.8	9012345681 parcel parat aala
+return	9012345682	-	0.8	9012345682 RTO
+tracking	9012345690	-	0.9	+91 90123 45690 tracking details share kra
+tracking	9012345691	-	0.9	9012345691 tracking details share kara
+tracking	9012345692	-	0.9	9012345692 tracking link pathav
+payment_q	9012345700	-	0.8	+91 90123 45700 hyache advance aley ka ?
+payment_q	-	-	0.0	Hyanche advance payment aley ka ?
+payment_q	9012345701	-	0.8	9012345701 payment aala ka
+payment_q	9012345702	1000	0.8	9012345702 Diy ahe 1000rs advance payment kelay verify karun ghya
+payment_q	9012345703	-	0.8	9012345703 advance pending
+payment_q	-	-	0.0	Hyache advance aley ka verify nhi jhalay ithe
+payment_q	9012345704	-	0.8	९०१२३४५७०४ पेमेंट आलं का?
+payment_q	9012345705	-	0.8	9012345705 payment aaya kya?
+payment_q	CC-2611-0042	-	0.8	CC-2611-0042 paid?
+balance_q	9012345710	-	0.85	+91 90123 45710 yecha balance amount ky ye guys anybody knows
+balance_q	9012345711	-	0.85	+91 90123 45711 kiti cod ye
+balance_q	9012345712	-	0.85	9012345712 remaining kiti
+balance_q	9012345713	-	0.85	9012345713 balance kitna hai
+balance_q	9012345714	-	0.85	9012345714 how much balance?
+where_q	9012345720	-	0.8	+91 90123 45720 yecha kabar pending ye?
+where_q	9012345721	-	0.8	9012345721 kuthe ahe
+where_q	CC-2611-0042	-	0.8	CC-2611-0042 status?
+where_q	9012345722	-	0.8	9012345722 courier lavl ka?
+where_q	9012345723	-	0.8	9012345723 card receive zal ahe ka?
+where_q	9012345724	-	0.6	9012345724
+where_q	CC-2611-0042	-	0.8	cc 2611 42 kahan hai
+where_q	9012345725	-	0.8	9012345725 कुठे आहे
+where_q	-	-	0.0	Yach courier lavl ka?
+stats_q	-	-	0.8	Kiti cards banavle bhai aaj😂
+stats_q	-	-	0.8	Any pending orders?
+stats_q	-	-	0.8	how many cards made today
+asset_q	-	-	0.5	Gold card var white engraving cha photo ahe ka konakade
+asset_q	-	-	0.5	Plain cards madhe mirror silver ahe ka
+asset_q	-	-	0.5	anyone has the photo of forest design?
+none	-	-	0	Happy Dipawali guys 🎀
+none	-	-	0	Happy diwali everyone✨️
+none	-	-	0	Happy birthday Sayali 🎂🎉
+none	-	-	0	ok ok
+none	-	-	0	Thik ahe karto tyala call
+none	-	-	0	🤣🤣
+none	-	-	0	Bro udya lavte
+none	-	-	0	Call vr bolla ka?
+none	-	-	0	This is our new catalogue page
+none	-	-	0	Good morning team
+none	-	-	0	relationship building is key
+none	-	-	0	He code bagha ekda
+none	-	-	0	Colour print var hoil ka?

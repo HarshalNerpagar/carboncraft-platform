@@ -150,3 +150,4 @@ from app.models.shiprocket_pickup_receipt import ShiprocketPickupReceipt
 from app.models.shiprocket_pickup_tracking import ShiprocketPickupTrackingEvent
 from app.models.ops import (OpsConfig, OpsStaff, OpsOrderState, OpsOrderEvent, OpsAction, OpsTgMessage, OpsTgUpdate,
                              OpsOutbox, OpsMemory, OpsFile)
+from app.models.ops_brain import OpsBrainJob
