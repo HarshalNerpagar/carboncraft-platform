@@ -75,6 +75,8 @@ async def context(db, conv, session, cutoff):
         OrderPickupTask.order_id.in_([o.id for o in orders])))).all()} if orders else {}
     from app.services.customer_pilot_pickup_context import context as pickup_context
     collections = await pickup_context(db, orders, conv.customer_id, conv.brand_id)
+    from app.services.payment_approval import disputes
+    disputed = await disputes(db, [o.id for o in orders])
     # Identical public result for another customer's, another brand's or absent
     # reference. Never leak phone, address, money, details tokens or existence.
     unresolved = [ref for ref in refs if ref not in matched]
@@ -87,6 +89,9 @@ async def context(db, conv, session, cutoff):
             'payment_status': value(o.payment_status),
             'total_inr': str(o.amount), 'paid_inr': str(o.total_paid), 'balance_inr': str(o.balance_due),
             'payment_needs_review': bool(o.awaiting_payment_verification),
+            # The approver checked the bank and this amount has not arrived (see PAYMENT NOT RECEIVED).
+            **({'payment_not_received': True, 'payment_not_received_at': disputed[o.id]['reported_at']}
+               if o.id in disputed else {}),
             'details_submitted': o.card_details_submitted_at is not None,
             'pickup_requested': o.pickup_requested,
             'pickup_status': pickups[o.id].status if o.id in pickups else None,

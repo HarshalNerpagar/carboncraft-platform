@@ -666,9 +666,11 @@ async def test_a_picture_from_before_the_tapnpay_quote_does_not_count(pilot, mon
 
 @marked(*db_test)
 @pytest.mark.parametrize('owner,spec', [(False, SPEC_B), (True, SPEC)])
-async def test_the_gate_is_for_the_owner_brain_and_tapnpay_only(pilot, monkeypatch, owner, spec):
-    # The base brain on TapNpay, and the owner brain on a Classic card, are exactly as before: no chip check.
+async def test_the_gate_is_for_tapnpay_only_and_can_be_limited_to_the_owner_brain(pilot, monkeypatch, owner, spec):
+    # The owner brain on a Classic card, and the base brain on TapNpay with chip_check.base_brain=false, are exactly
+    # as before: no chip check.
     cid = await arrange(pilot, monkeypatch, owner=owner)
+    pilot.cfg['chip_check'] = {'base_brain': False}
     await pilot.incoming(cid, 'Tapnpay ka total batao' if spec is SPEC_B else 'Self transfer ka total batao')
     job = await pilot.claim()
     assert (await pilot.complete(job, proposal(reply='Ok likhiye.', quote=spec, payment_offer=True)))['status'] == 'sent'
@@ -679,6 +681,52 @@ async def test_the_gate_is_for_the_owner_brain_and_tapnpay_only(pilot, monkeypat
         'message_ids': [m['id'] for m in checkout['customer_messages']], 'payment_question_message_id': None}
     assert (await pilot.complete(job, proposal(reply='Done.', quote=spec, payment_offer=True, payment_decision=decision)))['status'] == 'sent'
     assert len((await orders_and_payments(cid))[1]) == 1
+
+
+async def base_tapnpay_offer(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch, owner=False)
+    await pilot.incoming(cid, 'Tapnpay ka total batao')
+    job = await pilot.claim()
+    assert (await pilot.complete(job, proposal(reply='Ok likhiye.', quote=SPEC_B, payment_offer=True)))['status'] == 'sent'
+    return cid
+
+
+@marked(*db_test)
+@pytest.mark.parametrize('setting', [None, {}, {'base_brain': True}, {'base_brain': 'yes'}])
+async def test_the_base_brain_gets_no_tapnpay_qr_without_a_chip_picture_by_default(pilot, monkeypatch, setting):
+    cid = await base_tapnpay_offer(pilot, monkeypatch)
+    if setting is not None:
+        pilot.cfg['chip_check'] = setting
+    before = len(pilot.sent)
+    assert (await accept(pilot, cid))['status'] == 'sent'
+    assert [m['type'] for m in pilot.sent[before:]] == ['text'] and 'photo of the chip' in pilot.sent[-1]['text']['body']
+    assert not (await orders_and_payments(cid))[0]                             # no order, no payment, nothing charged
+
+
+@marked(*db_test)
+async def test_the_base_brain_gets_its_tapnpay_qr_once_a_chip_picture_follows_the_quote(pilot, monkeypatch):
+    # The base policy has no chip_cleared field: the picture after the TapNpay quote is its gate.
+    cid = await base_tapnpay_offer(pilot, monkeypatch)
+    await customer_picture(pilot, cid)
+    before = len(pilot.sent)
+    assert (await accept(pilot, cid))['status'] == 'sent'
+    assert [m['type'] for m in pilot.sent[before:]] == ['image', 'text']
+    assert len((await orders_and_payments(cid))[1]) == 1
+
+
+@marked(*db_test)
+async def test_the_base_brain_saying_the_chip_is_not_cleared_blocks_the_qr(pilot, monkeypatch):
+    cid = await base_tapnpay_offer(pilot, monkeypatch)
+    await customer_picture(pilot, cid)
+    assert (await accept(pilot, cid, chip_cleared=False))['status'] == 'sent'
+    assert 'photo of the chip' in pilot.sent[-1]['text']['body'] and not (await orders_and_payments(cid))[0]
+
+
+def test_the_base_brain_chip_gate_setting_is_on_unless_explicitly_false():
+    from app.services.customer_pilot_payments import chip_check_for_base
+    assert chip_check_for_base({}) and chip_check_for_base({'chip_check': None}) and chip_check_for_base({'chip_check': []})
+    assert chip_check_for_base({'chip_check': {'base_brain': True}}) and chip_check_for_base({'chip_check': {'base_brain': 0}})
+    assert not chip_check_for_base({'chip_check': {'base_brain': False}})
 
 
 def test_chip_cleared_is_an_optional_boolean_outside_thinking():

@@ -676,3 +676,73 @@ async def test_pickup_readback_lag_is_unknown_without_new_mutation(setup, missin
             await flow.recover_pickup_schedule(intent)
         assert error.value.state == 'unknown'
     assert setup.provider.calls.count('pickup') == 0
+
+
+# ---------------------------------------------------------------- a broker slot stuck on an uncertain verification
+
+def answer_with(setup, response, status=None):
+    async def otp(action, payload):
+        setup.provider.calls.append('otp_' + action)
+        return dict(response)
+    async def otp_status():
+        setup.provider.calls.append('otp_status')
+        return dict(status or {})
+    setup.provider.otp, setup.provider.otp_status = otp, otp_status
+
+
+@pytest.mark.parametrize('response,status', [
+    ({'state': 'reconcile_required', 'verified': False, 'retry_after': 0}, None),
+    # A broker without that answer reports the stuck slot as busy with no wait; its health says why.
+    ({'state': 'busy', 'verified': False, 'retry_after': 0}, {'state': 'login_required', 'blocked_unknown': True})])
+async def test_a_stuck_broker_slot_stops_the_retry_loop_with_a_clear_state(setup, response, status):
+    await ready(setup)
+    answer_with(setup, response, status)
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        await flow.request_otp(db, intent)
+        assert (intent.state, intent.otp_requested, intent.next_run_at, intent.error) == ('login_required', False, None, flow.BROKER_BLOCKED)
+        reservation = await db.scalar(select(Reservation))
+        assert reservation.state == 'reconcile_required' and reservation.last_sent_at is None
+        view = flow.view(intent)
+        assert view['error'] == flow.BROKER_BLOCKED and not view['can_verify_otp']
+        intent.next_run_at = flow.now() - timedelta(seconds=1)  # even if something schedules it again
+        await db.commit()
+    calls = list(setup.provider.calls)
+    await flow.process_due()
+    assert setup.provider.calls == calls  # no silent retry, no code
+    async with async_session_maker() as db:
+        assert (await db.get(Intent, setup.id)).state == 'login_required'
+
+
+@pytest.mark.parametrize('response,status', [
+    ({'state': 'busy', 'verified': False, 'retry_after': 40}, {'blocked_unknown': True}),   # a real wait
+    ({'state': 'busy', 'verified': False, 'retry_after': 0}, {'blocked_unknown': False}),  # not stuck
+    ({'state': 'busy', 'verified': False, 'retry_after': 0}, {})])                        # health unknown
+async def test_an_ordinary_busy_broker_still_queues_and_retries(setup, response, status):
+    await ready(setup)
+    answer_with(setup, response, status)
+    async with async_session_maker() as db:
+        intent = await db.get(Intent, setup.id)
+        await flow.request_otp(db, intent)
+        assert intent.state == 'verification_queue' and intent.otp_requested and intent.next_run_at
+        assert intent.error != flow.BROKER_BLOCKED
+    assert setup.provider.calls.count('otp_status') == (0 if response['retry_after'] else 1)
+
+
+async def test_a_stuck_broker_slot_raises_one_owed_item_for_the_founder_on_the_order_chat(setup, monkeypatch):
+    from app.services import customer_pilot_tasks as tasks
+    created = []
+    async def record_order_task(db, order_id, **fields):
+        created.append((order_id, fields))
+        return object()
+    monkeypatch.setattr(tasks, 'record_order_task', record_order_task)
+    order_id = uuid4()
+    intent = SimpleNamespace(id=uuid4(), order_id=order_id)
+    async with async_session_maker() as db:
+        await flow.broker_blocked(db, intent)
+    ((oid, fields),) = created
+    assert oid == order_id and fields['kind'] == 'pickup' and fields['owner'] == 'founder'
+    assert fields['title'].startswith('Courier pickup blocked: ') and 'Nothing was sent to the customer' in fields['summary']
+    async with async_session_maker() as db:
+        await flow.broker_blocked(db, SimpleNamespace(id=uuid4(), order_id=None))  # a trial has no chat: log only
+    assert len(created) == 1

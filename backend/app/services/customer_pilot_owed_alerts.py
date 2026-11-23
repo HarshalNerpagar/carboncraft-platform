@@ -9,10 +9,15 @@ sent outside team hours, and an item closed on evidence before it is sent is nev
 Config (database only): ``SystemSettings.customer_pilot['owed_alerts']``::
 
     {"mode": "live", "hours_ist": [10, 21], "since": "<ISO time>",
-     "people": {"sayali": "+91...", "hitesh": "+91...", "piyush": "+91..."}}
+     "people": {"sayali": "+91...", "hitesh": "+91...", "piyush": "+91..."},
+     "founder_phone": "+91...", "escalate_after_minutes": 120}
 
-The owner 'father' is skipped (payment approval has its own tap flow); 'founder', and any owner
-without a number, fall back to 'sayali'. State lives in existing task columns: ``notified_at`` is
+The owner 'father' is never alerted directly (payment approval has its own tap flow). His money items
+escalate to the founder instead: once ``escalate_after_minutes`` (default 120) have passed and no
+approval for that chat's orders is still waiting on his tap. 'founder', and any owner without a number,
+fall back to 'sayali'. The founder is reached at ``people.founder`` or, send-only, at ``founder_phone``:
+that number is not a staff number (its ordinary messages still reach Mira as a customer's would), only
+its Done taps are consumed. State lives in existing task columns: ``notified_at`` is
 the first alert, ``escalated_at`` the one reminder. The claim is written before the send, so a
 crash can lose an alert but never double-send one (the reminder is the backstop).
 
@@ -35,6 +40,7 @@ from app.models.order import Order
 from app.services import customer_pilot as pilot
 from app.services import customer_pilot_owed as owed
 from app.services.customer_pilot_policy import redact_sensitive_text
+from app.models.payment_approval import PaymentApproval as PA
 from app.services.customer_pilot_tasks import OPEN
 from app.services.payment_approval import _when, flat, stamp
 from app.utils.phone import normalize_whatsapp_id
@@ -47,6 +53,9 @@ BUTTON = 'Done'
 DONE_REPLY = '✅ Done'
 FALLBACK_PERSON = 'sayali'
 SKIPPED_OWNERS = frozenset({'father'})  # payment_review has its own one-tap flow (payment_approval)
+ESCALATE_TO = 'founder'  # a skipped owner's items go here instead of to nobody
+ESCALATE_AFTER = timedelta(hours=2)  # the approver's own tap flow gets this long first
+WAITING_ON_APPROVER = ('queued', 'asked', 'later')  # an approval row still in front of the approver
 TEXT_LIMIT = 180
 REMIND_GAP = timedelta(minutes=30)  # a reminder is never closer than this to the first alert
 MAX_AGE = timedelta(hours=48)  # a never-alerted item older than this is not sent as "new" (no flood on go-live)
@@ -88,11 +97,22 @@ def people_of(c):
     return people
 
 
+def recipients(c):
+    """Everyone an alert can go to: ``people`` plus the founder's send-only ``founder_phone``."""
+    people = people_of(c)
+    founder = _number((c or {}).get('founder_phone'))
+    if founder and ESCALATE_TO not in people:
+        people[ESCALATE_TO] = founder
+    return people
+
+
 def route(people, owner):
     """(person, number) an owed item is sent to, or None when it is not sent by this system."""
     owner = (owner or '').strip().lower()
-    if not owner or owner in SKIPPED_OWNERS:
+    if not owner:
         return None
+    if owner in SKIPPED_OWNERS:
+        owner = ESCALATE_TO
     person = owner if owner in people else FALLBACK_PERSON
     return (person, people[person]) if person in people else None
 
@@ -147,6 +167,26 @@ def floor_of(c, t):
     return max(floor, since) if since else floor
 
 
+def escalate_after(c):
+    value = c.get('escalate_after_minutes')
+    return timedelta(minutes=value) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else ESCALATE_AFTER
+
+
+async def escalation_due(db, task, conversation_id, c, t):
+    """A skipped owner's item goes to the founder once it is old enough, no approval for this chat's orders is
+    still waiting on the approver's tap (that flow asks him itself), and no closing evidence has arrived since it
+    was opened (the evidence sweep in ``owed.close_on_evidence`` only reaches the oldest open items)."""
+    if t - task.created_at < escalate_after(c):
+        return False
+    session = await db.get(owed.Session, task.session_id) if task.session_id else None
+    evidence = await owed.evidence_times(db, session) if session else {}
+    if any(evidence.get(by) and evidence[by] > task.created_at and task.kind in kinds for by, kinds in owed.EVIDENCE):
+        return False
+    waiting = await db.scalar(select(PA.id).join(Order, Order.id == PA.order_id).where(
+        Order.conversation_id == conversation_id, PA.mode == 'live', PA.status.in_(WAITING_ON_APPROVER)).limit(1))
+    return waiting is None
+
+
 def per_tick(c):
     value = c.get('max_per_tick')
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else MAX_PER_TICK
@@ -156,13 +196,16 @@ async def run(db, cfg, c, mode, t, out):
     """Plan, claim, then send the alerts that are due. Called from ``owed.tick`` inside the tick lock,
     after closing on evidence, inside team hours, in mode shadow or live. Commits before returning."""
     global _backoff_until
-    people = people_of(c)
+    people = recipients(c)
     if not people:
         await db.commit()
         return {**out, 'no_people': True}
     floor, plan = floor_of(c, t), []
     for task, conversation_id in await owed.owed_items(db):
         stage = stage_of(task, t, floor)
+        if stage == 'new' and (task.owner or '').strip().lower() in SKIPPED_OWNERS \
+                and not await escalation_due(db, task, conversation_id, c, t):
+            stage = None
         routed = route(people, task.owner) if stage else None
         if routed and _failures.get(task.id, 0) < MAX_ATTEMPTS:
             plan.append((stage, task, conversation_id, *routed))
@@ -302,6 +345,12 @@ async def _intercept(message, channel, reply_id):
     people = people_of(c)
     sender = _number(message.from_)
     if sender is None or sender not in people.values():
+        routes = recipients(c)
+        if tap and sender is not None and sender in routes.values():
+            # The founder's send-only number: only a Done tap is handled here; anything else reaches Mira as usual.
+            if mode == 'off' or str(channel.id) != str(cfg.get('channel_id')):
+                return True
+            return await _done(message, channel, routes, sender, reply_id)
         if tap:
             log.warning('owed_done_from_other_sender')
         return tap  # a payload from anyone else is consumed and does nothing; ordinary customers pass through
@@ -309,7 +358,7 @@ async def _intercept(message, channel, reply_id):
     if mode == 'off' or str(channel.id) != str(cfg.get('channel_id')):
         return True
     if tap:
-        return await _done(message, channel, people, sender, reply_id)
+        return await _done(message, channel, recipients(c), sender, reply_id)
     t = now()
     if not _hinted.get(sender) or t - _hinted[sender] >= HINT_GAP:
         _hinted[sender] = t

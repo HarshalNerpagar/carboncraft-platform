@@ -170,6 +170,20 @@ async def prior_payment(db, conv):
     return payment
 
 
+# A pending payment the approver reported as not received: never re-present its QR or point the customer back to it.
+PAYMENT_DISPUTE_NOTICE = 'Our team is checking this payment with the bank. We will confirm here shortly.'
+
+
+async def dispute_of(db, payment):
+    """{'payment_id', 'reported_at'} when the approver's latest live decision on this still-pending payment is
+    'not received', else None."""
+    if payment is None or payment.status != TransactionStatus.PENDING:
+        return None
+    from app.services.payment_approval import disputes
+    found = (await disputes(db, [payment.order_id])).get(payment.order_id)
+    return found if found and found['payment_id'] == payment.id else None
+
+
 async def payment_context(db, conv):
     payment = await prior_payment(db, conv)
     if not payment:
@@ -185,7 +199,9 @@ async def payment_context(db, conv):
     from app.services.customer_pilot_direct_qr import active_presentation
     meta = payment.gateway_response or {}
     direct = active_presentation(meta) == 'direct_upi_qr'
-    return {'address_required': bool(payment.verified_at and order and not order.shipping_address),
+    dispute = await dispute_of(db, payment)
+    return {**({'payment_not_received': True, 'payment_not_received_at': dispute['reported_at']} if dispute else {}),
+            'address_required': bool(payment.verified_at and order and not order.shipping_address),
             'status': payment.status.value, 'verified': payment.verified_at is not None,
             'purpose': payment.payment_type.value, 'amount_inr': str(payment.amount),
             'dispatch_state': meta.get('direct_qr', {}).get('image_state') if direct else meta.get('dispatch_state'),
@@ -471,6 +487,8 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote, *, ask=None):
     if previous:
         if previous.status == TransactionStatus.SUCCESS and previous.verified_at:
             return None, verified_payment_notice(previous, await db.get(Order, previous.order_id))
+        if await dispute_of(db, previous):
+            return None, PAYMENT_DISPUTE_NOTICE
         prior_spec = (previous.gateway_response or {}).get('quote', {}).get('spec')
         if quote and prior_spec and not same_quote_spec(prior_spec, quote.spec):
             return None, 'There is an earlier payment request for different order details. Our team will check it before changing the amount.'
@@ -514,6 +532,8 @@ async def confirm_payment(db, cfg, conv, session, run, offer_id, *, direct_reque
         await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
     previous = await prior_payment(db, conv)
     if previous:
+        if await dispute_of(db, previous):
+            return None, PAYMENT_DISPUTE_NOTICE
         return None, (verified_payment_notice(previous, await db.get(Order, previous.order_id)) if previous.status == TransactionStatus.SUCCESS and previous.verified_at
                       else existing_request_notice(previous))
     if cfg.get('production_orders') and await active_existing_order(db, conv):
@@ -581,11 +601,20 @@ TAPNPAY_CHIP_NOTICE = ('TapNpay works only on some chips, so I need to check you
     'of the chip on your current card here. Once it is cleared I will send the payment QR.')
 
 
-async def tapnpay_chip_checked(db, conv, session, run):
-    """Owner brain, TapNpay only. Both must hold: the model said in `chip_cleared` that this turn's chip is cleared,
-    and the customer sent a picture after we first quoted them TapNpay in this chat. Code cannot see the chip, so
-    this stops a TapNpay QR with no photo at all and makes the model state, in a field of its own, that it checked."""
-    if (run.proposal or {}).get('chip_cleared') is not True:
+def chip_check_for_base(cfg):
+    """cfg chip_check.base_brain: the TapNpay chip gate also guards the base brain. Default on (a safety check);
+    an explicit false restores the owner-brain-only gate."""
+    setting = cfg.get('chip_check')
+    return not (isinstance(setting, dict) and setting.get('base_brain') is False)
+
+
+async def tapnpay_chip_checked(db, conv, session, run, *, model_statement=True):
+    """TapNpay only. The customer must have sent a picture after we first quoted them TapNpay in this chat. Owner
+    brain (model_statement): the model must also say in `chip_cleared` that this turn's chip is cleared. The base
+    brain's policy has no such field, so for it only an explicit chip_cleared=false blocks. Code cannot see the
+    chip, so this stops a TapNpay QR with no photo at all."""
+    cleared = (run.proposal or {}).get('chip_cleared')
+    if (model_statement and cleared is not True) or cleared is False:
         return False
     from app.models import Message, MessageType, SenderType
     from app.services import customer_pilot as pilot
@@ -618,6 +647,8 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
     await db.scalar(select(Customer).where(Customer.id == conv.customer_id).with_for_update())
     previous = await prior_payment(db, conv)
     if previous:
+        if await dispute_of(db, previous):
+            return None, PAYMENT_DISPUTE_NOTICE
         if prepared.get('mechanism') == 'direct_upi_qr':
             from app.services.customer_pilot_direct_qr import prepare
             return await prepare(db, cfg, conv, session, run, previous, quote)
@@ -634,7 +665,9 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
     if has_tapnpay(quote.spec) and not staff_approved:
         from app.services.customer_pilot_brain import brain_for
         # About 1 in 10 chips cannot carry TapNpay and there is no refund rule: no TapNpay money before the chip check.
-        if brain_for(cfg, conv.id, session) == 'owner' and not await tapnpay_chip_checked(db, conv, session, run):
+        # Both brains (cfg chip_check.base_brain, default on); the owner brain must also state chip_cleared.
+        owner = brain_for(cfg, conv.id, session) == owner
+        if (owner or chip_check_for_base(cfg)) and not await tapnpay_chip_checked(db, conv, session, run, model_statement=owner):
             return None, TAPNPAY_CHIP_NOTICE
     existing_order, conflict = await payment_order_disposition(db, conv, quote)
     if conflict:

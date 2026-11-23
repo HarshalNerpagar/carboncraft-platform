@@ -170,6 +170,22 @@ class ShiprocketPickupClient:
             return {'state': exc.state}
         return {k: data[k] for k in ('state', 'verified', 'retry_after') if k in data}
 
+    async def otp_status(self):
+        """The broker's own health flags (it reads the seller identity only, never sends a code). {} when unknown."""
+        base = os.getenv('SR_PICKUP_BROKER_URL', '').rstrip('/')
+        token = os.getenv('SR_PICKUP_BROKER_TOKEN', '')
+        if not base or not token:
+            return {}
+        try:
+            async with pooled_client(timeout=45) as client:
+                response = await client.get(base + '/status', headers={'Authorization': 'Bearer ' + token},
+                    timeout=45, follow_redirects=False)
+            data = response.json() if response.status_code == 200 else {}
+        except (httpx.HTTPError, OSError, ValueError):
+            return {}
+        return {k: data[k] for k in ('state', 'active_challenge', 'blocked_unknown', 'reconcile_required')
+            if isinstance(data, dict) and k in data}
+
     async def pdf(self, url):
         parsed = urlparse(url)
         hostname = (parsed.hostname or '').lower()

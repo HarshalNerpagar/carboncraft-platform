@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import tempfile
 import threading
@@ -89,7 +91,8 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.broker.request(self.payload)["state"], "unknown")
         self.now += 1000
         self.assertEqual(self.broker.request(self.payload)["state"], "unknown")
-        self.assertEqual(self.broker.request(self.challenge())["state"], "busy")
+        # Past its expiry the uncertain slot is not "busy": waiting cannot free it, an operator must reconcile it.
+        self.assertEqual(self.broker.request(self.challenge())["state"], "reconcile_required")
         self.assertEqual(self.broker.release({"challenge_id": self.payload["challenge_id"]})["state"], "unknown")
         self.assertEqual(self.mutation_count("settings/update/shipping-phone"), 1)
 
@@ -193,7 +196,7 @@ class BrokerTests(unittest.TestCase):
         self.now += 1000
         self.assertEqual(self.broker.resend(payload)["state"], "unknown")
         self.assertEqual(self.broker.resend({**payload, "resend_id": str(uuid.uuid4())})["state"], "unknown")
-        self.assertEqual(self.broker.request(self.challenge())["state"], "busy")
+        self.assertEqual(self.broker.request(self.challenge())["state"], "reconcile_required")  # past expiry
         self.assertEqual(self.mutation_count("settings/update/shipping-phone"), 2)
 
     def test_resend_already_verified_phone_requires_location_activation_readback(self):
@@ -304,6 +307,92 @@ class BrokerTests(unittest.TestCase):
                 thread.join(1)
         self.assertEqual(self.broker.status()["state"], "connected")
         self.assertEqual(self.mutation_count("settings/update/shipping-phone"), 0)
+
+    def stuck_slot(self):
+        """The 2026-10-14 production case: the code was confirmed but the location readback never showed it."""
+        self.broker.request(self.payload)
+        self.transport.activate = False
+        self.assertEqual(self.verify()["state"], "unknown")
+        self.now += 700
+        self.transport.calls.clear()
+
+    def test_a_stuck_uncertain_slot_reports_reconcile_required_and_sends_nothing(self):
+        self.stuck_slot()
+        for _ in range(3):
+            self.assertEqual(self.broker.request(self.challenge()),
+                {"state": "reconcile_required", "verified": False, "retry_after": 0})
+        status = self.broker.status()
+        self.assertTrue(status["blocked_unknown"] and status["reconcile_required"])
+        self.assertEqual(self.mutation_count("settings/update/shipping-phone"), 0)
+        self.assertEqual(self.broker.load()["active"], self.payload["challenge_id"])
+
+    def test_an_uncertain_slot_inside_its_expiry_is_still_busy(self):
+        self.broker.request(self.payload)
+        self.transport.activate = False
+        self.verify()
+        self.assertEqual(self.broker.request(self.challenge())["state"], "busy")
+        self.assertFalse(self.broker.status()["reconcile_required"])
+        self.assertEqual(self.broker.reconcile(apply=True)["result"], "not_stuck")
+
+    def test_reconcile_dry_run_changes_nothing(self):
+        self.stuck_slot()
+        result = self.broker.reconcile()
+        self.assertEqual((result["result"], result["resolution"], result["evidence"]), ("dry_run", "expired", "phone_verified=0"))
+        self.assertEqual(self.broker.load()["active"], self.payload["challenge_id"])
+        self.assertNotIn("9876543210", json.dumps(result))
+        for path in ("settings/update/shipping-phone", "settings/confirm/otp", "settings/company/editpickupcode"):
+            self.assertEqual(self.mutation_count(path), 0)
+
+    def test_reconcile_apply_expires_an_unverified_location_and_frees_the_slot(self):
+        self.stuck_slot()
+        self.assertEqual(self.broker.reconcile(apply=True)["result"], "applied")
+        record = self.broker.load()["records"][self.payload["challenge_id"]]
+        self.assertEqual((record["state"], record["reconciled_from"]), ("expired", "unknown"))
+        self.assertIsNone(self.broker.load()["active"])
+        self.assertEqual(self.mutation_count("settings/update/shipping-phone"), 0)
+        self.assertEqual(self.broker.request(self.challenge())["state"], "awaiting_code")  # the next customer's code
+        self.assertEqual(self.mutation_count("settings/update/shipping-phone"), 1)
+        self.assertEqual(self.broker.reconcile(apply=True)["result"], "not_stuck")
+
+    def test_reconcile_apply_marks_a_location_that_did_verify_as_verified(self):
+        self.stuck_slot()
+        self.transport.location["phone_verified"] = 1
+        result = self.broker.reconcile(apply=True)
+        self.assertEqual((result["result"], result["resolution"]), ("applied", "verified"))
+        self.assertEqual(self.broker.load()["records"][self.payload["challenge_id"]]["state"], "verified")
+        self.assertEqual(self.mutation_count("settings/company/editpickupcode"), 0)
+
+    def test_reconcile_needs_a_session_or_an_explicit_no_lookup(self):
+        self.stuck_slot()
+        self.transport.identity = (401, {})
+        renewals = []
+        self.broker.renew = lambda directory: renewals.append(directory) or True
+        result = self.broker.reconcile(apply=True)
+        self.assertEqual((result["result"], result["identity_status"]), ("login_required", 401))
+        self.assertEqual(self.broker.load()["active"], self.payload["challenge_id"])
+        self.transport.calls.clear()
+        result = self.broker.reconcile(apply=True, lookup=False)
+        self.assertEqual((result["result"], result["resolution"], result["evidence"]), ("applied", "expired", "not_looked_up"))
+        self.assertEqual(self.transport.calls, [])
+        self.assertEqual(renewals, [])
+        self.assertIsNone(self.broker.load()["active"])
+
+    def test_reconcile_with_nothing_active(self):
+        self.assertEqual(self.broker.reconcile(apply=True), {"result": "nothing_active"})
+
+    def test_logs_carry_states_and_short_ids_never_phones_or_codes(self):
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            self.stuck_slot()
+            self.broker.request(self.challenge())
+            self.broker.reconcile(apply=True)
+        text = stream.getvalue()
+        self.assertIn('"otp_slot_reconcile_required"', text)
+        self.assertIn('"otp_slot_reconciled"', text)
+        for secret in ("9876543210", "123456", "synthetic", self.payload["challenge_id"]):
+            self.assertNotIn(secret, text)
+        for line in text.splitlines():
+            json.loads(line)
 
     def test_false_or_ambiguous_positive_evidence_rejected(self):
         self.assertFalse(positive(200, {"verified": True, "error": "invalid"}))
