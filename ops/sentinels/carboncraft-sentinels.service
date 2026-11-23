@@ -1,0 +1,25 @@
+[Unit]
+Description=CarbonCraft sentinels: deterministic jam watchers (read-only, no LLM)
+Documentation=file:/opt/carboncraft/docs/council/sentinels.md
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# root: needs the docker socket (read-only psql, docker logs) and systemctl is-active. Writes only its state dir.
+User=root
+# HOME: git reads safe.directory for /opt/carboncraft from /root/.gitconfig
+Environment=HOME=/root
+EnvironmentFile=-/etc/carboncraft/sentinels.env
+WorkingDirectory=/opt/carboncraft/ops/sentinels
+ExecStart=/usr/bin/python3 -B /opt/carboncraft/ops/sentinels/sentinels.py --once
+StateDirectory=carboncraft-sentinels
+StateDirectoryMode=0750
+TimeoutStartSec=240
+Nice=10
+IOSchedulingClass=idle
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/carboncraft-sentinels
+PrivateTmp=yes
+NoNewPrivileges=yes
