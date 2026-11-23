@@ -17,7 +17,7 @@
 | `api/__init__.py` (+4 lines) | Mounts the router at `/webhooks` |
 | `queue/worker.py` (+10 lines) | Two crons + two functions (below) |
 | `backend/scripts/ops_telegram.py` | Orchestrator CLI |
-| `tests/test_ops_gateway_*.py`, `tests/ops_gateway_support.py` | 78 tests |
+| `tests/test_ops_gateway_*.py`, `tests/ops_gateway_support.py` | 76 tests |
 
 ## Interfaces exposed
 **Dispatcher / context** (registry contract unchanged)
@@ -97,9 +97,10 @@ text changed, and posts nothing twice. A hand-deleted pinned welcome is re-poste
 icons were not used (needs `getForumTopicIconStickers` + Premium); names carry the emoji.
 
 ## Tests
-- `scripts/test.sh tests/test_ops_gateway_*.py`: **78 passed, 0 failed** (pure 33, dispatch 15, webhook 9, outbox 12,
-  setup 4, onboarding 2 + flows-contract tests). FakeBot only, fake ids/phones.
-- `scripts/test.sh --root /opt/carboncraft-worktrees/ops-gateway --changed`: see the commit message / final report.
+- `scripts/test.sh tests/test_ops_gateway_*.py`: **76 passed, 0 failed** across pure, dispatch, webhook, outbox
+  (incl. the flows contract), setup and onboarding. FakeBot only, fake ids/phones.
+- `scripts/test.sh --root /opt/carboncraft-worktrees/ops-gateway --changed` (base `dfeb668`, 144 files): **3799 passed,
+  0 failed, 0 skipped, no new failures**. No baseline failures in the selection.
 
 ## Deploy steps (orchestrator)
 1. Merge core, then this branch. Migration: core's `ops_hub_001` only (the gateway adds none).
