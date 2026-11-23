@@ -61,7 +61,7 @@ COLOURS = {"matte_black": "Matte black", "glossy": "Glossy", "gold": "Gold", "ro
 
 # What the stage is waiting for, in short Marathi-friendly English.
 STAGE_HINT: dict[str, tuple[str, str]] = {
-    "awaiting_payment": ("💰", "Check payment in bank"),
+    "awaiting_payment": ("💰", "Waiting for advance: check the bank"),
     "awaiting_details": ("📝", "Waiting for card details from customer"),
     "awaiting_card": ("📮", "Waiting for customer's card (pickup)"),
     "design": ("🎨", "Design approval pending from customer"),
@@ -79,8 +79,8 @@ STAGE_HINT: dict[str, tuple[str, str]] = {
 
 # Transition taps that need one typed value first: (param, label, placeholder)
 PROMPTS: dict[str, tuple[str, str, str]] = {
-    "book": ("awb", "AWB / tracking number", "AWB number"),
-    "shipped": ("awb", "AWB / tracking number", "AWB number"),
+    "book": ("awb", "AWB number", "AWB / tracking number"),
+    "shipped": ("awb", "AWB number", "AWB / tracking number"),
     "hold": ("reason", "reason for hold", "Why on hold?"),
     "problem": ("reason", "problem", "What is the problem?"),
 }
@@ -170,6 +170,8 @@ def money_text(facts: OrderFacts, flags: Mapping[str, Any]) -> str:
     cur = facts.currency
     if facts.amount <= 0:
         return "Amount not set"
+    if facts.total_paid <= 0 and not facts.is_cod:
+        return f"Not paid yet · total {money(facts.amount, cur)}"
     if facts.balance <= 0:
         return f"{money(facts.amount, cur)} paid in full ✓"
     head = f"{money(facts.total_paid, cur)} / {money(facts.amount, cur)} paid"
@@ -241,7 +243,8 @@ def card_buttons(facts: OrderFacts, state: StageState, *, undo_event_id: Optiona
     if undo_event_id:
         row2.append(_nav("↩ Undo", "undo", str(undo_event_id)))
     else:
-        danger = next((t for t in avail if t.name in ("problem", "hold")), None)
+        names = {t.name: t for t in avail}
+        danger = names.get("problem") or names.get("hold")
         if danger is not None:
             row2.append(Button(danger.label, "transition", danger.name, "danger", code, state.version))
     row2.append(_nav("ℹ️ More", "det", code))
@@ -353,7 +356,8 @@ def parse_param(param: str, text: str) -> Optional[str]:
     """Validate a typed value. AWB: 6–30 letters/digits (spaces/dashes dropped). Reason: 3–300 chars."""
     t = (text or "").strip()
     if param == "awb":
-        compact = re.sub(r"[\s\-]", "", t)
+        t = re.sub(r"(?i)\b(awb|tracking|track|no|number|num|is)\b[:.#]*", " ", t)
+        compact = re.sub(r"[\s\-:]", "", t)
         m = re.search(r"[A-Za-z0-9]{6,30}", compact)
         return m.group(0).upper() if m else None
     if param == "reason":
@@ -525,7 +529,8 @@ async def sync_card(db: AsyncSession, order: Order, state: OpsOrderState, facts:
     if terminal:
         await db.flush()
         return "close"
-    await _post(db, hub, thread, r, order_id=order.id, stage=state.stage, key=f"{base}:post")
+    key = f"{base}:repost:{int(now.timestamp())}" if reason == "repost" else f"{base}:post"
+    await _post(db, hub, thread, r, order_id=order.id, stage=state.stage, key=key)
     await db.flush()
     return "move" if current is not None else "post"
 
@@ -928,11 +933,13 @@ async def on_edit_target_missing(db: AsyncSession, row: Any, *args: Any, **kwarg
 
 # ================================================================ plugin
 def _scheduler() -> Any:
+    import importlib
     try:
-        from app.services.ops import scheduler  # type: ignore[attr-defined]
-    except ModuleNotFoundError:
+        return importlib.import_module("app.services.ops.scheduler")
+    except ModuleNotFoundError as e:
+        if e.name != "app.services.ops.scheduler":
+            raise
         return None
-    return scheduler
 
 
 def every_minute(name: str, fn: Any) -> None:
@@ -957,9 +964,12 @@ def register() -> None:
     registry.on_callback("n1:asg")(on_assign)
     registry.on_callback("n1:snz")(on_snooze)
     registry.on_message(priority=10, name="flows.prompt_reply", chats=("group",))(on_prompt_reply)
+    import importlib
     try:
-        from app.services.ops.telegram import outbox  # gateway; absent before the merge
-    except ModuleNotFoundError:
+        outbox = importlib.import_module("app.services.ops.telegram.outbox")  # gateway; absent before the merge
+    except ModuleNotFoundError as e:
+        if e.name not in ("app.services.ops.telegram.outbox",):
+            raise
         outbox = None
     hook = getattr(outbox, "on_edit_target_missing", None) if outbox is not None else None
     if callable(hook):

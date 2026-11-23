@@ -29,8 +29,8 @@ STYLE_SUPPORTED = True  # Bot API 9.4 InlineKeyboardButton.style (T1 §3.1); fli
 
 
 def esc(text: Any) -> str:
-    """HTML-escape for Telegram (quotes too, so the value is safe inside attributes)."""
-    return html.escape("" if text is None else str(text), quote=True)
+    """HTML-escape for Telegram: & < > and double quotes (safe inside href="…"); apostrophes stay readable."""
+    return html.escape("" if text is None else str(text), quote=False).replace('"', "&quot;")
 
 
 def fmt_phone(phone: Optional[str]) -> str:
