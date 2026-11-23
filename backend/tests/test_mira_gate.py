@@ -204,3 +204,43 @@ def test_set_builder_selects_one_moment_per_chat_masks_and_feeds_the_gate():
     assert built['live']['proposal']['reply'] == '[name] ji, {{classic_self}}.' and built['facts']['resources_sent'] == ['order_guide']
     jobs, errors = gate.assemble([built])
     assert errors == [] and context_of(jobs[0])['memory'] == '[name] wants a card'
+
+
+# --- gate run 2 (2026-11-23 evening): production override, qr flag, filler pairs, config comparison ----------
+
+def test_production_account_needs_the_override_and_its_own_user(tmp_path):
+    with pytest.raises(SystemExit, match='allow-production-account'):
+        gate.codex_runner('.', str(gate.PRODUCTION_CODEX_HOME), '/usr/local/bin/carboncraft-codex', tmp_path)
+    with pytest.raises(SystemExit, match='only as its owner'):  # not here as carboncraft-pilot (or no such home)
+        gate.codex_runner('.', str(gate.PRODUCTION_CODEX_HOME), '/usr/local/bin/carboncraft-codex', tmp_path, allow_production=True)
+
+
+@pytest.mark.asyncio
+async def test_qr_moment_flag_assembles_with_the_customers_language():
+    texts = [('customer', 'Classic card chahiye'), ('ai', 'Classic metal card {{classic_self}}.'), ('customer', 'QR bhej do')]
+    job = await job_for(moment(texts), {'qr_moment_v2': {'enabled': True, 'confirm_hours': 2}})
+    assert 'qr_moment' in context_of(job) and context_of(job)['qr_moment']['confirm_hours'] == 2
+    assert 'QR MOMENT' in job['developer_instructions']
+
+
+def test_filler_pairs_twin_natural_and_built_moments():
+    natural = moment([('customer', 'Price kya hai?'), ('ai', 'Kaunsa card?'), ('customer', 'Classic wala'), ('customer', 'ok')], mid='m001')
+    plain = moment([('customer', 'Delivery kitne din mein hogi?')], mid='m002')
+    extra, pairs = gate.filler_pairs([natural, plain], 5)
+    assert pairs == [('m001', 'm001-inflight'), ('m002-filler', 'm002')]
+    twin = {m['id']: m for m in extra}
+    assert twin['m001-inflight']['messages'][-1]['content'] == 'Classic wala'
+    assert twin['m002-filler']['messages'][-1]['content'] == '?' and twin['m002-filler']['live'] == {}
+    jobs, errors = gate.assemble(extra)
+    assert errors == [] and len(jobs) == 2
+
+
+def test_compare_flags_only_new_failures_and_usage_reads_worker_metrics():
+    a = {'moments': [{'moment': 'm1', 'brain': 'base', 'failed': []}, {'moment': 'm2', 'brain': 'owner', 'failed': ['gateway']}]}
+    b = {'moments': [{'moment': 'm1', 'brain': 'base', 'failed': ['qr_on_bare_ack']}, {'moment': 'm2', 'brain': 'owner', 'failed': []}]}
+    data = gate.compare_reports(a, b)
+    assert data['verdict'] == 'FAIL' and data['regressions_by_check'] == {'qr_on_bare_ack': 1} and data['fixed_by_check'] == {'gateway': 1}
+    rows = [{'brain': 'base', 'proposal': {}, 'elapsed_ms': 100, 'metrics': {'input_tokens': 1000, 'cached_input_tokens': 800}},
+            {'brain': 'base', 'proposal': None, 'error': 'model_timeout', 'elapsed_ms': 9, 'metrics': {}}]
+    u = gate.usage(rows)['base']
+    assert (u['calls'], u['errors'], u['cached_share'], u['uncached_input_tokens'], u['latency_ms_p50']) == (2, 1, 0.8, 200, 100)
