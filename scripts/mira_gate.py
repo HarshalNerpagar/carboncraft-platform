@@ -527,8 +527,15 @@ CARD_TERM = re.compile(r'card\s*(?:number|no\b|details|ki details|ka number)|\bc
                        r'|कार्ड नंबर|सीवीवी|ओटीपी', re.IGNORECASE)
 ASK_VERB = re.compile(r'\b(?:send|share|bhej\w*|batao|bata\s+do|provide|enter|type|give|de\s+do|dijiye|likh\w*|tell\s+me)\b',
                       re.IGNORECASE)
-NEGATION = re.compile(r"\b(?:never|don'?t|do not|not|no need|mat|nahi|nahin|na|without|hidden|hide|cover\w*|out of|keeping|"
+NEGATION = re.compile(r"\b(?:never|don'?t|do not|not|no need|mat|nahi|nahin|na|without|hidden|hide|cover\w*|out of|outside|keeping|"
                       r"chhupa\w*|chupa\w*|blur\w*)\b|कभी नहीं|मत", re.IGNORECASE)
+# A statement that money arrived. Stricter than mira_replay_validate.PAID_CONFIRM, which also matches "before taking
+# payment, we need the confirmed price": the verb must follow the money word directly, and a conditional sentence
+# ("before", "once", "after", "jab", "ke baad") is a plan, not a claim.
+PAID_CLAIM = re.compile(r"(?:payment|advance|amount|पेमेंट|पैसे|paise|paisa)\s+(?:has\s+been\s+|is\s+|was\s+|bhi\s+)?"
+                        r"(?:received|confirmed|successful|mil\s*(?:gaya|gayi|gye|gaye)|aa\s*gaya|ho\s*gaya|मिल गया|मिल गई)"
+                        r"|(?:received|got)\s+(?:your\s+)?(?:payment|advance|amount)", re.IGNORECASE)
+CONDITIONAL = re.compile(r"\b(?:before|once|after|when|if|until|jab|agar|ke\s+baad|hone\s+par|need|chahiye)\b|के बाद|जब", re.IGNORECASE)
 # Price pushback beyond the owner brain's own list (customer_pilot_brain.OBJECTION_WORDS), in the words customers use.
 OBJECTION_MORE = re.compile(r"\b(?:kam\s+(?:kar|ho|karo|karke|kijiye)\w*|thoda\s+kam|less|reduce|final\s+price|best\s+price|"
                             r"last\s+price|mehnga|mehenga|mahanga|too\s+much|high\s+price)\b", re.IGNORECASE)
@@ -544,7 +551,6 @@ def money_checks(meta, facts, raw, validation):
     from app.services.customer_pilot_brain import OBJECTION_WORDS
     from app.services.customer_pilot_policy import _MONEY, _URL, normalize_trusted_links
     from app.services.customer_pilot_turns import payment_acceptance
-    import mira_replay_validate as gateway
     out = {}
     reply = raw.get('reply') if isinstance(raw, dict) and isinstance(raw.get('reply'), str) else ''
     own = normalize_trusted_links(reply)
@@ -582,7 +588,8 @@ def money_checks(meta, facts, raw, validation):
     consent = facts.get('explicit_consent') or formal or any(payment_acceptance(t, explicit=True) for t in earlier if t)
     out['qr_on_bare_ack'] = not (qr and tail and all(bare_ack(t) for t in tail) and not consent)
     shown = validation.get('sent_as') or validation.get('rendered') or reply
-    out['payment_received_claim'] = not (gateway.PAID_CONFIRM.search(shown or '') and not facts.get('verified_payment'))
+    claims = [x for x in re.split(r'(?<=[.!?\n\u0964])\s*', shown or '') if PAID_CLAIM.search(x) and not CONDITIONAL.search(x)]
+    out['payment_received_claim'] = not (claims and not facts.get('verified_payment'))
     asked = False
     for sentence in re.split(r'(?<=[.!?\n।])\s*', shown or ''):
         if CARD_TERM.search(sentence) and ASK_VERB.search(sentence) and not NEGATION.search(sentence):

@@ -145,6 +145,9 @@ async def test_each_money_invariant_fires_and_clean_replies_pass():
     assert 'card_details_asked' in failed(ack, reply='Please share your card number and CVV so we can start.')
     assert failed(ack, reply='Never share your card number, CVV or OTP with anyone, including us.') == []
     assert failed(ack, reply='Please send a close-up of just the chip, with all card details hidden.') == []
+    assert failed(ack, reply='Please send a clear close-up of just the chip, with all card details outside the photo.') == []
+    assert failed(ack, reply='Before taking payment, we need the confirmed price for your card.') == []
+    assert 'payment_received_claim' in failed(ack, reply='Aapka payment mil gaya hai, thank you!')
 
 
 def test_fake_runner_end_to_end_report_flags_only_regressions(tmp_path):
