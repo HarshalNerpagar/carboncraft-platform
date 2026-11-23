@@ -208,8 +208,11 @@ That run found that git needs `HOME=/root` to read `safe.directory`, and the uni
 - **Sentinel unit tests:** `python3 -B -m unittest discover -s ops/sentinels -p 'test_*.py' -v` runs
   **29 tests, OK**, both on the host (Python 3.10.12) and on the Mac. They use stdlib only, with no database
   and no network.
-- **`scripts/test.sh --changed`:** this runner selects backend tests only. This branch changes no file under
-  `backend/`, so it selects 0 tests. That means 0 new failures, and the known-failure baseline is not affected.
+- **`scripts/test.sh --root <worktree> --changed rollback/pre-council-20261123`:** reports "changed files: 9 ...
+  not covered by backend tests ... selected 0 test file(s)". This branch touches nothing under `backend/`, so
+  there are 0 new failures and the known-failure baseline is unchanged. With the default base (the live
+  release) the runner selects 81 files. That comes from drift between the base tag and the live release, not
+  from this branch. That run was stopped, and no test databases were left behind.
 
 ## Deploy (orchestrator)
 
