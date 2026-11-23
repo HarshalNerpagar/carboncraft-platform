@@ -24,6 +24,11 @@ import Tools from './pages/Tools';
 import CommentModeration from './pages/CommentModeration';
 import LeadDesk from './pages/LeadDesk';
 import AgentPilot from './pages/AgentPilot';
+import { lazy, Suspense } from 'react';
+
+// Ops Board: lazy chunk, outside the admin guard (it has its own auth). Full page loads of /ops go through
+// main.tsx straight to the ops shell; this route covers in-app navigation from the dashboard.
+const OpsEmbedded = lazy(() => import('./ops/OpsApp').then((m) => ({ default: m.OpsEmbedded })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -46,6 +51,7 @@ function App() {
             <Routes>
             {/* Public route */}
             <Route path="/login" element={<Login />} />
+            <Route path="/ops/*" element={<Suspense fallback={null}><OpsEmbedded /></Suspense>} />
 
             {/* Routes accessible by all authenticated users */}
             <Route element={<ProtectedRoute />}>
