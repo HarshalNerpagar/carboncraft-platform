@@ -1,0 +1,55 @@
+[Unit]
+Description=CarbonCraft ops brain worker (Claude Code on the subscription, tools off; claims jobs from the loopback bridge)
+Documentation=file:/opt/carboncraft/docs/ops-hub/brain.md
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Starts as root ONLY to read /etc/carboncraft/claude-ops.env (root 0600: CLAUDE_CODE_OAUTH_TOKEN and
+# OPS_BRAIN_BRIDGE_TOKEN). runner.py then drops to carboncraft-ops-brain (no supplementary groups: no docker socket,
+# no DB) before any network or model call. The OAuth token goes only into the `claude` child env.
+User=root
+Environment=OPS_BRAIN_BASE_URL=http://127.0.0.1:8001
+Environment=OPS_BRAIN_ENV_FILE=/etc/carboncraft/claude-ops.env
+Environment=OPS_BRAIN_USER=carboncraft-ops-brain
+Environment=OPS_BRAIN_STATE_DIR=/var/lib/carboncraft-ops-brain
+Environment=OPS_BRAIN_CLAUDE_BIN=/opt/carboncraft-autopsy/claude-code/node_modules/.bin/claude
+Environment=OPS_BRAIN_CONCURRENCY=1
+Environment=OPS_BRAIN_DAILY_CAP=300
+Environment=OPS_BRAIN_USAGE_COOLDOWN_S=1800
+WorkingDirectory=/var/lib/carboncraft-ops-brain
+ExecStartPre=/usr/bin/python3 -B /usr/local/lib/carboncraft-ops-brain/runner.py --check
+ExecStart=/usr/bin/python3 -B /usr/local/lib/carboncraft-ops-brain/runner.py
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=200
+KillMode=control-group
+UMask=0077
+Nice=5
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/carboncraft-ops-brain
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Code needs only its own copy and the (read-only, root-owned) Claude Code install shared with the autopsy job.
+InaccessiblePaths=-/opt/carboncraft -/opt/carboncraft-ads -/opt/carboncraft-worktrees -/var/lib/carboncraft-autopsy -/var/lib/carboncraft-pilot
+MemoryMax=1G
+TasksMax=128
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

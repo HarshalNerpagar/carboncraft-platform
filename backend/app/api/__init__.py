@@ -63,3 +63,7 @@ api_router.include_router(ops_telegram_router, prefix="/webhooks")
 # Ops Board: Telegram Mini App + web (router carries its own /api/v1/ops prefix)
 from app.api.ops import router as ops_router
 api_router.include_router(ops_router)
+
+# Ops Hub brain worker bridge (bearer-auth; router carries its own /internal/ops/brain prefix)
+from app.api.ops_internal import router as ops_brain_worker_router
+api_router.include_router(ops_brain_worker_router)
