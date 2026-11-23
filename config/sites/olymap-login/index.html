@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Olygarc · System map</title>
+<style>
+html{--bg:#fcfcfc;--panel:#ffffff;--raised:#fcfcfc;--sidebar:#fafafa;--wash:#fafafa;--hover:#f4f4f5;--text:#27272a;--muted:#71717b;--line:#e4e4e7;--input:#d4d4d8;--root:#1b4ed8;--accent:#1b4ed8;--accentForeground:#ffffff;--messageActionHover:#3160db;--updateSurface:#e0e6f7;--error:#fb2c36;--errorForeground:#c10007;--errorSurface:#fcebec;--warning:#fe9a00;--warningForeground:#bb4d00;--warningSurface:#fcf4e8;--shadow:0 3px 12px #27272a08;--branch-0:#426fa8;--branch-1:#357f82;--branch-2:#65758b;--branch-3:#7767a0;--branch-4:#a17935;--branch-5:#aa6179;--status-live:#357f82;--status-partial:#a17935;--status-idea:#426fa8;--status-question:#7767a0;--status-paused:#a17935;--status-broken:#aa6179;--status-rejected:#65758b;--flow-data:#426fa8;--flow-money:#357f82;--flow-control:#65758b;--flow-feedback:#7767a0;--flow-people:#a17935;font-family:"Chalkboard SE",Chalkboard,-apple-system,BlinkMacSystemFont,"Inter Variable","Segoe UI",system-ui,sans-serif;color:var(--text);background:var(--bg);font-size:13px}html[data-theme=dark]{--bg:oklch(0.242641 0.024125 250.573);--panel:oklch(0.242641 0.024125 250.573);--raised:oklch(0.348439 0.019942 253.696);--sidebar:oklch(0.290387 0.032043 247.274);--wash:oklch(0.319287 0.036766 246.065);--hover:oklch(0.413315 0.051874 243.855);--text:oklch(0.990339 0.008411 325.64);--muted:oklch(0.652227 0.01149 273.31);--line:oklch(0.438653 0.039496 245.44);--input:oklch(0.500905 0.043574 244.781);--root:oklch(0.758933 0.105833 241.548);--accent:oklch(0.758933 0.105833 241.548);--accentForeground:oklch(0.222003 0.03479 328.979);--messageActionHover:#3160db;--updateSurface:#e0e6f7;--error:oklch(0.655108 0.221148 23.473);--errorForeground:#c10007;--errorSurface:oklch(0.298933 0.036443 350.094);--warning:oklch(0.772406 0.172798 65.367);--warningForeground:#bb4d00;--warningSurface:oklch(0.329449 0.028712 84.495);--shadow:none;--secondary:oklch(0.358725 0.043145 244.911);--overlay:oklch(0.398517 0.018232 255.72);--messageSurface:oklch(0.445224 0.056936 243.413);--mutedForeground:oklch(0.691936 0.016294 261.588);--messageAction:oklch(0.793363 0.105022 199.893);--codeBackground:oklch(0.29661 0.021883 251.968);--branch-0:#82acd4;--branch-1:#78b5b7;--branch-2:#a0afc3;--branch-3:#b0a1d0;--branch-4:#d1b179;--branch-5:#d09aad;--status-live:#78b5b7;--status-partial:#d1b179;--status-idea:#82acd4;--status-question:#b0a1d0;--status-paused:#d1b179;--status-broken:#d09aad;--status-rejected:#a0afc3;--flow-data:#82acd4;--flow-money:#78b5b7;--flow-control:#a0afc3;--flow-feedback:#b0a1d0;--flow-people:#d1b179}@media(prefers-color-scheme:dark){html{--bg:oklch(0.242641 0.024125 250.573);--panel:oklch(0.242641 0.024125 250.573);--raised:oklch(0.348439 0.019942 253.696);--sidebar:oklch(0.290387 0.032043 247.274);--wash:oklch(0.319287 0.036766 246.065);--hover:oklch(0.413315 0.051874 243.855);--text:oklch(0.990339 0.008411 325.64);--muted:oklch(0.652227 0.01149 273.31);--line:oklch(0.438653 0.039496 245.44);--input:oklch(0.500905 0.043574 244.781);--root:oklch(0.758933 0.105833 241.548);--accent:oklch(0.758933 0.105833 241.548);--accentForeground:oklch(0.222003 0.03479 328.979);--messageActionHover:#3160db;--updateSurface:#e0e6f7;--error:oklch(0.655108 0.221148 23.473);--errorForeground:#c10007;--errorSurface:oklch(0.298933 0.036443 350.094);--warning:oklch(0.772406 0.172798 65.367);--warningForeground:#bb4d00;--warningSurface:oklch(0.329449 0.028712 84.495);--shadow:none;--secondary:oklch(0.358725 0.043145 244.911);--overlay:oklch(0.398517 0.018232 255.72);--messageSurface:oklch(0.445224 0.056936 243.413);--mutedForeground:oklch(0.691936 0.016294 261.588);--messageAction:oklch(0.793363 0.105022 199.893);--codeBackground:oklch(0.29661 0.021883 251.968);--branch-0:#82acd4;--branch-1:#78b5b7;--branch-2:#a0afc3;--branch-3:#b0a1d0;--branch-4:#d1b179;--branch-5:#d09aad;--status-live:#78b5b7;--status-partial:#d1b179;--status-idea:#82acd4;--status-question:#b0a1d0;--status-paused:#d1b179;--status-broken:#d09aad;--status-rejected:#a0afc3;--flow-data:#82acd4;--flow-money:#78b5b7;--flow-control:#a0afc3;--flow-feedback:#b0a1d0;--flow-people:#d1b179}}  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);
+    font:15px/1.5 "Chalkboard SE",Chalkboard,-apple-system,BlinkMacSystemFont,"Inter Variable","Segoe UI",system-ui,sans-serif;
+    background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:22px 22px;padding:16px}
+  .card{width:100%;max-width:360px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px;box-shadow:0 10px 30px rgba(0,0,0,.06)}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:22px}
+  .logo{width:32px;height:32px;border-radius:9px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-weight:700}
+  h1{font-size:20px;margin:0}
+  .sub{color:var(--muted);font-size:13px}
+  label{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
+  input{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);font:inherit}
+  input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+  button{margin-top:14px;width:100%;padding:11px;border:0;border-radius:10px;background:var(--accent);color:var(--accentForeground);font:inherit;font-weight:600;cursor:pointer}
+  .err{color:var(--errorForeground);font-size:13px;margin-top:10px;min-height:1em}
+</style>
+</head>
+<body>
+<form class="card" id="f" autocomplete="on">
+  <div class="brand"><div class="logo">O</div><div><h1>Olygarc</h1><div class="sub">System map · private</div></div></div>
+  <input type="text" name="username" value="olygarc" autocomplete="username" hidden>
+  <label for="k">Password</label>
+  <input id="k" name="password" type="password" autocomplete="current-password" required autofocus>
+  <button type="submit">Open the map</button>
+  <div class="err" id="e"></div>
+</form>
+<script>
+  var tried = false;
+  try { tried = sessionStorage.getItem('olymap_tried') === '1'; } catch (e) {}
+  if (tried && document.cookie.indexOf('olymap_k=') !== -1) document.getElementById('e').textContent = 'That password didn’t work. Try again.';
+  document.getElementById('f').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var v = document.getElementById('k').value.trim();
+    if (!v) return;
+    document.cookie = 'olymap_k=' + encodeURIComponent(v) + '; Max-Age=31536000; Path=/; Secure; SameSite=Lax';
+    try { sessionStorage.setItem('olymap_tried', '1'); } catch (e) {}
+    location.reload();
+  });
+</script>
+</body>
+</html>

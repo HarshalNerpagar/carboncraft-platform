@@ -1,0 +1,27 @@
+@font-face { font-family: "Schibsted Grotesk"; src: url('/join/static/fonts/schibsted.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
+:root { --paper: #F5F7F6; --ink: #101A16; --muted: #56675F; --line: #DCE4DF; --green: #0B6B4F; --mint: #DDF1E7; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.65 "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header, main, footer { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 18px; padding-bottom: 18px; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 19px; color: var(--ink); text-decoration: none; }
+.brand svg { width: 26px; height: 26px; }
+.cta { background: var(--green); color: #fff; text-decoration: none; font-weight: 700; font-size: 15px; padding: 10px 18px; border-radius: 99px; white-space: nowrap; }
+main { background: #fff; border: 1px solid var(--line); border-radius: 24px; padding: 32px 28px 40px; margin-top: 8px; }
+h1 { font-size: 40px; line-height: 1.05; letter-spacing: -.035em; font-weight: 900; margin: 0 0 8px; }
+h2 { font-size: 21px; letter-spacing: -.015em; margin: 34px 0 8px; }
+.meta { color: var(--muted); margin: 0 0 22px; font-size: 15px; }
+.lead { font-size: 18px; }
+p, li { color: #24352f; }
+ul { padding-left: 22px; }
+li { margin: 8px 0; }
+a { color: var(--green); }
+code { font-size: .85em; background: var(--paper); border-radius: 6px; padding: 1px 6px; }
+footer { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 22px; padding-bottom: 36px; color: var(--muted); font-size: 14px; }
+footer a { color: var(--muted); }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+@media (max-width: 520px) { main { padding: 24px 18px 30px; border-radius: 18px; } h1 { font-size: 32px; } .cta { font-size: 14px; padding: 9px 14px; } }
+
+ol { padding-left: 24px; }
+code { overflow-wrap: anywhere; }
+@media (max-width: 520px) { header { padding-left: 16px; padding-right: 16px; } .brand { font-size: 17px; } main { margin-left: 10px; margin-right: 10px; } }

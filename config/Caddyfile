@@ -432,3 +432,107 @@ https://media.carboncraft.in {
         respond "Not Found" 404
     }
 }
+
+# ===========================================
+# OLYGARC (DNS on Cloudflare since 2026-11-18, records DNS-only): static homepage + privacy policy
+# for the Google OAuth app "Olygarc Publisher". Files: config/sites/olygarc
+# (source: contentfactory-yt repo, assets/brand/olygarc/site). Added 2026-11-17.
+# ===========================================
+https://olygarc.com, https://www.olygarc.com {
+    tls force_automate {
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+    header {
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+    @www host www.olygarc.com
+    redir @www https://olygarc.com{uri} 308
+    # Homepage = the partner landing page (owner 2026-11-18). Privacy policy stays static.
+    @home path / /index.html
+    redir @home /join 302
+    # Invite-only onboarding for the clip pilot: olygarc-join.service on the host (172.18.0.1:3077).
+    # Added 2026-11-17. Everything else stays the static site.
+    @join path /join /join/*
+    handle @join {
+        reverse_proxy 172.18.0.1:3077 {
+            transport http {
+                dial_timeout 5s
+                response_header_timeout 30s
+            }
+        }
+    }
+    handle {
+        root * /etc/caddy/sites/olygarc
+        encode zstd gzip
+        try_files {path} {path}.html
+        file_server
+    }
+}
+
+http://olygarc.com, http://www.olygarc.com {
+    redir https://olygarc.com{uri} 308
+}
+
+# OLYGARC OPS dashboard (owner only; Google sign-in inside the app). Same olygarc-join service, host-routed. Added 2026-11-18.
+https://ops.olygarc.com {
+    tls force_automate {
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        X-Robots-Tag "noindex, nofollow"
+        -Server
+    }
+    reverse_proxy 172.18.0.1:3077 {
+        transport http {
+            dial_timeout 5s
+            response_header_timeout 30s
+        }
+    }
+}
+
+http://ops.olygarc.com {
+    redir https://ops.olygarc.com{uri} 308
+}
+
+# OLYMAP: Olygarc system map (static viewer, owner only via basic auth). Source: contentfactory-yt repo
+# pipeline/olymap (viewer) + knowledge/ventures/clipping/map (data). Added 2026-11-18.
+https://map.olygarc.com {
+    tls force_automate {
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        X-Robots-Tag "noindex, nofollow"
+        -Server
+    }
+    # Cookie sign-in (the T3 in-app browser shows no basic-auth prompt). Token = Keychain olymap-basic-auth.
+    @authed header_regexp Cookie (^|;\s*)olymap_k=soYblRVz40sJlGEK(;|$)
+    handle @authed {
+        header Cache-Control "no-cache"
+        root * /etc/caddy/sites/olymap
+        encode zstd gzip
+        try_files {path} /index.html
+        file_server
+    }
+    handle {
+        header Cache-Control "no-store"
+        root * /etc/caddy/sites/olymap-login
+        rewrite * /index.html
+        file_server
+    }
+}
+
+http://map.olygarc.com {
+    redir https://map.olygarc.com{uri} 308
+}
