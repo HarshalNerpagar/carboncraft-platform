@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ops import OpsFile, OpsOrderState, OpsStaff, OpsTgMessage
 from app.models.order import Order
-from app.services.ops import engine, queries
+from app.services.ops import engine
 from app.services.ops.brain import parse
 
 logger = structlog.get_logger(__name__)

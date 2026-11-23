@@ -19,7 +19,7 @@ from app.models import Customer
 from app.models.ops import OpsAction, OpsFile, OpsMemory, OpsOrderEvent, OpsOrderState, OpsOutbox, OpsStaff, OpsTgMessage
 from app.models.ops_brain import OpsBrainJob
 from app.models.order import CardType, Order, OrderStatus, PaymentStatus, ServiceType
-from app.services.ops import actions, config as ops_config, engine as ops, memory
+from app.services.ops import config as ops_config, engine as ops, memory
 from app.services.ops.brain import agent, files, provider
 from app.services.ops.engine import Actor
 from app.services.ops.telegram import callbacks, registry
@@ -371,6 +371,9 @@ async def test_unknown_photo_asks_which_order_and_the_pick_attaches(db):
     assert ev is not None
     t = await tap(db, piyush, data)
     assert "Already" in t.toasts[0]
+    c = Ctx(db, piyush)
+    assert not await agent.on_media(c.message(media=photo(), thread=TOPICS["team"]))   # banter photo: silent
+    assert not c.replies
 
 
 async def test_photo_reply_to_making_card_proposes_made_with_photo(db):

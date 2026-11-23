@@ -614,6 +614,8 @@ async def on_media(ctx: registry.UpdateContext) -> bool:
         st = await queries.get_state(db, order_ids[0])
         stage = st.stage if st else None
     kind = files.classify(info, caption, stage)
+    if not order_ids and await _in_team_chat(ctx):
+        return False                                     # banter photos in 💬 Team chat: never ask "which order?"
     if len(order_ids) != 1:
         row, _ = await files.store(db, info, kind, order_id=None, staff=ctx.staff, caption=caption, awb=awb)
         await _defer_fetch(ctx, row.id)
@@ -638,6 +640,13 @@ async def on_media(ctx: registry.UpdateContext) -> bool:
     await _defer_fetch(ctx, row.id)
     return await _after_attach(db, row, order_id, staff=ctx.staff, out=out, lang=lang, awb=awb, caption=caption,
                                replied=reply_order_id is not None)
+
+
+async def _in_team_chat(ctx: registry.UpdateContext) -> bool:
+    if ctx.topic_key:
+        return ctx.topic_key == "team"
+    team = (await config.hub(ctx.db)).topic("team")
+    return team is not None and ctx.thread_id == team
 
 
 async def _after_attach(db: Any, row: Any, order_id: UUID, *, staff: OpsStaff, out: Out, lang: str,

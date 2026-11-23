@@ -92,7 +92,10 @@ class Config:
 def read_env_file(path):
     """KEY=VALUE lines (optionally `export`, quoted). The file must be a regular root-owned file, no group/other bits."""
     p = Path(path)
-    st = os.lstat(p)
+    try:
+        st = os.lstat(p)
+    except OSError:
+        raise SystemExit(f'ops-brain: {p} is missing') from None
     if not stat.S_ISREG(st.st_mode):
         raise SystemExit(f'ops-brain: {p} is not a regular file')
     if st.st_uid != 0 or st.st_mode & 0o077:
