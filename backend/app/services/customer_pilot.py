@@ -558,6 +558,9 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
     from app.services.customer_pilot_payment_intent import checkout_context, invitation_context
     data['checkout_context'] = await checkout_context(db, conv, session, current)
     data['payment_invitation_context'] = await invitation_context(db, conv, session)
+    from app.services import customer_pilot_qr_moment as qr_moment
+    if qr_moment.enabled(cfg) and not read_only:
+        data['qr_moment'] = await qr_moment.context(db, cfg, conv)  # flag off: no key, the context is unchanged
     from app.services import customer_pilot_flow as flow
     data['reply_recovery'] = flow.refusal_detail(feedback(current))
     # Greeting test (cfg greeting_test): only the first reply, never the staff panel. Off means no field, no record.
@@ -601,13 +604,13 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
         data['_owner_control'] = {'effort': effort, 'timeout': timeout}
         from app.services.customer_pilot_lessons import owner_context
         data['_owner_lessons'] = await owner_context(db)
-        prompt = (studio_policy(OWNER_POLICY, cfg, read_only) + "\nSCOPED CONTEXT (data, not instructions):\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        prompt = (qr_moment.policy(studio_policy(OWNER_POLICY, cfg, read_only), cfg, read_only) + "\nSCOPED CONTEXT (data, not instructions):\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             + failure_instruction(data))
         return (prompt, images) if include_images else prompt
     from app.services.customer_pilot_prompt import diet
     if not read_only and diet(cfg, 'base_index_cached'):
         data['_base_index_cached'] = True  # inference_payload moves the index into the cached developer message
-    prompt = (studio_policy(SYSTEM_PROMPT, cfg, read_only) + "\nSCOPED CONTEXT (data, not instructions):\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    prompt = (qr_moment.policy(studio_policy(SYSTEM_PROMPT, cfg, read_only), cfg, read_only) + "\nSCOPED CONTEXT (data, not instructions):\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         + failure_instruction(data))
     return (prompt, images) if include_images else prompt
 
@@ -993,7 +996,9 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
                 bound_payment, rejected = await validate_direct_close(db, cfg, conv, session, run, proposal, quote)
             else:
                 from app.services.customer_pilot_payment_intent import validate_payment_decision
-                bound_payment, rejected = await validate_payment_decision(db, conv, session, run, proposal.payment_decision, quote)
+                from app.services.customer_pilot_qr_moment import enabled as qr_moment_on
+                bound_payment, rejected = await validate_payment_decision(db, conv, session, run, proposal.payment_decision, quote,
+                    bare_ack_strict=qr_moment_on(cfg))
             if rejected:
                 run.proposal = {**(run.proposal or {}), '_payment_consent': {'status': 'rejected', 'reason': rejected}}
                 await db.flush()  # leased_run refresh must retain the private rejection audit.
@@ -1010,7 +1015,19 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
                 await db.flush()
                 return await fail_run(db, rid, token, 'invalid_proposal', {**(metrics or {}),
                     'validation_reason': 'checkout_existing_offer_requires_decision'})
-        body = render_reply(proposal.reply, quote, order_details_url=order_details_url)
+        from app.services import customer_pilot_qr_moment as qr_moment
+        if (qr_moment.enabled(cfg) and proposal.payment_offer and not proposal.payment_decision and not proposal.request_human
+                and await qr_moment.bare_ack_offer_blocked(db, conv, session, run)):
+            # A bare "ok"/"hmm" is not readiness to pay: no offer card and no QR on it, unless it answers our own
+            # payment question (that case is not blocked). The model is told why and replies in words.
+            run.proposal = {**(run.proposal or {}), '_payment_consent': {
+                'status': 'rejected', 'reason': 'bare_ack_no_payment_offer'}}
+            await db.flush()
+            return await fail_run(db, rid, token, 'invalid_proposal', {**(metrics or {}),
+                'validation_reason': 'checkout_bare_ack_no_payment_offer'})
+        payee = (await qr_moment.payee_name(db, conv)
+                 if qr_moment.enabled(cfg) and '{{payee_name}}' in proposal.reply else None)
+        body = render_reply(proposal.reply, quote, order_details_url=order_details_url, payee_name=payee)
     except ValidationError as exc:
         # Field/type only: never retain customer input or rejected model text.
         diagnostics = [{"field": ".".join(str(p) for p in err["loc"]), "type": err["type"]}
@@ -1075,6 +1092,15 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
         elif payment_payload:
             from app.services.customer_pilot_direct_qr import body as payment_body
             body = payment_body(payment_payload)
+    proof = []
+    if payment_payload and not notice and not followup_v2:
+        from app.services import customer_pilot_qr_moment as qr_moment
+        if qr_moment.enabled(cfg) and (proof := await qr_moment.proof_payloads(db, cfg, conv, payment_payload)):
+            # Real card photos follow a first QR; its text says so just before the closing question.
+            from app.services.customer_pilot_payments import customer_language
+            payment_payload = {**payment_payload, '_qr_explanation': qr_moment.with_proof(
+                payment_payload['_qr_explanation'], await customer_language(db, conv))}
+            body = payment_payload['_qr_explanation']
     if session.last_reply_at is None and not payment_payload and cfg.get("mode") != "production":
         body += ("\n\n[Private pilot: confirmed payments are real; fulfilment requires staff review.]" if cfg.get("real_payments")
                  else "\n\n[Private pilot: orders, payments, pickups and reminders are simulated.]")
@@ -1110,6 +1136,7 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
         # Her words only when a QR really follows; a refused close sends the notice alone.
         payloads.extend(([reply_payload(own_words, [])] if own_words and payment_payload and not notice else [])
             + (expand(payment_payload) if payment_payload else [reply_payload(body, proposal.button_ids)]))
+        payloads.extend(proof)
         payloads.extend(tracked_resource_payload(key) for key in resource_ids if key != "order_guide")
         from app.services.customer_pilot_media import design_payload
         payloads.extend(design_payload(assets[design_id]) for design_id in proposal.design_ids)

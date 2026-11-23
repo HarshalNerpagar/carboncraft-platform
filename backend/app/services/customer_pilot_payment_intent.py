@@ -180,7 +180,7 @@ async def checkout_context(db, conv, session, run):
     return await evidence_context(db, conv, session, quote, burst, latest_seller)
 
 
-async def validate_payment_decision(db, conv, session, run, decision, proposed_quote, *, context=None):
+async def validate_payment_decision(db, conv, session, run, decision, proposed_quote, *, context=None, bare_ack_strict=False):
     """Return trusted source/preparation/evidence or a stable rejection reason."""
     if decision.kind == 'direct_close':
         return None, 'direct_close_has_its_own_gateway'  # validated only by customer_pilot_direct_close
@@ -197,6 +197,11 @@ async def validate_payment_decision(db, conv, session, run, decision, proposed_q
         return None, 'quote_terms_changed'
     from app.services.customer_pilot_turns import closing_ack
     affirmative_only = all(closing_ack(m['text']) for m in context['customer_messages'])
+    if bare_ack_strict and not affirmative_only:
+        # qr_moment_v2: "hmm", "acha", a thumbs-up are acknowledgements too. Labelling them explicit_request cannot
+        # skip the binding to an actual payment question.
+        from app.services.customer_pilot_qr_moment import bare_ack
+        affirmative_only = all(bare_ack(m['text']) for m in context['customer_messages'])
     source_sent = datetime.fromisoformat(quoted['sent_at'])
     # The commercial quote and the actual payment question are different facts.
     # Staff may rephrase the question without creating another structured quote.

@@ -256,6 +256,11 @@ REFUSALS = {
     'chat_closed': "The chat is closed. Do not send a payment decision.",
     'window_closed': "The customer's messaging window has closed. Do not send a payment decision.",
     'direct_qr_unavailable': "The QR route is not available right now. Say our team will share the payment step, and do not set a payment decision.",
+    'bare_ack_no_payment_offer': "The customer only acknowledged ('ok', 'hmm', 'acha', a thumbs-up). That is not readiness to pay, so no payment offer "
+        "or QR this turn: set payment_offer=false and payment_decision=null. If that acknowledgement answers your own earlier message asking "
+        "to send the QR or payment, use payment_decision kind=accept_offer with payment_question_message_id set to that message instead. "
+        "Otherwise reply in their language with one concrete next-step question (design, who moves the chip, any doubt), or end the "
+        "turn silently if the turn-completion rules allow it.",
 }
 
 

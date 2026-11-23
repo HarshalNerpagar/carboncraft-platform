@@ -52,7 +52,7 @@ _SLOT = re.compile(r"\{\{([a-z_]+)\}\}")
 PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay", "custom_tapnpay",
     "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
     "quote_balance", "quote_discount", "quote_cod_fee", "quote_cod_total", "quote_lines", "mx_standard_self", "mx_standard_full",
-    "mx_premium_self", "mx_premium_full"})
+    "mx_premium_self", "mx_premium_full", "route_self", "route_full"})
 LINK_SLOTS = {"website": "https://carboncraft.in", "order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
               "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
 LINK_SLOTS.update({key + '_link': 'https://metalexpress.in/?design=' + variant for key, variant in (
@@ -60,6 +60,8 @@ LINK_SLOTS.update({key + '_link': 'https://metalexpress.in/?design=' + variant f
     ('mx_satellite', 'amex-satellite'), ('mx_forest', 'black-centurion-forest'))})
 CONTACT_SLOTS = {'support_phone': '+91 8999010753'}
 DYNAMIC_LINK_SLOTS = frozenset({'order_details'})
+# Filled by the backend from the enabled UPI receiving profile (qr_moment_v2); the model never types the name.
+DYNAMIC_TEXT_SLOTS = frozenset({'payee_name'})
 
 
 def normalize_trusted_links(text: str) -> str:
@@ -128,7 +130,8 @@ def validate_reply_text(text: str) -> str:
     if _MONEY.search(text):
         raise PydanticCustomError("unbound_reply_amount", "Use an approved price or calculated quote placeholder")
     slots = _SLOT.findall(text)
-    if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS and slot not in DYNAMIC_LINK_SLOTS and slot not in CONTACT_SLOTS for slot in slots):
+    if any(slot not in PRICE_SLOTS and slot not in LINK_SLOTS and slot not in DYNAMIC_LINK_SLOTS and slot not in CONTACT_SLOTS
+           and slot not in DYNAMIC_TEXT_SLOTS for slot in slots):
         raise ValueError("Unknown trusted reply value")
     remaining = _SLOT.sub("", text)
     if "{{" in remaining or "}}" in remaining:
@@ -591,7 +594,8 @@ def _inr(paise: int) -> str:
     return f"₹{rupees:,}" + (f".{remainder:02d}" if remainder else "")
 
 
-def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url: str | None = None) -> str:
+def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url: str | None = None,
+                 payee_name: str | None = None) -> str:
     """Resolve approved prices/links inline, without requiring checkout choices.
 
     Static values come from the same calculator as checkout-style quotes. A
@@ -605,6 +609,8 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
     values = {**LINK_SLOTS, **CONTACT_SLOTS}
     if order_details_url:
         values['order_details'] = order_details_url
+    if payee_name:
+        values['payee_name'] = payee_name
     for key, tier, service, custom in (
         ("classic_self", "classic", "self", False), ("classic_full", "classic", "full", False),
         ("custom_self", "classic", "self", True), ("custom_full", "classic", "full", True),
@@ -637,6 +643,12 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
         values["quote_cod_fee"] = _inr(cod.cod_surcharge_paise)
         # One priced line per card (a single card gets one plain line); the server writes every figure.
         values["quote_lines"] = "\n".join(quote_card_lines(quote.spec))
+        # Both chip routes for the same single non-TapNpay card, so "who moves the chip" is priced up front.
+        # Card price only (discount kept, pickup excluded: {{pickup_fee}} is quoted separately).
+        if not quote.spec.extra_cards and quote.spec.tier == 'classic':
+            for route in ('self', 'full'):
+                values['route_' + route] = _inr(compute_quote(QuoteSpec.model_validate(
+                    {**quote.spec.model_dump(), 'service': route, 'pickup': False})).card_total_paise)
     def replace(match):
         if match[1] not in values:
             raise ValueError("A calculated quote is required for this price")
