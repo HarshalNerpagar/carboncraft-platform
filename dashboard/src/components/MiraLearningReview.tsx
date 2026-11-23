@@ -111,12 +111,15 @@ function LearnedLessons() {
     onError: error => setMessage(typeof failure(error) === 'string' ? String(failure(error)) : 'The change could not be saved. Try again.') });
   const run = (job: () => Promise<void>) => change.mutate(job);
   const all = query.data?.lessons ?? [];
-  const groups = [['candidate', 'Waiting for your review'], ['live', 'Live: Mira carries these in every chat']] as const;
+  // Say where live lessons actually reach: only the owner brain, unless the backend reports lessons.base_brain is on.
+  const liveTitle = query.data?.live_reach === 'all_chats' ? 'Live: Mira uses these in her chats when they fit'
+    : 'Live: used only in owner-brain chats';
+  const groups = [['candidate', 'Waiting for your review'], ['live', liveTitle]] as const;
   const retired = all.filter(item => item.status === 'retired');
   return <section aria-labelledby="mira-learned-heading" className="rounded-2xl border border-gray-200 bg-white p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 id="mira-learned-heading" className="flex items-center gap-2 text-sm font-semibold text-gray-900"><GraduationCap className="h-4 w-4 text-primary-600" />What Mira has learned</h2>
-        <p className="mt-1 text-xs leading-relaxed text-gray-500">Taught in any chat or proposed by Mira’s own review. Live lessons are guidance she weighs, never rules: prices, links and facts stay with the system.{query.data ? ` ${query.data.built_in_count} built-in lessons are always included.` : ''}</p></div>
+        <p className="mt-1 text-xs leading-relaxed text-gray-500">Taught in any chat or proposed by Mira’s own review. Live lessons are guidance she weighs, never rules: prices, links and facts stay with the system.{query.data ? ` ${query.data.built_in_count} built-in lessons are used too.` : ''}</p></div>
       {!adding && <button type="button" onClick={() => setAdding(true)} className={small}>Add a lesson</button>}
     </div>
     {adding && <LessonForm initial={{ situation: '', lesson: '', stages: [] }} label="Add lesson" busy={change.isPending} onCancel={() => setAdding(false)} onSave={value => { run(() => addPilotLesson(value)); setAdding(false); }} />}

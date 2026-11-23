@@ -37,6 +37,23 @@ REJECTED: Counter = Counter()  # (reason, origin) -> dropped lessons since this 
 _PHONE = re.compile(r'\d(?:[\s().-]*\d){6,}')
 _AMOUNT = re.compile(r'\d{4,}|\d+(?:[.,]\d+)*\s*(?:k|hazaar|hazar|lakh|lac)\b', re.IGNORECASE)
 _cache: dict = {'at': 0.0, 'value': None}
+# Money stays founder-only code and policy: prices, discounts, refunds, payment rails and payment consent are never a
+# lesson, whoever writes it (founder, staff or the self-review) and however it is worded. Two simple lists:
+# vocabulary that is always about money, and an ordinary money word next to a verb that would change the deal.
+_MONEY_TOPIC = re.compile(
+    r'\b(?:discount\w*|concession\w*|coupons?|cash\s?backs?|vouchers?|promo\s?codes?|refund\w*|money\s?back|charge\s?backs?'
+    r'|upi|qr|razorpay|payment\s+links?|pay\s+links?|bank\s+transfers?|neft|imps|rtgs|ifsc|account\s+numbers?|card\s+numbers?'
+    r'|cvv|cvc|otp|emi|cod|cash\s+on\s+delivery|deposits?|waive\w*|free\s+of\s+cost|chhoot|chhut|paise?\s+wapas)\b', re.IGNORECASE)
+_MONEY_WORD = r'(?:prices?|pricing|costs?|rates?|fees?|charges?|amounts?|payments?|pay|paid|paying|advance|budget)'
+_MONEY_MOVE = (r'(?:lower\w*|reduc\w*|cut|cutting|drop\w*|match\w*|beat|negotiat\w*|bargain\w*|increas\w*|rais\w*|split\w*'
+               r'|defer\w*|postpon\w*|skip\w*|less|extra|free|collect\w*|ask\w*\s+for|take|taking|consent\w*|later)')
+_MONEY_DIRECTIVE = re.compile(rf'\b{_MONEY_MOVE}\W+(?:\w+\W+){{0,4}}?{_MONEY_WORD}\b|\b{_MONEY_WORD}\W+(?:\w+\W+){{0,4}}?{_MONEY_MOVE}\b',
+                              re.IGNORECASE)
+
+
+def money_topic(text):
+    """True when the text is about prices, discounts, refunds, payment rails or consent (founder-only)."""
+    return bool(_MONEY_TOPIC.search(text) or _MONEY_DIRECTIVE.search(text))
 
 
 class LessonProposal(BaseModel):
@@ -60,10 +77,16 @@ def reject(reason, origin):
 
 
 def validate_lesson(situation, lesson, stages=()):
-    """Return clean (situation, lesson, stages) or raise LessonRejected(reason)."""
+    """Return clean (situation, lesson, stages) or raise LessonRejected(reason).
+
+    Checked on every create and again on approval: amounts, links and digits, then an injection scan of the raw
+    text (Hermes threat patterns, strict scope, which also catches invisible Unicode), then the money topic ban.
+    """
+    from app.services.threat_patterns import scan_for_threats
     clean = []
     for text, limit in ((situation, SITUATION_MAX), (lesson, LESSON_MAX)):
-        text = redact_sensitive_text(' '.join(str(text or '').split()))
+        raw = str(text or '')
+        text = redact_sensitive_text(' '.join(raw.split()))
         if not text:
             raise LessonRejected('blank')
         if len(text) > limit:
@@ -74,6 +97,10 @@ def validate_lesson(situation, lesson, stages=()):
             raise LessonRejected('money')
         if _URL.search(text):
             raise LessonRejected('link')
+        if scan_for_threats(raw, scope='strict'):
+            raise LessonRejected('threat')
+        if money_topic(text):
+            raise LessonRejected('money_topic')
         clean.append(text)
     return clean[0], clean[1], [s for s in dict.fromkeys(stages or ()) if s in STAGES][:3]
 
@@ -246,8 +273,14 @@ async def live_entries(db):
         return _base_cache['value']
     rows = (await db.scalars(select(Lesson).where(Lesson.status == 'live'))).all()
     rows.sort(key=lambda r: (r.source != 'founder', -r.created_at.timestamp(), str(r.id)))
-    value = [{'id': str(r.id)[:8], 'founder': r.source == 'founder', 'situation': r.situation, 'lesson': r.lesson}
-             for r in rows]
+    value = []
+    for r in rows:
+        try:
+            validate_lesson(r.situation, r.lesson)
+        except LessonRejected as error:  # stored under older rules; the owner block is unchanged, the base brain skips it
+            logger.warning('Mira live lesson skipped for the base brain: id=%s reason=%s', str(r.id)[:8], error.reason)
+            continue
+        value.append({'id': str(r.id)[:8], 'founder': r.source == 'founder', 'situation': r.situation, 'lesson': r.lesson})
     _base_cache.update(at=time.monotonic(), value=value)
     return value
 
@@ -322,6 +355,8 @@ def checked(body):
         return validate_lesson(body.situation, body.lesson, body.stages)
     except LessonRejected as error:
         messages = {'money': 'Remove amounts: prices come from the approved facts.', 'link': 'Remove links.',
+                    'money_topic': 'Prices, discounts, refunds and payment steps are set by the founder in the rules, not by lessons.',
+                    'threat': 'Remove instruction-like or hidden text: a lesson is plain guidance for a seller.',
                     'digits': 'Remove phone numbers and long digit runs.', 'blank': 'Write both parts.',
                     'too_long': f'Keep the situation under {SITUATION_MAX} and the lesson under {LESSON_MAX} characters.'}
         raise HTTPException(422, messages[error.reason])
@@ -386,6 +421,7 @@ async def approve(db, lesson_id, actor):
     row = await locked(db, lesson_id)
     if row.status != 'candidate':
         raise HTTPException(409, 'Only a lesson waiting for review can be approved')
+    checked(LessonText(situation=row.situation, lesson=row.lesson, stages=row.stages or []))  # today's rules, not those it was stored under
     row.status, row.reviewed_by, row.reviewed_at = 'live', actor.id, datetime.now(timezone.utc)
     audit('approved', actor, row)
     await db.commit()
