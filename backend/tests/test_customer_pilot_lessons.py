@@ -528,6 +528,8 @@ async def test_the_scheduled_review_follows_the_configured_cadence(pilot, clean)
         settings.customer_pilot = {**settings.customer_pilot, 'learning_review': {'enabled': True, 'cadence_days': 1}}
         await db.commit()
         assert await learning.run_due(db, at=at)
+        from app.services.customer_pilot_review_store import review_state
         saved = (await db.get(SystemSettings, 1)).customer_pilot
-        assert learning.utc(saved['learning_review']['next_due_at']) == at + timedelta(days=1)
-        assert learning.review_view(saved)['cadence'] == 'Every 1 day'
+        state = await review_state(db)
+        assert learning.utc(state['next_due_at']) == at + timedelta(days=1)
+        assert learning.review_view(saved, state)['cadence'] == 'Every 1 day'

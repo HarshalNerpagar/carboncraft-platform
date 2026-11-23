@@ -94,9 +94,10 @@ def next_due(started_at, completed_at, days=None):
     return completed_at + timedelta(days=interval)
 
 
-def review_view(cfg):
+def review_view(cfg, state=None):
+    """The dashboard card. `state` is learning_review from the cold store (customer_pilot_review_store)."""
     from app.services.customer_pilot_learning_analysis import public_view
-    state = cfg.get('learning_review') or {}
+    state = (cfg.get('learning_review') or {}) if state is None else state
     last = state.get('last_review')
     if last and last.get('scope') != {'brand_id': str(cfg.get('brand_id')), 'channel_id': str(cfg.get('channel_id'))}:
         last = None
@@ -258,13 +259,10 @@ async def collect_review(db, cfg, start, end):
 
 
 async def run_due(db, *, at=None):
-    """Only review-state writes. Serialize with all other configuration writers."""
-    from app.models import SystemSettings
+    """Only review-state writes, in the cold row (customer_pilot_review_store), serialised on its lock."""
+    from app.services.customer_pilot_review_store import locked_review, save_review
     at = utc(at or datetime.now(timezone.utc))
-    settings = await db.scalar(select(SystemSettings).where(SystemSettings.id == 1).with_for_update()
-                               .execution_options(populate_existing=True))
-    cfg = dict(settings.customer_pilot or {}) if settings else {}
-    state = dict(cfg.get('learning_review') or {})
+    settings, cfg, state = await locked_review(db)
     if not settings or state.get('enabled') is not True or not cfg.get('brand_id') or not cfg.get('channel_id'):
         return None
     scope = {'brand_id': str(cfg['brand_id']), 'channel_id': str(cfg['channel_id'])}
@@ -282,7 +280,7 @@ async def run_due(db, *, at=None):
     history = ([state['last_review']] if state.get('last_review') else []) + list(state.get('history') or [])
     state.update(scope=scope, started_at=started.isoformat(), cursor_at=at.isoformat(),
                  next_due_at=next_due(started, at, cadence_days(state)).isoformat(), last_review=report, history=history[:REPORT_HISTORY - 1])
-    settings.customer_pilot = {**cfg, 'learning_review': state}
+    save_review(settings, state)
     await db.commit()
     return report
 

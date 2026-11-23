@@ -199,8 +199,9 @@ async def overview(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, l
     production = cfg.get("mode") == "production"
     mechanism = cfg.get("payment_mechanism", "native")
     from app.services.customer_pilot_learning import review_view
+    from app.services.customer_pilot_review_store import review_state
     return {"enabled": cfg.get("enabled") is True, "configured": bool(cfg.get("channel_id") and (production or cfg.get("recipient"))),
-        "learning_review": review_view(cfg),
+        "learning_review": review_view(cfg, await review_state(db, cfg)),
         "recipient_masked": "•••• " + cfg["recipient"][-4:] if cfg.get("recipient") else None,
         "model": cfg.get("model"), "mode": "production" if production else "founder_pilot",
         "real_payments": bool(cfg.get("real_payments")), "native_payment_ready": bool(cfg.get("native_payment", {}).get("ready")),

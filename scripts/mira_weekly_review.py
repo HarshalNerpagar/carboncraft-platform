@@ -391,8 +391,11 @@ def lessons_section(db, a, b, start_ist, end_ist):
                 continue
     reviews = db.rows(f"""select i->>'id' id, i->>'window_end' we, i->'analysis'->>'status' st,
         jsonb_array_length(coalesce(i->'analysis'->'result'->'lesson_candidates', '[]'::jsonb)) candidates
-        from system_settings s, jsonb_array_elements(coalesce(s.customer_pilot->'learning_review'->'history', '[]'::jsonb)
-          || coalesce(jsonb_build_array(s.customer_pilot->'learning_review'->'last_review'), '[]'::jsonb)) i where s.id = 1""")
+        from (select coalesce((select customer_pilot->'learning_review' from system_settings
+                               where id = 2 and jsonb_exists(customer_pilot, 'learning_review')),
+                              (select customer_pilot->'learning_review' from system_settings where id = 1)) lr) s,
+          jsonb_array_elements(coalesce(s.lr->'history', '[]'::jsonb)
+          || coalesce(jsonb_build_array(s.lr->'last_review'), '[]'::jsonb)) i""")
     inside = [r for r in reviews if r['we'] and start_ist <= datetime.fromisoformat(r['we']) < end_ist]
     rows = [['Live lessons (approved in the registry at window end)', str(live)], ['New live lessons this window (registry diff)', str(new)],
             ['Evidence reviews finished in the window', str(len(inside))], ['Candidate lessons proposed by those reviews', str(sum(r['candidates'] for r in inside))],

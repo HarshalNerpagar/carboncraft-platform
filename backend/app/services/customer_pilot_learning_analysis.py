@@ -380,9 +380,10 @@ async def build_payload(db, cfg, report):
 
 
 async def locked(db, *, identifier=None, for_claim=False):
-    settings = await db.scalar(select(SystemSettings).where(SystemSettings.id == 1).with_for_update().execution_options(populate_existing=True))
-    cfg = dict(settings.customer_pilot or {}) if settings else {}
-    state = dict(cfg.get('learning_review') or {})
+    # Review state lives in the cold row (customer_pilot_review_store); `settings` is that row, locked.
+    from app.services.customer_pilot_review_store import locked_review
+    settings, cfg, state = await locked_review(db)
+    cfg = {**cfg, 'learning_review': state}
     reports = [state.get('last_review') or {}, *list(state.get('history') or [])]
     if identifier is not None:
         chosen = next((r for r in reports if r.get('id') == identifier), {})
@@ -407,7 +408,8 @@ async def save(db, settings, cfg, state, report, analysis):
         state['last_review'] = report
     else:
         state['history'] = [report if r.get('id') == report.get('id') else r for r in state.get('history', [])]
-    settings.customer_pilot = {**cfg, 'learning_review': state}
+    from app.services.customer_pilot_review_store import save_review
+    save_review(settings, state)
     await db.commit()
 
 
@@ -505,7 +507,7 @@ async def complete(db, identifier, token, raw, model, latency_ms, metrics=None):
     except (ValidationError, ValueError, TypeError):
         return await finish_failure(db, settings, cfg, state, report, analysis, 'invalid_review', measured)
     case_ids = {UUID(c['conversation_id']) for c in analysis.get('cases', [])}
-    qualification = settings.qualification_flow_live or {}
+    qualification = await db.scalar(select(SystemSettings.qualification_flow_live).where(SystemSettings.id == 1)) or {}
     excluded = {re.sub(r'\D', '', str(p))[-10:] for p in [cfg.get('recipient') or ''] + list(cfg.get('excluded_phones') or []) + list(qualification.get('excluded_phones') or [])}
     excluded.discard('')
     current_cases = (await db.execute(select(Conversation.id, Customer.name).join(Customer, Customer.id == Conversation.customer_id)
