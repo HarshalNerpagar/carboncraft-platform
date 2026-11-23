@@ -189,35 +189,12 @@ def register() -> None:
     flows.every_minute("reminders", _minute)
 
 
-async def run_flows_minute(db: AsyncSession, now: Optional[datetime] = None) -> None:
-    """Every flows-owned minute job, in order. Used only when app.services.ops.scheduler is absent."""
-    from app.services.ops import actions, bridges, digest, intake
-    now = now or engine.utcnow()
-    if not await config.is_enabled(db):
-        return
-    for job in (intake.run_minute, bridges.run_minute, flows.reconcile, run, digest.run):
-        try:
-            await job(db, now)
-        except Exception as e:  # one job failing must not starve the others
-            await db.rollback()
-            logger.error("ops minute job failed", job=getattr(job, "__module__", "?") + "." + job.__name__,
-                         error=type(e).__name__)
-    await actions.expire_due(db, now=now)
-
-
 async def ops_minute_tick_task(ctx: Any) -> None:
-    """arq entry named in INTERFACES §11. Delegates to scheduler.run_minute when the scheduler registry exists,
-    else runs the flows jobs directly. A no-op unless ops_config.hub.enabled."""
+    """arq entry point named in INTERFACES §11 (kept for either reading of it): runs scheduler.run_minute.
+    A no-op unless ops_config.hub.enabled. The gateway may call scheduler.run_minute itself instead."""
     from app.core.database import async_session_maker
+    from app.services.ops import scheduler
     async with async_session_maker() as db:
         if not await config.is_enabled(db):
             return
-        engine.load_plugins()
-        sch = flows._scheduler()
-        if sch is not None and hasattr(sch, "run_minute"):
-            await sch.run_minute(db, engine.utcnow())
-        else:
-            await run_flows_minute(db)
-
-
-__all__ = ["in_quiet_hours", "due_kind", "key_of", "nudge_text", "escalation_text", "run", "register"]
+        await scheduler.run_minute(db, engine.utcnow())

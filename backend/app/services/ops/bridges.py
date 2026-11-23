@@ -164,19 +164,19 @@ async def on_owed_done(ctx: Any, cb: callbacks.NavCb) -> None:
     task = await db.scalar(select(PilotTask).where(PilotTask.id == task_id).with_for_update()
                            .execution_options(populate_existing=True))
     if task is None:
-        await db.rollback()
+        await db.commit()  # nothing written: release the lock, keep objects loaded
         await ctx.toast("Task not found")
         return
     routed = alerts.route(_people(await flows.active_staff(db)), task.owner)
     owner_key = routed[0] if routed else None
     if staff.key != owner_key and not staff_mod.can(staff, "undo_any"):
-        await db.rollback()
-        name = routed[1].display_name if routed else "the owner"
+        name = routed[1].display_name if routed else "the owner"  # read before the rollback expires it
+        await db.commit()  # nothing written: release the lock, keep objects loaded
         await ctx.toast(f"This one is for {name}", alert=True)
         return
     t = engine.utcnow()
     if not alerts.mark_done(task, staff.key, t, channel="Telegram"):
-        await db.rollback()
+        await db.commit()  # nothing written: release the lock, keep objects loaded
         await ctx.toast("Already closed ✓")
         return
     row = await _tagged(db, _tag("owed", task.id))
@@ -352,15 +352,15 @@ async def on_payment_tap(ctx: Any, cb: callbacks.NavCb) -> None:
     row = await db.scalar(select(PA).where(PA.id == row_id).with_for_update().execution_options(populate_existing=True))
     decision_id = f"tg:{ctx.chat_id}:{ctx.message_id}:{ctx.callback_id or ''}"[:120]
     if row is None:
-        await db.rollback()
+        await db.commit()  # nothing written: release the lock, keep objects loaded
         await ctx.toast("Not found")
         return
     if row.decision_message_id == decision_id:
-        await db.rollback()
+        await db.commit()  # nothing written: release the lock, keep objects loaded
         await ctx.toast("Already done ✓")
         return
     if row.status not in pa.OPEN or row.mode != mode:
-        await db.rollback()
+        await db.commit()  # nothing written: release the lock, keep objects loaded
         await ctx.toast("Already decided ✓")
         return
     order_id = row.order_id
@@ -378,7 +378,7 @@ async def on_payment_tap(ctx: Any, cb: callbacks.NavCb) -> None:
         caption = pay_caption(f["code"], f["amount"], f["customer"], f["phone"], f["when"], cards=f["cards"],
                               decided=line) if f else line
         tagged = await _tagged(db, _tag("pay", row_id))
-        is_photo = tagged is None or bool(await _was_photo(db, row_id))
+        is_photo = await _was_photo(db, row_id)
         await _edit_pay(db, ctx.chat_id, ctx.message_id, ctx.thread_id, caption, key=f"pay:{row_id}:tg:closed",
                         photo=is_photo)
         if tagged is not None:

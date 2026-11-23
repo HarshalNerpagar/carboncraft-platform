@@ -932,21 +932,10 @@ async def on_edit_target_missing(db: AsyncSession, row: Any, *args: Any, **kwarg
 
 
 # ================================================================ plugin
-def _scheduler() -> Any:
-    import importlib
-    try:
-        return importlib.import_module("app.services.ops.scheduler")
-    except ModuleNotFoundError as e:
-        if e.name != "app.services.ops.scheduler":
-            raise
-        return None
-
-
 def every_minute(name: str, fn: Any) -> None:
-    """Register fn(db, now) with the ops scheduler if it exists (docs/ops-hub/INTERFACES.md §11)."""
-    sch = _scheduler()
-    if sch is not None and hasattr(sch, "every_minute"):
-        sch.every_minute(name)(fn)
+    """Register fn(db, now) with the ops scheduler (docs/ops-hub/INTERFACES.md §11)."""
+    from app.services.ops import scheduler
+    scheduler.every_minute(name)(fn)
 
 
 def register() -> None:
