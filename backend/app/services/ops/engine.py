@@ -125,14 +125,49 @@ def effect(transition: str) -> Callable[[Effect], Effect]:
 
 
 def clear_effects(transition: Optional[str] = None) -> None:
-    """Tests only."""
+    """Tests only. Clearing everything also lets load_plugins() run again on the next apply."""
+    global _plugins_loaded
     if transition is None:
         _EFFECTS.clear()
+        _plugins_loaded = False
     else:
         _EFFECTS.pop(transition, None)
 
 
+# Stage-2 modules that attach effects/executors. Each, if it exists, may define `register() -> None` (idempotent),
+# called once per process before the first effect runs. Missing modules are skipped, so no shared file needs editing.
+PLUGIN_MODULES: tuple[str, ...] = (
+    "app.services.ops.flows", "app.services.ops.intake", "app.services.ops.bridges", "app.services.ops.reminders",
+    "app.services.ops.memory", "app.services.ops.telegram.outbox", "app.services.ops.brain.agent",
+)
+_plugins_loaded = False
+
+
+def load_plugins(force: bool = False) -> list[str]:
+    """Import PLUGIN_MODULES and call their register(). Returns the modules loaded. A plugin that fails to import
+    (other than being absent) raises: a broken renderer must not silently drop effects."""
+    global _plugins_loaded
+    if _plugins_loaded and not force:
+        return []
+    import importlib
+    loaded = []
+    for name in PLUGIN_MODULES:
+        try:
+            mod = importlib.import_module(name)
+        except ModuleNotFoundError as e:
+            if e.name and (name == e.name or name.startswith(e.name + ".")):
+                continue
+            raise
+        reg = getattr(mod, "register", None)
+        if callable(reg):
+            reg()
+        loaded.append(name)
+    _plugins_loaded = True
+    return loaded
+
+
 async def _run_effects(names: tuple[str, ...], ctx: EffectContext) -> None:
+    load_plugins()
     for name in names:
         for fn in list(_EFFECTS.get(name, ())):
             await fn(ctx)

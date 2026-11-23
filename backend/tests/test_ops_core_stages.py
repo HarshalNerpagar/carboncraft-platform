@@ -360,3 +360,26 @@ def test_classify_query(text, kind, value):
 def test_phone_digits():
     assert phone_digits("+91-98765 43210") == "9876543210"
     assert phone_digits("12345") is None
+
+
+# ---------------------------------------------------------------- plugin loading (no DB)
+def test_load_plugins_registers_and_skips_missing(monkeypatch):
+    import sys
+    import types
+    from app.services.ops import engine
+    mod = types.ModuleType("ops_fake_plugin")
+
+    async def hook(ctx):
+        return None
+
+    mod.register = lambda: engine.register_effect("made", hook)
+    monkeypatch.setitem(sys.modules, "ops_fake_plugin", mod)
+    monkeypatch.setattr(engine, "PLUGIN_MODULES", ("ops_fake_plugin", "app.services.ops.does_not_exist"))
+    engine.clear_effects()
+    try:
+        assert engine.load_plugins() == ["ops_fake_plugin"]
+        assert engine.load_plugins() == []          # once per process
+        assert engine._EFFECTS["made"] == [hook]
+        assert engine.load_plugins(force=True) == ["ops_fake_plugin"] and engine._EFFECTS["made"] == [hook]
+    finally:
+        engine.clear_effects()
