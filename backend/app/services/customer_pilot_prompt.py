@@ -40,7 +40,7 @@ def private_base_policy(policy):
     """
     customer_only = ('TURN COMPLETION:', 'ORDER CHANGES:', 'CHECKOUT CONSENT:', 'FOLLOW-UP:',
         'REPLY RECOVERY:', 'HANDBACK:', 'INTERACTION:', 'VISUAL SALES:', 'DESIGNS:', 'TASKS:', 'LEAD JUDGMENT:',
-        'PAYMENT:', 'PAYMENT STYLE:')
+        'PAYMENT:', 'PAYMENT STYLE:', 'PAYMENT INVITATIONS:')
     return '\n'.join(line for line in policy.splitlines() if not line.startswith(customer_only)) + '\n'
 
 

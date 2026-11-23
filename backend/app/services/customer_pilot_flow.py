@@ -151,11 +151,14 @@ def latest_customer_script(turns):
 
 # Plain reasons a refused payment decision gives back to the model, keyed by the gateway's stable code.
 REFUSALS = {
-    'existing_offer_requires_decision': "Your last attempt set payment_offer again on terms that are already open as the payment question. "
-        "The customer's new message answers that open question. Decide it with payment_decision from checkout_context "
-        "(accept_offer for a yes to the question, explicit_request for a clear ask), or if it is not consent, answer in text with payment_offer=false.",
+    'existing_offer_requires_decision': "A payment invitation was already sent. Do not invite payment again just because the service, pickup or price changed. "
+        "A new customer message is not necessarily consent. Answer their actual question with payment_offer=false and payment_decision=null; "
+        "include quote and the current total, advance and balance when terms change. Do not append another QR/proceed question. "
+        "Only a genuine request for payment or acceptance of the current payment question uses payment_decision from checkout_context. "
+        "Never apply acceptance of old terms to a changed quote.",
     'no_current_disclosed_quote': "No priced quote with total and advance has been sent yet, so there is nothing to accept. "
-        "Give the price in text, set payment_offer=true with the quote and leave payment_decision null.",
+        "Give the price in text with the quote and leave payment_decision null. "
+        "If payment_invitation_context.already_invited is true, set payment_offer=false; otherwise a first payment invitation may use payment_offer=true.",
     'quote_superseded_or_wrong': "payment_decision.quote_run_id did not match checkout_context.quote.quote_run_id. Copy it exactly, or answer in text.",
     'incomplete_customer_burst': "payment_decision.message_ids must be every id in the customer's unanswered messages, no more and no fewer.",
     'quote_terms_changed': "The quote in your reply differs from the terms already sent. Keep exactly checkout_context.quote.spec, or set quote=null.",

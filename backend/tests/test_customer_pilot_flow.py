@@ -354,7 +354,7 @@ def test_every_refusal_code_the_gateway_can_give_has_a_plain_explanation():
 def test_refusal_detail_names_the_exact_reason_and_ignores_other_failures():
     feedback = {'attempt': 2, 'previous_error': 'invalid_proposal', 'validation_reason': 'checkout_existing_offer_requires_decision'}
     out = flow.refusal_detail(feedback)
-    assert 'already open' in out['refusal'] and out['validation_reason'] == feedback['validation_reason']
+    assert 'already sent' in out['refusal'] and out['validation_reason'] == feedback['validation_reason']
     assert 'refusal' not in flow.refusal_detail({**feedback, 'validation_reason': 'proposal_schema'})
     assert flow.refusal_detail(None) is None
     assert 'brand_new_code' in flow.refusal_detail({'validation_reason': 'checkout_brand_new_code'})['refusal']

@@ -8,7 +8,7 @@ from decimal import Decimal
 import re
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import String, select
 from app.models import Message, MessageType, SenderType
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
 from app.services.customer_pilot_policy import QuoteSpec, compute_quote, same_quote_spec
@@ -16,6 +16,26 @@ from app.services.customer_pilot_policy import QuoteSpec, compute_quote, same_qu
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+async def invitation_context(db, conv, session):
+    from app.services import customer_pilot as pilot
+    cutoff = pilot.context_start(await pilot.config(db), session)
+    row = (await db.execute(select(Run, Message).join(Outbound, Outbound.run_id == Run.id)
+        .join(Message, Message.whatsapp_message_id == Outbound.provider_id).where(
+            Run.session_id == session.id, Run.status == 'sent', Outbound.status == 'sent',
+            Outbound.payload['type'].astext == 'text',
+            Outbound.payload['_payment_offer'].astext == Run.id.cast(String),
+            Message.conversation_id == conv.id, Message.sender_type == SenderType.AI,
+            Message.created_at >= cutoff,
+            (Message.failed_at.is_(None) | Message.delivered_at.is_not(None) | Message.read_at.is_not(None)))
+        .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))).first()
+    if not row:
+        return {'already_invited': False}
+    invitation_run, message = row
+    return {'already_invited': True, 'message_id': str(message.id),
+        'quote_run_id': str(invitation_run.id), 'quote_spec': (invitation_run.quote or {}).get('spec'),
+        'sent_at': message.created_at.isoformat()}
 
 
 async def latest_sent_quote(db, session, before=None):

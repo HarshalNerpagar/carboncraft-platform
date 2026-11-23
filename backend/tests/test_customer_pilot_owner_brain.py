@@ -449,11 +449,11 @@ def test_cod_fee_slot_is_the_real_charge_even_while_the_stored_quote_is_advance(
 
 def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
     text = live.OWNER_POLICY
-    for fragment in ('Tap is a fact to state, not a question for everyone', 'this reply is the close: payment_offer=true with the quote',
+    for fragment in ('Tap is a fact to state, not a question for everyone', 'payment_invitation_context',
         'you chose the safe move, not the best one', 'First read what they already told you', 'AMEX look on a second card while the daily card keeps tap',
         '"Sochta hun" or "dekhta hun" with no date', 'a Nashik workshop, around three years, more than 5,000 cards', 'never hang "ji" on a sentence',
         'Reply in the language and script of their latest message; if they asked for a language, it holds until they change it.',
-        'write reply as one short line in their language', 'tell them one word gets it',
+        'write reply as one short line in their language', 'This is the first invitation only.',
         'keep payment_plan=advance unless they chose COD, and show {{quote_total}} beside {{quote_cod_total}}',
         'write the terms yourself in their language, with {{quote_total}}, {{quote_upfront}} and, when there is a balance, {{quote_balance}}',
         'TapNpay money comes after the chip check: ask for a clear chip photo with the quote, not after',
@@ -462,7 +462,7 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
         # J2 blockers 2, 4, 5 and the small items
         'Your reply goes out just before it, in their language: two short lines, the service you chose and why, and, if it fits, that they can tell you if they want our team to do it instead.',
         "repeat it only for a Classic card when they wrote in another script, such as Bengali or Urdu, and then before the line about our team doing it, never as your last line.",
-        'An ok after a price on a card they chose is a choice too: make the offer. Only an ok with nothing chosen and nothing open gets silence.',
+        'invite payment only if no invitation was sent. Only an ok with nothing chosen and nothing open gets silence.',
         'A choice means a card they have seen and said yes to. Naming a look in a first message is interest: show it, price it, say plainly it goes on their own bank card, and ask. Bring up the QR with someone new only if they asked to pay.',
         'If they reach the close without having seen a card, show up to three looks in that reply. If they ask to pay anyway, the QR still goes on its own: a direct close takes no sample with it.',
         'with no sample, resource or task beside it, and ask nothing first',
