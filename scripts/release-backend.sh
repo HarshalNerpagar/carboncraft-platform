@@ -15,11 +15,13 @@
 #   scripts/release-backend.sh <slug> [options]
 #     --services "backend scheduler queue-worker"  subset to release
 #     --skip-validate   skip the check-release-* validators (not advised)
+#     --skip-tests      skip the scripts/test.sh --changed gate (logged loudly to
+#                       output/releases/skipped-tests.log and the manifest)
 #     --allow-dirty     permit uncommitted changes under backend/
 #     --dry-run         build and validate only, do not cut over
 #     --rollback FILE   restore the digests recorded in a release manifest
 #
-# Exit codes: 0 ok · 1 preflight/usage · 2 build · 3 validation · 4 cutover
+# Exit codes: 0 ok · 1 preflight/usage · 2 build · 3 validation/tests · 4 cutover
 # =============================================================================
 set -Eeuo pipefail
 
@@ -29,15 +31,16 @@ MANIFEST_DIR="$REPO/output/releases"
 ALL_SERVICES="backend scheduler queue-worker"
 TS="$(date +%Y%m%d-%H%M%S)"
 
-SLUG=""; SERVICES="$ALL_SERVICES"; SKIP_VALIDATE=0; ALLOW_DIRTY=0; DRY_RUN=0; ROLLBACK_FILE=""
+SLUG=""; SERVICES="$ALL_SERVICES"; SKIP_VALIDATE=0; SKIP_TESTS=0; ALLOW_DIRTY=0; DRY_RUN=0; ROLLBACK_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --services)      SERVICES="$2"; shift 2 ;;
     --skip-validate) SKIP_VALIDATE=1; shift ;;
+    --skip-tests)    SKIP_TESTS=1; shift ;;
     --allow-dirty)   ALLOW_DIRTY=1; shift ;;
     --dry-run)       DRY_RUN=1; shift ;;
     --rollback)      ROLLBACK_FILE="$2"; shift 2 ;;
-    -h|--help)       sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help)       sed -n '2,25p' "$0"; exit 0 ;;
     *) if [ -z "$SLUG" ]; then SLUG="$1"; shift; else echo "unknown arg: $1" >&2; exit 1; fi ;;
   esac
 done
@@ -142,6 +145,34 @@ if [ -n "$(git status --porcelain backend/)" ]; then
   warn "backend/ is dirty; releasing the WORKING TREE, not ${GIT_SHA:0:12}"
 fi
 ok "git $GIT_BRANCH @ ${GIT_SHA:0:12}"
+
+# ================================ test gate ==================================
+# Runs the backend tests related to what changed since the live release (the
+# test.sh default base) against the tree that is about to be built. New failures,
+# i.e. anything not in backend/tests/KNOWN_FAILURES.txt, stop the release before
+# a rollback tag or image is made. test.sh never touches the production DB.
+log "TESTS  scripts/test.sh --changed (base: live release)"
+TESTS_STATUS="passed"
+if [ "$SKIP_TESTS" -eq 1 ]; then
+  TESTS_STATUS="skipped"
+  printf '\n!!! ================================================================ !!!\n' >&2
+  printf '!!!  TESTS SKIPPED (--skip-tests): %s @ %s is NOT test-gated\n' "$SLUG" "${GIT_SHA:0:12}" >&2
+  printf '!!! ================================================================ !!!\n\n' >&2
+  mkdir -p "$MANIFEST_DIR"
+  printf '%s slug=%s sha=%s user=%s tests=SKIPPED\n' "$(date -Is)" "$SLUG" "$GIT_SHA" "${SUDO_USER:-$(id -un)}" \
+    >> "$MANIFEST_DIR/skipped-tests.log"
+  warn "test gate skipped by flag (recorded in $MANIFEST_DIR/skipped-tests.log)"
+else
+  TEST_OUT="/tmp/release-tests-${TS}.out"
+  if "$REPO/scripts/test.sh" --root "$REPO" --changed >"$TEST_OUT" 2>&1; then
+    ok "test gate passed ($(grep -m1 -E '^selected [0-9]+ test file' "$TEST_OUT" || echo 'no related tests'); full output $TEST_OUT)"
+  else
+    rc=$?
+    tail -30 "$TEST_OUT" >&2
+    [ "$rc" -eq 1 ] && die "test gate: NEW test failures (see $TEST_OUT); fix them, or add to KNOWN_FAILURES.txt with a reason" 3
+    die "test gate could not run (test.sh exit $rc, see $TEST_OUT); fix the runner or pass --skip-tests" 3
+  fi
+fi
 
 declare -A BEFORE
 for svc in $SERVICES; do
@@ -304,15 +335,15 @@ fi
 
 # ================================== manifest =================================
 rm -f "$REPO/docker-compose.release.yml"
-python3 - "$MANIFEST" "$SLUG" "$GIT_SHA" "$GIT_BRANCH" "$SERVICES" "$BEFORE_JSON" <<'PY'
+python3 - "$MANIFEST" "$SLUG" "$GIT_SHA" "$GIT_BRANCH" "$SERVICES" "$BEFORE_JSON" "$TESTS_STATUS" <<'PY'
 import json, sys, datetime, subprocess
-manifest, slug, sha, branch, services, before_json = sys.argv[1:7]
+manifest, slug, sha, branch, services, before_json, tests = sys.argv[1:8]
 svcs = services.split()
 cmap = {'backend':'carboncraft_backend','scheduler':'carboncraft_scheduler','queue-worker':'carboncraft_queue_worker'}
 def dig(c): return subprocess.check_output(['docker','inspect',c,'--format','{{.Image}}'],text=True).strip()
 json.dump({'slug': slug,
            'released_at': datetime.datetime.now().isoformat(timespec='seconds'),
-           'git_sha': sha, 'git_branch': branch, 'services': svcs,
+           'git_sha': sha, 'git_branch': branch, 'services': svcs, 'tests': tests,
            'before': json.load(open(before_json)),
            'after': {s: dig(cmap[s]) for s in svcs}},
           open(manifest, 'w'), indent=2)

@@ -4,13 +4,14 @@ import asyncio
 import logging
 import sys
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator, Optional
 from uuid import uuid4
 
 import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
+from sqlalchemy import delete, select
 
 from app.config import settings
 from app.health.docker_health import DockerHealthChecker, ContainerState
@@ -493,6 +494,41 @@ async def store_metric(
         logger.debug("Failed to store metric", error=str(e))
 
 
+METRICS_PRUNE_BATCH = 20000
+
+
+async def prune_old_metrics() -> None:
+    """Apply metrics_retention_days to watchdog_health_metrics (scheduled daily).
+
+    ~27k rows a day accrue; without this the table grew to 9.6M rows (71% of the
+    database). Small batches, each its own transaction, keep locks and WAL short.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.metrics_retention_days)
+    oldest = (
+        select(HealthMetric.id)
+        .where(HealthMetric.recorded_at < cutoff)
+        .order_by(HealthMetric.recorded_at)
+        .limit(METRICS_PRUNE_BATCH)
+    )
+    total = 0
+    try:
+        while True:
+            async with get_db() as db:
+                result = await db.execute(
+                    delete(HealthMetric)
+                    .where(HealthMetric.id.in_(oldest.scalar_subquery()))
+                    .execution_options(synchronize_session=False)
+                )
+            total += result.rowcount or 0
+            if (result.rowcount or 0) < METRICS_PRUNE_BATCH:
+                break
+            await asyncio.sleep(0.5)
+        logger.info("Pruned old health metrics", deleted=total,
+                    retention_days=settings.metrics_retention_days)
+    except Exception as e:
+        logger.warning("Metrics retention prune failed", deleted=total, error=str(e))
+
+
 async def store_healing_attempt(issue: Issue, result) -> None:
     """Store a healing attempt in the database."""
     try:
@@ -541,6 +577,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         id="health_checks",
         replace_existing=True,
         max_instances=1,  # Prevent overlapping checks
+    )
+    # Daily retention at 21:15 UTC (02:45 IST), clear of the backup cron times.
+    scheduler.add_job(
+        prune_old_metrics,
+        "cron",
+        hour=21,
+        minute=15,
+        timezone="UTC",
+        id="metrics_retention",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
     )
     scheduler.start()
     logger.info("Scheduler started", interval=settings.check_interval_seconds)
