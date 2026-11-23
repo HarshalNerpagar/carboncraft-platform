@@ -41,17 +41,22 @@ async def test_existing_human_chat_remains_human(pilot):
     assert not pilot.sent
 
 
-async def test_runtime_exhaustion_routes_new_message_to_staff(pilot):
+async def test_runtime_exhaustion_holds_the_new_message_for_mira_with_one_alert(pilot):
+    # Since 2026-11-23 a usage limit no longer pauses each chat with its own staff task: the turn waits in the
+    # queue, one outage alert exists, and Mira answers when the account is ready again.
     production(pilot)
     pilot.cfg['runtime_health']={'state':'usage_limit','cooldown_until':int((live.now()+timedelta(hours=2)).timestamp())}
     cid=await pilot.conversation();await pilot.incoming(cid)
     assert await pilot.claim() is None
     async with async_session_maker() as db:
         session=await db.scalar(select(Session).where(Session.conversation_id==cid))
-        conv=await db.get(Conversation,cid)
-        assert session.owner=='human' and conv.needs_attention
-        assert await db.scalar(select(Task.id).where(Task.session_id==session.id))
+        assert (session.owner,session.status)==('pilot','active')
+        assert await db.scalar(select(Run.status).where(Run.session_id==session.id))=='queued'
+        assert await db.scalar(select(Task.id).where(Task.title=='Mira is out of capacity: replies are queued',
+            Task.status.in_(['open','in_progress'])))
     assert not pilot.sent
+    pilot.cfg['runtime_health']={'state':'ready','updated_at':live.now().isoformat()}
+    assert await pilot.claim()
 
 
 async def schedule(pilot):

@@ -1,5 +1,8 @@
 """Reviewed collaboration does not imply human takeover of quota fallback.
 
+Since 2026-11-23 a usage limit never routes a chat to the old flow; the legacy guards below still protect menu-bot
+replies that were queued for chats parked before then.
+
 Real PostgreSQL ownership transitions; all customer/provider sends are mocked.
 """
 from uuid import UUID, uuid4
@@ -8,8 +11,8 @@ import pytest
 from sqlalchemy import select
 
 from app.core.database import async_session_maker
-from app.models import Brand, Channel, Conversation, Customer, Message
-from app.models.customer_pilot import PilotSession as Session
+from app.models import Brand, Channel, Conversation, Customer, Message, MessageType, SenderType
+from app.models.customer_pilot import PilotRun as Run, PilotSession as Session
 from app.models.qualification import QualificationSession as Legacy, QualificationOutbox as Outbox
 from app.services import customer_pilot as pilot_service, customer_pilot_collaboration as staff
 from app.services import customer_pilot_fallback as fallback, qualification_live as flow
@@ -59,6 +62,25 @@ async def routed_inbound(pilot, cid, text='What is the price?'):
         return lid
 
 
+async def parked_inbound(pilot, cid, text='What is the price?'):
+    """A menu-bot turn queued, before this release, for a chat the old quota fallback parked."""
+    async with async_session_maker() as db:
+        conv = await db.get(Conversation, cid)
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        legacy = await db.scalar(select(Legacy).where(Legacy.conversation_id == cid))
+        legacy.status = 'active'
+        legacy.state = {**legacy.state, 'owner': 'bot', 'suppression': False, 'handoff_reason': None, '_pilot_quota_fallback': True}
+        session.status, session.owner, session.last_error = 'fallback', 'legacy', 'subscription_usage_fallback'
+        message = Message(id=uuid4(), conversation_id=cid, sender_type=SenderType.CUSTOMER, message_type=MessageType.TEXT,
+            content=text, created_at=pilot_service.now(), whatsapp_message_id='in.synthetic.' + uuid4().hex)
+        db.add(message)
+        await db.flush()
+        lid = await flow.record_inbound(db, conv, await db.get(Channel, conv.channel_id),
+            await db.get(Brand, conv.brand_id), await db.get(Customer, conv.customer_id), message)
+        await db.commit()
+        return lid
+
+
 async def claim_legacy(cid):
     async with async_session_maker() as db:
         conv, legacy = await flow.locked_session(db, cid)
@@ -71,16 +93,27 @@ async def claim_legacy(cid):
 
 
 @pytest.mark.parametrize('owner', ['pilot', 'legacy'])
-async def test_reviewed_reply_preserves_fallback_activation_reduction_and_send(pilot, monkeypatch, owner):
+async def test_a_usage_limit_keeps_a_reviewed_chat_with_mira_and_never_routes_it_to_the_old_flow(pilot, monkeypatch, owner):
     cid, _ = await reviewed_reply(pilot, monkeypatch, owner=owner)
     exhausted(pilot)
-    assert await routed_inbound(pilot, cid)
+    assert await routed_inbound(pilot, cid) is None  # the pilot handled it: no legacy route
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        assert (session.owner, session.status) == ('pilot', 'active')
+        assert await db.scalar(select(Run.id).where(Run.session_id == session.id, Run.status == 'queued'))
+        legacy = await db.scalar(select(Legacy).where(Legacy.conversation_id == cid))
+        assert not legacy or not await db.scalar(select(Outbox.id).where(Outbox.session_id == legacy.id, Outbox.status == 'pending'))
+    assert len(pilot.sent) == 1
+
+
+async def test_a_menu_bot_reply_queued_before_the_release_can_still_send_for_its_parked_chat(pilot, monkeypatch):
+    cid, _ = await reviewed_reply(pilot, monkeypatch)
+    exhausted(pilot)
+    assert await parked_inbound(pilot, cid)
     lid, oid = await claim_legacy(cid)
     assert await flow._send_one(lid, oid)
     assert len(pilot.sent) == 2
     async with async_session_maker() as db:
-        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
-        assert (session.owner, session.status) == ('legacy', 'fallback')
         assert (await db.get(Outbox, oid)).status == 'sent'
 
 
@@ -99,7 +132,7 @@ async def test_reviewed_reply_allows_recovery_on_fresh_customer_message(pilot, m
 async def test_explicit_control_after_claim_prevents_legacy_provider_send(pilot, monkeypatch, blocker):
     cid, actor = await reviewed_reply(pilot, monkeypatch)
     exhausted(pilot)
-    assert await routed_inbound(pilot, cid)
+    assert await parked_inbound(pilot, cid)
     lid, oid = await claim_legacy(cid)
     if blocker == 'stop':
         await pilot.incoming(cid, 'STOP')
@@ -123,7 +156,7 @@ async def test_explicit_control_after_claim_prevents_legacy_provider_send(pilot,
 async def test_non_cutover_legacy_retains_historical_reply_timestamp_guard(pilot, monkeypatch):
     cid, _ = await reviewed_reply(pilot, monkeypatch)
     exhausted(pilot)
-    assert await routed_inbound(pilot, cid)
+    assert await parked_inbound(pilot, cid)
     pilot.cfg['mode'] = 'simulation'  # No explicit production cutover authority.
     async with async_session_maker() as db:
         conv, legacy = await flow.locked_session(db, cid)

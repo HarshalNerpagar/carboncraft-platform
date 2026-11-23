@@ -86,7 +86,7 @@ def safe_metrics(value):
         if type(v) is int and 0 <= v < 1_000_000_000:
             result[key] = v
     for key, choices in {"last_event": {"thread.started", "turn.started", "turn.completed", "turn.failed", "item.started", "item.completed", "error"},
-                         "failure_category": {"usage_limit", "authentication", "connection"}}.items():
+                         "failure_category": {"usage_limit", "rate_limited", "authentication", "connection"}}.items():
         if isinstance((value or {}).get(key), str) and value[key] in choices:
             result[key] = value[key]
     return result
@@ -187,7 +187,7 @@ class Quota(BaseModel):
 
 class RuntimeHealth(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    state: Literal["ready", "usage_limit", "authentication", "bridge_unavailable"]
+    state: Literal["ready", "usage_limit", "rate_limited", "authentication", "bridge_unavailable"]
     cooldown_until: int | None = Field(default=None, ge=0)
     quota: Quota | None = None
 
@@ -196,8 +196,7 @@ class RuntimeHealth(BaseModel):
 async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
     from sqlalchemy import select
     from app.models import SystemSettings
-    from app.models.customer_pilot import PilotSession as Session, PilotRun as Run, PilotTask as Task
-    from uuid import uuid4
+    from app.models.customer_pilot import PilotRun as Run
     settings = await db.scalar(select(SystemSettings).where(SystemSettings.id == 1).with_for_update())
     cfg = dict(settings.customer_pilot or {})
     health = body.model_dump(exclude_none=True)
@@ -209,37 +208,25 @@ async def runtime_health(body: RuntimeHealth, db=Depends(worker_db)):
     if body.quota:
         from app.services.customer_pilot_usage import record_quota
         await record_quota(db, body.quota.model_dump(exclude_none=True))
+    if body.state == "ready":
+        # Queued turns resume through the normal claim path; the one outage alert is done.
+        from app.services.customer_pilot_recovery import resolve_capacity_alerts
+        await resolve_capacity_alerts(db)
     await db.commit()
-    from app.services.customer_pilot_fallback import quota_fallback, activate
-    if quota_fallback(cfg):
-        # Switch only AI-owned sales conversations. The helper preserves staff,
-        # commercial state and uncertain sends and replays a genuine unanswered
-        # inbound at most once through the old flow's durable deduplication.
-        ids = (await db.scalars(select(Session.id).where(Session.owner == "pilot",
-            Session.status == "active").order_by(Session.updated_at).limit(500))).all()
-        legacy_ids = []
-        for sid in ids:
-            await db.commit()
-            conv, session = await pilot.lock_session(db, sid)
-            if session.owner != "pilot" or session.status != "active":
-                continue
-            legacy_id = await activate(db, cfg, conv, session)
-            if legacy_id:
-                legacy_ids.append(legacy_id)
-        await db.commit()
-        from app.services.qualification_live import enqueue_session
-        for legacy_id in legacy_ids:
-            await enqueue_session(legacy_id)
-    elif pilot.runtime_blocked(cfg):
-        # Account limits are operational failures, not a reason to silently leave
-        # queued customer messages unanswered. Retire queued work into staff tasks.
-        # A short sign-in cooldown is waited out: customer turns stay queued until they are 15 minutes old.
+    # A usage limit never moves chats anywhere: claims stop, turns wait in the queue, and one team alert exists
+    # (customer_pilot_recovery.capacity_alert). The 500-chat sweep to the old menu bot is gone (2026-11-23 false flip).
+    if pilot.runtime_blocked(cfg) and body.state == "authentication":
+        # A sign-in failure is not waited out forever: once a queued turn is 15 minutes old it becomes a staff task.
+        # Rows another request holds are skipped, never waited on; the next report (30 s) picks them up.
         waiting = pilot.short_auth_wait(cfg)
         rows = (await db.execute(select(Run.session_id, Run.id).where(Run.status == "queued")
             .order_by(Run.created_at).limit(100))).all()
         for sid, rid in rows:
             await db.commit()
-            conv, session = await pilot.lock_session(db, sid)
+            locked = await pilot.try_lock_session(db, sid)
+            if not locked:
+                continue
+            conv, session = locked
             run = await db.get(Run, rid, populate_existing=True)
             if run.status != "queued" or not await pilot.scoped(db, cfg, conv):
                 continue

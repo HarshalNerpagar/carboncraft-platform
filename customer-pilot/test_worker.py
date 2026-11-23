@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
+import runtime_health
 import worker
 
 
@@ -277,9 +278,11 @@ class WorkerTests(unittest.TestCase):
                 "refresh token was already used", "Not logged in", "please sign in again"):
             self.assertEqual(self.failure_category(text), "authentication", text)
         self.assertEqual(self.failure_category("", {"type": "turn.failed", "error": {"message": "unexpected status 401"}}), "authentication")
-        for text in ("HTTP 429", "status code: 429", "http/2 429", "rate limit reached", "usage_limit_reached",
-                "You have hit your usage limit", "Too Many Requests"):
-            self.assertEqual(self.failure_category(text), "usage_limit", text)
+        for text in ("HTTP 429", "status code: 429", "http/2 429", "rate limit reached", "Too Many Requests",
+                '{"type":"error","code":"rate_limit_exceeded"}'):
+            self.assertEqual(self.failure_category(text), "rate_limited", text)  # a throttle, never an outage by itself
+        for text in ("usage_limit_reached", "You have hit your usage limit", "HTTP 429 usage limit reached, resets in 3 days"):
+            self.assertEqual(self.failure_category(text), "usage_limit", text)  # still only a suspicion until the account agrees
         self.assertEqual(self.failure_category("stream disconnected before completion"), "connection")
 
     def run_failed_job(self, circuit, error, read):
@@ -312,14 +315,87 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(circuit.ready())
             self.assertEqual(circuit.update()["state"], "authentication")
 
-    def test_only_an_auth_failure_reads_the_account(self):
+    def test_only_auth_and_limit_failures_read_the_account(self):
         circuit = worker.Circuit(self.home)
         read = Mock(return_value={"plan_type": "pro"})
         self.assertEqual(self.run_failed_job(circuit, "model_timeout", read), ("model_timeout",) * 2)
         read.assert_not_called()
-        self.assertEqual(self.run_failed_job(circuit, "model_usage_limit", read)[1], "model_usage_limit")
-        read.assert_not_called()
-        self.assertFalse(circuit.ready())  # a real usage limit still stops everything, as before
+        self.assertTrue(circuit.ready())
+
+    def quota(self, used, resets_at=None):
+        return {"primary": {"used_percent": used, "window_minutes": 10080,
+                            "resets_at": resets_at or int(worker.time.time()) + 3 * 86400}}
+
+    def test_a_429_while_the_account_reads_86_percent_is_a_throttle_not_an_outage(self):
+        # 2026-11-23 13:23: one 429 at 86% tripped usage_limit and moved 1,082 chats to the old bot.
+        for error in ("model_rate_limited", "model_usage_limit"):
+            circuit = worker.Circuit(tempfile.mkdtemp(dir=self.home))
+            read = Mock(return_value=self.quota(86))
+            raised, reported = self.run_failed_job(circuit, error, read)
+            read.assert_called_once()
+            self.assertEqual((raised, reported), ("model_rate_limited",) * 2)
+            state = circuit.update()
+            self.assertEqual(state["state"], "rate_limited")
+            self.assertLessEqual(state["cooldown_until"] - int(worker.time.time()), runtime_health.RATE_LIMIT_COOLDOWN)
+            self.assertFalse(circuit.ready())  # claims pause for about a minute, then resume by themselves
+            with patch.object(runtime_health.time, "time", return_value=worker.time.time() + 61):
+                self.assertTrue(circuit.ready())
+
+    def test_a_limit_error_with_the_account_at_its_limit_trips_until_the_reset(self):
+        circuit = worker.Circuit(self.home)
+        reset = int(worker.time.time()) + 2 * 86400
+        bridge = Mock()
+        bridge.post.side_effect = [{"job": self.job}, {}, {}]
+        with patch.object(worker, "infer", side_effect=worker.WorkerError("model_rate_limited")), \
+                patch.object(worker, "read_quota", Mock(return_value=self.quota(99.4, reset))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(worker.WorkerError, "^model_usage_limit$"):
+                worker.process_one(self.config, bridge, circuit)
+        self.assertEqual(bridge.post.call_args_list[1].args[1]["error_code"], "model_usage_limit")
+        path, payload = bridge.post.call_args_list[2].args
+        self.assertEqual((path, payload["state"], payload["cooldown_until"]), ("/runtime-health", "usage_limit", reset))
+        # A later read after the window reset clears it; the clock alone never does.
+        circuit.update(quota=self.quota(3, reset + 7 * 86400))
+        self.assertTrue(circuit.ready())
+
+    def test_repeated_limit_errors_over_two_minutes_trip_even_without_an_account_read(self):
+        circuit = worker.Circuit(self.home)
+        start = int(worker.time.time())
+        outcomes = []
+        with patch.object(worker, "read_quota", Mock(side_effect=ValueError("quota_read_timeout"))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for offset in (0, 10, 65, 130):  # the 10 s one is a parallel slot: it counts once with the first
+                with patch.object(runtime_health.time, "time", return_value=start + offset):
+                    outcomes.append(worker.limit_outcome(self.config, circuit))
+        self.assertEqual(outcomes, ["model_rate_limited"] * 3 + ["model_usage_limit"])
+        with patch.object(runtime_health.time, "time", return_value=start + 131):
+            self.assertEqual(circuit.update()["cooldown_until"], start + 130 + 300)
+
+    def test_a_completed_inference_resets_the_run_of_limit_errors(self):
+        circuit = worker.Circuit(self.home)
+        start = int(worker.time.time())
+        with patch.object(worker, "read_quota", Mock(side_effect=ValueError("quota_read_timeout"))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for offset in (0, 65):
+                with patch.object(runtime_health.time, "time", return_value=start + offset):
+                    worker.limit_outcome(self.config, circuit)
+            with patch.object(runtime_health.time, "time", return_value=start + 126):
+                circuit.update(success=True)
+            with patch.object(runtime_health.time, "time", return_value=start + 130):
+                self.assertEqual(worker.limit_outcome(self.config, circuit), "model_rate_limited")
+
+    def test_the_worker_loop_does_not_count_a_limit_error_twice(self):
+        circuit, stop = Mock(), Mock()
+        circuit.ready.return_value = True
+        stop.is_set.side_effect = [False, True]
+        config = Mock(poll_seconds=3)
+        for code, fed in (("model_rate_limited", False), ("model_usage_limit", False), ("model_timeout", True)):
+            circuit.update.reset_mock()
+            stop.is_set.side_effect = [False, True]
+            with patch.object(worker, "Bridge"), patch.object(worker, "process_one", side_effect=worker.WorkerError(code)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                worker.worker_loop(config, circuit, stop)
+            self.assertEqual(circuit.update.called, fed, code)
 
     def test_the_account_read_holds_no_circuit_lock_and_leaves_other_threads_running(self):
         circuit = worker.Circuit(self.home)

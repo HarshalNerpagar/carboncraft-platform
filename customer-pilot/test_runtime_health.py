@@ -28,13 +28,15 @@ class RuntimeHealthTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(health.time, "time", return_value=1000):
             first, second = health.Circuit(directory), health.Circuit(directory)
             self.assertTrue(first.ready())
-            first.update(error="model_usage_limit")
+            # A limit error the account confirms (99% or more) trips every worker sharing the file.
+            first.update(quota={"primary": {"used_percent": 99.5, "window_minutes": 10080, "resets_at": 1200}},
+                error="model_usage_limit")
             self.assertFalse(second.ready())
             second.update(error="bridge_request_failed")
             self.assertEqual(first.update()["state"], "usage_limit")
             with patch.object(health.time, "time", return_value=1301):
                 self.assertFalse(second.ready())
-                second.update(quota={"primary": {"used_percent": 50, "window_minutes": 5, "resets_at": 1600}})
+                second.update(quota={"primary": {"used_percent": 50, "window_minutes": 10080, "resets_at": 99000}})
                 self.assertTrue(second.ready())
             self.assertEqual((Path(directory)/"subscription-health.json").stat().st_mode & 0o777, 0o600)
 
@@ -49,6 +51,34 @@ class RuntimeHealthTests(unittest.TestCase):
                 self.assertFalse(circuit.ready())
                 circuit.update(quota={"primary": {"used_percent": 0, "window_minutes": 5, "resets_at": 9300}})
                 self.assertTrue(circuit.ready())
+
+    def test_unconfirmed_limit_error_is_a_short_throttle_not_usage_limit(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(health.time, "time", return_value=1000):
+            circuit = health.Circuit(directory)
+            circuit.update(quota={"primary": {"used_percent": 86, "window_minutes": 10080, "resets_at": 9000}})
+            result = circuit.update(error="model_usage_limit")
+            self.assertEqual((result["state"], result["cooldown_until"]), ("rate_limited", 1060))
+            with patch.object(health.time, "time", return_value=1061):
+                self.assertTrue(circuit.ready())
+
+    def test_stale_account_read_cannot_confirm_a_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            circuit = health.Circuit(directory)
+            with patch.object(health.time, "time", return_value=1000):
+                circuit.update(quota={"primary": {"used_percent": 99.9, "window_minutes": 10080, "resets_at": 90000}})
+            with patch.object(health.time, "time", return_value=1000 + health.QUOTA_FRESH_SECONDS + 1):
+                self.assertEqual(circuit.update(error="model_rate_limited")["state"], "rate_limited")
+            with patch.object(health.time, "time", return_value=1000 + 60):
+                self.assertEqual(circuit.update(error="model_rate_limited")["state"], "usage_limit")
+
+    def test_design_worker_limit_codes_count_as_suspects_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            circuit = health.Circuit(directory)
+            for at, code in ((1000, "design_usage_limit"), (1015, "design_usage_limit"), (1065, "design_rate_limited")):
+                with patch.object(health.time, "time", return_value=at):
+                    self.assertEqual(circuit.update(error=code)["state"], "rate_limited")
+            with patch.object(health.time, "time", return_value=1125):
+                self.assertEqual(circuit.update(error="design_rate_limited")["state"], "usage_limit")
 
     def test_auth_failure_cools_down_without_paid_fallback(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(health.time, "time", return_value=1000):

@@ -80,12 +80,31 @@ def read_quota(config, timeout=20):
             process.wait()
 
 
+# A limit error is evidence of exhaustion only when the account agrees. A 429 or a "rate limit"
+# string with the window below this is a throttle: claims pause briefly and the turn is retried.
+CONFIRMED_PERCENT = 99
+QUOTA_FRESH_SECONDS = 600       # a stored account read this recent can confirm a limit error
+RATE_LIMIT_COOLDOWN = 60        # claims pause this long after an unconfirmed limit error
+SUSPECT_TRIP_COUNT = 3          # this many distinct unconfirmed limit errors in a row ...
+SUSPECT_TRIP_SPAN = 120         # ... spread over at least this many seconds also trip the circuit
+SUSPECT_WINDOW = 600            # older suspects are forgotten
+SUSPECT_SPACING = 30            # errors closer than this (parallel slots, a re-fed error) count once
+
+
+def limit_error(error):
+    return "usage_limit" in error or "rate_limited" in error or error == "model_limit_suspect"
+
+
+def windows(quota):
+    return [w for name in ("primary", "secondary") if isinstance(w := (quota or {}).get(name), dict)]
+
+
 class Circuit:
     """Private locked state shared by chat threads and the separate image service."""
     def __init__(self, home):
         self.path = Path(home) / "subscription-health.json"
 
-    def update(self, *, quota=None, error=None):
+    def update(self, *, quota=None, error=None, success=False):
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "r+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
@@ -96,25 +115,25 @@ class Circuit:
             current = int(time.time())
             if (value.get("cooldown_until") or 0) <= current and value.get("state") != "usage_limit":
                 value.update(state="ready", cooldown_until=None)
+            if success:
+                # A completed inference proves the account serves: limit errors are no longer consecutive.
+                value.pop("limit_suspects", None)
             if quota is not None:
-                previously_exhausted = any(w.get("used_percent", 0) >= 100
-                    for name in ("primary", "secondary") if (w := value.get("quota", {}).get(name)))
+                previously_exhausted = any(w.get("used_percent", 0) >= CONFIRMED_PERCENT for w in windows(value.get("quota")))
                 value.update(quota=quota, checked_at=current)
                 exhausted = [w["resets_at"] for name in ("primary", "secondary")
                     if (w := quota.get(name)) and w["used_percent"] >= 100 and w["resets_at"] > current]
                 if exhausted:
                     value.update(state="usage_limit", cooldown_until=max(exhausted))
-                elif (value.get("state") == "usage_limit" and any(name in quota for name in ("primary", "secondary"))
-                    and all(w["used_percent"] < 100 for name in ("primary", "secondary") if (w := quota.get(name)))
+                elif (value.get("state") == "usage_limit" and windows(quota)
+                    and all(w["used_percent"] < CONFIRMED_PERCENT for w in windows(quota))
                     and (previously_exhausted or (value.get("cooldown_until") or 0) <= current)):
                     # Only a fresh account read can confirm recovery. A clock
                     # passing the expected reset is not evidence of quota access.
                     value.update(state="ready", cooldown_until=None)
             if error:
-                if "usage_limit" in error:
-                    reset = max([current+300] + [w["resets_at"] for name in ("primary", "secondary")
-                        if (w := value.get("quota", {}).get(name)) and w["used_percent"] >= 100])
-                    value.update(state="usage_limit", cooldown_until=reset)
+                if limit_error(error):
+                    self._limit_error(value, current)
                 elif "authentication" in error or error.startswith("subscription_auth") or error.startswith("secret_"):
                     value.update(state="authentication", cooldown_until=current+300)
                 elif error.startswith("bridge_") and value.get("state") == "ready":
@@ -124,6 +143,29 @@ class Circuit:
             handle.truncate()
             handle.flush()
             return value
+
+    @staticmethod
+    def _limit_error(value, current):
+        """Trip usage_limit only on evidence: a recent account read at the limit, or a run of limit errors.
+
+        One 429 or "rate limit" string at 86% once moved 1,082 chats to the old bot (2026-11-23). Anything short of
+        evidence is a throttle: a 60 s claim pause, never an outage. Mirrors the auth path's account re-read.
+        """
+        suspects = sorted(t for t in value.get("limit_suspects", []) if type(t) is int and current - SUSPECT_WINDOW < t <= current)
+        if not suspects or current - suspects[-1] >= SUSPECT_SPACING:
+            suspects.append(current)
+        full = [w for w in windows(value.get("quota")) if w["used_percent"] >= CONFIRMED_PERCENT]
+        fresh = current - (value.get("checked_at") or 0) <= QUOTA_FRESH_SECONDS
+        if (full and fresh) or (len(suspects) >= SUSPECT_TRIP_COUNT and suspects[-1] - suspects[0] >= SUSPECT_TRIP_SPAN):
+            reset = max([current+300] + [w["resets_at"] for w in full])
+            if value.get("state") == "usage_limit":
+                reset = max(reset, value.get("cooldown_until") or 0)
+            value.update(state="usage_limit", cooldown_until=reset, limit_suspects=[])
+        elif value.get("state") in {"ready", "rate_limited", "bridge_unavailable"}:
+            value.update(state="rate_limited", limit_suspects=suspects,
+                cooldown_until=max(current+RATE_LIMIT_COOLDOWN, value.get("cooldown_until") or 0))
+        else:
+            value["limit_suspects"] = suspects
 
     def ready(self):
         return self.update().get("state") == "ready"
