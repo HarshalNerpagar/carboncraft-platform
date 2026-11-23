@@ -1,19 +1,43 @@
-"""Chats an earlier quota fallback parked with the old flow (legacy owner), and their return to Mira.
+"""Quota fallback: during a CONFIRMED usage limit, chats go to the old WhatsApp flow; they return to Mira after.
 
-Since 2026-11-23 nothing parks a chat here any more: an account limit holds Mira's turns in her queue
-(customer_pilot_recovery.hold_for_capacity) and the old menu bot never answers for her. What remains brings the
-parked chats back and keeps a person's ownership intact.
+Founder ruling 2026-11-23: "whenever the quota hits, we redirect to our WhatsApp messages flow". Confirmed means the
+worker circuit is in usage_limit, which since the runtime guard needs an account read at 99%+ or 3 limit errors over
+2+ minutes; a 429 or rate limit (state rate_limited) never parks a chat. Gated by customer_pilot.quota_fallback_enabled
+(absent = on); off, a usage limit holds Mira's turns in her queue instead (customer_pilot_recovery.hold_for_capacity).
+
+Unlike the pre-council version, the fleet move is not done inside /runtime-health: sweep_quota_fallback runs from a
+queue-worker cron in small batches, skips locked rows, moves only chats with an unanswered customer message under
+23 hours old, and never touches a chat a person owns or one that would need staff review. sweep_fallback brings parked
+chats back as soon as the worker reports ready again.
 """
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, update
+import structlog
+from sqlalchemy import func, or_, select, update
 
-from app.models import Conversation, Message, SenderType
+from app.models import Brand, Channel, Conversation, Customer, Message, SenderType
 from app.models.conversation import ConversationStatus
-from app.models.customer_pilot import PilotRun as Run, PilotSession as Session, PilotTask as Task
-from app.models.qualification import QualificationSession as Legacy, QualificationOutbox as LegacyOutbound
+from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound, PilotSession as Session, PilotTask as Task, PilotDesignJob as Design
+from app.models.qualification import QualificationSession as Legacy, QualificationOutbox as LegacyOutbound, QualificationEvent as LegacyEvent
 from app.services import customer_pilot as pilot
+
+logger = structlog.get_logger(__name__)
+QUOTA_SWEEP_BATCH = 25      # chats moved per tick (every 15 s): the old sweep did 500 inside one request
+QUOTA_SWEEP_SCAN = 200      # candidates looked at per tick
+
+
+def quota_fallback(cfg):
+    # A stale quota signal never silently restores AI ownership merely because
+    # its predicted reset time passed. A fresh ready heartbeat is required.
+    return bool(cfg.get("quota_fallback_enabled", True) is True and cfg.get("mode") == "production"
+        and cfg.get("production_enabled") is True
+        and (cfg.get("runtime_health") or {}).get("state") == "usage_limit")
+
+
+def replay_enabled(cfg):
+    """Parked chats return to Mira by themselves once she is ready (absent = on)."""
+    return cfg.get("fallback_replay_enabled", True) is True
 
 
 def fresh_ready(cfg):
@@ -80,6 +104,87 @@ async def staff_review(db, conv, session, message, reason):
     from app.services.customer_pilot_tasks import record_task
     await record_task(db, session, run, kind="other", title="Customer needs help during the usage limit",
         summary="The existing flow was not restarted because " + reason + ". Please answer the latest customer message.")
+
+
+async def activate(db, cfg, conv, session, message=None, *, replay=True, staff_review_allowed=True):
+    """Return a legacy session ID when safe, otherwise preserve human control.
+
+    The background sweep passes staff_review_allowed=False: a chat that would need staff review (a person owns it, a
+    payment, order, promised preview or uncertain send) is left exactly as it is, with Mira, rather than opening a task
+    for every such chat (the old sweep's junk tasks). A customer who writes during the outage still gets the review.
+
+    Caller holds Conversation -> PilotSession locks and owns commit/enqueue.
+    No message is fabricated; provider windows are never extended.
+    """
+    from app.services import qualification_live as flow
+    from app.services.qualification_flow import initial_state
+    from app.services.customer_pilot_payments import payment_context
+    if not quota_fallback(cfg) or not await pilot.scoped(db, cfg, conv):
+        return None
+
+    async def review(reason):
+        if staff_review_allowed:
+            await staff_review(db, conv, session, message, reason)
+
+    if session.owner not in {"pilot", "legacy"} or session.status not in {"active", "fallback"}:
+        return None
+    legacy = await db.scalar(select(Legacy).where(Legacy.conversation_id == conv.id).with_for_update())
+    message = message or await latest_unanswered(db, conv)
+    # This is an established, explicitly scoped pilot/fallback session. Reviewed
+    # staff sends also set last_agent_reply_at while retaining its owner; direct
+    # human replies transfer ownership before sending and are rejected above.
+    from app.services.customer_pilot_handback import enabled as handback_enabled
+    if ((conv.assigned_to_id and not handback_enabled(cfg))
+        or conv.status == ConversationStatus.CLOSED or legacy_human(legacy)):
+        await review("this conversation belongs to staff or was stopped")
+        return None
+    if await payment_context(db, conv):
+        if message:
+            await review("there is an existing payment or order")
+        return None
+    if await db.scalar(select(Design.id).where(Design.session_id == session.id,
+        Design.status.in_(["queued", "running", "ready", "sending"])).limit(1)):
+        if message:
+            await review("a promised design preview needs review")
+        return None
+    uncertain = await db.scalar(select(Outbound.id).join(Run, Run.id == Outbound.run_id).where(
+        Run.session_id == session.id, Outbound.status.in_(["attempting", "unknown"])).limit(1))
+    legacy_uncertain = legacy and await db.scalar(select(LegacyOutbound.id).where(
+        LegacyOutbound.session_id == legacy.id, LegacyOutbound.status.in_(["attempting", "unknown"])).limit(1))
+    if uncertain or legacy_uncertain:
+        await review("an earlier message has an uncertain delivery result")
+        return None
+    flow_cfg = await flow.live_config(db)
+    if flow_cfg.get("enabled") is not True or flow_cfg.get("channel_id") != str(conv.channel_id):
+        await review("the existing flow is unavailable for this channel")
+        return None
+    first = session.owner != "legacy"
+    if first:
+        await pilot.cancel_pending(db, session, "subscription_usage_fallback")
+    if not legacy:
+        legacy = Legacy(id=uuid4(), conversation_id=conv.id, brand_id=conv.brand_id,
+            channel_id=conv.channel_id, flow_version=flow.VERSION, status="active",
+            state=initial_state(uuid4().hex[:12], welcome_version="video-faq-v3"))
+        db.add(legacy)
+        await db.flush()
+        flow.evidence(db, legacy, "enrolled", flow_version=flow.VERSION, reason="subscription_usage_fallback")
+    elif first:
+        await db.execute(update(LegacyOutbound).where(LegacyOutbound.session_id == legacy.id,
+            LegacyOutbound.status == "pending").values(status="cancelled"))
+        pending = (await db.scalars(select(LegacyEvent).where(LegacyEvent.session_id == legacy.id,
+            LegacyEvent.kind == "inbound", LegacyEvent.details["processed"].as_boolean() == False))).all()
+        for event in pending:
+            event.details = {**event.details, "processed": True, "suppressed": "subscription_usage_fallback"}
+    legacy.status = "active"
+    legacy.state = {**legacy.state, "owner": "bot", "suppression": False,
+        "handoff_reason": None, "_pilot_quota_fallback": True}
+    session.status, session.owner, session.last_error = "fallback", "legacy", "subscription_usage_fallback"
+    await db.flush()
+    if replay and message and session.last_inbound_at and session.last_inbound_at > pilot.now() - timedelta(hours=23):
+        await flow.record_inbound(db, conv, await db.get(Channel, conv.channel_id),
+            await db.get(Brand, conv.brand_id), await db.get(Customer, conv.customer_id), message,
+            provider_timestamp=int(session.last_inbound_at.timestamp()))
+    return legacy.id
 
 
 # A legacy handoff that ended in one of these is a human exchange that already finished.
@@ -191,3 +296,80 @@ async def sweep_fallback(db, cfg, limit=5, now_at=None):
             await handback.block(db, conv, session, cfg, reason=outcome)
     await db.flush()
     return handled
+
+
+async def sweep_quota_fallback(db, cfg=None, limit=QUOTA_SWEEP_BATCH, now_at=None):
+    """Move Mira's chats that are owed a reply to the old flow while a confirmed usage limit lasts.
+
+    Runs from the queue-worker cron, never inside /runtime-health. One small batch per tick; a row another request
+    holds is skipped (picked up next tick); a moved chat is no longer pilot/active, so a second tick never picks it
+    again. Only chats with an unanswered customer message under 23 hours old: anyone else reaches the old flow on their
+    next message through record_inbound. Chats a person owns, or that would need staff review, stay as they are.
+    Returns the number of chats moved (each one's unanswered message is replayed once to the old flow).
+    """
+    cfg = cfg if cfg is not None else await pilot.config(db)
+    if not quota_fallback(cfg):
+        return 0
+    try:
+        channel_id, brand_id = UUID(cfg['channel_id']), UUID(cfg['brand_id'])
+    except (KeyError, TypeError, ValueError):
+        return 0
+    at = now_at or pilot.now()
+    last_customer = (select(func.max(Message.created_at)).where(Message.conversation_id == Conversation.id,
+        Message.sender_type == SenderType.CUSTOMER).correlate(Conversation).scalar_subquery())
+    last_other = (select(func.max(Message.created_at)).where(Message.conversation_id == Conversation.id,
+        Message.sender_type != SenderType.CUSTOMER).correlate(Conversation).scalar_subquery())
+    candidates = list(await db.scalars(select(Session.id)
+        .join(Conversation, Conversation.id == Session.conversation_id)
+        .where(Session.owner == 'pilot', Session.status == 'active',
+            Session.last_inbound_at >= at - timedelta(hours=23),
+            Conversation.assigned_to_id.is_(None), Conversation.status != ConversationStatus.CLOSED,
+            Conversation.channel_id == channel_id, Conversation.brand_id == brand_id,
+            last_customer.is_not(None), or_(last_other.is_(None), last_other < last_customer))
+        .order_by(Session.last_inbound_at.desc()).limit(QUOTA_SWEEP_SCAN)))
+    await db.commit()
+    moved, legacy_ids = [], []
+    for sid in candidates:
+        if len(moved) >= limit:
+            break
+        locked = await pilot.try_lock_session(db, sid)
+        if not locked:
+            continue
+        conv, session = locked
+        if session.owner != 'pilot' or session.status != 'active' or conv.assigned_to_id:
+            await db.commit()
+            continue
+        message = await latest_unanswered(db, conv)
+        legacy_id = message and await activate(db, cfg, conv, session, message, staff_review_allowed=False)
+        if legacy_id:
+            moved.append(session)
+            legacy_ids.append(legacy_id)
+            # Mark the turn the move cancelled as quota preparation, as fail_run does, so the return to Mira
+            # (sweep_fallback / handback) may queue it again instead of blocking it for effect review.
+            run = await db.scalar(select(Run).where(Run.message_id == message.id))
+            if run and run.status == 'cancelled' and run.error == 'subscription_usage_fallback':
+                run.proposal = {**(run.proposal or {}), '_source': 'subscription_usage_fallback'}
+        await db.commit()  # one chat per transaction: locks are held only while that chat moves
+    if moved:
+        run = await db.scalar(select(Run).where(Run.session_id == moved[0].id).order_by(Run.created_at.desc()).limit(1))
+        if run:
+            from app.services.customer_pilot_recovery import capacity_alert
+            await capacity_alert(db, cfg, moved[0], run)
+            await db.commit()
+        logger.info('quota_fallback_moved', chats=len(moved))
+    from app.services.qualification_live import enqueue_session
+    for legacy_id in legacy_ids:
+        await enqueue_session(legacy_id)
+    return len(moved)
+
+
+async def quota_fallback_tick_task(ctx):
+    """Queue-worker cron: move owed chats to the old flow during a confirmed limit; bring parked chats back after."""
+    from app.core.database import async_session_maker
+    async with async_session_maker() as db:
+        cfg = await pilot.config(db)
+        if quota_fallback(cfg):
+            await sweep_quota_fallback(db, cfg)
+        elif fresh_ready(cfg) and replay_enabled(cfg):
+            await sweep_fallback(db, cfg, limit=QUOTA_SWEEP_BATCH)
+            await db.commit()

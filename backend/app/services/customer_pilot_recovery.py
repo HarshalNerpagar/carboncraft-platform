@@ -125,11 +125,18 @@ async def capacity_alert(db, cfg, session, run):
     when = (datetime.fromtimestamp(max(resets), ist).strftime('%a %d %b %H:%M IST') if resets
         else 'as soon as the account reads ready again')
     from app.services.customer_pilot_tasks import record_task
+    from app.services.customer_pilot_fallback import quota_fallback
+    if quota_fallback(cfg or {}):
+        handling = ('Chats with an unanswered message are moved to the old WhatsApp flow (menu bot) and new messages '
+            'go there too, as the founder ruled; chats a person owns, or with a payment, order or preview open, stay '
+            'as they are. Every parked chat returns to Mira by itself when capacity returns (expected ' + when + '). ')
+    else:
+        handling = ('New customer messages wait in the queue; the old menu bot is not used and no per-chat tasks are '
+            'opened. Mira answers the queued messages by herself when capacity returns (expected ' + when + '). '
+            'A message older than 23 hours by then cannot be answered automatically. ')
     await record_task(db, session, run, kind='other', title=CAPACITY_ALERT_TITLE, summary=(
-        'The ChatGPT usage limit is reached (confirmed by an account read). New customer messages wait in the queue; '
-        'the old menu bot is not used and no per-chat tasks are opened. Mira answers the queued messages by herself '
-        'when capacity returns (expected ' + when + '). A message older than 23 hours by then cannot be answered '
-        'automatically. Reply by hand to anything urgent. This alert closes itself when Mira is ready.'))
+        'The ChatGPT usage limit is reached (confirmed by an account read). ' + handling
+        + 'Reply by hand to anything urgent. This alert closes itself when Mira is ready.'))
     return True
 
 

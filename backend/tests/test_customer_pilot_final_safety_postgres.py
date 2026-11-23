@@ -120,17 +120,17 @@ async def test_only_one_preview_turn_is_queued_per_customer_silence(pilot, monke
         await db.rollback()
 
 
-# ---------------------------------------------------------------- M2: parked chats are not replayed by default
+# ---------------------------------------------------------------- M2: parked chats are replayed on recovery unless the flag is off
+# Since the 2026-11-23 founder ruling (confirmed limit -> old flow) parked chats return to Mira by themselves after a
+# reset; fallback_replay_enabled absent means on, and false keeps them parked until the customer writes.
 
 @marked(*db_test)
-async def test_parked_chats_are_not_replayed_on_quota_recovery_until_the_flag_is_on(pilot, monkeypatch):
+async def test_parked_chats_are_replayed_on_quota_recovery_unless_the_flag_is_off(pilot, monkeypatch):
     cid, mid = await parked(pilot, monkeypatch)
     ready(pilot, live.now())
-    assert await pilot.claim() is None
-    assert (lambda s: (s.owner, s.status))(await session_of(cid)) == ('legacy', 'fallback')
     pilot.cfg['fallback_replay_enabled'] = False
     assert await pilot.claim() is None and (await session_of(cid)).owner == 'legacy'
-    pilot.cfg['fallback_replay_enabled'] = True
+    pilot.cfg.pop('fallback_replay_enabled')  # absent = on
     ready(pilot, live.now())
     assert await pilot.claim()                                               # swept, queued and picked up
     assert (lambda s: (s.owner, s.status))(await session_of(cid)) == ('pilot', 'active')

@@ -448,7 +448,9 @@ async def _replayable_pending(db, run):
         and (not proposal.get('_source') or quota_preparation)
         and not any(proposal.get(key) for key in ('_payment_id', '_payment_confirmation', '_followup_id'))
         and all(row.status == 'cancelled' and not row.provider_id for row in outputs)
-        and not await db.scalar(select(Task.id).where(Task.run_id == run.id).limit(1))
+        # The one outage alert (customer_pilot_recovery.capacity_alert) may sit on this run; it is not about the turn.
+        and not await db.scalar(select(Task.id).where(Task.run_id == run.id,
+            Task.title != 'Mira is out of capacity: replies are queued').limit(1))
         and not await db.scalar(select(DesignJob.id).where(DesignJob.run_id == run.id).limit(1)))
 
 
