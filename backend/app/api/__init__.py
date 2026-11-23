@@ -55,3 +55,7 @@ api_router.include_router(upi_public_router)
 # IG Lead Bridge public handoff link (/w/<code> → WhatsApp)
 from app.api.ig_handoff import router as ig_handoff_router
 api_router.include_router(ig_handoff_router)
+
+# Mira Ops Hub Telegram webhook (secret-header auth; fail-closed without TELEGRAM_OPS_WEBHOOK_SECRET)
+from app.services.ops.telegram.webhook import router as ops_telegram_router
+api_router.include_router(ops_telegram_router, prefix="/webhooks")

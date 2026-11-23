@@ -21,6 +21,9 @@ from app.services.customer_pilot_owed import owed_tick_task, stuck_snapshot_task
 from app.services.customer_pilot_fallback import quota_fallback_tick_task
 from app.services.dtdc_service import process_dtdc_task
 from app.services.greeting_sequence import send_greeting_designs_task
+from app.services.ops.telegram.dispatcher import ops_job_task
+from app.services.ops.telegram.outbox import ops_outbox_tick_task
+from app.services.ops.telegram.webhook import ops_minute_tick_task, ops_process_update_task
 from app.queue.tasks import (
     ping_task,
     continue_verified_payment_task,
@@ -93,7 +96,10 @@ class WorkerSettings:
                  # after it, bring parked chats back to Mira. A no-op otherwise.
                  cron(quota_fallback_tick_task, second={2, 17, 32, 47}, unique=True, timeout=60),
                  # Invariant watcher: customers with nobody responsible, logged every 5 minutes.
-                 cron(stuck_snapshot_task, minute=set(range(0, 60, 5)), second=40, unique=True, timeout=60)]
+                 cron(stuck_snapshot_task, minute=set(range(0, 60, 5)), second=40, unique=True, timeout=60),
+                 # Mira Ops Hub: both are no-ops unless ops_config.hub.enabled.
+                 cron(ops_outbox_tick_task, second=0, unique=True, timeout=65),   # drains in a 55 s loop (every 0.5 s)
+                 cron(ops_minute_tick_task, second=5, unique=True, timeout=55)]
     functions = [
         process_qualification_session_task,
         recover_qualification_task,
@@ -107,6 +113,8 @@ class WorkerSettings:
         send_ig_whatsapp_redirect_task,
         send_card_details_request_task,
         send_shipment_tracking_task,
+        ops_process_update_task,
+        ops_job_task,
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     on_startup = on_startup
