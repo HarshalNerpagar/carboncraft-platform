@@ -205,11 +205,13 @@ def _audit_status(db: AsyncSession, order: Order, old: str, new: str, actor: Act
 
 async def _load(db: AsyncSession, order_id: UUID) -> tuple[Optional[Order], Optional[Customer], Optional[OpsOrderState]]:
     """Lock the order row and its state row (in that order, everywhere, to avoid deadlocks)."""
-    order = await db.scalar(select(Order).where(Order.id == order_id).with_for_update(of=Order))
+    order = await db.scalar(select(Order).where(Order.id == order_id).with_for_update(of=Order)
+                            .execution_options(populate_existing=True))
     if order is None:
         return None, None, None
     customer = await db.get(Customer, order.customer_id) if order.customer_id else None
-    state = await db.scalar(select(OpsOrderState).where(OpsOrderState.order_id == order_id).with_for_update())
+    state = await db.scalar(select(OpsOrderState).where(OpsOrderState.order_id == order_id).with_for_update()
+                            .execution_options(populate_existing=True))
     return order, customer, state
 
 
@@ -220,6 +222,14 @@ def _toast(t: Transition, to_stage: str, undo_s: int) -> str:
         emoji, word = stages.STAGE_LABELS.get(to_stage, ("", to_stage))
         base += f" → {emoji} {word.title()}"
     return base + (f" · undo on card for {undo_s} s" if undo_s else "")
+
+
+async def _refuse(db: AsyncSession, commit: bool, result: ApplyResult) -> ApplyResult:
+    """Nothing was written: end the transaction so the row locks taken by _load are released at once.
+    (commit, not rollback: a rollback would expire every ORM object the caller still holds, e.g. the actor's staff.)"""
+    if commit:
+        await db.commit()
+    return result
 
 
 async def _finish(db: AsyncSession, commit: bool) -> None:
@@ -247,19 +257,19 @@ async def apply(db: AsyncSession, order_id: UUID, transition: str, actor: Actor,
     try:
         order, customer, state = await _load(db, order_id)
         if order is None:
-            return ApplyResult(False, "not_found", "Order not found", order_id=order_id, transition=transition)
+            return await _refuse(db, commit, ApplyResult(False, "not_found", "Order not found", order_id=order_id, transition=transition))
         base = dict(order_id=order.id, order_number=order.order_number, transition=transition)
         if state is None or not state.live:
-            return ApplyResult(False, "not_live", "This order is not on the hub", **base)
+            return await _refuse(db, commit, ApplyResult(False, "not_live", "This order is not on the hub", **base))
         cur = dict(base, from_stage=state.stage, version=state.version)
         if expected_version is not None and expected_version != state.version:
-            return ApplyResult(False, "stale", "Card was updated, check again", **cur)
+            return await _refuse(db, commit, ApplyResult(False, "stale", "Card was updated, check again", **cur))
         facts = order_facts(order, customer)
         snap = StageState.of(state)
         t = stages.get(transition)
         verdict = stages.check(snap, facts, transition, p)
         if t is None or verdict.code == "unknown_transition":
-            return ApplyResult(False, "unknown_transition", verdict.message, **cur)
+            return await _refuse(db, commit, ApplyResult(False, "unknown_transition", verdict.message, **cur))
         allowed = (staff_mod.can(actor.staff, t.name, overrides) if actor.kind == "staff"
                    else actor.kind in ("system", "webhook") and t.auto)
         if not allowed:
@@ -270,7 +280,7 @@ async def apply(db: AsyncSession, order_id: UUID, transition: str, actor: Actor,
             msg = staff_mod.denied_message(t.name, overrides) if actor.kind == "staff" else "Needs a person to confirm"
             return ApplyResult(False, "forbidden", msg, **cur)
         if not verdict.ok:
-            return ApplyResult(False, verdict.code, verdict.message, **cur)
+            return await _refuse(db, commit, ApplyResult(False, verdict.code, verdict.message, **cur))
         to_stage = verdict.to_stage or state.stage
 
         before = {"order": _snapshot_order(order), "state": _snapshot_state(state)}
@@ -338,20 +348,20 @@ async def undo(db: AsyncSession, event_id: int, actor: Actor, *, source: str = "
     try:
         ev = await db.get(OpsOrderEvent, event_id)
         if ev is None or ev.kind != "transition":
-            return ApplyResult(False, "undo_invalid", "Nothing to undo")
+            return await _refuse(db, commit, ApplyResult(False, "undo_invalid", "Nothing to undo"))
         order, customer, state = await _load(db, ev.order_id)
         if order is None or state is None:
-            return ApplyResult(False, "undo_invalid", "Nothing to undo", order_id=ev.order_id)
+            return await _refuse(db, commit, ApplyResult(False, "undo_invalid", "Nothing to undo", order_id=ev.order_id))
         cur = dict(order_id=order.id, order_number=order.order_number, transition=ev.transition,
                    from_stage=state.stage, version=state.version)
         until = _parse_ts((ev.payload or {}).get("undo_until"))
         if until is None or now > until:
-            return ApplyResult(False, "undo_expired", "Too late to undo; use the board", **cur)
+            return await _refuse(db, commit, ApplyResult(False, "undo_expired", "Too late to undo; use the board", **cur))
         if state.version != ev.version:
-            return ApplyResult(False, "undo_invalid", "Order changed since; undo not possible", **cur)
+            return await _refuse(db, commit, ApplyResult(False, "undo_invalid", "Order changed since; undo not possible", **cur))
         same_person = actor.kind == "staff" and actor.staff_id is not None and actor.staff_id == ev.actor_staff_id
         if not same_person and not staff_mod.can(actor.staff, "undo_any", overrides):
-            return ApplyResult(False, "forbidden", "Only the person who tapped (or Founder) can undo", **cur)
+            return await _refuse(db, commit, ApplyResult(False, "forbidden", "Only the person who tapped (or Founder) can undo", **cur))
         before = (ev.payload or {}).get("before") or {}
         bs, bo = before.get("state") or {}, before.get("order") or {}
         from_stage = state.stage
@@ -400,14 +410,15 @@ async def adopt(db: AsyncSession, order_id: UUID, actor: Actor, *, stage: Option
     try:
         order, customer, state = await _load(db, order_id)
         if order is None:
-            return ApplyResult(False, "not_found", "Order not found", order_id=order_id)
+            return await _refuse(db, commit, ApplyResult(False, "not_found", "Order not found", order_id=order_id))
         if state is not None and state.live:
-            return ApplyResult(True, "ok", "Already on the hub", order_id=order.id, order_number=order.order_number,
-                               to_stage=state.stage, version=state.version)
+            return await _refuse(db, commit, ApplyResult(True, "ok", "Already on the hub", order_id=order.id,
+                                                         order_number=order.order_number, to_stage=state.stage,
+                                                         version=state.version))
         facts = order_facts(order, customer)
         target = stage or stages.infer_stage(facts, flags)
         if target not in stages.ALL_STAGES:
-            return ApplyResult(False, "wrong_stage", f"Unknown stage {target!r}", order_id=order.id)
+            return await _refuse(db, commit, ApplyResult(False, "wrong_stage", f"Unknown stage {target!r}", order_id=order.id))
         if state is None:
             state = OpsOrderState(order_id=order.id, stage=target, stage_since=now, live=True, last_activity_at=now,
                                   version=1, flags=dict(flags or {}), created_at=now)

@@ -106,25 +106,34 @@ def may_decide(staff: Optional[OpsStaff], action: OpsAction) -> bool:
     return FOUNDER in held or bool(held & set(action.allowed_roles or ()))
 
 
+async def _release(db: AsyncSession, commit: bool, decision: Decision) -> Decision:
+    """Nothing changed: end the transaction to release the row lock (commit keeps the caller's objects loaded)."""
+    if commit:
+        await db.commit()
+    return decision
+
+
 async def decide(db: AsyncSession, action_id: str, staff: OpsStaff, choice: str, *, execute: bool = True,
                  commit: bool = True, now: Optional[datetime] = None) -> Decision:
     """Record a human decision. 'yes' confirms and (if an executor exists and execute=True) executes in the same
     transaction; 'no' rejects; 'alt' leaves it pending and returns code 'alt' for the caller to offer alternatives."""
     now = now or utcnow()
-    act = await db.scalar(select(OpsAction).where(OpsAction.id == action_id).with_for_update())
+    act = await db.scalar(select(OpsAction).where(OpsAction.id == action_id).with_for_update()
+                          .execution_options(populate_existing=True))
     if act is None:
-        return Decision(False, "not_found", "This request no longer exists")
+        return await _release(db, commit, Decision(False, "not_found", "This request no longer exists"))
     if act.status != "pending":
-        return Decision(False, "not_pending", f"Already {act.status}", act)
+        return await _release(db, commit, Decision(False, "not_pending", f"Already {act.status}", act))
     if act.expires_at is not None and act.expires_at <= now:
         act.status = "expired"
         await (db.commit() if commit else db.flush())
         return Decision(False, "expired", "This request expired", act)
     if not may_decide(staff, act):
         roles = [r for r in act.allowed_roles if r != FOUNDER] or [FOUNDER]
-        return Decision(False, "forbidden", "Only " + " or ".join(r.title() for r in roles) + " can decide this", act)
+        return await _release(db, commit, Decision(False, "forbidden",
+                                                   "Only " + " or ".join(r.title() for r in roles) + " can decide this", act))
     if choice == "alt":
-        return Decision(True, "alt", "Choose another option", act)
+        return await _release(db, commit, Decision(True, "alt", "Choose another option", act))
     act.decided_by_staff_id, act.decided_at = staff.id, now
     if choice != "yes":
         act.status = "rejected"
