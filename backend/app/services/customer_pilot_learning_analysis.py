@@ -36,7 +36,7 @@ RETRY_SECONDS = 300
 MAX_ATTEMPTS = 2
 MODELS = {'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna'}
 RUNTIME_ERRORS = frozenset({'invalid_proposal', 'model_timeout', 'model_connection', 'model_failed',
-    'model_start_failed', 'model_output_invalid', 'model_output_too_large', 'model_usage_limit',
+    'model_start_failed', 'model_output_invalid', 'model_output_too_large', 'model_usage_limit', 'model_rate_limited',
     'model_authentication', 'interrupted_dispatch', 'provider_result_unknown', 'lease_expired'})
 
 
@@ -475,7 +475,8 @@ def check_lease(cfg, report, analysis, identifier, token):
 
 async def finish_failure(db, settings, cfg, state, report, analysis, error, metrics):
     at = now()
-    allowed = {'model_usage_limit', 'model_authentication', 'model_timeout', 'invalid_review', 'scope_or_model_changed'}
+    allowed = {'model_usage_limit', 'model_rate_limited', 'model_authentication', 'model_timeout', 'invalid_review',
+               'scope_or_model_changed'}
     reason = error if error in allowed else 'analysis_failed'
     record_usage(analysis, reason, metrics, reported=True)
     analysis.update(status='failed' if analysis.get('attempts', 0) >= MAX_ATTEMPTS else 'retry_wait', reason=reason,

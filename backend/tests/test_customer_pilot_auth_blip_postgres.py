@@ -84,8 +84,8 @@ async def test_a_turn_arriving_in_a_short_sign_in_cooldown_waits_and_is_answered
     assert len(pilot.sent) == 1
 
 
-@pytest.mark.parametrize('state, seconds', [('authentication', 700), ('authentication', 3600), ('usage_limit', 60), ('usage_limit', 300)])
-async def test_longer_sign_in_cooldowns_and_every_usage_limit_still_fail_the_turn_to_the_team(pilot, state, seconds):
+@pytest.mark.parametrize('state, seconds', [('authentication', 700), ('authentication', 3600)])
+async def test_longer_sign_in_cooldowns_still_fail_the_turn_to_the_team(pilot, state, seconds):
     cooldown(pilot, seconds, state)
     cid = await pilot.conversation()
     await pilot.incoming(cid, 'What is the price of a metal card?')
@@ -153,13 +153,33 @@ async def test_a_health_report_keeps_a_young_turn_through_a_short_cooldown_and_h
         assert await db.scalar(select(Task.id).where(Task.session_id == session.id))
 
 
-@pytest.mark.parametrize('state, seconds', [('authentication', 3600), ('usage_limit', 300)])
-async def test_a_health_report_of_a_longer_stop_still_retires_queued_turns_at_once(pilot, settings_row, state, seconds):
+async def test_a_health_report_of_a_longer_sign_in_stop_still_retires_queued_turns_at_once(pilot, settings_row):
     cid = await pilot.conversation()
     await pilot.incoming(cid, 'What is the price of a metal card?')
-    await report(state, seconds)
+    await report('authentication', 3600)
     assert (await runs_of(cid))[0].status != 'queued'
     assert (await session_of(cid)).owner == 'human'
+
+
+@pytest.mark.parametrize('seconds', [60, 300, 3 * 86400])
+async def test_a_usage_limit_holds_turns_in_the_queue_instead_of_failing_them_to_the_team(pilot, settings_row, seconds):
+    """A usage limit is waited out, however long: no per-chat task, no pause; claims resume when Mira is ready."""
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, 'What is the price of a metal card?')
+    await report('usage_limit', seconds)
+    cooldown(pilot, seconds, 'usage_limit')
+    await pilot.incoming(cid, 'Hello?')
+    runs = await runs_of(cid)
+    assert [r.status for r in runs] == ['cancelled', 'queued'] and runs[1].error is None
+    session = await session_of(cid)
+    assert (session.owner, session.status) == ('pilot', 'active')
+    async with async_session_maker() as db:
+        assert not await db.scalar(select(Task.id).where(Task.session_id == session.id,
+            Task.title != 'Mira is out of capacity: replies are queued'))
+    assert await pilot.claim() is None and not pilot.sent
+    ready(pilot, live.now())
+    job = await pilot.claim()
+    assert job and job['id'] == str(runs[1].id)
 
 
 # ---------------------------------------------------------------- the retry the worker relies on, and fix 4

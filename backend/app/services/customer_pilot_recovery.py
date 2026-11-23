@@ -3,14 +3,20 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.models import Message, MessageType, SenderType
 from app.models.customer_pilot import PilotOutbound, PilotTask, PilotDesignJob, PilotRun
 
 RETRYABLE = frozenset({'invalid_proposal', 'model_timeout', 'model_connection',
-    'model_failed', 'model_start_failed', 'model_output_invalid', 'model_output_too_large'})
+    'model_failed', 'model_start_failed', 'model_output_invalid', 'model_output_too_large', 'model_rate_limited'})
 RETRY_DELAY_SECONDS = 8
+# An account throttle (429 / "rate limit" the account read did not confirm) puts the same turn back after a minute,
+# a few times, before the ordinary one-retry-then-team path. A confirmed usage limit holds the turn until capacity returns.
+RATE_LIMIT_RETRY_SECONDS = 60
+RATE_LIMIT_RETRIES = 3
+CAPACITY_ALERT_TITLE = 'Mira is out of capacity: replies are queued'
+CAPACITY_ALERT_LOCK = 0x4D69726143617061  # one alert per outage, even when several turns fail at once
 # The one fixed line a customer gets when Mira's answer failed twice. No money, no promised time,
 # no mention of a retry or of the team. Founder wording: change it here, both variants.
 RECOVERY_NOTICE = {
@@ -97,6 +103,75 @@ async def handoff(db, conv, session, run, code, *, status='failed', pause=True):
                 'No automatic resend will be attempted.')
 
 
+async def clean_attempt(db, run, previous):
+    """An inference callback is safe to retry only before entering completion's effect phase. Do not extend this to
+    abandoned leases or provider failures: those may have succeeded outside the transaction."""
+    return (not run.quote and not previous.get('_payment_confirmation')
+        and not any(not k.startswith('_') for k in previous)
+        and not await db.scalar(select(PilotOutbound.id).where(PilotOutbound.run_id == run.id).limit(1))
+        and not await db.scalar(select(PilotDesignJob.id).where(PilotDesignJob.run_id == run.id).limit(1)))
+
+
+async def capacity_alert(db, cfg, session, run):
+    """One open team alert for a whole usage-limit outage, never a task per chat. Closed when capacity returns."""
+    await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': CAPACITY_ALERT_LOCK})
+    if await db.scalar(select(PilotTask.id).where(PilotTask.title == CAPACITY_ALERT_TITLE,
+            PilotTask.status.in_(['open', 'in_progress'])).limit(1)):
+        return False
+    quota = ((cfg or {}).get('runtime_health') or {}).get('quota') or {}
+    resets = [w.get('resets_at') for w in (quota.get('primary'), quota.get('secondary'))
+        if isinstance(w, dict) and (w.get('used_percent') or 0) >= 99 and isinstance(w.get('resets_at'), int)]
+    ist = timezone(timedelta(hours=5, minutes=30))
+    when = (datetime.fromtimestamp(max(resets), ist).strftime('%a %d %b %H:%M IST') if resets
+        else 'as soon as the account reads ready again')
+    from app.services.customer_pilot_tasks import record_task
+    await record_task(db, session, run, kind='other', title=CAPACITY_ALERT_TITLE, summary=(
+        'The ChatGPT usage limit is reached (confirmed by an account read). New customer messages wait in the queue; '
+        'the old menu bot is not used and no per-chat tasks are opened. Mira answers the queued messages by herself '
+        'when capacity returns (expected ' + when + '). A message older than 23 hours by then cannot be answered '
+        'automatically. Reply by hand to anything urgent. This alert closes itself when Mira is ready.'))
+    return True
+
+
+async def resolve_capacity_alerts(db):
+    """Capacity is back: queued turns resume through the normal claim path, so the outage alert is done."""
+    tasks = list(await db.scalars(select(PilotTask).where(PilotTask.title == CAPACITY_ALERT_TITLE,
+        PilotTask.status.in_(['open', 'in_progress']))))
+    for task in tasks:
+        task.status, task.resolution_note = 'resolved', 'Capacity returned; queued replies resumed automatically.'
+        task.closed_at, task.closed_by = datetime.now(timezone.utc), 'recovery'
+    return len(tasks)
+
+
+async def hold_for_capacity(db, cfg, conv, session, run, code, metrics):
+    """A throttle or a confirmed usage limit is an account condition, not this customer's turn failing.
+
+    The clean turn goes back to the queue: a throttle after a minute (at most RATE_LIMIT_RETRIES times), a usage
+    limit until the worker reports the account ready (claims stop while it is limited). Nothing is sent and the old
+    menu bot is never used. A usage limit raises one team alert for the whole outage, not a task per chat.
+    Returns None when the turn cannot be held; the caller then recovers or hands off as for any other failure.
+    """
+    from app.services import customer_pilot as pilot
+    previous = run.proposal or {}
+    at = pilot.now()
+    retries = int(previous.get('_rate_limit_retries', 0) or 0)
+    active = bool(run.status == 'running' and run.leased_until and run.leased_until > at)
+    if (not active or (code == 'model_rate_limited' and retries >= RATE_LIMIT_RETRIES)
+            or not await clean_attempt(db, run, previous)):
+        return None
+    proposal = {**previous, '_runtime': metrics or {}, '_capacity_hold': {'code': code, 'at': at.isoformat()}}
+    if code == 'model_rate_limited':
+        proposal.update(_rate_limit_retries=retries + 1,
+            _retry_due_at=(at + timedelta(seconds=RATE_LIMIT_RETRY_SECONDS)).isoformat())
+    run.proposal = proposal
+    run.status, run.lease_token, run.leased_until, run.error = 'queued', None, None, code
+    run.latency_ms = (metrics or {}).get('elapsed_ms')
+    if code == 'model_usage_limit':
+        await capacity_alert(db, cfg, session, run)
+    await db.commit()
+    return {'status': 'retry_queued' if code == 'model_rate_limited' else 'held'}
+
+
 async def recover_or_handoff(db, conv, session, run, code, metrics):
     from app.services import customer_pilot as pilot
     previous = run.proposal or {}
@@ -104,13 +179,7 @@ async def recover_or_handoff(db, conv, session, run, code, metrics):
     retry_already_used = bool(history)
     failed_at = pilot.now()
     history.append({'code': code, 'at': failed_at.isoformat(), 'metrics': metrics or {}})
-    # An inference callback is safe to retry only before entering completion's
-    # effect phase. Do not extend this to abandoned leases or provider failures:
-    # those may have succeeded outside the transaction.
-    clean = (not run.quote and not previous.get('_payment_confirmation')
-        and not any(not k.startswith('_') for k in previous)
-        and not await db.scalar(select(PilotOutbound.id).where(PilotOutbound.run_id == run.id).limit(1))
-        and not await db.scalar(select(PilotDesignJob.id).where(PilotDesignJob.run_id == run.id).limit(1)))
+    clean = await clean_attempt(db, run, previous)
     # Queue age is not attempt age. An old queued turn may have only just been
     # claimed. The active inference lease bounds this actual failure callback;
     # fail_run and the next claim separately enforce revision/owner/window checks.

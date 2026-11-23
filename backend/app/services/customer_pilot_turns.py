@@ -335,7 +335,7 @@ async def completion_state(db, session, run):
 async def _open_preview_for_owner(db, cfg, session, since):
     from app.services import customer_pilot_brain as brain
     from app.services.customer_pilot_flow import open_preview
-    return brain.brain_for(cfg, session.conversation_id) == 'owner' and await open_preview(db, session, since)
+    return brain.brain_for(cfg, session.conversation_id, session) == 'owner' and await open_preview(db, session, since)
 
 
 async def completion_context(db, session, run):

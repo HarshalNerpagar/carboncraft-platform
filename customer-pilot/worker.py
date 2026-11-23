@@ -286,7 +286,10 @@ STATUS_401, STATUS_429 = _status_number("401"), _status_number("429")
 AUTH_WORDS = re.compile(r"unauthori[sz]ed|token (?:has |was |is )?expired|expired (?:access |refresh )?token|invalid[_ ]grant"
     r"|refresh[_ ]token|not logged in|please (?:log|sign) ?in|(?:log|sign)(?:ged|ed)? ?in again"
     r"|authentication (?:failed|required|error)|invalid (?:api key|credentials?)")
-LIMIT_WORDS = re.compile(r"rate limit|usage limit|usage_limit_reached|too many requests")
+# Exhaustion wording is only a suspicion until the account read agrees (limit_outcome); throttle wording never trips.
+USAGE_LIMIT_WORDS = re.compile(r"usage limit|usage_limit_reached|usage_limit_exceeded|quota exceeded|insufficient_quota")
+RATE_LIMIT_WORDS = re.compile(r"rate limit|rate_limit|too many requests")
+LIMIT_CODES = frozenset({"model_usage_limit", "model_rate_limited"})
 
 
 def read_metrics(events_path, errors_path, started, prompt):
@@ -311,8 +314,10 @@ def read_metrics(events_path, errors_path, started, prompt):
                         metrics[key] = value
         except (ValueError, TypeError, AttributeError):
             continue
-    if LIMIT_WORDS.search(failure_text) or STATUS_429.search(failure_text):
+    if USAGE_LIMIT_WORDS.search(failure_text):
         metrics["failure_category"] = "usage_limit"
+    elif RATE_LIMIT_WORDS.search(failure_text) or STATUS_429.search(failure_text):
+        metrics["failure_category"] = "rate_limited"
     elif AUTH_WORDS.search(failure_text) or STATUS_401.search(failure_text):
         metrics["failure_category"] = "authentication"
     elif "websocket" in failure_text or "stream disconnected" in failure_text or "connection" in failure_text:
@@ -535,6 +540,21 @@ def account_answers(config):
         return False
 
 
+def limit_outcome(config, circuit):
+    """One bounded account read decides what a limit error means, like the auth path below.
+
+    The circuit trips usage_limit only on evidence (a read at the limit, or a run of limit errors over minutes).
+    Anything else is a throttle: model_rate_limited, which pauses claims briefly and is retried by the backend.
+    """
+    try:
+        quota = read_quota(config)
+    except Exception:
+        quota = None
+        log("quota_read_unavailable")
+    value = circuit.update(quota=quota, error="model_limit_suspect")
+    return "model_usage_limit" if value.get("state") == "usage_limit" else "model_rate_limited"
+
+
 def process_one(config, bridge, circuit=None):
     # Claim may now execute one deterministic payment/guide provider send.
     response = bridge.post("/claim", {}, timeout=180)
@@ -566,7 +586,10 @@ def process_one(config, bridge, circuit=None):
             # circuit; report the code the backend already retries once.
             log("auth_failure_transient", job_id=identifier)
             code, failure = "model_connection", WorkerError("model_connection")
-        if circuit:
+        if code in LIMIT_CODES and circuit:
+            code = limit_outcome(config, circuit)  # records the suspect itself
+            failure = WorkerError(code)
+        elif circuit:
             circuit.update(error=code)
         log("inference_failed", job_id=identifier, model=job["model"], error_code=code, **numeric_usage(job))
         record_usage(config, bridge, job, "failed")
@@ -578,11 +601,13 @@ def process_one(config, bridge, circuit=None):
         if job.get("_metrics"):
             body["metrics"] = job["_metrics"]
         bridge.post(completion_path + identifier + "/fail", body)
-        if circuit and code == "model_usage_limit":
-            # Publish the account transition immediately, not at the next poll.
-            # The failed run's fallback callback owns its metrics and first replay.
+        if circuit and code in LIMIT_CODES:
+            # Publish the account transition immediately, not at the next poll. The backend holds the
+            # failed turn in its queue (never the old menu bot) and answers it when the circuit clears.
             circuit.report(bridge)
         raise failure
+    if circuit:
+        circuit.update(success=True)
     # A transport error here has ambiguous delivery. Do not retry inference or
     # mark failure: backend lease/outbox recovery owns this reconciliation.
     completion = {
@@ -606,7 +631,8 @@ def worker_loop(config, circuit, stop):
             if circuit.ready():
                 process_one(config, bridge, circuit)
         except WorkerError as error:
-            circuit.update(error=str(error))
+            if str(error) not in LIMIT_CODES:  # process_one already recorded a limit error once
+                circuit.update(error=str(error))
             log(str(error))
         except Exception:
             log("worker_unexpected_error")
@@ -620,10 +646,12 @@ def monitor_loop(config, circuit, stop):
     while not stop.is_set():
         if time.monotonic() >= next_read:
             try:
-                circuit.update(quota=read_quota(config))
+                state = circuit.update(quota=read_quota(config)).get("state")
             except Exception:
+                state = None
                 log("quota_read_unavailable")
-            next_read = time.monotonic() + 300
+            # While limited, read every minute so a reset (or a false trip) clears promptly.
+            next_read = time.monotonic() + (60 if state in {"usage_limit", "rate_limited"} else 300)
         try:
             circuit.report(bridge)
             flush_usage(config, bridge)

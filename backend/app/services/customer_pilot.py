@@ -48,11 +48,16 @@ AUTH_WAIT_SECONDS = 600      # a sign-in cooldown this short is waited out, not 
 AUTH_WAIT_LIMIT = timedelta(minutes=15)   # a turn that has waited this long goes to the team after all
 
 
+def usage_limited(cfg):
+    """A confirmed usage limit: new turns wait in the queue and are answered when the account is ready again."""
+    return runtime_blocked(cfg) and (cfg.get("runtime_health") or {}).get("state") == "usage_limit"
+
+
 def short_auth_wait(cfg):
     """True while a sign-in (authentication) cooldown has 10 minutes or less left.
 
-    New turns then stay queued and are answered when the circuit clears. Only authentication: a usage limit keeps
-    its menu-bot fallback, and bridge_unavailable never blocked claims in the first place.
+    New turns then stay queued and are answered when the circuit clears. A usage limit always holds its turns
+    (usage_limited); the old menu bot never answers for Mira. bridge_unavailable never blocked claims.
     """
     health = cfg.get("runtime_health") or {}
     remaining = (health.get("cooldown_until") or 0) - now().timestamp()
@@ -162,23 +167,17 @@ async def fail_run(db, rid, token, code, metrics=None):
         run.status, run.lease_token = "cancelled", None
         await db.commit()
         return {"status": "cancelled"}
-    if (run.proposal or {}).get('_followup_v2') and code in {'model_usage_limit', 'model_authentication'}:
+    if (run.proposal or {}).get('_followup_v2') and code in {'model_usage_limit', 'model_rate_limited', 'model_authentication'}:
         from app.services.customer_pilot_followups import finish_without_send
         await finish_without_send(db, run, code)
         await db.commit()
         return {'status': run.status}
-    if code == "model_usage_limit" and not (run.proposal or {}).get('_design_failure_turn'):
-        from app.services.customer_pilot_fallback import activate
-        cfg = await config(db)
-        cfg = {**cfg, "runtime_health": {"state": "usage_limit", "cooldown_until": int(now().timestamp()) + 300}}
-        run.proposal = {"_source": "subscription_usage_fallback", "_runtime": metrics or {}}
-        legacy_id = await activate(db, cfg, conv, session)
-        if session.owner in {"legacy", "human"}:
-            await db.commit()
-            if legacy_id:
-                from app.services.qualification_live import enqueue_session
-                await enqueue_session(legacy_id)
-            return {"status": "fallback" if legacy_id else "paused"}
+    if code in {"model_usage_limit", "model_rate_limited"} and not (run.proposal or {}).get('_design_failure_turn'):
+        # An account limit holds this turn in the queue; it never moves the chat to the old menu bot.
+        from app.services.customer_pilot_recovery import hold_for_capacity
+        held = await hold_for_capacity(db, cfg, conv, session, run, code, metrics)
+        if held:
+            return held
     from app.services.customer_pilot_recovery import recover_or_handoff
     return await recover_or_handoff(db, conv, session, run, code, metrics)
 
@@ -214,6 +213,16 @@ async def lock_session(db, sid):
     conv = (await db.execute(select(Conversation).where(Conversation.id == cid).with_for_update().execution_options(populate_existing=True))).scalar_one()
     session = (await db.execute(select(Session).where(Session.id == sid).with_for_update().execution_options(populate_existing=True))).scalar_one()
     return conv, session
+
+
+async def try_lock_session(db, sid):
+    """lock_session for background sweeps: None when another request holds either row, instead of waiting."""
+    cid = (await db.execute(select(Session.conversation_id).where(Session.id == sid))).scalar_one_or_none()
+    conv = cid and (await db.execute(select(Conversation).where(Conversation.id == cid)
+        .with_for_update(skip_locked=True).execution_options(populate_existing=True))).scalar_one_or_none()
+    session = conv and (await db.execute(select(Session).where(Session.id == sid)
+        .with_for_update(skip_locked=True).execution_options(populate_existing=True))).scalar_one_or_none()
+    return (conv, session) if session else None
 
 
 async def cancel_unsent_outbound(db, run_ids):
@@ -327,27 +336,22 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
     from app.services import customer_pilot_handback as handback
     await handback.observe_inbound(db, conv, session, cfg, message,
         received=received, delayed=delayed_inbound)
-    from app.services.customer_pilot_fallback import activate, quota_fallback, restore_on_inbound, retire_legacy, staff_review
+    from app.services.customer_pilot_fallback import restore_on_inbound, retire_legacy, staff_review
     if session.owner == "legacy":
-        await restore_on_inbound(db, cfg, conv, session, legacy)
+        # A chat an earlier quota fallback parked with the old flow comes back to Mira on its next message. The menu
+        # bot never answers it again: while the account is limited, the turn waits in the queue like any other.
+        authentication = (cfg.get("runtime_health") or {}).get("state") == "authentication"
+        await restore_on_inbound(db, cfg, conv, session, legacy, require_ready=authentication)
         if session.owner == "legacy":
-            if (cfg.get("runtime_health") or {}).get("state") == "authentication":
+            if authentication:
                 await retire_legacy(db, conv, "authentication_unavailable")
                 await staff_review(db, conv, session, message, "subscription authentication needs repair")
-                return True
-            # A stale/absent ready signal keeps the previous quota fallback in
-            # place. Recheck payments, ownership and uncertainty on each inbound.
-            fallback_cfg = {**cfg, "runtime_health": {**(cfg.get("runtime_health") or {}), "state": "usage_limit"}}
-            legacy_id = await activate(db, fallback_cfg, conv, session, message, replay=False)
-            return legacy_id is None
-    if quota_fallback(cfg) and session.owner == "pilot" and session.status == "active":
-        legacy_id = await activate(db, cfg, conv, session, message, replay=False)
-        return legacy_id is None
+            return True
     # Retire ONLY this conversation's deterministic-flow outbox.
     await retire_legacy(db, conv, "founder_pilot")
     if session.owner != "pilot" or session.status != "active":
         return True
-    if runtime_blocked(cfg) and not short_auth_wait(cfg):
+    if runtime_blocked(cfg) and not short_auth_wait(cfg) and not usage_limited(cfg):
         await cancel_pending(db, session, "runtime_unavailable")
         run = Run(id=uuid4(), session_id=session.id, message_id=message.id, revision=session.revision,
             status="failed", error="runtime_unavailable")
@@ -378,8 +382,15 @@ async def record_inbound(db, conv, channel, brand, customer, message, *, provide
                     (Message.whatsapp_message_id == message.reply_to_whatsapp_id)).limit(1)))
             if quoted_offer:
                 confirmation = str(offer.id)
-    db.add(Run(id=uuid4(), session_id=session.id, message_id=message.id, revision=session.revision, status="queued",
-        proposal={"_payment_confirmation": confirmation} if confirmation else None))
+    run = Run(id=uuid4(), session_id=session.id, message_id=message.id, revision=session.revision, status="queued",
+        proposal={"_payment_confirmation": confirmation} if confirmation else None)
+    db.add(run)
+    customer_pilot_brain.assign_brain(cfg, session)
+    if usage_limited(cfg):
+        # Held, not failed: claims resume when the worker reports the account ready. One team alert per outage.
+        await db.flush()
+        from app.services.customer_pilot_recovery import capacity_alert
+        await capacity_alert(db, cfg, session, run)
     return True
 
 
@@ -471,7 +482,7 @@ async def prompt_for(db, session, *, include_images=False, read_only=False):
     from app.services.customer_pilot_payments import payment_context, request_delivery_context
     cfg = await config(db)
     # The private staff panel stays on the base policy.
-    owner = not read_only and customer_pilot_brain.brain_for(cfg, session.conversation_id) == 'owner'
+    owner = not read_only and customer_pilot_brain.brain_for(cfg, session.conversation_id, session) == 'owner'
     cutoff = context_start(cfg, session)
     from app.services.customer_pilot_context import conversation_context
     from app.services.customer_pilot_onboarding import state as onboarding_state
@@ -726,7 +737,7 @@ async def claim(db):
             return None
         # Chapter links exist for the owner brain only; the base brain's schema stays exactly as it was.
         from app.services.customer_pilot_designs import proposal_schema
-        schema = proposal_schema(cfg, OwnerPilotProposal if customer_pilot_brain.brain_for(cfg, session.conversation_id) == 'owner'
+        schema = proposal_schema(cfg, OwnerPilotProposal if customer_pilot_brain.brain_for(cfg, session.conversation_id, session) == 'owner'
             else PilotProposal)
         prompt = None
         if (run.proposal or {}).get('_followup_v2'):
