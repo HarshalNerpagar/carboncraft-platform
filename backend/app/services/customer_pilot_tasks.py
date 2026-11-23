@@ -91,7 +91,7 @@ def _adopt(task, owner, due):
         task.due_at = due
 
 
-async def record_task(db, session, run, *, kind, title, summary, status='open', resolution_note=None):
+async def record_task(db, session, run, *, kind, title, summary, status='open', resolution_note=None, owner=None):
     """Reuse an open obligation; never close a real task merely to unlock sales.
 
     Background work has one active thread per kind. The originating task/run
@@ -99,6 +99,7 @@ async def record_task(db, session, run, *, kind, title, summary, status='open', 
     Other decisions are deduplicated only for the same kind and normalized title.
     Every task created anywhere goes through here, so each one has an owner and
     a due time. A row written already closed is an audit record, not an owed item.
+    ``owner`` overrides the owner by kind for a new item (an existing item keeps its owner).
     """
     now = datetime.now(timezone.utc)
     if status not in OPEN:
@@ -121,10 +122,30 @@ async def record_task(db, session, run, *, kind, title, summary, status='open', 
             # history remains in immutable run proposals and customer messages.
             original = existing.summary.split('\nLatest request (run ', 1)[0][:1200]
             existing.summary = f'{original}\nLatest request (run {run.id}): {summary[:1200]}'
-        _adopt(existing, owner_for(kind), due)
+        _adopt(existing, owner or owner_for(kind), due)
         return existing
     task = Task(id=uuid4(), session_id=session.id, run_id=run.id, kind=kind,
-        title=title, summary=summary, status='open', owner=owner_for(kind), due_at=due)
+        title=title, summary=summary, status='open', owner=owner or owner_for(kind), due_at=due)
     db.add(task)
     await db.flush()
     return task
+
+
+async def record_order_task(db, order_id, *, kind, title, summary, owner=None):
+    """Best-effort owed item on the order's chat (its pilot session and latest run). None when the order has no
+    pilot chat to hang it on (e.g. a website or sister-brand order); callers log instead. Never raises."""
+    import structlog
+    from app.models.customer_pilot import PilotRun, PilotSession
+    from app.models.order import Order
+    try:
+        async with db.begin_nested():
+            order = await db.get(Order, order_id)
+            session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == order.conversation_id)) \
+                if order and order.conversation_id else None
+            run = await db.scalar(select(PilotRun).where(PilotRun.session_id == session.id)
+                .order_by(PilotRun.created_at.desc()).limit(1)) if session else None
+            if session and run:
+                return await record_task(db, session, run, kind=kind, title=title, summary=summary, owner=owner)
+    except Exception as exc:
+        structlog.get_logger(__name__).warning('order_task_failed', kind=kind, error_type=type(exc).__name__)
+    return None

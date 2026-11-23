@@ -28,6 +28,7 @@ from test_mira_desk_postgres import H, M, chat, order, staff
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason='Disposable *_customer_pilot_test database only')]
 
 PEOPLE = {'sayali': '+919100000001', 'hitesh': '+919100000002', 'piyush': '+919100000003'}
+FOUNDER = '+919100000009'
 HOURS = [10, 21]
 
 
@@ -103,14 +104,20 @@ async def tick():
 
 # ---------------------------------------------------------------- routing (pure)
 
-async def test_routing_by_owner_with_sayali_fallback_and_father_skipped():
+async def test_routing_by_owner_with_sayali_fallback_and_father_escalated_to_the_founder():
     people = alerts.people_of({'people': PEOPLE})
     assert alerts.route(people, 'hitesh') == ('hitesh', PEOPLE['hitesh'])
     assert alerts.route(people, 'piyush') == ('piyush', PEOPLE['piyush'])
     assert alerts.route(people, 'sayali') == ('sayali', PEOPLE['sayali'])
     assert alerts.route(people, 'founder') == ('sayali', PEOPLE['sayali'])
     assert alerts.route(people, 'someone_new') == ('sayali', PEOPLE['sayali'])
-    assert alerts.route(people, 'father') is None and alerts.route(people, 'Father') is None
+    # The approver is never alerted directly; his items go to the founder, here (no founder number) to the fallback.
+    assert alerts.route(people, 'father') == ('sayali', PEOPLE['sayali']) == alerts.route(people, 'Father')
+    with_founder = alerts.recipients({'people': PEOPLE, 'founder_phone': '+91 91000 00009'})
+    assert alerts.route(with_founder, 'father') == ('founder', FOUNDER) == alerts.route(with_founder, 'founder')
+    assert alerts.people_of({'people': PEOPLE, 'founder_phone': FOUNDER}) == PEOPLE  # send-only: not a staff number
+    assert alerts.recipients({'people': {**PEOPLE, 'founder': '+919100000008'}, 'founder_phone': FOUNDER})['founder'] == '+919100000008'
+    assert alerts.recipients({'people': PEOPLE, 'founder_phone': 'not a number'}) == PEOPLE
     assert alerts.route(people, None) is None
     only_sayali = alerts.people_of({'people': {'sayali': PEOPLE['sayali']}})
     assert alerts.route(only_sayali, 'piyush') == ('sayali', PEOPLE['sayali'])  # no number of their own
@@ -145,7 +152,7 @@ async def test_each_item_goes_once_to_its_owner_with_a_done_button(env):
         await db.commit()
     designer = await item(env, kind='design_review')
     founder = await item(env, kind='damage_loss')
-    father = await item(env, kind='payment_review')
+    father = await item(env, kind='payment_review', ago=H(1))  # inside its escalation grace
     plain = await item(env, kind='other')
     result = await tick()
     assert result['sent'] is True and result['alerts'] == 4
@@ -164,7 +171,7 @@ async def test_each_item_goes_once_to_its_owner_with_a_done_button(env):
         'parameters': [{'type': 'payload', 'payload': f'owed_done:{order_chat.id}'}]}
     no_order = [values(e) for e in by_phone[PEOPLE['piyush']]][0]
     assert no_order[2] == 'no order yet'
-    assert (await row(father)).notified_at is None  # payment approval has its own flow
+    assert (await row(father)).notified_at is None  # payment approval has its own flow first
     for task in (order_chat, designer, founder, plain):
         assert (await row(task)).notified_at is not None
     assert (await tick())['sent'] is False and len(sent(env)) == 4  # not again
@@ -402,6 +409,7 @@ async def test_done_from_anyone_but_the_owners_number_changes_nothing(env, who):
 
 
 async def test_done_for_unknown_malformed_father_and_closed_items_changes_nothing(env):
+    env.cfg['owed_alerts']['founder_phone'] = FOUNDER  # the father item is the founder's, not sayali's
     assert await tap(env, uuid4(), PEOPLE['sayali']) is True
     assert await tap(env, None, PEOPLE['sayali'], payload='owed_done:not-a-uuid') is True
     father = await item(env, kind='payment_review')
@@ -432,6 +440,62 @@ async def test_done_in_mode_off_changes_nothing_but_is_still_consumed(env):
     env.cfg['owed_alerts']['mode'] = 'off'
     assert await tap(env, task.id, PEOPLE['hitesh']) is True
     assert (await row(task)).status == 'open' and said(env) == []
+
+
+# ---------------------------------------------------------------- the approver's items escalate to the founder
+
+async def test_a_father_money_item_goes_to_the_founder_after_its_grace_and_once(env):
+    env.cfg['owed_alerts']['founder_phone'] = FOUNDER
+    task = await item(env, kind='payment_review', ago=H(1), title='Check balance payment for CC-2611-0001',
+        summary='Customer sent a balance screenshot. Match it against the bank.')
+    assert (await tick())['sent'] is False and sent(env) == []
+    env.clock += H(1)
+    result = await tick()
+    assert result['alerts'] == 1
+    ((_, to, name, _, _),) = sent(env)
+    assert to == FOUNDER and name == 'owed_item_v1'
+    assert values(sent(env)[0])[0] == 'Check balance payment for CC-2611-0001. Customer sent a balance screenshot.'
+    assert (await row(task)).notified_at is not None
+    await tick()
+    assert len(sent(env)) == 1
+    await tap(env, task.id, FOUNDER)
+    saved = await row(task)
+    assert (saved.status, saved.closed_by) == ('resolved', 'done:founder')
+
+
+async def test_the_escalation_grace_is_configurable_and_old_items_do_not_flood(env):
+    env.cfg['owed_alerts'].update(founder_phone=FOUNDER, escalate_after_minutes=0)
+    fresh = await item(env, kind='payment_review', ago=timedelta(minutes=1))
+    old = await item(env, kind='payment_review', ago=H(60))  # the backlog before go-live is listed, never sent
+    await tick()
+    assert [e[1] for e in sent(env)] == [FOUNDER]
+    assert (await row(fresh)).notified_at is not None and (await row(old)).notified_at is None
+
+
+async def test_a_founder_owned_item_goes_to_the_founder_number(env):
+    env.cfg['owed_alerts']['founder_phone'] = FOUNDER
+    task = await item(env, kind='payment_review', owner='founder', title='Approver says payment not received',
+        summary='Father says the ₹1,000 payment for order CC-2611-0002 has not arrived in the bank. More.')
+    await tick()
+    ((_, to, _, _, _),) = sent(env)
+    assert to == FOUNDER
+    assert values(sent(env)[0])[0] == ('Approver says payment not received. '
+        'Father says the ₹1,000 payment for order CC-2611-0002 has not arrived in the bank.')
+    await tap(env, task.id, PEOPLE['sayali'])  # not the routed number
+    assert (await row(task)).status == 'open'
+
+
+async def test_the_founder_number_is_send_only_its_messages_still_reach_mira(env):
+    env.cfg['owed_alerts']['founder_phone'] = FOUNDER
+    message = NS(id='wamid.' + uuid4().hex, from_=FOUNDER.lstrip('+'), timestamp='1', type='text')
+    assert await alerts.intercept(message, {'reply_id': None}, await channel(env)) is False
+    assert said(env) == []
+    sayali_item = await item(env, kind='other')
+    assert await tap(env, sayali_item.id, FOUNDER) is True  # consumed, but not the founder's item
+    assert (await row(sayali_item)).status == 'open'
+    env.cfg['owed_alerts']['mode'] = 'off'
+    founder_item = await item(env, kind='damage_loss')
+    assert await tap(env, founder_item.id, FOUNDER) is True and (await row(founder_item)).status == 'open'
 
 
 # ---------------------------------------------------------------- staff messages never reach Mira

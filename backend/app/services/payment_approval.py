@@ -116,18 +116,16 @@ def window_open(c, t):
     return bool(last and last <= t + timedelta(minutes=5) and t - last < WINDOW)
 
 
+# Money anomalies from this flow go to the founder: the approver ('father') is never alerted by owed_alerts, and
+# a "not received" from the approver is a dispute the approver cannot resolve alone.
+TASK_OWNER = 'founder'
+
+
 async def _task(db, order_id, title, summary):
     """Best-effort staff task through the order's pilot session; the audit log is the fallback."""
-    try:
-        async with db.begin_nested():
-            order = await db.get(Order, order_id)
-            session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == order.conversation_id)) if order and order.conversation_id else None
-            run = await db.scalar(select(PilotRun).where(PilotRun.session_id == session.id).order_by(PilotRun.created_at.desc()).limit(1)) if session else None
-            if session and run:
-                from app.services.customer_pilot_tasks import record_task
-                await record_task(db, session, run, kind='payment_review', title=title, summary=summary)
-    except Exception as exc:
-        log.warning('payment_approval_task_failed', error_type=type(exc).__name__)
+    from app.services.customer_pilot_tasks import record_order_task
+    if await record_order_task(db, order_id, kind='payment_review', title=title, summary=summary, owner=TASK_OWNER) is None:
+        log.warning('payment_approval_task_failed', error_type='no_pilot_chat')
 
 
 async def _audit(db, order_id, action, agent_id, description, value):
@@ -137,6 +135,24 @@ async def _audit(db, order_id, action, agent_id, description, value):
             await order_audit_service.log_action(db, order_id, action, agent_id, description[:500], new_value=value)
     except Exception as exc:
         log.warning('payment_approval_audit_failed', error_type=type(exc).__name__)
+
+
+async def disputes(db, order_ids):
+    """{order_id: {'payment_id', 'reported_at'}} for orders whose newest live approval is 'not received' and whose
+    payment is still pending. A newer screenshot (a newer approval row) or any money movement ends the fact."""
+    ids = [i for i in order_ids if i]
+    if not ids:
+        return {}
+    newest = (await db.execute(select(PA.order_id, PA.payment_id, PA.status, PA.decided_at)
+        .where(PA.order_id.in_(ids), PA.mode == 'live')
+        .order_by(PA.order_id, PA.created_at.desc(), PA.id.desc()).distinct(PA.order_id))).all()
+    found = {}
+    for item in newest:
+        if item.status == 'not_received' and await db.scalar(select(Payment.status).where(
+                Payment.id == item.payment_id)) == TransactionStatus.PENDING:
+            found[item.order_id] = {'payment_id': item.payment_id,
+                'reported_at': item.decided_at.isoformat() if item.decided_at else None}
+    return found
 
 
 async def duplicate_of(db, sha, order_id, row_id=None):
@@ -401,9 +417,14 @@ async def _apply(db, row, act, message, c, mode):
         await _audit(db, row.order_id, OrderAuditAction.DETAILS_UPDATED, approver.id if approver else None,
             f'{who} reported on WhatsApp that this payment has not arrived; no funds recorded.',
             {'approval_id': str(row.id), 'decision': 'not_received', 'channel': 'whatsapp', 'payment_verified': False})
+        payment = await db.get(Payment, row.payment_id)
+        amount = f'the {money(row.amount, payment.currency)}' if payment else 'the'
+        log.info('payment_dispute_opened', approval_id=str(row.id), order_id=str(row.order_id))
+        # Owned by the founder (TASK_OWNER), so owed_alerts sends it; Mira sees payment_not_received (see disputes).
         return await settle('not_received', 'Noted. Nothing changed. The team will check.', (
-            'Approver says payment not received', f'The approver said on WhatsApp that the payment for order {num} has not arrived. '
-            'Nothing was changed and no customer message was sent. Please check the bank account.'))
+            'Approver says payment not received', f'{who} says {amount} payment for order {num} has not arrived in the bank. '
+            'Nothing was changed and no customer message was sent; Mira tells the customer the team is checking with the bank. '
+            'Check the bank, then ask the customer for the UTR, call them, or cancel the order.'))
     # act == 'r' in live: every fact is re-checked under Order -> Payment locks.
     order = await db.scalar(select(Order).where(Order.id == row.order_id).with_for_update().execution_options(populate_existing=True))
     payment = await db.scalar(select(Payment).where(Payment.id == row.payment_id).with_for_update().execution_options(populate_existing=True))

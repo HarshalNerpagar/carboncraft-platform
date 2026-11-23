@@ -490,6 +490,92 @@ async def test_not_received_creates_a_payment_review_task_when_a_run_exists(env)
         assert task and c.number in task.summary and 'not arrived' in task.summary
 
 
+# ---- disputes: the founder is told, Mira is told, no QR is re-sent -------------------
+
+async def as_pilot_payment(c):
+    """Bind the case's payment to its chat the way a Mira QR payment is bound."""
+    async with async_session_maker() as db:
+        payment = await db.get(Payment, c.pid)
+        payment.gateway_response = {'pilot': {'conversation_id': str(c.cid)}}
+        await db.commit()
+
+
+async def test_a_dispute_is_a_fact_for_mira_and_blocks_a_resent_qr(env):
+    from app.services.customer_pilot_orders import context as order_context
+    from app.services.customer_pilot_payments import PAYMENT_DISPUTE_NOTICE, payment_context, prepare_offer
+    c, row = await asked(env)
+    await as_pilot_payment(c)
+    async with async_session_maker() as db:
+        assert 'payment_not_received' not in await payment_context(db, await db.get(Conversation, c.cid))
+        assert await pa.disputes(db, [c.oid]) == {}
+    await tap(env, row, 'n')
+    async with async_session_maker() as db:
+        conv = await db.get(Conversation, c.cid)
+        state = await payment_context(db, conv)
+        assert state['payment_not_received'] is True and state['payment_not_received_at'] == env.clock.isoformat()
+        assert state['status'] == 'pending' and state['verified'] is False
+        assert await pa.disputes(db, [c.oid, None]) == {c.oid: {'payment_id': c.pid, 'reported_at': env.clock.isoformat()}}
+        cfg = {'real_payments': True, 'payment_mechanism': 'direct_upi_qr', 'direct_qr': {'ready': True}}
+        assert await prepare_offer(db, cfg, conv, None, None, None) == (None, PAYMENT_DISPUTE_NOTICE)
+        session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == c.cid))
+        support = await order_context(db, conv, session, env.clock - timedelta(days=30))
+        (entry,) = [o for o in support['orders'] if o['order_number'] == c.number]
+        assert entry['payment_not_received'] is True and entry['payment_needs_review'] is True
+        assert entry['payment_not_received_at'] == env.clock.isoformat()
+    assert {pa._digits(entry[1]) for entry in env.log if entry[0] != 'upload'} == {env.phone[1:]}  # no customer message
+    # Both brains are told what the fact means.
+    assert 'PAYMENT NOT RECEIVED: payment_not_received=true' in live.SYSTEM_PROMPT
+    assert 'PAYMENT NOT RECEIVED: payment_not_received=true' in live.OWNER_POLICY
+
+
+async def test_the_dispute_fact_ends_when_money_moves_and_ignores_shadow_mode(env):
+    c, row = await asked(env)
+    await tap(env, row, 'n')
+    async with async_session_maker() as db:
+        assert c.oid in await pa.disputes(db, [c.oid])
+        (await db.get(PA, row.id)).mode = 'shadow'
+        await db.commit()
+        assert await pa.disputes(db, [c.oid]) == {}
+        (await db.get(PA, row.id)).mode = 'live'
+        (await db.get(Payment, c.pid)).status = TransactionStatus.SUCCESS
+        await db.commit()
+        assert await pa.disputes(db, [c.oid]) == {}
+
+
+async def test_a_dispute_task_is_the_founders_and_names_the_amount(env):
+    from app.services import customer_pilot_owed_alerts as alerts
+    c = await case(env)
+    async with async_session_maker() as db:
+        session = await db.scalar(select(PilotSession).where(PilotSession.conversation_id == c.cid))
+        if await db.scalar(select(PilotRun).where(PilotRun.session_id == session.id)) is None:
+            pytest.skip('this pilot configuration creates no run to attach a task to')
+    await tick(env)
+    await tap(env, await row_of(c), 'n')
+    async with async_session_maker() as db:
+        task = await db.scalar(select(PilotTask).where(PilotTask.kind == 'payment_review', PilotTask.session_id == session.id))
+    assert task.owner == 'founder' and task.title == 'Approver says payment not received' and task.status == 'open'
+    assert alerts.what_to_do(task, 'new') == ('Approver says payment not received. '
+        f'Synthetic Approver says the ₹1,000 payment for order {c.number} has not arrived in the bank.')
+    people = alerts.recipients({'people': {'sayali': '+919100000001'}, 'founder_phone': '+919100000009'})
+    assert alerts.route(people, task.owner) == ('founder', '+919100000009')
+
+
+async def test_a_father_item_escalates_only_when_no_approval_waits_on_him(env):
+    from app.services import customer_pilot_owed_alerts as alerts
+    c, row = await asked(env)
+    old, young = NS(created_at=env.clock - timedelta(hours=3)), NS(created_at=env.clock - timedelta(minutes=30))
+    async with async_session_maker() as db:
+        assert await alerts.escalation_due(db, old, c.cid, {}, env.clock) is False  # he is being asked right now
+    await tap(env, row, 'l')
+    async with async_session_maker() as db:
+        assert await alerts.escalation_due(db, old, c.cid, {}, env.clock) is False  # 'later' still waits on him
+    await tap(env, await row_of(c), 'n')
+    async with async_session_maker() as db:
+        assert await alerts.escalation_due(db, old, c.cid, {}, env.clock) is True
+        assert await alerts.escalation_due(db, young, c.cid, {}, env.clock) is False
+        assert await alerts.escalation_due(db, young, c.cid, {'escalate_after_minutes': 15}, env.clock) is True
+
+
 async def test_check_later_returns_later_and_parks_after_the_limit(env):
     c, row = await asked(env)
     assert await tap(env, row, 'l') is True
