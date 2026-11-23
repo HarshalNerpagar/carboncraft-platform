@@ -523,9 +523,10 @@ async def test_a_dispute_is_a_fact_for_mira_and_blocks_a_resent_qr(env):
         assert entry['payment_not_received'] is True and entry['payment_needs_review'] is True
         assert entry['payment_not_received_at'] == env.clock.isoformat()
     assert {pa._digits(entry[1]) for entry in env.log if entry[0] != 'upload'} == {env.phone[1:]}  # no customer message
-    # Both brains are told what the fact means.
+    # Both brains are told what the fact means: the base always, the owner with the order contract (situational).
     assert 'PAYMENT NOT RECEIVED: payment_not_received=true' in live.SYSTEM_PROMPT
-    assert 'PAYMENT NOT RECEIVED: payment_not_received=true' in live.OWNER_POLICY
+    assert 'PAYMENT NOT RECEIVED: payment_not_received=true' in live.OWNER_SITUATIONAL['order']
+    assert 'PAYMENT NOT RECEIVED' not in live.OWNER_POLICY  # the owner's stable prefix is unchanged
 
 
 async def test_the_dispute_fact_ends_when_money_moves_and_ignores_shadow_mode(env):

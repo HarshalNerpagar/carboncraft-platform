@@ -174,13 +174,13 @@ def test_private_real_photo_is_one_photo_and_nothing_else():
 # regenerate them with the facts if those change.) Re-pinned for the multi-card release: the MULTI-CARD & BULK line, the bulk fact and the
 # QuoteSpec.extra_cards schema; the studio flags still change nothing on top of it.
 ED80213 = {
-    'system_prompt': '53299c00004a6147d489045f95c32d5ff2b64fc86edc593c29704d43700c2714',
+    'system_prompt': 'f532f37259ec0b61c538e5286b0b84eaaf8b8df760e28fabfea4270860d8732a',
     'owner_policy': 'd98ada2095f91f717ce89e809f1eed8efef7ea6c87fba1ea506ca66045a91db6',
-    'situational': '38e86eb3fb3bfa2c6cf3655fc29bb3727b2bf9c679ee3bc323614d0af1e0ed7d',
+    'situational': 'e9a6f2718e6f0b8bf9b04742326cef35ffa72e01e5de50ba7fec0f1d1caf0330',
     'schema': '03a47a2e7713c3c2f279d30a4302a5bd698108468a9beb2a4c8229218a25a8ef',
     'owner_schema': '2628bd2cea2c09277de2cbbec99b3a06b60a66367ec074393143125193f7121b',
     'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
-    'base_developer': '19d821c03e50b6a2f22b1f1bceffad7c4f9af9f1a2df9b3cdca71b168b7037a2',
+    'base_developer': '9d3890a7319d46408f1c77b4d33974f90fb85299631139d916174a4beb70cc84',
     'owner_developer': '861aba13c0ae134d6b6923e8177d7a4b19dfb7e1d2863ca912fec3f03623113a'}
 
 

@@ -8,6 +8,7 @@ Branch from `rollback/pre-council-20261123` (7991352). Four commits:
 | 2 | TapNpay chip check for the base brain | guard, `chip_check.base_brain` default on |
 | 3 | Shiprocket pickup jam | broker + backend; root cause below |
 | 4 | Escalation skips answered items; this handoff | follow-up to 1, docs |
+| 5 | Owner brain gets the dispute line situationally; prompt snapshot hashes | follow-up to 1 |
 
 ## 1. Dispute routing (P3 §3c–d, C4 play 5, C5 "C4·5 keep now")
 
@@ -32,10 +33,11 @@ proposed a payment again, the backend re-presented the same QR.
 - **Mira's context.** `verified_payment_state` and each `order_support.orders[]` entry carry
   `payment_not_received: true` and `payment_not_received_at` (ISO time of the tap). These fields appear only while
   the newest live approval row is `not_received` and the payment is still pending. A newer screenshot, which
-  creates a new row, or any money movement ends them. A new stable policy line, `PAYMENT NOT RECEIVED:`, is in
-  both brains (the owner policy derives from the base): never say it was received, never accuse the customer,
-  no new QR or payment, say the team is checking with the bank and will confirm here, and thank them for a
-  UTR or a new screenshot.
+  creates a new row, or any money movement ends them. A new policy line, `PAYMENT NOT RECEIVED:`, tells Mira: never
+  say it was received, never accuse the customer, no new QR or payment, say the team is checking with the bank and
+  will confirm here, and thank them for a UTR or a new screenshot. In the base policy the line is stable (about
+  110 tokens). In the owner brain it is situational, sent with the order contract; any dispute always has an order
+  in `order_support`. This keeps the owner's stable prefix byte-identical and under its 60 KB budget.
 - **Backend guard.** `prepare_offer`, `confirm_payment` and `create_payment_request` refuse a disputed pending
   payment with the fixed notice *"Our team is checking this payment with the bank. We will confirm here
   shortly."* (`PAYMENT_DISPUTE_NOTICE`). The notice only replaces a QR that Mira proposed; it is never sent on
@@ -230,8 +232,12 @@ owners. It is left to the orchestrator or workstream E.
   - `test_shiprocket_forward_pickup_postgres.py`, `_operations_`, `_metalexpress_flow_`: 93 passed (stuck slot,
     old-broker busy, ordinary busy, founder item);
   - prompt, prompt budget, policy and owner brain: passed.
-- Full suite `scripts/test.sh --all`: see the final reply for counts. Known failures come from
-  `KNOWN_FAILURES.txt`; there are no new failures.
+- Full suite `scripts/test.sh --all` at commit 4: **3,424 passed, 2 failed, 30 skipped**. Both failures were
+  prompt snapshot tests caused by the new line: `design_studio::test_with_every_flag_off…` (hash) and
+  `order_guide_links::…base_prompt_is_untouched` (owner policy ≥ 60 KB). Commit 5 fixes both. A re-run of the 9
+  prompt, policy, payment and order files gave 423 passed and no new failures. Nothing in `KNOWN_FAILURES.txt` was
+  added. Intended snapshot changes: `system_prompt`, `situational` and `base_developer` hashes. `owner_policy` and
+  `owner_developer` are unchanged.
 - Broker: `python -B -m unittest test_broker test_renew`: 36 OK (8 new).
 - No live model calls, no Shiprocket writes, no messages. The only provider read was one `GET /status` to the
   broker (identity read).
