@@ -81,13 +81,13 @@ INTENT_PROMPT = """You read one message from CarbonCraft's operations team chat 
 Classify what the writer wants:
 made: the card is finished. ship: book or send the shipment. cod: ship cash-on-delivery (amount if said). refund: a refund is asked. pickup: arrange a pickup. service: DIY vs full service change. make: start making the card. return: a parcel came back. tracking: share tracking. payment_q: did a payment come / verify it. balance_q: how much is left to pay. where_q: status of an order. stats_q: team-wide counts. asset_q: does anyone have a photo / stock of something. none: chit-chat, greetings, jokes, or not about an order.
 
-order_ref: copy exactly one of the refs listed in the input when the message is about it, else "". amount: the rupee amount the writer typed, else 0. confidence: high only when the wording is clear. lang: the language to reply in (mr, hi or en).""" + _COMMON
+order_ref: copy exactly one of the refs listed in the input when the message is about it, else "". amount: the rupee amount the writer typed, else 0. confidence: high only when the wording is clear. lang: the language the writer used (mr, hi or en); Mira always replies in English.""" + _COMMON
 
-ANSWER_PROMPT = """You are Mira, the operations assistant in CarbonCraft's team chat. Answer the team member's question in at most 3 short lines, in their language (input field lang: mr = Marathi in Roman script, hi = Hinglish, en = English).
+ANSWER_PROMPT = """You are Mira, the operations assistant in CarbonCraft's team chat. Answer the team member's question in at most 3 short lines, in plain, simple English (short words, short sentences, no jargon), whatever language they wrote in.
 
 Use only the facts in the input (orders with stage, money, tracking; notes; playbook rules). If the facts do not answer the question, set unknown=true and answer with an empty string. Use order codes like CC-2611-0042 and the money as given (₹). Do not greet, do not apologise, no emojis except at most one at the start. List the order codes you used in order_numbers.""" + _COMMON
 
-DIGEST_PROMPT = """You write the team's short daily operations digest for CarbonCraft's Telegram ops group. The input has counts per stage, overdue items and today's moves. Write one headline and up to 6 bullets, plain English with Marathi-friendly words, each bullet one fact from the input with who should act. No numbers that are not in the input.""" + _COMMON
+DIGEST_PROMPT = """You write the team's short daily operations digest for CarbonCraft's Telegram ops group. The input has counts per stage, overdue items and today's moves. Write one headline and up to 6 bullets, plain, simple English (short words, short sentences, no jargon), each bullet one fact from the input with who should act. No numbers that are not in the input.""" + _COMMON
 
 RULE_PROMPT = """You read one message from CarbonCraft's founder or senior team member in the ops chat and decide whether it states a lasting operations rule (a policy the team should follow from now on, e.g. "international orders are self transfer only", "DTDC for Nashik pickups"), not a one-off instruction about one order.
 
@@ -143,45 +143,40 @@ def schema_errors(value: Any, schema: dict[str, Any], path: str = "$") -> list[s
 
 
 # ---------------------------------------------------------------- reply copy (deterministic, no model)
-# Short, scannable, in the writer's language. Keys: en, mr (Roman Marathi), hi (Hinglish).
-COPY: dict[str, dict[str, str]] = {
-    "confirm": {"en": "{verb} <b>{code}</b>?", "mr": "<b>{code}</b> {verb}?", "hi": "<b>{code}</b> {verb}?"},
-    "which": {"en": "Which order?", "mr": "Konti order?", "hi": "Kaunsa order?"},
-    "not_found": {"en": "No order found for {q}", "mr": "{q} sathi order sapadli nahi", "hi": "{q} ka koi order nahi mila"},
-    "sent_to": {"en": "Asked {who} to approve ✓", "mr": "{who} kade approval sathi pathavla ✓",
-                "hi": "{who} ko approval ke liye bheja ✓"},
-    "already": {"en": "Already waiting for a tap ✓", "mr": "Aadhich approval sathi thambla ahe ✓",
-                "hi": "Pehle se approval ke liye ruka hai ✓"},
-    "noted": {"en": "📝 Noted on <b>{code}</b>", "mr": "📝 <b>{code}</b> var note kela", "hi": "📝 <b>{code}</b> pe note kiya"},
-    "attached": {"en": "📎 Attached to <b>{code}</b>", "mr": "📎 <b>{code}</b> la jodla", "hi": "📎 <b>{code}</b> se joda"},
-    "file_which": {"en": "Which order is this for?", "mr": "He kontya order sathi?", "hi": "Ye kis order ka hai?"},
-    "no_tasks": {"en": "Nothing waiting on you 🎉", "mr": "Tumchyakade kahi pending nahi 🎉",
-                 "hi": "Aapke paas kuch pending nahi 🎉"},
+# Founder ruling (2026-11-24): Mira understands Marathi, Hinglish and English but always WRITES plain, simple English
+# (short words, short sentences). `lang` is still parsed and passed around; it no longer changes the output.
+COPY: dict[str, str] = {
+    "confirm": "{verb} <b>{code}</b>?",
+    "which": "Which order?",
+    "not_found": "No order found for {q}",
+    "sent_to": "Asked {who} to approve ✓",
+    "already": "Already waiting for a tap ✓",
+    "noted": "📝 Noted on <b>{code}</b>",
+    "attached": "📎 Attached to <b>{code}</b>",
+    "file_which": "Which order is this for?",
+    "no_tasks": "Nothing waiting on you 🎉",
 }
 
-# confirm verbs per transition (button question). English is also the fallback.
-VERBS: dict[str, dict[str, str]] = {
-    "made": {"en": "Mark made", "mr": "tayar zala mark karu", "hi": "ban gaya mark karein"},
-    "start": {"en": "Start making", "mr": "banvayla suru karu", "hi": "banana shuru karein"},
-    "bal_paid": {"en": "Balance paid — ready to ship", "mr": "balance aala — ship sathi ready karu",
-                 "hi": "balance aa gaya — ship ke liye ready karein"},
-    "cod_ok": {"en": "Approve COD", "mr": "COD approve karu", "hi": "COD approve karein"},
-    "book": {"en": "Mark shipment booked", "mr": "shipment book zala mark karu", "hi": "shipment book mark karein"},
-    "packed": {"en": "Mark packed", "mr": "pack zala mark karu", "hi": "pack mark karein"},
-    "shipped": {"en": "Mark shipped", "mr": "ship zala mark karu", "hi": "ship mark karein"},
-    "refund_req": {"en": "Log refund request", "mr": "refund request nond karu", "hi": "refund request log karein"},
-    "return": {"en": "Mark returned", "mr": "return aala mark karu", "hi": "return mark karein"},
-    "design_ok": {"en": "Approve design and queue", "mr": "design approve karun queue la taku",
-                  "hi": "design approve karke queue mein daalein"},
-    "details": {"en": "Mark details in", "mr": "details aale mark karu", "hi": "details aa gaye mark karein"},
+# confirm verbs per transition (the button question).
+VERBS: dict[str, str] = {
+    "made": "Mark made",
+    "start": "Start making",
+    "bal_paid": "Balance paid, ready to ship",
+    "cod_ok": "Approve COD",
+    "book": "Mark shipment booked",
+    "packed": "Mark packed",
+    "shipped": "Mark shipped",
+    "refund_req": "Log refund request",
+    "return": "Mark returned",
+    "design_ok": "Approve design and start",
+    "details": "Mark details received",
 }
 
 
-def t(key: str, lang: str, **kw: Any) -> str:
-    table = COPY[key]
-    return table.get(lang, table["en"]).format(**kw)
+def t(key: str, lang: str = "en", **kw: Any) -> str:
+    """Reply copy. Always English (lang is accepted for callers' convenience and ignored)."""
+    return COPY[key].format(**kw)
 
 
-def verb(transition: str, lang: str) -> str:
-    v = VERBS.get(transition) or {"en": transition}
-    return v.get(lang, v["en"])
+def verb(transition: str, lang: str = "en") -> str:
+    return VERBS.get(transition, transition)

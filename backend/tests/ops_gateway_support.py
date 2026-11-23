@@ -17,6 +17,7 @@ from app.services.ops import config as ops_config, engine as ops_engine
 from app.services.ops.telegram import dispatcher, outbox, registry
 from app.services.ops.telegram.client import BadRequest
 from app.services.ops.telegram.fake import BOT_USER, FakeBot
+from tests.ops_plugin_support import GATEWAY, pin_plugins, unpin_plugins
 
 _ISOLATED = bool(engine.url.database and engine.url.database.endswith("_customer_pilot_test"))
 ALL_RIGHTS = {"can_manage_topics": True, "can_pin_messages": True, "can_delete_messages": True,
@@ -171,7 +172,9 @@ async def db():
         await conn.run_sync(Base.metadata.create_all)
         # tables are emptied per file, not per test: retire rows earlier tests left queued
         await conn.execute(text("UPDATE ops_outbox SET status = 'dead' WHERE status IN ('queued', 'sending')"))
+    pin_plugins(GATEWAY)          # gateway unit tests: only the gateway's own plugins (tests/ops_plugin_support.py)
     reset_gateway()
     async with async_session_maker() as session:
         yield session
     reset_gateway()
+    unpin_plugins()

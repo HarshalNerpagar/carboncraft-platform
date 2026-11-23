@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import Select, and_, func, literal, or_, select
+from sqlalchemy import Select, and_, case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.customer import Customer
@@ -206,7 +206,8 @@ async def counts_by_stage(db: AsyncSession) -> dict[str, int]:
 
 
 async def my_tasks(db: AsyncSession, staff: OpsStaff, *, limit: int = 50) -> list[QueueItem]:
-    """Live orders assigned to this person, or waiting in a stage their role owns (stages.STAGE_OWNER_ROLES)."""
+    """Live orders assigned to this person, or waiting in a stage their role owns (stages.STAGE_OWNER_ROLES).
+    Assigned to them first, then due soonest."""
     roles = set(staff.roles or ())
     owned = [s for s, owners in stages.STAGE_OWNER_ROLES.items() if roles & set(owners)]
     if FOUNDER in roles:
@@ -214,8 +215,10 @@ async def my_tasks(db: AsyncSession, staff: OpsStaff, *, limit: int = 50) -> lis
     cond = OpsOrderState.assignee_staff_id == staff.id
     if owned:
         cond = or_(cond, and_(OpsOrderState.stage.in_(owned), OpsOrderState.assignee_staff_id.is_(None)))
+    mine_first = case((OpsOrderState.assignee_staff_id == staff.id, 0), else_=1)
     rows = (await db.execute(_queue_select().where(cond)
-                             .order_by(OpsOrderState.due_at.asc().nulls_last(), OpsOrderState.stage_since).limit(limit))).all()
+                             .order_by(mine_first, OpsOrderState.due_at.asc().nulls_last(), OpsOrderState.stage_since)
+                             .limit(limit))).all()
     return [_item(r) for r in rows]
 
 

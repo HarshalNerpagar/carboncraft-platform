@@ -22,7 +22,10 @@ MAX_ATTEMPTS. Quiet hours: group sends are silent (``disable_notification``) unl
   bookkeeping step for those rows (superseded, edited_at);
 - gateway-owned rows: top-level kind / order_id / action_id / stage / render_hash, supersedes (message id or list),
   superseded (on edits);
-- urgent (rings in quiet hours), best_effort (dead at the first 4xx), pin (pin the sent message silently).
+- urgent (rings in quiet hours), best_effort (dead at the first 4xx), pin (pin the sent message silently);
+- ephemeral_fallback_dm = user id (brain contract): a send whose payload carries ``ephemeral_message_parameters`` goes
+  to that user's DM instead when ``hub.flags.ephemeral`` is off, and is re-queued once as a DM when Telegram refuses
+  the ephemeral send (4xx).
 Payload files: ``photo`` (or document/video/...) = {"_b64": "...", "filename": "x.jpg", "mime": "image/jpeg"} is
 uploaded as multipart (decoded to the (filename, bytes, mime) tuple the client accepts).
 """
@@ -270,7 +273,24 @@ def _call_params(row: OpsOutbox, hub: config.HubConfig, now: datetime) -> dict[s
                 and (row.thread_id is None or row.thread_id != hub.topic("escalations"))
                 and in_quiet_hours(now, hub.quiet_hours, hub.timezone)):
             params.setdefault("disable_notification", True)
+        if not hub.flag("ephemeral"):
+            dm = ephemeral_dm_params(params, meta)
+            if dm is not None:
+                return dm
     return params
+
+
+_EPHEMERAL_ONLY = ("ephemeral_message_parameters", "reply_parameters", "message_thread_id", "disable_notification")
+
+
+def ephemeral_dm_params(params: Mapping[str, Any], meta: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """The DM form of an ephemeral group send (``meta.ephemeral_fallback_dm`` = user id), or None."""
+    uid = meta.get("ephemeral_fallback_dm")
+    if not uid or not str(uid).lstrip("-").isdigit() or "ephemeral_message_parameters" not in params:
+        return None
+    out = {k: v for k, v in params.items() if k not in _EPHEMERAL_ONLY}
+    out["chat_id"] = int(uid)
+    return out
 
 
 def _trim_result(result: Any) -> dict[str, Any]:
@@ -436,6 +456,14 @@ async def process_row(db: AsyncSession, bot: TelegramClient, row_id: int, *, hub
             await db.commit()
             await _run_edit_missing_hooks(db, row)
             return Outcome("failed", error=err)
+        if (row.method in SEND_METHODS and isinstance(e, (BadRequest, Forbidden))
+                and ephemeral_dm_params(params, meta) is not None):
+            # the ephemeral send was refused (old client, rights, ...): deliver it once as a DM instead
+            payload = {k: v for k, v in (row.payload or {}).items() if k not in _EPHEMERAL_ONLY}
+            await _finish(db, row_id, status="queued", chat_id=int(meta["ephemeral_fallback_dm"]), thread_id=None,
+                          payload=payload, next_attempt_at=utcnow(), last_error=f"ephemeral_fallback_dm: {err}"[:500])
+            await db.commit()
+            return Outcome("queued", error="ephemeral_fallback_dm")
         permanent = isinstance(e, (BadRequest, Forbidden, NotFound, Unauthorized, Conflict))
         attempts = int(row.attempts or 1)
         if meta.get("best_effort") or attempts >= (PERMANENT_ATTEMPTS if permanent else MAX_ATTEMPTS):

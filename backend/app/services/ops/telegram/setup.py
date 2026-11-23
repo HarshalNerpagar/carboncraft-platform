@@ -45,28 +45,27 @@ class TopicSpec:
     color: int
     what: str        # what lands here
     who: str         # who acts
-    mr: str          # one Marathi line
 
 
 TOPICS: tuple[TopicSpec, ...] = (
     TopicSpec("today", "📋 Today", BLUE, "Your day at a glance: the {morning} plan and the {evening} wrap-up.",
-              "👀 Everyone reads · nothing to tap here", "रोजचा प्लॅन आणि दिवसाचा आढावा इथे येतो."),
+              "👀 Everyone reads · nothing to tap here"),
     TopicSpec("payments", "💰 Payments", GREEN, "New payments to verify, balances due and COD approvals.",
-              "✅ Payments confirms · Sales chases balances", "पेमेंट तपासणी आणि बाकी रक्कम इथे."),
+              "✅ Payments confirms · Sales chases balances"),
     TopicSpec("design", "🎨 Design", VIOLET, "Orders waiting for card details or a design approval.",
-              "✍️ Sales collects details · Production checks the design", "कार्ड डिटेल्स आणि डिझाइन मंजुरी इथे."),
+              "✍️ Sales collects details · Production checks the design"),
     TopicSpec("production", "🏭 Production", YELLOW, "Cards to make and cards being made. Tap ✨ Made when one is done.",
-              "🛠 Production acts", "तयार करायच्या ऑर्डर्स इथे — झालं की ✨ Made दाबा."),
+              "🛠 Production acts"),
     TopicSpec("dispatch", "📦 Dispatch", BLUE, "Ready to ship: book the label, pack, hand over to the courier.",
-              "🚚 Dispatch acts", "पॅकिंग आणि कुरिअर इथे."),
+              "🚚 Dispatch acts"),
     TopicSpec("pickups", "🔁 Pickups & returns", ROSE, "Cards to collect from customers, and returns on the way back.",
-              "📮 Production + Dispatch act", "कार्ड पिकअप आणि रिटर्न्स इथे."),
+              "📮 Production + Dispatch act"),
     TopicSpec("refunds", "💸 Refunds & disputes", ROSE, "Refund requests and cancellations. Money moves only after the founder taps.",
-              "🔐 Founder decides · Sales and Payments raise", "रिफंड आणि वाद इथे — निर्णय फाउंडरचा."),
+              "🔐 Founder decides · Sales and Payments raise"),
     TopicSpec("escalations", "🚨 Escalations", RED, "Late orders, stuck payments, anything on hold. This topic rings even at night.",
-              "🧯 Whoever owns the order acts · Founder watches", "उशीर झालेल्या किंवा अडकलेल्या ऑर्डर्स इथे — लगेच बघा."),
+              "🧯 Whoever owns the order acts · Founder watches"),
     TopicSpec("team", "💬 Team chat", VIOLET, "Talk freely. Mention a phone or order code and I'll link it to the order.",
-              "💬 Everyone", "मोकळ्या गप्पा — फोन किंवा ऑर्डर कोड लिहा, मी ऑर्डरला जोडते."),
+              "💬 Everyone"),
 )
 BY_KEY = {t.key: t for t in TOPICS}
 
@@ -74,7 +73,7 @@ BY_KEY = {t.key: t for t in TOPICS}
 def welcome_text(spec: TopicSpec, hub: Optional[config.HubConfig] = None) -> str:
     times = (hub.digest_times if hub else None) or {"morning": "09:45", "evening": "21:00"}
     what = spec.what.format(morning=_ampm(times.get("morning", "09:45")), evening=_ampm(times.get("evening", "21:00")))
-    return f"<b>{html.escape(spec.name)}</b>\n{html.escape(what)}\n{html.escape(spec.who)}\n<i>{html.escape(spec.mr)}</i>"
+    return f"<b>{html.escape(spec.name)}</b>\n{html.escape(what)}\n{html.escape(spec.who)}"
 
 
 def _ampm(hhmm: str) -> str:

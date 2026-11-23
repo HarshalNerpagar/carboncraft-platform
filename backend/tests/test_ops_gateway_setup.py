@@ -1,5 +1,7 @@
 """/setup and /status against a disposable PostgreSQL DB (scripts/test.sh) with FakeBot: topics created once,
 welcome posts pinned once, re-run safe, deleted topic re-created, missing rights reported, menus published."""
+import re
+
 import pytest
 from sqlalchemy import func, select
 
@@ -46,7 +48,7 @@ async def test_setup_is_idempotent(db):
     assert len(bot.sent("pinChatMessage")) == 9
     posted = {p["message_thread_id"]: p for p in bot.sent("sendMessage") if p.get("message_thread_id")}
     assert all(p["disable_notification"] is True for p in posted.values())
-    assert "इथे" in posted[h.topics["today"]]["text"] and "<i>" in posted[h.topics["today"]]["text"]
+    assert "Your day at a glance" in posted[h.topics["today"]]["text"] and not re.search("[\u0900-\u097F]", posted[h.topics["today"]]["text"])
 
     # run it again: nothing new is created or posted
     n_calls = len(bot.calls)

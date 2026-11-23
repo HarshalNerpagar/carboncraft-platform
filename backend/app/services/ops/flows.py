@@ -59,7 +59,7 @@ COLOURS = {"matte_black": "Matte black", "glossy": "Glossy", "gold": "Gold", "ro
            "custom": "Custom", "american_express": "AMEX look", "website_design": "Website design",
            "custom_design": "Custom design", "nfc": "TAPNPAY"}
 
-# What the stage is waiting for, in short Marathi-friendly English.
+# What the stage is waiting for, in plain, simple English (founder ruling: Mira writes English only).
 STAGE_HINT: dict[str, tuple[str, str]] = {
     "awaiting_payment": ("💰", "Waiting for advance: check the bank"),
     "awaiting_details": ("📝", "Waiting for card details from customer"),

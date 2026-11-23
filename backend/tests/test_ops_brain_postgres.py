@@ -24,6 +24,7 @@ from app.services.ops.brain import agent, files, provider
 from app.services.ops.engine import Actor
 from app.services.ops.telegram import callbacks, registry
 from app.services.ops.telegram.fake import FakeBot
+from tests.ops_plugin_support import BRAIN, pin_plugins, unpin_plugins
 
 _ISOLATED = bool(engine.url.database and engine.url.database.endswith("_customer_pilot_test"))
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _ISOLATED, reason="Disposable PostgreSQL required")]
@@ -39,6 +40,7 @@ async def db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     ops_config.invalidate()
+    pin_plugins(BRAIN)            # brain unit tests: no flows cards on adopt (tests/ops_plugin_support.py)
     ops.clear_effects()
     registry.clear()
     provider.set_provider(None)
@@ -53,6 +55,7 @@ async def db():
     provider.set_provider(None)
     registry.clear()
     ops.clear_effects()
+    unpin_plugins()
     ops_config.invalidate()
 
 
@@ -273,7 +276,7 @@ async def test_payment_and_where_questions_answer_from_the_ledger(db):
     o, phone = await mk_order(db, stage="label_ready", flags={"awb": "7X100000001"})
     c = Ctx(db, sayali)
     assert await agent.on_text(c.message(f"{phone} hyache advance aley ka ?"))
-    assert "₹1,000 aala of ₹4,999" in c.replies[0]["text"] and "₹3,999 due" in c.replies[0]["text"]
+    assert "₹1,000 received of ₹4,999" in c.replies[0]["text"] and "₹3,999 due" in c.replies[0]["text"]
     c = Ctx(db, sayali)
     assert await agent.on_text(c.message(f"{o.order_number} kuthe ahe"))
     assert "LABEL READY" in c.replies[0]["text"] and "7X100000001" in c.replies[0]["text"]
@@ -301,7 +304,7 @@ async def test_reply_to_card_with_text_is_a_note_and_with_a_verb_is_a_proposal(d
     assert not await agent.on_text(c.message("ok", reply_to=mid))
     c = Ctx(db, kaka)
     assert await agent.on_text(c.message("yache 3999 cod lav", reply_to=mid))
-    assert "COD approve karu ₹3,999" in c.replies[0]["text"] and c.replies[0]["ephemeral"]   # Marathi in, Marathi out
+    assert "Approve COD ₹3,999" in c.replies[0]["text"] and c.replies[0]["ephemeral"]   # Marathi in, English out
 
 
 async def test_commands_where_find_mytasks_note(db):
@@ -312,8 +315,16 @@ async def test_commands_where_find_mytasks_note(db):
     assert o.order_number in c.replies[0]["text"] and c.replies[0]["ephemeral"]
     await agent.cmd_find(c.message(command="find", args=o.order_number))
     assert o.order_number in c.replies[1]["text"]
+    # other tests in this file leave MAKING orders behind: the order assigned to Piyush comes first, the rest are
+    # counted ("+N more"), never silently dropped
+    for i in range(6):
+        await mk_order(db, stage="in_production")
+    await db.execute(update(OpsOrderState).where(OpsOrderState.order_id == o.id).values(assignee_staff_id=piyush.id))
+    await db.commit()
     await agent.cmd_mytasks(c.message(command="mytasks"))
-    assert o.order_number in c.replies[2]["text"]
+    lines = c.replies[2]["text"].splitlines()
+    making = next(i for i, ln in enumerate(lines) if "MAKING" in ln)
+    assert o.order_number in lines[making + 1] and any(ln.strip().startswith("… +") and "more" in ln for ln in lines)
     await agent.cmd_note(c.message(command="note", args=f"{o.order_number} gold engraving, deliver before Sunday"))
     assert "Noted" in c.replies[3]["text"]
     note = await db.scalar(select(OpsMemory).where(OpsMemory.scope_id == o.id))

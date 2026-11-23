@@ -193,7 +193,7 @@ def test_is_noteworthy(text, ok):
 def test_confirm_text_languages():
     p = Plan((Step("made"),))
     assert agent.confirm_text("CC-2611-0042", p, "en") == "Mark made <b>CC-2611-0042</b>?"
-    assert agent.confirm_text("CC-2611-0042", p, "mr").startswith("<b>CC-2611-0042</b> tayar")
+    assert agent.confirm_text("CC-2611-0042", p, "mr").startswith("Mark made <b>CC-2611-0042</b>?")  # English out, always
     p = Plan((Step("made"), Step("cod_ok", {"cod_amount": "2400"})), warn="⚠️ ledger balance is ₹3,599, not ₹2,400")
     t = agent.confirm_text("CC-2611-0042", p, "en", name="Test <Buyer>")
     assert "COD ₹2,400" in t and "Test &lt;Buyer&gt;" in t and "⚠️" in t
@@ -270,7 +270,7 @@ def test_render_brief():
 
 def test_render_payment():
     assert "₹1,000 received of ₹4,999" in tools.render_payment(BRIEF)
-    assert "aala" in tools.render_payment(BRIEF, "mr")
+    assert "received" in tools.render_payment(BRIEF, "mr")                                          # English out, always
     assert "no payment recorded" in tools.render_payment({**BRIEF, "paid": "0"})
 
 

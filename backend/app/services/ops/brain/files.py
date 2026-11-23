@@ -96,12 +96,29 @@ def awb_for(info: MediaInfo, caption: str = "") -> Optional[str]:
 
 
 # ---------------------------------------------------------------- order resolution
-async def order_for_message(db: AsyncSession, chat_id: Optional[int], message_id: Optional[int]) -> Optional[UUID]:
-    """The order a bot message (card, proposal, reply) belongs to, from the ops_tg_messages registry."""
+# Integration precedence (docs/ops-hub/INTEGRATION.md): a reply gives order context only when it answers an order
+# card or a reminder about one. Replies to prompts / proposals ("action"), digests and the brain's own replies don't:
+# flows owns answers to its force-reply prompts, and nobody's chatter there becomes a note.
+CONTEXT_KINDS: tuple[str, ...] = ("order_card", "alert")
+NOTE_KINDS: tuple[str, ...] = ("order_card",)          # "reply to a card = note" only for real order cards
+
+
+async def reply_target(db: AsyncSession, chat_id: Optional[int],
+                       message_id: Optional[int]) -> tuple[Optional[UUID], Optional[str]]:
+    """(order_id, kind) of the registered bot message replied to; order_id only for CONTEXT_KINDS."""
     if chat_id is None or message_id is None:
-        return None
-    return await db.scalar(select(OpsTgMessage.order_id).where(OpsTgMessage.chat_id == chat_id,
-                                                               OpsTgMessage.message_id == message_id))
+        return None, None
+    row = (await db.execute(select(OpsTgMessage.order_id, OpsTgMessage.kind).where(
+        OpsTgMessage.chat_id == chat_id, OpsTgMessage.message_id == message_id))).first()
+    if row is None:
+        return None, None
+    order_id, kind = row
+    return (order_id if kind in CONTEXT_KINDS else None), kind
+
+
+async def order_for_message(db: AsyncSession, chat_id: Optional[int], message_id: Optional[int]) -> Optional[UUID]:
+    """The order a replied-to bot message is about (order cards and reminders only, see CONTEXT_KINDS)."""
+    return (await reply_target(db, chat_id, message_id))[0]
 
 
 async def orders_by_awb(db: AsyncSession, awb: str) -> list[UUID]:

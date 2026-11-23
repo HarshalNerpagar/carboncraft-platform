@@ -89,7 +89,7 @@ async def test_full_onboarding_flow(db):
     await drain_all(db, bot)
     new = bot.calls[sent_before:]
     welcome = next(p for m, p in new if m == "sendMessage" and p["chat_id"] == N)
-    assert "स्वागत" in welcome["text"] and len(welcome["text"].splitlines()) == 4
+    assert "Welcome" in welcome["text"] and len(welcome["text"].splitlines()) == 4   # English, whatever language_code
     assert buttons(welcome)[0]["callback_data"] == "n1:myq:"
     tag = next(p for m, p in new if m == "setChatMemberTag")
     assert tag == {"chat_id": hub, "user_id": N, "tag": "Dispatch · Sales"}

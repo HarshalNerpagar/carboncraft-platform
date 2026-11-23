@@ -1,6 +1,7 @@
 """Ops Hub gateway, pure parts: command parsing, update summaries, quiet hours, rate limiter, button fallback,
 ephemeral fallback chain (FakeBot), webhook secret gate (no DB), copy, the ops_telegram CLI parser. No DB."""
 import importlib.util
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -219,14 +220,14 @@ def test_allowed_updates_contract():
 
 
 # ---------------------------------------------------------------- copy
-def test_topic_welcomes_short_and_bilingual():
+def test_topic_welcomes_short_and_english():
     assert [t.name for t in setup.TOPICS] == ["📋 Today", "💰 Payments", "🎨 Design", "🏭 Production", "📦 Dispatch",
                                               "🔁 Pickups & returns", "💸 Refunds & disputes", "🚨 Escalations",
                                               "💬 Team chat"]
     assert len({t.key for t in setup.TOPICS}) == 9
     for t in setup.TOPICS:
         text = setup.welcome_text(t)
-        assert len(text.splitlines()) == 4 and len(text) < 400 and "<i>" in text
+        assert len(text.splitlines()) == 3 and len(text) < 400 and not re.search("[\u0900-\u097F]", text)
         assert t.color in (0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2, 0xFB6F5F)
     assert "9:45 AM" in setup.welcome_text(setup.BY_KEY["today"]) and "9 PM" in setup.welcome_text(setup.BY_KEY["today"])
 
@@ -243,7 +244,7 @@ def test_onboarding_welcome_and_tags():
     for lang in ("en", "mr", "hi", "xx", None):
         t = onboarding.welcome_text("Sayali <3", lang)
         assert len(t.splitlines()) == 4 and "Sayali &lt;3" in t and "/mytasks" in t and "/help" in t
-    assert "स्वागत" in onboarding.welcome_text("S", "mr")
+    assert onboarding.welcome_text("S", "mr") == onboarding.welcome_text("S", "en")   # English only
 
     class S:
         roles = ["dispatch", "sales"]

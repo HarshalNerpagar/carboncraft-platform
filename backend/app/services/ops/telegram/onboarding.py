@@ -6,7 +6,7 @@
 3. Tap → an ops_actions proposal kind "staff_link" (founder only) and an Approve / Reject card in the founder's DM
    (n1:link:<action_id>:yes|no). Strangers can tap only the join buttons; everything else is staff-only.
 4. Approve → executor links the Telegram id (staff.link_telegram), counts the code use, and queues: a 4-line welcome
-   in their language, their member tag in the group (best effort, setChatMemberTag) and a one-line hello in 💬 Team chat.
+   (plain English), their member tag in the group (best effort, setChatMemberTag) and a one-line hello in 💬 Team chat.
 /start from known staff: personal hello + "📋 My queue". From the founder: a small founder menu.
 """
 from __future__ import annotations
@@ -34,28 +34,19 @@ LINK_TTL = timedelta(hours=48)
 KIND = "staff_link"
 ROLE_ORDER = (stages.FOUNDER, stages.PAYMENTS, stages.PRODUCTION, stages.DISPATCH, stages.SALES, stages.VIEWER)
 
-WELCOME = {
-    "en": ("👋 Welcome to CarbonCraft Ops, {name}!\n"
+WELCOME = ("👋 Welcome to CarbonCraft Ops, {name}!\n"
            "📌 Your orders show up in the group topics, with buttons to move them.\n"
-           "✅ Tap a button when a step is done — I'll handle the rest.\n"
-           "🧭 /mytasks · /where &lt;phone or code&gt; · /help"),
-    "mr": ("👋 CarbonCraft Ops मध्ये स्वागत, {name}!\n"
-           "📌 तुमच्या ऑर्डर्स ग्रुपच्या टॉपिक्समध्ये बटणांसह दिसतील.\n"
-           "✅ काम झालं की बटण दाबा — बाकी मी बघते.\n"
-           "🧭 /mytasks · /where &lt;फोन किंवा कोड&gt; · /help"),
-    "hi": ("👋 CarbonCraft Ops में स्वागत है, {name}!\n"
-           "📌 आपके ऑर्डर ग्रुप के टॉपिक्स में बटन के साथ दिखेंगे।\n"
-           "✅ काम हो जाए तो बटन दबाइए — बाकी मैं देख लूँगी।\n"
-           "🧭 /mytasks · /where &lt;फ़ोन या कोड&gt; · /help"),
-}
+           "✅ Tap a button when a step is done. I'll do the rest.\n"
+           "🧭 /mytasks · /where &lt;phone or code&gt; · /help")
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def welcome_text(name: str, lang: Optional[str]) -> str:
-    return WELCOME.get((lang or "en").lower(), WELCOME["en"]).format(name=html.escape(name))
+def welcome_text(name: str, lang: Optional[str] = None) -> str:
+    """Always plain English (founder ruling 2026-11-24); lang is ignored."""
+    return WELCOME.format(name=html.escape(name))
 
 
 def member_tag(s: Any) -> str:

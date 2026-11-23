@@ -555,13 +555,14 @@ async def on_text(ctx: registry.UpdateContext) -> bool:
     bcfg = await config.brain(db)
     if not bcfg.parser_enabled:
         return False
-    reply_order_id = await files.order_for_message(db, ctx.chat_id, ctx.reply_to_message_id)
+    reply_order_id, reply_kind = await files.reply_target(db, ctx.chat_id, ctx.reply_to_message_id)
     intent = parse.parse(text, has_reply_context=reply_order_id is not None)
     out = CtxOut(ctx)
     cont = _context(ctx, reply_order_id)
     await _maybe_rule(ctx, text, cont)
     if intent.kind == "none":
-        if reply_order_id is not None and is_noteworthy(text) and staff_mod.can(ctx.staff, "note"):
+        if (reply_order_id is not None and reply_kind in files.NOTE_KINDS and is_noteworthy(text)
+                and staff_mod.can(ctx.staff, "note")):
             await memory.add_note(db, reply_order_id, text, ctx.staff, source_ref=f"tg:{ctx.chat_id}:{ctx.message_id}")
             code = (await queries.facts_for(db, reply_order_id))[1].order_number or "?"
             await out.send(prompts.t("noted", intent.lang, code=escape(code)))
@@ -868,8 +869,7 @@ async def cmd_mytasks(ctx: registry.UpdateContext) -> None:
         await ctx.reply("Join the team first: ask the founder for the invite link", ephemeral=True)
         return
     items = await tools.staff_tasks(ctx.db, ctx.staff)
-    lang = ctx.staff.lang if ctx.staff.lang in ("en", "mr", "hi") else "en"
-    await ctx.reply(tools.render_tasks(items) if items else prompts.t("no_tasks", lang), ephemeral=True)
+    await ctx.reply(tools.render_tasks(items) if items else prompts.t("no_tasks"), ephemeral=True)
 
 
 async def cmd_note(ctx: registry.UpdateContext) -> None:

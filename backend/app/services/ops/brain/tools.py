@@ -255,7 +255,7 @@ def render_brief(b: Mapping[str, Any], *, show_phone: bool = True) -> str:
 
 
 def render_payment(b: Mapping[str, Any], lang: str = "en") -> str:
-    """Answer to 'advance aley ka?' straight from the ledger."""
+    """Answer to 'advance aley ka?' straight from the ledger (always English; lang is ignored)."""
     cur = b.get("currency") or "INR"
     try:
         paid, bal = Decimal(str(b.get("paid") or "0")), Decimal(str(b.get("balance") or "0"))
@@ -263,29 +263,36 @@ def render_payment(b: Mapping[str, Any], lang: str = "en") -> str:
         paid, bal = Decimal("0"), Decimal("0")
     code = escape(b.get("code") or "?")
     if paid <= 0:
-        msg = {"en": "no payment recorded yet", "mr": "ajun payment nond nahi", "hi": "abhi tak payment record nahi"}
-        return f"❌ <b>{code}</b>: {msg.get(lang, msg['en'])} · total {_rs(b.get('amount'), cur)}"
-    got = {"en": "received", "mr": "aala", "hi": "aaya"}.get(lang, "received")
+        return f"❌ <b>{code}</b>: no payment recorded yet · total {_rs(b.get('amount'), cur)}"
     tail = f" · <b>{_rs(str(bal), cur)} due</b>" if bal > 0 else " · fully paid ✓"
-    return f"✅ <b>{code}</b>: {_rs(str(paid), cur)} {got} of {_rs(b.get('amount'), cur)}{tail}"
+    return f"✅ <b>{code}</b>: {_rs(str(paid), cur)} received of {_rs(b.get('amount'), cur)}{tail}"
 
 
-def render_tasks(items: list[Mapping[str, Any]], *, limit: int = 15) -> str:
+def render_tasks(items: list[Mapping[str, Any]], *, per_stage: int = 5, limit: int = 15) -> str:
+    """Grouped by stage in pipeline order, the most urgent first inside a stage (queries.my_tasks order: mine, then
+    due soonest). Nothing is dropped silently: hidden rows are counted as "+N more"."""
     by: dict[str, list[Mapping[str, Any]]] = {}
     for it in items:
         by.setdefault(it["stage"], []).append(it)
     lines: list[str] = []
+    hidden = 0
     for stage in stages.ALL_STAGES:
         rows = by.get(stage)
         if not rows:
             continue
+        if len(lines) >= limit:
+            hidden += len(rows)
+            continue
         emoji, word = stages.STAGE_LABELS.get(stage, ("", stage.upper()))
         lines.append(f"{emoji} <b>{word}</b> ({len(rows)})")
-        for r in rows[:5]:
+        for r in rows[:per_stage]:
             lines.append(f"  • {escape(r.get('code') or '?')} · {escape((r.get('customer') or '')[:24])} · {r.get('age') or ''}")
-        if len(lines) >= limit:
-            break
-    return "\n".join(lines[:limit])
+        if len(rows) > per_stage:
+            lines.append(f"  … +{len(rows) - per_stage} more")
+    hidden += sum(len(v) for k, v in by.items() if k not in stages.ALL_STAGES)
+    if hidden:
+        lines.append(f"… +{hidden} more · open /board for the full list")
+    return "\n".join(lines)
 
 
 def render_counts(counts: Mapping[str, int], today: Mapping[str, int]) -> str:

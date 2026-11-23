@@ -21,6 +21,7 @@ from app.services.customer_pilot_owed import owed_tick_task, stuck_snapshot_task
 from app.services.customer_pilot_fallback import quota_fallback_tick_task
 from app.services.dtdc_service import process_dtdc_task
 from app.services.greeting_sequence import send_greeting_designs_task
+from app.services.ops.brain.files import ops_brain_fetch_file
 from app.services.ops.telegram.dispatcher import ops_job_task
 from app.services.ops.telegram.outbox import ops_outbox_tick_task
 from app.services.ops.telegram.webhook import ops_minute_tick_task, ops_process_update_task
@@ -115,6 +116,7 @@ class WorkerSettings:
         send_shipment_tracking_task,
         ops_process_update_task,
         ops_job_task,
+        ops_brain_fetch_file,      # ctx.defer("ops_brain_fetch_file", file_row_id=...) from brain.files
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     on_startup = on_startup
