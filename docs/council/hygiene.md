@@ -247,3 +247,56 @@ Shell checks: `systemctl is-active carboncraft-mira-engineering` should print in
 2. **Offsite backups have been down for 13 days.** Pick option 1 (free at least 11 GB on 167.86.114.152 today) and option 2 (a dedicated encrypted target this week), from §4.
 3. Approve terminating the 2 leaked backend transactions and setting `idle_in_transaction_session_timeout` (§7.2).
 4. Decide on the watchdog `docker.sock` proxy and the Level-2 removal (§10.1), and on `shm_size` (§10.2).
+
+---
+
+## 12. Addendum (2026-11-23, after release 7b00b5e)
+
+### 12.1 Watchdog retention job: DEPLOYED (live)
+- **Backups** in `/root/council-20261123/hygiene/backup/watchdog-deploy/`: container inspect, image id `2adbdc2f…`, and `docker-compose.yml`. The old image is also tagged `carboncraft-watchdog:rollback-pre-retention-20261123`.
+- **Pre-checks:**
+  - The running code vs `/opt/carboncraft/watchdog/app`: only `main.py` differs.
+  - The resolved compose env, mounts and network are identical to the running container, compared by hash only. The `docker.sock` mount is unchanged.
+- **Deploy:** overlay `FROM carboncraft-watchdog:rollback-pre-retention-20261123` + `COPY app/ /app/app/` gives `carboncraft-watchdog:latest` = `47eb2457…`. Then `docker compose up -d --no-deps --no-build watchdog`, which recreated only the watchdog.
+- **Verified:**
+  - healthy, 0 restarts, `/health` reports `scheduler_running: true`;
+  - the log shows `Added job "prune_old_metrics"` (cron 21:15 UTC daily; the first run is tonight);
+  - metrics are still being written.
+- **Next-day check:** `docker logs carboncraft_watchdog | grep "Pruned old health metrics"`.
+- **Rollback:** `docker tag carboncraft-watchdog:rollback-pre-retention-20261123 carboncraft-watchdog:latest && docker compose up -d --no-deps --no-build watchdog`.
+
+### 12.2 Source of the leaked "idle in transaction" sessions: dashboard WebSocket `/ws`
+- **Code path:** `backend/app/websocket/routes.py:157` `websocket_endpoint(..., db: AsyncSession = Depends(get_db))`.
+  - `authenticate_websocket` calls `db.get(Agent, agent_uuid)` (routes.py ~:98). That emits exactly the observed `SELECT agents.id AS agents_id, agents.email …` and auto-begins a transaction.
+  - The handler then sits in `while True: await websocket.receive_text()` for the whole life of the socket.
+  - `get_db` (`core/database.py:66`) only commits and closes when the handler returns.
+  - So **every open dashboard tab holds one pooled connection idle in transaction until it disconnects**. The loop itself never uses `db`; `check_subscribe_permission` opens its own short session (:78).
+- **Evidence:** the Caddy access log (`/data/access-2026-11-23T14-47-16.532.log.gz`) has `GET /ws` on `api-dashboard.carboncraft.in` with status 101:
+  - start **11:37:09**, end 15:46:13 (14,944 s), matching pid 1779079 (xact_start 11:37:09.159);
+  - start **12:10:39**, end 15:32:50 (12,131 s), matching pid 1795282 (xact_start 12:10:39.708).
+
+  Earlier sockets that day lasted 11–36 minutes, so this happens all day, every day, whenever staff keep the dashboard open.
+- **Impact:**
+  1. It pins the cluster xmin horizon, so vacuum stalls on every table and tables bloat.
+  2. Each open tab holds 1 of the 25 pooled connections per worker, so many tabs can exhaust the pool.
+  3. **New interaction with today's `idle_in_transaction_session_timeout = 15min`:** Postgres will now kill the connection under any socket open longer than 15 minutes. The socket keeps working, because the loop does not use `db`. But on disconnect, `get_db`'s `commit()` hits a dead connection and logs an error, and the pool replaces the connection. Expect some dependency-teardown error noise in the backend logs until the fix ships. That is harmless, and much better than the leak.
+- **Fix proposal** (backend, not released; small; no behaviour change, so no flag is needed): authenticate with a short-lived session and release it before the socket loop.
+  ```python
+  # websocket/routes.py
+  from app.core.database import async_session_maker   # replaces: from app.core.database import get_db
+
+  @router.websocket("/ws")
+  async def websocket_endpoint(websocket: WebSocket, token: Optional[str] = Query(default=None)):
+      try:
+          async with async_session_maker() as db:      # auth only; closed (rolled back) before the loop
+              agent = await authenticate_websocket(websocket, token, db)
+      except WebSocketAuthTransient:
+          ...unchanged...
+  ```
+  - `agent.id`, `.name` and `.role` are loaded column attributes. The session factory uses `expire_on_commit=False` and nothing commits, so they stay readable on the detached instance.
+  - Grep for any other `Depends(get_db)` on long-lived handlers (SSE, long-poll): none found besides `/ws`.
+- **Test to add:** a Postgres test that opens `/ws` with `TestClient.websocket_connect` using a valid cookie, then asserts `pg_stat_activity` has no `idle in transaction` row for the test DB while the socket is still open.
+- **Deploy:** a normal `release-backend.sh` (the backend service only), then verify with:
+  ```sql
+  SELECT count(*) FROM pg_stat_activity WHERE state='idle in transaction' AND now()-xact_start > interval '1 min';  -- 0 while dashboards are open
+  ```
