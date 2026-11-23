@@ -366,7 +366,7 @@ async def complete_job(db: AsyncSession, job_id: UUID, lease_token: str, result:
         job.status, job.error = "failed", ("invalid_output: " + "; ".join(errs[:4]))[:500]
         await db.commit()
         return {"ok": False, "status": "failed", "errors": errs[:4]}
-    job.status, job.result = "done", result
+    job.status, job.result, job.error = "done", result, None
     cont = (job.continuation or {}).get("type")
     await db.commit()                                   # the result is kept whatever the continuation does
     fn = _CONTINUATIONS.get(cont) if cont else None

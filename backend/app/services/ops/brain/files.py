@@ -111,15 +111,14 @@ async def orders_by_awb(db: AsyncSession, awb: str) -> list[UUID]:
     return list((await db.scalars(q)).all())
 
 
-async def candidates_for(db: AsyncSession, kind: str, *, limit: int = 4) -> list[queries.QueueItem]:
-    """Recent live orders a file of this kind most likely belongs to (for the 'Which order?' buttons)."""
+async def candidates_for(db: AsyncSession, kind: str, *, limit: int = 4) -> list[UUID]:
+    """Most recently active live orders a file of this kind most likely belongs to ('Which order?' buttons)."""
     stages_for = {"label_pdf": ("ready_to_ship", "label_ready"), "payment_screenshot": ("awaiting_balance", "awaiting_payment"),
                   "card_photo": ("awaiting_card",), "design": ("design", "awaiting_details")}
-    items: list[queries.QueueItem] = []
-    for st in stages_for.get(kind, ("in_production", "made", "ready_for_production")):
-        items += await queries.queue(db, st, limit=limit)
-    items.sort(key=lambda q: q.stage_since, reverse=True)
-    return items[:limit]
+    wanted = stages_for.get(kind, ("in_production", "made", "ready_for_production"))
+    q = (select(OpsOrderState.order_id).where(OpsOrderState.live.is_(True), OpsOrderState.stage.in_(wanted))
+         .order_by(OpsOrderState.last_activity_at.desc()).limit(limit))
+    return list((await db.scalars(q)).all())
 
 
 # ---------------------------------------------------------------- storing

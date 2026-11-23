@@ -621,8 +621,8 @@ async def on_media(ctx: registry.UpdateContext) -> bool:
         if not cands and len(order_ids) < 2:
             return True                                  # stored, nothing sensible to ask
         rows = []
-        pool = [(oid, None) for oid in order_ids[:4]] if order_ids else [(q.order_id, q) for q in cands]
-        for oid, q in pool[:4]:
+        pool = order_ids[:4] if order_ids else cands
+        for oid in pool[:4]:
             got = await queries.facts_for(db, oid)
             if got is None:
                 continue

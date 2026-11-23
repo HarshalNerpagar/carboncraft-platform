@@ -278,7 +278,8 @@ class State:
     def __init__(self, cfg, path=None, clock=time.time):
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
         self.path = Path(path) if path else cfg.state_dir / 'state.json'
-        self.day, self.calls, self.state, self.cooldown_until, self.running = ist_today(), 0, 'ready', None, 0
+        self.day = ist_today(datetime.fromtimestamp(self.clock(), timezone.utc))
+        self.calls, self.state, self.cooldown_until, self.running = 0, 'ready', None, 0
         try:
             saved = json.loads(self.path.read_text())
             if saved.get('day') == self.day:
