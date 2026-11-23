@@ -125,6 +125,20 @@ class Dedupe(unittest.TestCase):
         self.assertEqual(actions.count('page'), 1)
         self.assertEqual(actions.index('page'), engine.ERROR_PAGE_AFTER - 1)
 
+    def test_autopsy_line_in_digest_only_when_fresh(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'latest.txt'
+            self.assertIsNone(sentinels.autopsy_line(2_000_000_000, path))
+            path.write_text('2026-11-22: 5/41 lost chats analysed\n')
+            os.utime(path, (2_000_000_000, 2_000_000_000))
+            self.assertEqual(sentinels.autopsy_line(2_000_000_000 + 3600, path), 'Lost-sale autopsy 2026-11-22: 5/41 lost chats analysed')
+            self.assertIsNone(sentinels.autopsy_line(2_000_000_000 + 37 * 3600, path))
+            with mock.patch.object(sentinels, 'AUTOPSY_LATEST', path):
+                text = sentinels.digest({'probes': {}}, {}, 2_000_000_000 + 60)
+            self.assertTrue(text.endswith('Lost-sale autopsy 2026-11-22: 5/41 lost chats analysed'))
+            with mock.patch.object(sentinels, 'AUTOPSY_LATEST', Path(d) / 'missing.txt'):
+                self.assertNotIn('autopsy', sentinels.digest({'probes': {}}, {}, 2_000_000_000 + 60))
+
     def test_due_daily_and_weekly(self):
         before = datetime(2026, 11, 23, 8, 29, tzinfo=IST)
         after = datetime(2026, 11, 23, 8, 31, tzinfo=IST)
