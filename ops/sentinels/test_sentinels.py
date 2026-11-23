@@ -319,6 +319,33 @@ class EndToEnd(unittest.TestCase):
         self.assertIn('[telegram failed] hello', self.outbox())
         self.assertNotIn('TOKEN', ''.join(c.args[0] for c in err.write.call_args_list))
 
+    def test_telegram_thread_id_posts_into_topic(self):
+        sent = []
+
+        class Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=0):
+            sent.append(req.data.decode())
+            return Resp()
+
+        fb = sentinels.FileNotifier(Path(self.dir, 'outbox.log'))
+        env = {'SENTINELS_TELEGRAM_BOT_TOKEN': 't', 'SENTINELS_TELEGRAM_CHAT_ID': '-100123',
+               'SENTINELS_TELEGRAM_THREAD_ID': '42'}
+        tg = sentinels.notifier_for(env, 'auto', self.dir)
+        self.assertEqual(tg.thread_id, '42')
+        with mock.patch('urllib.request.urlopen', side_effect=fake_urlopen):
+            tg.send('hello')
+            sentinels.TelegramNotifier('t', '-100123', fb).send('general')
+        self.assertIn('message_thread_id=42', sent[0])
+        self.assertNotIn('message_thread_id', sent[1])
+
     def test_notifier_selection(self):
         self.assertIsInstance(sentinels.notifier_for({}, 'auto', self.dir), sentinels.FileNotifier)
         env = {'SENTINELS_TELEGRAM_BOT_TOKEN': 't', 'SENTINELS_TELEGRAM_CHAT_ID': '1'}

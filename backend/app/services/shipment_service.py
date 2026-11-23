@@ -579,7 +579,10 @@ class ShipmentService:
                     shipment.pickup_scheduled_date = _parse_sr_datetime(d.get("pickup_scheduled_date"))
                 shipment.status = ShipmentStatus.AWB_ASSIGNED
                 shipment.last_error = None
-                self._mirror_shipped(shipment, list(orders))
+                # Ops hub (flag shipment_sync): hub-live orders go to label_ready, not shipped; the rest as before.
+                from app.services.ops.bridges import on_awb_assigned
+                hub_ids = await on_awb_assigned(self.db, shipment, list(orders))
+                self._mirror_shipped(shipment, [o for o in orders if o.id not in hub_ids])
                 await self.db.commit()
 
             if not shipment.label_url:

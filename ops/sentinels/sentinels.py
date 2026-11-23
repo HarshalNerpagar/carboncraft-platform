@@ -14,6 +14,7 @@ is-active, docker logs/exec of a hash script, df, a log tail).
 State: <state dir>/state.json (flock'd; saved before anything is sent, so at most once).
 Notifier: telegram when SENTINELS_TELEGRAM_BOT_TOKEN and SENTINELS_TELEGRAM_CHAT_ID are set, else
 file (<state dir>/outbox.log); a telegram failure falls back to the file. Env: /etc/carboncraft/sentinels.env.
+Optional SENTINELS_TELEGRAM_THREAD_ID posts into one forum topic (the ops hub's escalations topic).
 """
 import argparse
 import fcntl
@@ -109,14 +110,18 @@ class StdoutNotifier:
 class TelegramNotifier:
     name = 'telegram'
 
-    def __init__(self, token, chat_id, fallback):
+    def __init__(self, token, chat_id, fallback, thread_id=''):
         self.token, self.chat_id, self.fallback = token, chat_id, fallback
+        self.thread_id = thread_id  # forum topic (the ops hub's escalations topic); empty = the chat's General
 
     def send(self, text):
         chunks = [text[i:i + TG_LIMIT] for i in range(0, len(text), TG_LIMIT)] or ['']
         try:
             for chunk in chunks:
-                data = urllib.parse.urlencode({'chat_id': self.chat_id, 'text': chunk, 'disable_web_page_preview': 'true'}).encode()
+                fields = {'chat_id': self.chat_id, 'text': chunk, 'disable_web_page_preview': 'true'}
+                if self.thread_id:
+                    fields['message_thread_id'] = self.thread_id
+                data = urllib.parse.urlencode(fields).encode()
                 req = urllib.request.Request(f'https://api.telegram.org/bot{self.token}/sendMessage', data=data)
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     if resp.status != 200:
@@ -132,7 +137,7 @@ def notifier_for(env, kind, state_dir):
         return StdoutNotifier()
     token, chat = env.get('SENTINELS_TELEGRAM_BOT_TOKEN', ''), env.get('SENTINELS_TELEGRAM_CHAT_ID', '')
     if kind in ('auto', 'telegram') and token and chat:
-        return TelegramNotifier(token, chat, outbox)
+        return TelegramNotifier(token, chat, outbox, env.get('SENTINELS_TELEGRAM_THREAD_ID', '').strip())
     if kind == 'telegram':
         print('sentinels: telegram not configured; using file', file=sys.stderr)
     return outbox
