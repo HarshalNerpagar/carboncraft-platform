@@ -76,4 +76,16 @@ branching on `res.success` before acknowledging phone verification. Its
 independent matching location read. The send operation's `success:true` alone
 does not count as completed phone verification.
 
+A challenge whose outcome stays uncertain past its expiry holds the account slot until an operator reconciles
+it. `POST /otp/request` then answers `reconcile_required` (not `busy`: waiting cannot free it) and `GET /status`
+reports `reconcile_required: true`; the backend stops that intent, shows a clear paused state and raises an owed
+item for the founder. Reconcile on the host (never sends a code, never activates a location):
+
+    /var/lib/carboncraft-shiprocket/venv/bin/python /usr/local/lib/carboncraft-shiprocket-broker/broker.py --reconcile
+    ... --reconcile --apply                    # reads the location with the seller session: verified or expired
+    ... --reconcile --apply --without-lookup   # session needs a login: mark it expired (the old code is long dead)
+
+The service writes one JSON event line per call to the journal (`journalctl -u carboncraft-shiprocket-broker`):
+states, 8-character challenge prefixes, location ids and exception type names only, never phones, codes or bodies.
+
 Offline checks: `python -m unittest discover -s shiprocket-broker -p 'test_*.py'`.

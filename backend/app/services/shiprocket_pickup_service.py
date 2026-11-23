@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import UUID, uuid4
 
+import structlog
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -32,6 +33,11 @@ DEFAULT_PARCEL = dict(weight_kg=.3, length_cm=15, breadth_cm=10, height_cm=5, de
 TERMINAL = {'completed', 'cancelled'}
 TRIAL_FORM_FINISHED = TERMINAL | {'pickup_scheduled', 'collected', 'in_transit'}
 BOOKING_STATES = {'queued', 'booking', 'review_unknown'}
+# The broker's single account slot is held by an earlier verification whose outcome is unknown. Retrying cannot clear
+# it (an operator reconciles the broker), and a queue left waiting would fire stale codes the moment it clears.
+BROKER_BLOCKED = 'Courier verification is paused on our side. Your address is saved; the team will ask you to request a new code.'
+
+log = structlog.get_logger(__name__)
 
 
 def now():
@@ -367,11 +373,15 @@ async def request_otp(db, intent, *, worker=False):
     if resend:
         payload = {'challenge_id': str(challenge), 'resend_id': str(resend_id)}
     response = await pickup_client.otp('resend' if resend else 'request', payload)
+    state = response.get('state')
+    if state == 'busy' and not resend and not response.get('retry_after'):
+        # A broker without the reconcile_required answer reports its stuck slot as "busy" with no wait.
+        if (await pickup_client.otp_status()).get('blocked_unknown') is True:
+            state = 'reconcile_required'
     intent = await locked(db, intent)
     reservation = await reservation_locked(db)
     if reservation.challenge_id != challenge:
         raise HTTPException(409, 'Courier verification changed. Refresh the form.')
-    state = response.get('state')
     if resend_step is not None and state in {'awaiting_code', 'already_verified', 'verified', 'rejected', 'login_required', 'busy'}:
         resend_step.state = 'succeeded' if state in {'awaiting_code', 'already_verified', 'verified'} else 'rejected'
     if state in {'already_verified', 'verified'} and response.get('verified') is True:
@@ -379,6 +389,12 @@ async def request_otp(db, intent, *, worker=False):
     elif state == 'awaiting_code':
         intent.state, reservation.state = 'awaiting_otp', 'awaiting_code'
         intent.next_run_at, intent.otp_requested = reservation.expires_at, True
+    elif state == 'reconcile_required' and not resend:
+        reservation.state, reservation.expires_at, reservation.last_sent_at = 'reconcile_required', now(), None
+        intent.state, intent.otp_requested, intent.next_run_at, intent.error = 'login_required', False, None, BROKER_BLOCKED
+        await db.commit()
+        await broker_blocked(db, intent)
+        return intent
     elif state in {'login_required', 'busy', 'rejected'}:
         intent.state = {'login_required': 'login_required', 'busy': 'verification_queue', 'rejected': 'verification_rejected'}[state]
         # A definitive resend failure retains the old valid code/challenge.
@@ -400,6 +416,23 @@ async def request_otp(db, intent, *, worker=False):
         intent.next_run_at, intent.otp_requested = reservation.expires_at, False
     await db.commit()
     return intent
+
+
+async def broker_blocked(db, intent):
+    """Say so loudly, once per order: an error log and an owed item for the founder on the order's chat."""
+    log.error('shiprocket_pickup_broker_blocked', intent_id=str(intent.id), order_id=str(intent.order_id) if intent.order_id else None)
+    if not intent.order_id:
+        return
+    from app.services.customer_pilot_tasks import record_order_task
+    number = await db.scalar(select(Order.order_number).where(Order.id == intent.order_id))
+    task = await record_order_task(db, intent.order_id, kind='pickup', owner='founder',
+        title=f'Courier pickup blocked: {number}',
+        summary=(f'The paid courier pickup for order {number} cannot be booked: courier phone verification is blocked '
+            'by an earlier verification left unresolved in the Shiprocket broker. Nothing was sent to the customer. '
+            'Reconcile the broker (docs/council/money.md), then ask the customer to request a new courier code on their form.'))
+    if task is None:
+        log.warning('shiprocket_pickup_broker_blocked_no_chat', intent_id=str(intent.id))
+    await db.commit()
 
 
 async def verify_otp(db, intent, code):

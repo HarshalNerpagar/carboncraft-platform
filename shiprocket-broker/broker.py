@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -24,6 +25,15 @@ from cryptography.fernet import Fernet
 BASE = "https://apiv2.shiprocket.co/v1/"
 TERMINAL = {"verified", "already_verified", "expired", "rejected", "attempts_exhausted"}
 UNCERTAIN = {"unknown", "request_started", "resend_started", "verify_started", "phone_confirmed", "activate_started"}
+
+
+def log(event, **fields):
+    """One JSON line to the journal. Only states, short challenge ids, location ids and exception type names:
+    never a phone, a code, a provider body or a token."""
+    try:
+        print(json.dumps({"event": event, **fields}, sort_keys=True), file=sys.stderr, flush=True)
+    except Exception:
+        pass
 
 
 def atomic_json(path: Path, value):
@@ -155,6 +165,7 @@ class Broker:
         journal["last_renewal_at"] = self.clock()
         journal["renewal_running"] = True
         self.save(journal)
+        log("seller_renewal_started", identity_status=status)
         threading.Thread(target=self.background_renew, daemon=True, name="seller-renewal").start()
         # Renewal never leaves a customer request waiting or sends a late OTP.
         return None
@@ -170,9 +181,10 @@ class Broker:
                 valid = bool(self.renew(self.directory))
                 if valid:
                     valid, _ = self.identity(self.session())
-            except Exception:
-                pass
+            except Exception as error:
+                log("seller_renewal_error", error=type(error).__name__)
             finally:
+                log("seller_renewal_finished", state="connected" if valid else "login_required")
                 with self.locked():
                     journal = self.load()
                     journal["renewal_running"] = False
@@ -207,6 +219,13 @@ class Broker:
         return {"state": state, "verified": state in {"verified", "already_verified"},
             "retry_after": max(0, int(record.get("expires", 0) - self.clock())) if state == "busy" else 0}
 
+    def stuck(self, journal):
+        """The active challenge is past its expiry but its outcome is unknown: it holds the account slot until an
+        operator reconciles it (``--reconcile``). Retrying cannot clear it."""
+        identity = journal.get("active")
+        record = journal["records"].get(identity) if identity else None
+        return bool(record and record["state"] in UNCERTAIN and record["expires"] <= self.clock())
+
     def expire(self, journal):
         identity = journal.get("active")
         if identity:
@@ -229,7 +248,8 @@ class Broker:
             return {"state": "connected" if valid else "login_required", "verified": valid,
                 "active_challenge": bool(journal.get("active")),
                 "blocked_unknown": bool(journal.get("active") and
-                    journal["records"][journal["active"]]["state"] in UNCERTAIN)}
+                    journal["records"][journal["active"]]["state"] in UNCERTAIN),
+                "reconcile_required": self.stuck(journal)}
 
     def request(self, payload):
         challenge = str(uuid.UUID(payload["challenge_id"]))
@@ -252,6 +272,11 @@ class Broker:
                 return self.answer(existing)
             if not self.clock() < expiry.timestamp() <= self.clock() + 610:
                 raise ValueError("Invalid expiry")
+            if self.stuck(journal):
+                # Not "busy": nothing will free this slot by waiting. The caller stops and tells a person.
+                log("otp_slot_reconcile_required", active=journal["active"][:8],
+                    active_state=journal["records"][journal["active"]]["state"], requested=challenge[:8])
+                return {"state": "reconcile_required", "verified": False, "retry_after": 0}
             if journal.get("active"):
                 return self.answer(journal["records"][journal["active"]], "busy")
             if self.clock() - journal.get("last_send_at", 0) < 60:
@@ -454,6 +479,43 @@ class Broker:
             return self.answer(record)
 
 
+    def reconcile(self, apply=False, lookup=True):
+        """Operator tool for a stuck challenge (see ``stuck``). With a valid seller session it reads the location
+        (read-only): phone_verified=1 means verified, anything else expired. Without lookup it can only be marked
+        expired; that is safe because the old code expired long ago and a later request for the same location reads
+        it again (already verified locations short-circuit). Never sends a code and never activates a location."""
+        with self.locked():
+            journal = self.load()
+            identity = journal.get("active")
+            if not identity:
+                return {"result": "nothing_active"}
+            record = journal["records"][identity]
+            summary = {"challenge": identity[:8], "location_id": record.get("location_id"), "state": record["state"],
+                "expired_at": datetime.fromtimestamp(record["expires"], timezone.utc).isoformat()}
+            if not self.stuck(journal):
+                return {**summary, "result": "not_stuck"}
+            resolution, evidence = "expired", "not_looked_up"
+            if lookup:
+                session = self.session()
+                valid, status = self.identity(session)
+                if not valid:
+                    return {**summary, "result": "login_required", "identity_status": status}
+                location = self.lookup(session, record)
+                evidence = "location_not_found_or_changed" if location is None \
+                    else f"phone_verified={location.get('phone_verified')}"
+                if location is not None and location.get("phone_verified") == 1:
+                    resolution = "verified"
+            summary.update(resolution=resolution, evidence=evidence)
+            if not apply:
+                return {**summary, "result": "dry_run"}
+            record.update(state=resolution, reconciled_from=record["state"], reconciled_at=self.clock(),
+                reconcile_evidence=evidence)
+            journal["active"] = None
+            self.save(journal)
+            log("otp_slot_reconciled", challenge=identity[:8], resolution=resolution, evidence=evidence)
+            return {**summary, "result": "applied"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -478,8 +540,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/status":
             return self.respond(404, {"state": "not_found"})
         try:
-            self.respond(200, self.server.broker.status())
-        except Exception:
+            result = self.server.broker.status()
+            log("status", **{key: result.get(key) for key in ("state", "blocked_unknown", "reconcile_required")})
+            self.respond(200, result)
+        except Exception as error:
+            log("status_unavailable", error=type(error).__name__)
             self.respond(503, {"state": "unavailable", "verified": False})
 
     def do_POST(self):
@@ -494,11 +559,17 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 4096:
                 return self.respond(400, {"state": "invalid_request"})
-            self.respond(200, routes[self.path](json.loads(self.rfile.read(size))))
-        except (ValueError, KeyError, TypeError):
+            payload = json.loads(self.rfile.read(size))
+            result = routes[self.path](payload)
+            log("otp_call", path=self.path, state=result.get("state"),
+                challenge=str(payload.get("challenge_id", ""))[:8] if isinstance(payload, dict) else None)
+            self.respond(200, result)
+        except (ValueError, KeyError, TypeError) as error:
+            log("otp_call_invalid", path=self.path, error=type(error).__name__)
             self.respond(400, {"state": "invalid_request"})
-        except Exception:
-            # Never print exceptions: network errors may echo OTP request bodies.
+        except Exception as error:
+            # Never print exception text: network errors may echo OTP request bodies. The type name only.
+            log("otp_call_unavailable", path=self.path, error=type(error).__name__)
             self.respond(503, {"state": "unavailable", "verified": False})
 
 
@@ -508,9 +579,18 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/carboncraft-shiprocket"))
     parser.add_argument("--bind", default="172.18.0.1")
     parser.add_argument("--port", type=int, default=8756)
+    parser.add_argument("--reconcile", action="store_true",
+        help="report (and with --apply resolve) a stuck uncertain challenge, then exit; never sends a code")
+    parser.add_argument("--apply", action="store_true", help="with --reconcile: write the resolution")
+    parser.add_argument("--without-lookup", action="store_true",
+        help="with --reconcile: no seller read (e.g. the session needs a login); the challenge can only expire")
     args = parser.parse_args()
     from renew import renew_session
     broker = Broker(args.state_dir, renew=renew_session)
+    if args.reconcile:
+        print(json.dumps(broker.reconcile(apply=args.apply, lookup=not args.without_lookup), sort_keys=True))
+        return
+    log("broker_started", stuck=broker.stuck(broker.load()))
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
     server.daemon_threads = True
     server.broker = broker

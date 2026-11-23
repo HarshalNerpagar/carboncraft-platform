@@ -17,8 +17,9 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/var/lib/carboncraft-shiprocket
-StandardOutput=null
-StandardError=null
+# JSON event lines only (states, short ids, exception type names; never phones, codes or bodies).
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
