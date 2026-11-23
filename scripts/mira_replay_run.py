@@ -111,12 +111,16 @@ def main():
     parser.add_argument('--max-pause', type=int, default=1800)
     parser.add_argument('--only', help='comma-separated moment ids')
     parser.add_argument('--retry-errors', action='store_true')
+    parser.add_argument('--codex-home', default='/var/lib/carboncraft-pilot/.codex',
+                        help="the Codex login to spend; point it at a dedicated account's home, not the live one")
     args = parser.parse_args()
     if not 1 <= args.concurrency <= 2:
         raise SystemExit('concurrency is capped at 2 so live chats keep their slots')
     out = Path(args.out)
     home = Path('/var/lib/carboncraft-pilot')
-    cfg = worker.Config(base_url='http://127.0.0.1:8001', token_file=home / 'bridge-token', codex_home=home / '.codex',
+    if not Path(args.codex_home, 'auth.json').is_file():
+        raise SystemExit(f'no Codex login at {args.codex_home}')
+    cfg = worker.Config(base_url='http://127.0.0.1:8001', token_file=home / 'bridge-token', codex_home=Path(args.codex_home),
                         work_dir=out / 'work', codex_bin=Path('/usr/local/bin/carboncraft-codex'), home=home)
     jobs = load_jobs([p for p in (Path(args.jobs) / 'jobs-base.jsonl', Path(args.jobs) / 'jobs-owner.jsonl') if p.exists()],
                      set(args.only.split(',')) if args.only else None)
