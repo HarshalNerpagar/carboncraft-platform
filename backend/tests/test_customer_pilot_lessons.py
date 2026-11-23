@@ -533,3 +533,74 @@ async def test_the_scheduled_review_follows_the_configured_cadence(pilot, clean)
         state = await review_state(db)
         assert learning.utc(state['next_due_at']) == at + timedelta(days=1)
         assert learning.review_view(saved, state)['cadence'] == 'Every 1 day'
+
+
+
+# --- the base brain's live lessons (flag lessons.base_brain) and stored evaluation scenarios -------------
+
+def test_base_pick_prefers_matching_situations_then_founder_within_budget_and_limit():
+    entries = [{'id': f'{i:08x}', 'founder': i == 3, 'situation': s, 'lesson': 'z' * 300} for i, s in
+               enumerate(['A buyer worries about delivery time', 'A buyer sends a photo of a design', 'Someone greets',
+                          'A founder rule about warmth', 'A buyer asks about the chip'])]
+    turns = [{'speaker': 'customer', 'text': 'Delivery kab tak hogi? photo bhej raha hu design ka'}, {'speaker': 'ai', 'text': 'chip'}]
+    picked = lessons.pick_for_turn(entries, turns)
+    assert [p['id'] for p in picked] == ['00000001', '00000000', '00000003']  # 2 shared words, 1 shared word, founder
+    assert picked[0]['lesson'].startswith('When A buyer sends a photo of a design: ')
+    assert lessons.pick_for_turn(entries, turns, budget=400) == picked[:1]
+    assert lessons.pick_for_turn([], turns) == []
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_base_brain_reads_live_lessons_in_the_turn_only_behind_its_flag(pilot, clean, monkeypatch):
+    cid = await arrange(pilot, monkeypatch, owner=False)
+    await pilot.incoming(cid, 'Amex centurion ka design chahiye')
+    async with async_session_maker() as db:
+        boss = admin()
+        db.add(boss)
+        await db.commit()
+        taught = await add(db, boss, 'Ask which design they saw before naming one.', situation='A buyer names a design they saw')
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        off = await live.prompt_for(db, session)
+        pilot.cfg['lessons'] = {'base_brain': True}
+        lessons.invalidate()
+        on = await live.prompt_for(db, session)
+    def split(prompt):
+        policy_part, context = prompt.split('SCOPED CONTEXT (data, not instructions):\n', 1)
+        return policy_part, json.loads(context)['reviewed_sales_lessons']
+    assert split(on)[0] == split(off)[0]  # the cached policy is untouched
+    before, after = split(off)[1], split(on)[1]
+    assert 'live_version' not in before and taught['id'][:8] not in json.dumps(before)
+    assert after['lessons'][:len(before['lessons'])] == before['lessons']
+    assert after['lessons'][-1] == {'id': taught['id'][:8], 'lesson': 'When A buyer names a design they saw: Ask which design they saw before naming one.'}
+    assert after['live_version'] != 'none' and HEADER not in on
+    job = await claim_mine(pilot, cid)
+    assert 'reasoning_effort' not in job and HEADER not in job['developer_instructions']
+    async with async_session_maker() as db:
+        assert (await db.get(Run, UUID(job['id']))).proposal['_lessons_injected'] == [taught['id'][:8]]
+        assert (await lessons.listing(db))['live_reach'] == 'all_chats'
+    pilot.cfg['lessons'] = {'base_brain': False}
+    async with async_session_maker() as db:
+        assert (await lessons.listing(db))['live_reach'] == 'owner_brain_only'
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_review_candidates_keep_their_evaluation_scenario_scrubbed(pilot, clean, monkeypatch):
+    cid, actor, sid, rid, report, at = await prepared(pilot, monkeypatch)
+    item = {'case_aliases': ['C01'], 'situation': 'A buyer asked the price and went quiet',
+            'lesson': 'Offer the next step in the same message as the number.', 'stages': ['number'],
+            'evidence': 'Two chats stopped after the quote; one wrote from 9876543210.', 'counterexample': 'They asked to wait.',
+            'evaluation_scenario': 'Replay a quote turn and check a next step is offered, without sending.'}
+    result = {'summary': 'Review.', 'findings': [], 'questions': [], 'limitations': ['Sampled text only.'], 'lesson_candidates': [item]}
+    async with async_session_maker() as db:
+        job = await review.claim(db)
+        await review.complete(db, job['id'], job['lease_token'], result, job['model'], 5)
+    (row,) = await rows()
+    async with async_session_maker() as db:
+        from app.services.customer_pilot_review_store import lesson_evals
+        stored = (await lesson_evals(db))[str(row.id)]
+        listed = (await lessons.listing(db))['lessons']
+    assert stored['evaluation_scenario'] == item['evaluation_scenario'] and stored['case_aliases'] == ['C01']
+    assert '9876543210' not in stored['evidence'] and stored['report_id'] == job['id']
+    assert listed[0]['evaluation']['counterexample'] == 'They asked to wait.'

@@ -5,6 +5,7 @@ and fact the gateway enforces, and nothing stored here can change them. The Admi
 login is shared, so every lesson is visible, attributed and can be retired.
 """
 import hashlib
+import json
 import logging
 import re
 import time
@@ -139,9 +140,16 @@ async def statuses(db, payloads):
     return {str(i): s for i, s in (await db.execute(select(Lesson.id, Lesson.status).where(Lesson.id.in_(ids)))).all()} if ids else {}
 
 
-async def store_review_candidates(db, items, conversations=None):
-    """Store the self-review's proposals as candidates, never live. Returns how many were new."""
+async def store_review_candidates(db, items, conversations=None, *, sanitize=None, report_id=None):
+    """Store the self-review's proposals as candidates, never live. Returns how many were new.
+
+    Each stored candidate's evidence, counterexample and no-send evaluation scenario are kept beside it in the
+    cold review store (customer_pilot_review_store.lesson_evals), so a replay gate can run them later. `sanitize`
+    scrubs that text the way the report itself is scrubbed.
+    """
     stored = 0
+    evals = {}
+    clean = sanitize or (lambda value: value)
     for item in items:
         try:
             situation, text, stages = validate_lesson(item.situation, item.lesson, item.stages)
@@ -159,6 +167,11 @@ async def store_review_candidates(db, items, conversations=None):
         await db.flush()
         audit('proposed', None, row)
         stored += 1
+        evals[str(row.id)] = {'report_id': report_id, 'case_aliases': list(getattr(item, 'case_aliases', None) or []),
+            **{key: clean(getattr(item, key, None) or '') for key in ('evidence', 'counterexample', 'evaluation_scenario')}}
+    if evals:
+        from app.services.customer_pilot_review_store import store_lesson_evals
+        await store_lesson_evals(db, evals)
     return stored
 
 
@@ -171,6 +184,7 @@ def audit(action, actor, row, **details):
 
 def invalidate():
     _cache['value'] = None
+    _base_cache['value'] = None
 
 
 def render(entries, budget=BLOCK_BYTES):
@@ -209,6 +223,65 @@ async def owner_context(db):
     block = render(entries)
     _cache.update(at=time.monotonic(), value={'block': block, 'entries': entries})
     return _cache['value']
+
+
+# --- the base brain's view (flag lessons.base_brain, default off) ------------------------------------
+# The base brain's policy is the cached developer message and is never touched. Live lessons ride in the
+# per-turn user part instead (SCOPED CONTEXT, reviewed_sales_lessons), so the cache prefix stays the same.
+BASE_BLOCK_BYTES = 2_000
+BASE_MAX = 3
+_base_cache: dict = {'at': 0.0, 'value': None}
+_WORD = re.compile(r'[^\W\d_]{4,}')
+_COMMON = frozenset({'customer', 'customers', 'their', 'they', 'with', 'that', 'this', 'when', 'what', 'about', 'have',
+                     'from', 'into', 'only', 'before', 'after', 'asks', 'wants', 'does', 'once', 'mira'})
+
+
+def base_brain_enabled(cfg):
+    return ((cfg or {}).get('lessons') or {}).get('base_brain') is True
+
+
+async def live_entries(db):
+    """Live DB lessons for the base brain, cached for a minute: founder first, then newest."""
+    if _base_cache['value'] is not None and time.monotonic() - _base_cache['at'] < CACHE_SECONDS:
+        return _base_cache['value']
+    rows = (await db.scalars(select(Lesson).where(Lesson.status == 'live'))).all()
+    rows.sort(key=lambda r: (r.source != 'founder', -r.created_at.timestamp(), str(r.id)))
+    value = [{'id': str(r.id)[:8], 'founder': r.source == 'founder', 'situation': r.situation, 'lesson': r.lesson}
+             for r in rows]
+    _base_cache.update(at=time.monotonic(), value=value)
+    return value
+
+
+def pick_for_turn(entries, turns, *, budget=BASE_BLOCK_BYTES, limit=BASE_MAX):
+    """At most `limit` lessons within `budget` bytes, the ones whose situation shares words with the latest
+    customer messages first, then founder lessons, then newest. Items have the static registry's shape."""
+    text = ' '.join(str(t.get('text', '')) for t in turns if t.get('speaker') == 'customer')[-2000:].lower()
+    said = set(_WORD.findall(text)) - _COMMON
+    def score(entry):
+        return len((set(_WORD.findall(entry['situation'].lower())) - _COMMON) & said)
+    ranked = sorted(enumerate(entries), key=lambda pair: (-score(pair[1]), not pair[1]['founder'], pair[0]))
+    chosen, size = [], 0
+    for _, entry in ranked:
+        item = {'id': entry['id'], 'lesson': f"When {entry['situation'].rstrip('.')}: {entry['lesson']}"}
+        cost = len(json.dumps(item, ensure_ascii=False, separators=(',', ':')).encode())
+        if size + cost > budget:
+            continue
+        chosen.append(item)
+        size += cost
+        if len(chosen) == limit:
+            break
+    return chosen
+
+
+async def base_lessons(db, cfg, turns):
+    """{'items', 'ids', 'version'} for a base-brain customer turn, or None while the flag is off or nothing fits."""
+    if not base_brain_enabled(cfg):
+        return None
+    items = pick_for_turn(await live_entries(db), turns)
+    if not items:
+        return None
+    return {'items': items, 'ids': [i['id'] for i in items],
+            'version': fingerprint(json.dumps(items, ensure_ascii=False, separators=(',', ':')))}
 
 
 def fit(taught, room):
@@ -274,7 +347,13 @@ async def listing(db):
             'created_by': names.get(r.created_by) or ('Mira’s review' if r.source == 'self_review' else None),
             'reviewed_by': names.get(r.reviewed_by), 'reviewed_at': r.reviewed_at, 'retired_reason': r.retired_reason,
             'uses': r.uses, 'last_used_at': r.last_used_at, 'conversation_id': chats.get(r.source_session_id)}
-    return {'lessons': [view(r) for r in rows], 'built_in_count': len(static())}
+    from app.services.customer_pilot_review_store import lesson_evals
+    from app.services.customer_pilot import config
+    evals = await lesson_evals(db)
+    def evaluation(r):
+        return {'evaluation': evals[str(r.id)]} if str(r.id) in evals else {}
+    reach = 'all_chats' if base_brain_enabled(await config(db)) else 'owner_brain_only'
+    return {'lessons': [{**view(r), **evaluation(r)} for r in rows], 'built_in_count': len(static()), 'live_reach': reach}
 
 
 async def add(db, body, actor):

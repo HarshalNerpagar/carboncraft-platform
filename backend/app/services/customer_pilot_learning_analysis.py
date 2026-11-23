@@ -526,7 +526,8 @@ async def complete(db, identifier, token, raw, model, latency_ms, metrics=None):
         from app.services.customer_pilot_lessons import store_review_candidates
         async with db.begin_nested():
             await store_review_candidates(db, proposal.lesson_candidates,
-                {c['alias']: UUID(c['conversation_id']) for c in analysis.get('cases', [])})
+                {c['alias']: UUID(c['conversation_id']) for c in analysis.get('cases', [])},
+                sanitize=lambda value: scrub(value, names, 600), report_id=report.get('id'))
     except Exception:
         import logging
         logging.getLogger(__name__).exception('Mira review lessons could not be stored; the review itself is saved')
