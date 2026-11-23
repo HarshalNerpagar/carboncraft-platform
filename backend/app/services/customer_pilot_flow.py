@@ -116,6 +116,80 @@ async def first_burst_is_real(db, cfg, session):
     return any(real_message(text or '') for text in rows)
 
 
+# supersede.filler_tolerant: a bare acknowledgement, ping or emoji does not kill the answer being written.
+# Conservative on purpose: whole message at most FILLER_MAX_CHARS, at most 3 words, every word from this list,
+# anything else only spaces, ?.!, or emoji. Digits, other words, or other scripts make it a real message.
+FILLER_MAX_CHARS = 24
+FILLER_WORDS = frozenset({'ok', 'okay', 'okey', 'oky', 'okk', 'okkk', 'ohk', 'k', 'kk', 'hm', 'hmm', 'hmmm',
+    'ji', 'haan', 'han', 'ha', 'acha', 'accha', 'achha', 'theekhai', 'thikhai', 'hello', 'helo', 'hlo', 'hi', 'hii',
+    'hey', 'sir', 'maam', 'mam', 'thanks', 'thankyou', 'thanku', 'thx', 'ty'})
+_WORD = re.compile(r'[^\W\d_]+|\d+')
+IN_FLIGHT = ('queued', 'running', 'sending', 'receipt_waiting')
+
+
+def _emoji(char):
+    return unicodedata.category(char) == 'So' or char in '\u200d\ufe0f' or 0x1F3FB <= ord(char) <= 0x1F3FF
+
+
+def is_filler(text):
+    """'ok', 'hmm', '?', '👍', 'haan ji', 'hello?': nothing the answer already being written would change for."""
+    value = (text or '').strip().lower()
+    if not value or len(value) > FILLER_MAX_CHARS:
+        return False
+    for phrase, word in (('theek hai', 'theekhai'), ('thik hai', 'thikhai'), ('thank you', 'thankyou'), ("ma'am", 'maam')):
+        value = value.replace(phrase, word)
+    words = _WORD.findall(value)
+    if len(words) > 3 or any(word not in FILLER_WORDS for word in words):
+        return False
+    return all(char.isspace() or char in '?.!,' or _emoji(char) for char in _WORD.sub('', value))
+
+
+async def filler_tolerated(db, cfg, conv, session, message):
+    """The in-flight run a new filler message should leave alone, or None to supersede as today.
+
+    Only with supersede.filler_tolerant on; only a plain unquoted text filler; only while exactly one run of this
+    session is live, it is running (the model is writing), it answers a customer message and carries no special
+    contract. Not after our own question (a bare "ok" or thumbs-up may be the answer) and not for a payment
+    acceptance while a payment offer stands: both keep today's supersede.
+    """
+    if (cfg.get('supersede') or {}).get('filler_tolerant') is not True:
+        return None
+    if (message.message_type != MessageType.TEXT or message.reply_to_message_id or message.reply_to_whatsapp_id
+            or not is_filler(message.content)):
+        return None
+    live = list(await db.scalars(select(Run).where(Run.session_id == session.id, Run.status.in_(IN_FLIGHT))))
+    if len(live) != 1 or live[0].status != 'running' or live[0].revision != session.revision:
+        return None
+    run = live[0]
+    if any((run.proposal or {}).get(key) for key in (*PLAIN_ONLY, '_recovery', '_retry_due_at', '_filler_after')):
+        return None
+    trigger = await db.get(Message, run.message_id)
+    if not trigger or trigger.sender_type != SenderType.CUSTOMER or trigger.conversation_id != conv.id:
+        return None
+    last_seller = await db.scalar(select(Message.content).where(Message.conversation_id == conv.id,
+        Message.sender_type != SenderType.CUSTOMER, Message.message_type == MessageType.TEXT,
+        Message.created_at < message.created_at).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+    if last_seller and ends_in_ask(last_seller):
+        return None
+    from app.services.customer_pilot_turns import payment_acceptance
+    if payment_acceptance(message.content or ''):
+        offer = (await db.execute(select(Run).where(Run.session_id == session.id,
+            Run.revision == session.revision - 1, Run.status == 'sent'))).scalars().first()
+        if offer and (offer.proposal or {}).get('_payment_offer'):
+            return None
+    return run
+
+
+async def filler_covered(db, run):
+    """For a run queued behind an in-flight answer: None while that answer is still live, True once it was sent
+    (the filler arrived before it, so it is answered), False if it ended any other way (this run then answers)."""
+    from uuid import UUID
+    other = await db.get(Run, UUID(run.proposal['_filler_after']))
+    if other and other.status in IN_FLIGHT:
+        return None
+    return bool(other and other.status == 'sent')
+
+
 async def recent_newer_inbound_cancels(db, session, now_at):
     """Runs of this session cancelled because the customer wrote again, inside the window.
 

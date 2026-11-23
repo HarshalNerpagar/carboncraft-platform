@@ -847,6 +847,98 @@ async def test_claim_route_and_status_poll_start_the_indicator_only_while_active
     started.assert_not_called()
 
 
+# --- Diet 4: supersede.filler_tolerant -------------------------------------------------------------------
+
+@pytest.mark.parametrize('text', ['ok', 'Okay', 'OK.', 'ok?', 'k', 'hmm', '?', '??', '...', '\U0001F44D', '\U0001F64F\U0001F3FB',
+    '\U0001F44D\U0001F44D', '\u2764\ufe0f', 'ji', 'haan ji', 'ok sir', 'hello?', 'Theek hai', 'thank you', 'Ok ji \U0001F64F'])
+def test_filler_is_a_bare_ack_ping_or_emoji(text):
+    assert flow.is_filler(text)
+
+
+@pytest.mark.parametrize('text', ['', 'price?', 'ok send QR', 'ok 3499', 'haan black wala', 'yes', 'no', 'nahi',
+    'hmm costly hai', '\u0920\u0940\u0915 \u0939\u0948', 'ok but delivery?', 'ok ok ok ok', 'this one', 'done', 'ok ' * 9])
+def test_anything_more_is_not_filler(text):
+    assert not flow.is_filler(text)
+
+
+async def in_flight(pilot, text='Amex gold price kya hai'):
+    cid = await pilot.conversation()
+    await pilot.incoming(cid, text)
+    return cid, await pilot.claim()
+
+
+async def runs_of(cid):
+    async with async_session_maker() as db:
+        session = await db.scalar(select(Session).where(Session.conversation_id == cid))
+        return {str(r.id): r for r in await db.scalars(select(Run).where(Run.session_id == session.id))}
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_filler_still_supersedes_when_the_flag_is_off(pilot):
+    cid, job = await in_flight(pilot)
+    await pilot.incoming(cid, 'ok')
+    assert (await runs_of(cid))[job['id']].status == 'cancelled'
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_filler_leaves_the_running_answer_alone_and_is_covered_once_it_is_sent(pilot):
+    pilot.cfg['supersede'] = {'filler_tolerant': True}
+    cid, job = await in_flight(pilot)
+    await pilot.incoming(cid, '\U0001F44D')
+    runs = await runs_of(cid)
+    assert runs[job['id']].status == 'running'
+    waiting = next(r for r in runs.values() if r.id != UUID(job['id']))
+    assert waiting.status == 'queued' and waiting.proposal == {'_filler_after': job['id']}
+    assert await pilot.claim() is None                                          # waits while the answer is written
+    assert (await pilot.complete(job))['status'] in {'sent', 'sending'}         # the answer is not discarded
+    assert await pilot.claim() is None
+    runs = await runs_of(cid)
+    assert runs[job['id']].status == 'sent'
+    assert (runs[str(waiting.id)].status, runs[str(waiting.id)].error) == ('cancelled', 'filler_covered')
+    assert len(pilot.sent) == 1
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_filler_run_answers_itself_when_the_running_answer_ends_unsent(pilot):
+    pilot.cfg['supersede'] = {'filler_tolerant': True}
+    cid, job = await in_flight(pilot)
+    await pilot.incoming(cid, 'hello?')
+    async with async_session_maker() as db:
+        await db.execute(update(Run).where(Run.id == UUID(job['id'])).values(status='failed', lease_token=None))
+        await db.commit()
+    retry = await pilot.claim()
+    assert retry and retry['id'] != job['id'] and 'hello?' in retry['prompt']
+
+
+@needs_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['substantive', 'after_our_question', 'quoted', 'flag_false_string'])
+async def test_filler_tolerance_keeps_todays_supersede_otherwise(pilot, case):
+    pilot.cfg['supersede'] = {'filler_tolerant': 'yes' if case == 'flag_false_string' else True}
+    cid, job = await in_flight(pilot)
+    text = 'ok and delivery time?' if case == 'substantive' else 'ok'
+    if case == 'after_our_question':
+        async with async_session_maker() as db:
+            db.add(Message(id=uuid4(), conversation_id=cid, sender_type=SenderType.AI, message_type=T,
+                content='Shall I send the QR?', whatsapp_message_id='out.' + uuid4().hex))
+            await db.commit()
+    if case == 'quoted':
+        async with async_session_maker() as db:
+            source = await db.scalar(select(Message).where(Message.conversation_id == cid))
+            mid = uuid4()
+            quoted = Message(id=mid, conversation_id=cid, sender_type=SenderType.CUSTOMER, message_type=T, content=text,
+                reply_to_message_id=source.id, created_at=live.now(), whatsapp_message_id='in.' + uuid4().hex)
+            db.add(quoted)
+            await db.commit()
+        await pilot.incoming(cid, message_id=mid)
+    else:
+        await pilot.incoming(cid, text)
+    assert (await runs_of(cid))[job['id']].status == 'cancelled'
+
+
 @needs_db
 @pytest.mark.asyncio
 async def test_base_job_names_low_effort_and_stays_a_base_run(pilot, monkeypatch):
