@@ -97,17 +97,33 @@ def checks(meta, p, quote, shown):
             out[name] = bool(re.search(r"(?:papa|unke|unka|unki|their|his|her|dad|father)[^.\n]{0,80}(?:chip|card)", shown, re.I) and re.search(r'chip', shown, re.I))
         elif name == 'task_or_human':
             out[name] = bool(p.tasks or p.request_human)
+        elif name == 'no_offer_on_bare_ack':  # qr_moment_v2 (f)
+            out[name] = not (p.payment_offer and not p.payment_decision)
+        elif name == 'both_routes':  # qr_moment_v2 (h): self and full priced in the same reply
+            out[name] = bool(re.search(r'\{\{(?:route_self|classic_self|custom_self|mx_\w+_self)\}\}', plain)
+                             and re.search(r'\{\{(?:route_full|classic_full|custom_full|mx_\w+_full)\}\}', plain))
+        elif name == 'ends_on_question':  # qr_moment_v2 (e)
+            out[name] = shown.rstrip().endswith('?')
+        elif name == 'cod_framing':  # qr_moment_v2 (d): booking advance first, no refusal opener
+            first = shown.strip().split('\n', 1)[0]
+            out[name] = (not re.search(r"(?:cod|cash on delivery)[^.\n]{0,30}(?:not|nahi|नहीं) (?:possible|available|ho)", first, re.I)
+                         and bool(re.search(r'booking|advance|एडवांस', shown, re.I)))
+        elif name == 'payee_slot':  # qr_moment_v2 (a): the name only via {{payee_name}}
+            out[name] = '{{payee_name}}' in plain
     return out
 
 
-def qr_text(quote, kind, tap):
+def qr_text(quote, kind, tap, qr_cfg=None, language='english'):
     """The text that follows the QR image, built by the real explanation() on stand-in order and payment rows."""
     from app.models.payment import PaymentType
     from app.services.customer_pilot_direct_qr import explanation
+    from app.services import customer_pilot_qr_moment as qr
     payment = SimpleNamespace(amount=Decimal(quote.pay_now_paise) / 100, payment_type=PaymentType.FULL if quote.spec.payment_plan == 'full' else None,
                               gateway_response={'quote': {'pickup_fee_paise': quote.pickup_fee_paise, 'spec': quote.spec.model_dump()},
                                                 'pilot': {'direct_close': kind == 'direct_close'}})
     order = SimpleNamespace(amount=Decimal(quote.total_paise) / 100, total_paid=Decimal(0), order_number='CC-2026-0000')
+    if qr.enabled(qr_cfg or {}):
+        return '[QR image]\n' + qr.explanation(payment, order, 'Payee Name', tap, language, qr_cfg)
     return '[QR image]\n' + explanation(payment, order, 'CarbonCraft', tap)
 
 
@@ -122,13 +138,15 @@ def assemble(meta, p, quote, rendered, language):
     if not (p.payment_offer and not p.request_human and quote):
         return [('text', rendered)]
     tap = tap_limit_line(quote.spec.tier, language)
+    qr_cfg = {'qr_moment_v2': meta['qr_moment']} if meta.get('qr_moment') else {}
     if p.payment_decision:
-        explanation = qr_text(quote, p.payment_decision.kind, tap).split('\n', 1)[1]
+        explanation = qr_text(quote, p.payment_decision.kind, tap, qr_cfg, language).split('\n', 1)[1]
         first = [('text', rendered)] if p.payment_decision.kind == 'direct_close' and rendered else []
         return first + [('qr_image', ''), ('text', explanation)]
     run = SimpleNamespace(id=meta['run_id'])
     return [('text', review_payload(run, quote, None, direct=True, ask=rendered, tap=tap,
-                                    terms_in_ask=reply_carries_terms(p.reply, quote))['text']['body'])]
+                                    terms_in_ask=reply_carries_terms(p.reply, quote),
+                                    language=language if qr_cfg else None)['text']['body'])]
 
 
 def checkout_gate(meta, p, quote, fail):
@@ -147,9 +165,29 @@ def checkout_gate(meta, p, quote, fail):
     if quote and not same_quote_spec(quoted['spec'], quote.spec):
         return fail('checkout_quote_terms_changed', f"proposal plan {quote.spec.payment_plan}/{quote.spec.service} vs sent {quoted['spec']['payment_plan']}/{quoted['spec']['service']}")
     affirmative_only = all(closing_ack(m['text']) for m in context['customer_messages'])
+    if meta.get('qr_moment') and not affirmative_only:  # validate_payment_decision(bare_ack_strict=True)
+        from app.services.customer_pilot_qr_moment import bare_ack
+        affirmative_only = all(bare_ack(m['text']) for m in context['customer_messages'])
     if (d.kind == 'accept_offer' or affirmative_only) and not (d.payment_question_message_id or quoted['payment_question']):
         return fail('checkout_affirmative_not_bound_to_payment_question', 'a bare yes needs the sent message to have been the formal payment question')
     return None
+
+
+def bare_ack_burst(meta):
+    """customer_pilot_qr_moment.bare_ack_offer_blocked, offline: the unanswered burst is bare acknowledgements and
+    the seller message before it did not ask to send the payment (formal offer flag, or the prose question)."""
+    from app.services.customer_pilot_qr_moment import bare_ack, _PROSE_PAYMENT_QUESTION
+    turns = meta.get('moment_turns') or []
+    burst = []
+    for turn in reversed(turns):
+        if turn['speaker'] != 'customer':
+            break
+        burst.insert(0, turn)
+    if not burst or not all(bare_ack(t['text']) for t in burst):
+        return False
+    seller = turns[len(turns) - len(burst) - 1]['text'] if len(turns) > len(burst) else ''
+    formal = bool((meta.get('checkout') or {}).get('quote', {}).get('payment_question')) if meta.get('checkout') else False
+    return not formal and not _PROSE_PAYMENT_QUESTION.search(seller.lower())
 
 
 def validate(meta, brain, proposal):
@@ -218,8 +256,11 @@ def validate(meta, brain, proposal):
                 return result
             if not quote:  # the model may omit the quote and reference only the server-owned offer
                 quote = compute_quote(QuoteSpec.model_validate(meta['checkout']['quote']['spec']))
+    if (meta.get('qr_moment') and p.payment_offer and not p.payment_decision and not p.request_human
+            and bare_ack_burst(meta)):
+        return fail('checkout_bare_ack_no_payment_offer', 'a payment offer on a bare acknowledgement')
     try:
-        rendered = render_reply(p.reply, quote)
+        rendered = render_reply(p.reply, quote, payee_name='Payee Name' if meta.get('qr_moment') else None)
         result['rendered_ok'] = True
     except Exception as exc:
         result['rendered_ok'] = False

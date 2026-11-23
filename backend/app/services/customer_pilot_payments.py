@@ -432,7 +432,7 @@ def reply_carries_terms(reply, quote):
     return need <= slots
 
 
-def review_payload(run, quote, address, *, native=False, direct=False, ask=None, tap=None, terms_in_ask=False):
+def review_payload(run, quote, address, *, native=False, direct=False, ask=None, tap=None, terms_in_ask=False, language=None):
     """Terms block from code. For a direct QR the closing ask may be the owner brain's own words.
 
     terms_in_ask: the owner brain's reply already carries the terms in the customer's language, so the English
@@ -444,6 +444,12 @@ def review_payload(run, quote, address, *, native=False, direct=False, ask=None,
     if terms_in_ask and direct and not address and isinstance(ask, str) and ask.strip():
         # The QR text that follows always carries the limit. Her closing line stays last.
         return {'type': 'text', '_payment_offer': str(run.id), 'text': {'body': ask.strip(), 'preview_url': False}}
+    if language and direct and not address:
+        # qr_moment_v2: the same terms in the customer's language, booking-advance framing, one closing question.
+        from app.services.customer_pilot_qr_moment import offer_body
+        closing = ask.strip() if isinstance(ask, str) and 0 < len(ask.strip()) <= ASK_MAX_CHARS else None
+        return {'type': 'text', '_payment_offer': str(run.id), 'text': {
+            'body': offer_body(quote, language, tap=tap, ask=closing), 'preview_url': False}}
     spec = quote.spec
     service = 'Self-transfer' if spec.service == 'self' else 'Full service'
     design = (product_name(spec) if spec.mx_variant else 'Your customised TapNpay design' if spec.custom and spec.tier == 'tapnpay'
@@ -499,8 +505,11 @@ async def prepare_offer(db, cfg, conv, run, proposal, quote, *, ask=None):
     if cfg.get('payment_mechanism', 'native') == 'native' and not proposal.shipping_address and not cfg.get('native_payment', {}).get('deferred_address_ready'):
         return None, 'The WhatsApp payment setup is being checked. No payment request has been sent.'
     address = None if cfg.get('payment_mechanism') in {'hosted_link', 'direct_upi_qr'} else proposal.shipping_address
+    from app.services import customer_pilot_qr_moment as qr_moment
+    language = await customer_language(db, conv) if qr_moment.enabled(cfg) else None
     payload = review_payload(run, quote, address, native=not hosted_enabled(cfg), direct=cfg.get('payment_mechanism') == 'direct_upi_qr', ask=ask,
-        tap=await tap_line_for(db, conv, tap_tier(quote.spec)), terms_in_ask=isinstance(ask, str) and reply_carries_terms(proposal.reply, quote))
+        tap=await tap_line_for(db, conv, tap_tier(quote.spec)), terms_in_ask=isinstance(ask, str) and reply_carries_terms(proposal.reply, quote),
+        language=language)
     run.proposal = {**run.proposal, '_payment_offer': {'address': address.model_dump() if address else None, 'quote': quote.spec.model_dump(), 'mechanism': cfg.get('payment_mechanism', 'native')}}
     return payload, None
 

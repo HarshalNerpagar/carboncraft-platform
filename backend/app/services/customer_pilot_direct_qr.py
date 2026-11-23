@@ -119,9 +119,15 @@ async def prepare(db, cfg, conv, session, run, payment, quote):
         'created_at': datetime.now(timezone.utc).isoformat(), 'theme': 'blue', 'template_version': 1}
     payment.gateway_response = {**meta, 'direct_qr': data, 'active_presentation': 'direct_upi_qr',
         'qr_history': [*meta.get('qr_history', []), previous][-10:] if previous else meta.get('qr_history', [])}
+    tap = await tap_line_for(db, conv, tap_tier(quote.spec))
+    from app.services import customer_pilot_qr_moment as qr_moment
+    if qr_moment.enabled(cfg):
+        from app.services.customer_pilot_payments import customer_language
+        text = qr_moment.explanation(payment, order, profile['recipient'], tap, await customer_language(db, conv), cfg)
+    else:
+        text = explanation(payment, order, profile['recipient'], tap)
     return {'type': 'image', 'image': {}, '_direct_qr': True,
-        '_payment_id': str(payment.id), '_qr_attempt': attempt,
-        '_qr_explanation': explanation(payment, order, profile['recipient'], await tap_line_for(db, conv, tap_tier(quote.spec)))}, None
+        '_payment_id': str(payment.id), '_qr_attempt': attempt, '_qr_explanation': text}, None
 
 
 async def blocker(db, conv, session, payload, payment, order, expected_state):
