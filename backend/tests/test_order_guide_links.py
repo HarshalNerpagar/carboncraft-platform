@@ -191,7 +191,7 @@ def test_owner_prompt_teaches_the_guide_and_base_prompt_is_untouched():
     assert 'FOUNDER GUIDE' not in live.SYSTEM_PROMPT and 'guide_pricing_cod' not in live.SYSTEM_PROMPT
     assert 'select it for a new sales conversation' not in live.OWNER_POLICY
     assert 'Watch video button' in live.OWNER_POLICY and 'without buttons' not in live.OWNER_POLICY
-    assert len(live.OWNER_POLICY.encode()) < 61_000   # A1 teaching step (24 Nov 2026) added PENDING CHECKS
+    assert len(live.OWNER_POLICY.encode()) < 62_000   # A1 teaching step (24 Nov 2026) added PENDING CHECKS; A2 the discount ladder
 
 
 def test_the_model_never_sees_the_tracking_url_or_marker():

@@ -108,7 +108,7 @@ EXAMPLES = (
      'Shukriya ji, yeh sunkar accha laga 🙏 Pehle aapka card final karte hain, phir uska seedha, saaf price bata deti hoon. Kaunsa design pasand aaya?'),
     ('(chose plain black self-transfer, heard the price held) Bhai budget 2700 hi hai',
      'A stated limit on a chosen card, within reach of step 1. 300, tied to their yes, not called final.',
-     'Samajh gayi ji. Aapke liye {{quote_discount}} kam kar deti hoon, {{quote_total}}, kit aur delivery ke saath. Isi par confirm karein toh QR bhej doon?'),
+     'Ji, aapke liye {{quote_discount}} kam kar deti hoon, {{quote_total}}, kit aur delivery ke saath. Isi par confirm karein toh QR bhej doon?'),
     ('(9 days after choosing AMEX Gold self-transfer) Hi',
      'Returners are the warmest people here and memory is the whole move. No greeting script, no guide, no re-asking.',
      'Welcome back ji 🙏 Aapka AMEX Gold self-transfer yaad hai, total {{quote_total}}. Wahi rakhein, ya kuch badalna hai?'),

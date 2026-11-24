@@ -476,7 +476,7 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
                  'If you do not know whether they tap, ask once', 'offer a second card or a gift'):
         assert gone not in text, gone
     assert 'The same ok after plain information gets silence' not in text
-    assert len(brain.EXAMPLES) == 17 and brain.PROOF_LINES == ('About half our customers choose self-transfer.',
+    assert len(brain.EXAMPLES) == 18 and brain.PROOF_LINES == ('About half our customers choose self-transfer.',
         'Platinum/Silver is the most ordered AMEX look.')
     assert brain.adapt_business(live.business_memory())['true_popularity_lines'] == list(brain.PROOF_LINES)
     assert 'quote_cod_total' not in live.SYSTEM_PROMPT and 'TapNpay money comes after' not in live.SYSTEM_PROMPT   # base brain unchanged
