@@ -217,8 +217,8 @@ def replay_context(moment, owner, defaults):
         data['hours_since_customer_before_this_message'] = brain.hours_before_burst(turns)
         from app.services import customer_pilot_flow as flow
         data['latest_customer_script'] = flow.latest_customer_script(turns)
-        if direct := direct_close_context(turns, moment['id']):
-            data['direct_close_context'] = direct
+    if direct := direct_close_context(turns, moment['id']):  # C2: both brains (production default)
+        data['direct_close_context'] = direct
     if 'base_index_cached' in DIET and not owner:
         data['_base_index_cached'] = True
     return prepare_context(data)

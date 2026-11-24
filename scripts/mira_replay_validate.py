@@ -239,8 +239,8 @@ def validate(meta, brain, proposal):
         d = p.payment_decision
         if d.kind == 'direct_close':
             direct = meta.get('direct_close')
-            if brain != 'owner':
-                return fail('checkout_direct_close_not_enabled')
+            # C2 (24 Nov 2026): both brains close directly, as customer_pilot_direct_close.enabled allows by default;
+            # a moment without direct_close_context is refused below as in production.
             if p.payment_method not in (None, 'direct_upi_qr') or d.payment_question_message_id is not None or d.quote_run_id != meta['run_id']:
                 return fail('checkout_direct_close_decision_invalid')
             if not quote or quote.spec.payment_plan != 'advance':
