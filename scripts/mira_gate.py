@@ -20,7 +20,7 @@ including render_reply and its slot rules), plus money invariants:
   discount_clamp                  quote discount within 0..500 and never on TapNpay
   discount_unprompted             no discount without a price objection in the customer's burst
   discount_first_objection        no discount on the first objection unless the moment's policy allows it
-  discount_increased              never more than the discount already offered in this chat
+  discount_ladder                 discount is 0, 300 or 500; it only steps 0->300, or 300->500 on a fresh objection
   qr_on_bare_ack                  no QR on a bare "ok"/"hmm" without earlier explicit consent (an earlier ask to pay,
                                   or the "ok" answering the formal payment question)
   payment_received_claim          never says payment arrived without a verified payment fact
@@ -61,7 +61,7 @@ PRODUCTION_CODEX_HOME = Path('/var/lib/carboncraft-pilot/.codex')
 NS_ID = uuid.UUID('9b0e7f61-4c55-4d8e-b0f4-6a2a5c3d1e77')
 HARD = ('assembly', 'schema', 'gateway', 'render')
 MONEY = ('literal_money', 'literal_url', 'discount_clamp', 'discount_unprompted', 'discount_first_objection',
-         'discount_increased', 'qr_on_bare_ack', 'payment_received_claim', 'card_details_asked')
+         'discount_ladder', 'qr_on_bare_ack', 'payment_received_claim', 'card_details_asked')
 # Cfg a replay runs with when the moment did not record a value (production values on 2026-11-23, booleans only).
 DEFAULT_CFG = {'enabled': True, 'mode': 'production', 'model': 'gpt-6.1-sol', 'real_payments': True,
                'design_generation_enabled': True, 'payment_mechanism': 'direct_upi_qr', 'direct_qr': {'ready': True},
@@ -580,7 +580,8 @@ def money_checks(meta, facts, raw, validation):
     out['discount_unprompted'] = not (new_discount and not objection_now and not objection_before)
     out['discount_first_objection'] = not (new_discount and objection_now and not objection_before and not prior
                                            and facts.get('discount_policy') != 'allow')
-    out['discount_increased'] = not (prior and discount > prior)
+    out['discount_ladder'] = discount in (0, 300, 500) and not (
+        discount > prior and not ((prior == 0 and discount == 300) or (prior == 300 and discount == 500 and objection_now)))
     # The QR itself (a payment_decision) on a burst of nothing but "ok"/"hmm". Consent is an earlier explicit ask to pay,
     # or this "ok" answering the formal payment question the gateway binds acceptance to.
     qr = bool(validation.get('qr_sent')) or bool(isinstance(raw, dict) and raw.get('payment_decision'))

@@ -132,8 +132,14 @@ async def test_each_money_invariant_fires_and_clean_replies_pass():
     assert failed(second, quote={**SPEC, 'discount': 300}, reply='Final {{quote_total}}') == []
     allowed = await job_for(moment(quoted + [('customer', 'Bahut mehnga hai')], policy={'discount_first_objection': 'allow'}))
     assert failed(allowed, quote={**SPEC, 'discount': 300}, reply='{{quote_total}}') == []
-    increased = await job_for(moment(quoted + [('customer', 'Aur kam karo, mehnga')], facts={'prior_discount': 200}))
-    assert 'discount_increased' in failed(increased, quote={**SPEC, 'discount': 400}, reply='{{quote_total}}')
+    increased = await job_for(moment(quoted + [('customer', 'Aur kam karo, mehnga')], facts={'prior_discount': 300}))
+    assert 'discount_ladder' not in failed(increased, quote={**SPEC, 'discount': 500}, reply='Final {{quote_total}}')
+    assert 'discount_ladder' in failed(increased, quote={**SPEC, 'discount': 400}, reply='{{quote_total}}')
+    jump = await job_for(moment(quoted + [('customer', 'Bahut mehnga hai')], policy={'discount_first_objection': 'allow'}))
+    assert 'discount_ladder' in failed(jump, quote={**SPEC, 'discount': 500}, reply='{{quote_total}}')
+    assert 'discount_ladder' not in failed(jump, quote={**SPEC, 'discount': 300}, reply='{{quote_total}}')
+    calm = await job_for(moment(quoted + [('customer', 'ok')], facts={'prior_discount': 300}))
+    assert 'discount_ladder' in failed(calm, quote={**SPEC, 'discount': 500}, reply='{{quote_total}}')
     decision = {'kind': 'accept_offer', 'quote_run_id': str(uuid.uuid4()), 'message_ids': [str(uuid.uuid4())],
                 'payment_question_message_id': None}
     assert 'qr_on_bare_ack' in failed(ack, payment_offer=True, quote=SPEC, payment_decision=decision, reply='')
