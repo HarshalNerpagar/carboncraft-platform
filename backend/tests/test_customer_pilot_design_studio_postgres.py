@@ -173,16 +173,16 @@ def test_private_real_photo_is_one_photo_and_nothing_else():
 # design_studio flag off the live code must reproduce them exactly. (The two developer hashes cover the approved facts too:
 # regenerate them with the facts if those change.) Re-pinned for the multi-card release: the MULTI-CARD & BULK line, the bulk fact and the
 # QuoteSpec.extra_cards schema; the studio flags still change nothing on top of it. Re-pinned for teaching step A1/A1b (24 Nov 2026): PENDING CHECKS,
-# the timeline lines, no chip photo before a TapNpay QR, and the founder facts. Re-pinned for A2: the discount ladder.
+# the timeline lines, no chip photo before a TapNpay QR, and the founder facts. Re-pinned for A2: the discount ladder. Re-pinned for A3: the close (direct close in base, how-to-pay, COD only when asked, booking invite).
 ED80213 = {
-    'system_prompt': '4c1c91d7f2135a407456a055ab251abc28a3f700ebe5bae85a106fb3e9790001',
-    'owner_policy': '14862724a572043d213ee95cca43a755ec5bf8effdb4f665ce17c67846412f83',
+    'system_prompt': '0713688181920a38f4834c728c07de95effd99f6f7698c5811fc9eecbe72ac76',
+    'owner_policy': '7a40b3b3c10d9876189c61295fdc4f16c423d6541adfdd1e2ff9271ea484ed61',
     'situational': 'e9a6f2718e6f0b8bf9b04742326cef35ffa72e01e5de50ba7fec0f1d1caf0330',
     'schema': '03a47a2e7713c3c2f279d30a4302a5bd698108468a9beb2a4c8229218a25a8ef',
     'owner_schema': '2628bd2cea2c09277de2cbbec99b3a06b60a66367ec074393143125193f7121b',
     'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
-    'base_developer': '893a204b7e774d5fbbcb0ae652a89621e9ca2e1398d80e2bf31d51d0bf042ca7',
-    'owner_developer': '8123bd418927c7dd9ecced0ef9f3ddfb18b656cfe86f3e3d13813776b57ccae7'}
+    'base_developer': 'c522d1a0207a035a6c71d22c29199678d0e6d9e5dc29f0b08ac2747be61eb889',
+    'owner_developer': '91c9bce60d22311c99b2838d5c7a0d12e7c6ec5355b872b57edc5e8d5747f599'}
 
 
 def _hash(value):

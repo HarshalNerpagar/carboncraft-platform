@@ -410,9 +410,10 @@ async def test_our_own_catalogue_photo_travels_as_a_design_reference(pilot, flag
 
 # --- F2: pay-ask prompt line and refusal feedback ----------------------------------------------------
 
-def test_pay_ask_line_is_owner_only():
+def test_pay_ask_line_reaches_both_brains():
+    # C2 (24 Nov 2026): the direct close is shared policy, so both brains send the QR on a clear ask.
     line = 'sets payment_offer=true in that same turn'
-    assert line in live.OWNER_POLICY and line not in live.SYSTEM_PROMPT
+    assert line in live.OWNER_POLICY and line in live.SYSTEM_PROMPT
 
 
 def test_every_refusal_code_the_gateway_can_give_has_a_plain_explanation():

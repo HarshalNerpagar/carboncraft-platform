@@ -38,7 +38,7 @@ def spec(**changes):
 def test_build_derives_owner_policy_and_situational_sections_from_base():
     owner, situational = live.OWNER_POLICY, live.OWNER_SITUATIONAL
     assert owner.startswith(brain.OWNER_HEAD) and 'DIRECT CLOSE' in owner
-    assert live.SYSTEM_PROMPT.startswith(brain.BASE_HEAD) and 'DIRECT CLOSE' not in live.SYSTEM_PROMPT
+    assert live.SYSTEM_PROMPT.startswith(brain.BASE_HEAD) and 'DIRECT CLOSE' in live.SYSTEM_PROMPT  # C2: both brains
     assert set(situational) == {'order', 'followup', 'preview'}
     assert 'ORDER SUPPORT:' in situational['order'] and 'FOLLOW-UP:' in situational['followup']
     assert 'ORDER SUPPORT:' not in owner and 'FOLLOW-UP:' not in owner
@@ -592,9 +592,35 @@ async def test_base_brain_is_untouched_without_owner_config(pilot, monkeypatch):
     assert job['reasoning_effort'] == 'low' and 'timeout_seconds' not in job and job['prompt_version'] == BASE_VERSION
     assert job['developer_instructions'].startswith(live.SYSTEM_PROMPT.rstrip())
     assert len(data['memory']) == 1200
-    assert not {'now_ist', 'hours_since_customer_before_this_message', 'direct_close_context', '_owner_control'} & set(data)
-    # Even if a base model proposes a direct close, the gateway refuses it.
-    await refused(pilot, cid, job, close(job, [mid]), 'direct_close_not_enabled')
+    assert not {'now_ist', 'hours_since_customer_before_this_message', '_owner_control'} & set(data)
+    # C2: base is offered the direct close too; the kill switch makes the gateway refuse it.
+    assert data['direct_close_context']['allowed'] is True
+    pilot.cfg['direct_close'] = {'base': False}
+    await refused(pilot, cid, job, close(job, data['direct_close_context']['message_ids']), 'direct_close_not_enabled')
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_base_direct_close_sends_the_qr_on_a_clear_ask(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch, owner=False)
+    await pilot.incoming(cid, 'Black card self transfer')
+    await pilot.incoming(cid, 'QR bhejo')
+    job = await pilot.claim()
+    offered = context_of(job)['direct_close_context']
+    assert offered['allowed'] is True and offered['run_id'] == job['id']
+    assert (await pilot.complete(job, close(job, offered['message_ids'])))['status'] == 'sent'
+    image, text = pilot.sent[-2:]
+    assert image['type'] == 'image' and 'Advance: ₹1,000' in text['text']['body']
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_base_kill_switch_hides_the_direct_close(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch, owner=False)
+    pilot.cfg['direct_close'] = {'base': False}
+    await pilot.incoming(cid, 'QR bhejo')
+    job = await pilot.claim()
+    assert 'direct_close_context' not in context_of(job)
 
 
 @needs_db
