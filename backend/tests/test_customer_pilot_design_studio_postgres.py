@@ -172,16 +172,17 @@ def test_private_real_photo_is_one_photo_and_nothing_else():
 # What the studio-free code looked like at f55851e (hashes taken from a clean `git archive f55851e`, not the working tree): hashes of its policy text, schemas and developer messages. With every
 # design_studio flag off the live code must reproduce them exactly. (The two developer hashes cover the approved facts too:
 # regenerate them with the facts if those change.) Re-pinned for the multi-card release: the MULTI-CARD & BULK line, the bulk fact and the
-# QuoteSpec.extra_cards schema; the studio flags still change nothing on top of it.
+# QuoteSpec.extra_cards schema; the studio flags still change nothing on top of it. Re-pinned for teaching step A1/A1b (24 Nov 2026): PENDING CHECKS,
+# the timeline lines, no chip photo before a TapNpay QR, and the founder facts.
 ED80213 = {
-    'system_prompt': 'f532f37259ec0b61c538e5286b0b84eaaf8b8df760e28fabfea4270860d8732a',
-    'owner_policy': 'd98ada2095f91f717ce89e809f1eed8efef7ea6c87fba1ea506ca66045a91db6',
+    'system_prompt': 'c0b55074e601e5343adb0e61f337c97a36bfab8bbc241226b372e3724b0d1a9c',
+    'owner_policy': '0f0255e876af732b079cf2a071c3132bfe9525510ff2e998512e579a9de8fc77',
     'situational': 'e9a6f2718e6f0b8bf9b04742326cef35ffa72e01e5de50ba7fec0f1d1caf0330',
     'schema': '03a47a2e7713c3c2f279d30a4302a5bd698108468a9beb2a4c8229218a25a8ef',
     'owner_schema': '2628bd2cea2c09277de2cbbec99b3a06b60a66367ec074393143125193f7121b',
     'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
-    'base_developer': '9d3890a7319d46408f1c77b4d33974f90fb85299631139d916174a4beb70cc84',
-    'owner_developer': '861aba13c0ae134d6b6923e8177d7a4b19dfb7e1d2863ca912fec3f03623113a'}
+    'base_developer': 'e9fa9432a17922793c471c0926a7b72a694517b41558bc8a0917800d46f6b902',
+    'owner_developer': '0cd5af7d6338253a26301dd701513d9c8d39eb0a9ad078eb9346338faaad16bc'}
 
 
 def _hash(value):

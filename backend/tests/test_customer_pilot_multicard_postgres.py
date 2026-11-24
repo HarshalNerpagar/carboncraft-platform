@@ -145,33 +145,24 @@ async def test_four_cards_are_refused_at_the_gateway_and_nothing_is_created(pilo
     assert not (await orders_and_payments(cid))[0]
 
 
-async def test_a_direct_close_never_carries_a_tapnpay_card_in_any_position(pilot, monkeypatch):
+async def test_a_direct_close_with_a_tapnpay_card_sends_the_qr_with_no_chip_check(pilot, monkeypatch):
+    # Founder, 24 Nov 2026 (A1b): TapNpay closes like every card; the team checks the chip after the advance.
     cid = await arrange(pilot, monkeypatch)
     await pilot.incoming(cid, 'Classic aur tapnpay dono')
     await pilot.incoming(cid, 'Order karna hai')
     job = await pilot.claim()
     ids = context_of(job)['direct_close_context']['message_ids']
-    await refused(pilot, cid, job, close(job, ids) | {'quote': CLASSIC_PLUS_TAPNPAY}, 'tapnpay_chip_check_first')
+    assert (await pilot.complete(job, close(job, ids) | {'quote': CLASSIC_PLUS_TAPNPAY}))['status'] == 'sent'
+    assert [m['type'] for m in pilot.sent[-2:]] == ['image', 'text']
+    orders, rows = await orders_and_payments(cid)
+    assert len(orders) == 1 and int(rows[0].amount) == 3000
 
 
-@pytest.mark.parametrize('picture,stated', [(False, False), (True, False), (False, True)])
-async def test_a_tapnpay_second_card_needs_both_the_chip_picture_and_the_models_statement(pilot, monkeypatch, picture, stated):
+async def test_a_tapnpay_second_card_goes_on_the_yes_with_no_chip_picture(pilot, monkeypatch):
     cid = await arrange(pilot, monkeypatch)
     await offer(pilot, cid, CLASSIC_PLUS_TAPNPAY, 'Classic aur tapnpay dono chahiye')
-    if picture:
-        await customer_picture(pilot, cid, CLASSIC_PLUS_TAPNPAY)
     before = len(pilot.sent)
-    assert (await accept(pilot, cid, CLASSIC_PLUS_TAPNPAY, **({'chip_cleared': True} if stated else {})))['status'] == 'sent'
-    assert [m['type'] for m in pilot.sent[before:]] == ['text'] and 'photo of the chip' in pilot.sent[-1]['text']['body']
-    assert not (await orders_and_payments(cid))[0]  # no order, no payment, nothing charged
-
-
-async def test_a_tapnpay_second_card_goes_with_the_picture_and_the_statement(pilot, monkeypatch):
-    cid = await arrange(pilot, monkeypatch)
-    await offer(pilot, cid, CLASSIC_PLUS_TAPNPAY, 'Classic aur tapnpay dono chahiye')
-    await customer_picture(pilot, cid, CLASSIC_PLUS_TAPNPAY)
-    before = len(pilot.sent)
-    assert (await accept(pilot, cid, CLASSIC_PLUS_TAPNPAY, chip_cleared=True))['status'] == 'sent'
+    assert (await accept(pilot, cid, CLASSIC_PLUS_TAPNPAY))['status'] == 'sent'
     assert [m['type'] for m in pilot.sent[before:]] == ['image', 'text']
     orders, rows = await orders_and_payments(cid)
     # A Classic card (1,000) and a TapNpay card (2,000) each bring their own normal advance.

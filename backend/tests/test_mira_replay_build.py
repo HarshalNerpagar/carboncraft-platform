@@ -126,14 +126,15 @@ def test_offline_gate_checks_explicit_request_and_accept_offer_against_the_open_
     assert check.validate(formal['_replay'], 'owner', accept)['gateway_reason'] is None
 
 
-def test_offline_gate_refuses_a_tapnpay_direct_close_and_renders_the_tap_line_for_classic_only():
+def test_offline_gate_passes_a_tapnpay_direct_close_and_renders_the_tap_line_for_classic_only():
     m = moment([('customer', 'Custom tapnpay card'), ('ai', 'Ji, custom TapNpay *₹7,999*.'), ('customer', 'Order karna hai')])
     job = build.build_job(m, 'owner', build.DEFAULTS)
     meta = job['_replay']
     tap = SELF | {'tier': 'tapnpay', 'service': 'full', 'custom': True}
     decision = {'kind': 'direct_close', 'quote_run_id': meta['run_id'], 'message_ids': meta['direct_close']['message_ids'], 'payment_question_message_id': None}
-    refused = check.validate(meta, 'owner', proposal_for(job, quote=tap, payment_decision=decision))
-    assert refused['gateway_reason'] == 'checkout_tapnpay_chip_check_first'
+    # A1b: TapNpay closes like every card, no chip check before the advance
+    tapped = check.validate(meta, 'owner', proposal_for(job, quote=tap, payment_decision=decision))
+    assert tapped['gateway_reason'] is None and tapped['qr_sent'] is True and 'Yeh ATM aur chip se chalega' not in tapped['sent_as']
     classic = check.validate(meta, 'owner', proposal_for(job, quote=SELF, payment_decision=decision))
     assert classic['gateway_reason'] is None and 'Yeh ATM aur chip se chalega, tap se nahi.' in classic['sent_as']
     # a direct close sends her own words first, then the QR picture, then the code-built text; an accepted offer sends the last two only

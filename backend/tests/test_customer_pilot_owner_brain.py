@@ -457,7 +457,8 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
         'write reply as one short line in their language', 'This is the first invitation only.',
         'keep payment_plan=advance unless they chose COD, and show {{quote_total}} beside {{quote_cod_total}}',
         'write the terms yourself in their language, with {{quote_total}}, {{quote_upfront}} and, when there is a balance, {{quote_balance}}',
-        'TapNpay money comes after the chip check: ask for a clear chip photo with the quote, not after',
+        'TapNpay closes like every card: no chip photo before the QR; our team checks the chip after the advance.',
+        'a pending check never stops someone paying for what is certain.',
         "(chose a card by naming its price, tap never mentioned) 3499", "It's a bit expensive. Thanks anyway",
         'In Hindi or Hinglish default to ji and aap',
         # J2 blockers 2, 4, 5 and the small items
@@ -471,7 +472,7 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
         'Amex gold wala card tap pe chalega kya?', 'Is this final? Any discount?',
         'Nahi, is look par tap nahi chalega, ATM aur chip chalega. Aapke paas doosra card ho toh AMEX look us par {{mx_standard_self}} mein, aur daily card tap ke liye waise hi.'):
         assert fragment in text, fragment
-    for gone in ('Papa ke birthday pe surprise', 'Aap tap karke pay karte hain kya?', 'Ask "must it tap?"', 'write reply as only your short',
+    for gone in ('TapNpay money comes after the chip check', 'chip_cleared=true', 'Papa ke birthday pe surprise', 'Aap tap karke pay karte hain kya?', 'Ask "must it tap?"', 'write reply as only your short',
                  'If you do not know whether they tap, ask once', 'offer a second card or a gift'):
         assert gone not in text, gone
     assert 'The same ok after plain information gets silence' not in text
@@ -481,10 +482,13 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
     assert 'quote_cod_total' not in live.SYSTEM_PROMPT and 'TapNpay money comes after' not in live.SYSTEM_PROMPT   # base brain unchanged
 
 
-def test_tapnpay_chip_refusal_has_plain_feedback_for_the_model():
+def test_no_chip_check_before_the_advance_in_either_brain():
     from app.services import customer_pilot_flow as flow
-    text = flow.REFUSALS['tapnpay_chip_check_first']
-    assert 'chip' in text and 'same message' in text and 'payment_decision' in text
+    assert 'tapnpay_chip_check_first' not in flow.REFUSALS
+    for text in (live.SYSTEM_PROMPT, live.OWNER_POLICY):
+        assert 'never ask for a chip photo before the QR' in text or 'no chip photo before the QR' in text
+        assert 'PENDING CHECKS:' in text and 'the advance is refunded in full' in text
+        assert 'Request missing/clearer photos once' not in text
 
 
 # --- worker-facing job and gateway --------------------------------------------------------------
@@ -844,26 +848,18 @@ async def test_if_her_words_have_an_unknown_result_the_qr_is_never_sent_behind_t
 
 @needs_db
 @pytest.mark.asyncio
-async def test_direct_close_is_refused_for_tapnpay_until_the_chip_is_checked(pilot, monkeypatch):
+async def test_direct_close_sends_the_tapnpay_qr_with_no_chip_check_first(pilot, monkeypatch):
+    # Founder, 24 Nov 2026 (A1b): no chip photo before the advance; the team checks the chip after payment.
     cid = await arrange(pilot, monkeypatch)
     _, mid = await pilot.incoming(cid, 'Custom design tapnpay full service, book kar do')
     job = await pilot.claim()
-    assert context_of(job)['direct_close_context']['allowed'] is True       # the model is offered it; the gateway decides
+    assert context_of(job)['direct_close_context']['allowed'] is True
     value = close(job, [mid])
     value['quote'] = SPEC_B
-    await refused(pilot, cid, job, value, 'tapnpay_chip_check_first')
-    async with async_session_maker() as db:
-        run = await db.get(Run, UUID(job['id']))
-        assert run.proposal['_recovery']['failures'][0]['metrics']['validation_reason'] == 'checkout_tapnpay_chip_check_first'
-    # the retry the refusal asks for: the quote and the chip-photo ask in one text, no payment decision, nothing charged
-    from test_customer_pilot_recovery_postgres import retry_due
-    await retry_due(job)
-    retry = await pilot.claim()
-    assert 'tapnpay_chip_check_first' in json.dumps(context_of(retry)['reply_recovery'])
-    ask = 'Custom TapNpay {{custom_tapnpay}}, advance {{tapnpay_deposit}}. Pehle chip ki saaf photo bhej dijiye, chip theek nikli toh QR bhej dungi.'
-    assert (await pilot.complete(retry, proposal(reply=ask, quote=SPEC_B)))['status'] == 'sent'
-    assert 'chip ki saaf photo' in pilot.sent[-1]['text']['body'] and not any(p['type'] == 'image' for p in pilot.sent)
-    assert not (await orders_and_payments(cid))[0]
+    assert (await pilot.complete(job, value))['status'] == 'sent'
+    assert [m['type'] for m in pilot.sent[-2:]] == ['image', 'text']
+    orders, payments = await orders_and_payments(cid)
+    assert len(orders) == 1 and len(payments) == 1
 
 
 @needs_db
