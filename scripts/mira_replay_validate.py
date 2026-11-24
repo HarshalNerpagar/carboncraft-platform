@@ -127,7 +127,7 @@ def qr_text(quote, kind, tap, qr_cfg=None, language='english'):
     return '[QR image]\n' + explanation(payment, order, 'CarbonCraft', tap)
 
 
-def assemble(meta, p, quote, rendered, language):
+def assemble(meta, p, quote, rendered, language, promoted=False):
     """What the customer receives, in send order, built the way complete() and prepare_offer() build it.
 
     Returns a list of (kind, text): 'text' for a message, 'qr_image' for the QR picture (no text of its own).
@@ -141,7 +141,7 @@ def assemble(meta, p, quote, rendered, language):
     qr_cfg = {'qr_moment_v2': meta['qr_moment']} if meta.get('qr_moment') else {}
     if p.payment_decision:
         explanation = qr_text(quote, p.payment_decision.kind, tap, qr_cfg, language).split('\n', 1)[1]
-        first = [('text', rendered)] if p.payment_decision.kind == 'direct_close' and rendered else []
+        first = [('text', rendered)] if p.payment_decision.kind == 'direct_close' and rendered and not promoted else []
         return first + [('qr_image', ''), ('text', explanation)]
     run = SimpleNamespace(id=meta['run_id'])
     return [('text', review_payload(run, quote, None, direct=True, ask=rendered, tap=tap,
@@ -235,6 +235,12 @@ def validate(meta, brain, proposal):
         quote = compute_quote(p.quote) if p.quote else None
     except (ValueError, TypeError, ValidationError) as exc:
         return fail('quote_or_trusted_reply_value', 'quote: ' + type(exc).__name__)
+    promoted = False
+    if brain != 'owner' and not p.payment_decision:  # C2b, as customer_pilot.complete does
+        from app.services.customer_pilot_direct_close import promote
+        if q := promote(p, quote, meta.get('direct_close'), False):
+            p, promoted = q, True
+            result['promoted_close'] = True
     if p.payment_decision:
         d = p.payment_decision
         if d.kind == 'direct_close':
@@ -266,7 +272,7 @@ def validate(meta, brain, proposal):
     language = language_of(list(reversed(meta.get('customer_texts') or [])))
     result['rendered'] = rendered
     try:
-        messages = assemble(meta, p, quote, rendered, language)
+        messages = assemble(meta, p, quote, rendered, language, promoted)
     except Exception as exc:
         messages = [('text', rendered)]
         result['assemble_error'] = type(exc).__name__ + ' ' + str(exc)[:80]

@@ -908,6 +908,7 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
         **({k: run.proposal[k] for k in ('_design_failure_turn', '_design_failure_chained') if run.proposal.get(k)}
            if (run.proposal or {}).get('_design_failure_turn') else {})}
     owner_run = trace['_brain'] == 'owner'
+    promoted_close = False  # C2b: set when the server turns a base offer on a clear ask into a direct close
     if owner_run:
         metrics = {**(metrics or {}), 'brain': 'owner'}
     validation_reason = 'proposal_schema'
@@ -1028,6 +1029,12 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             from app.services.customer_pilot_orders import secure_details_url
             order_details_url = await secure_details_url(db, conv, session, context_start(cfg, session))
         bound_payment = None
+        if not owner_run and proposal.payment_offer and not proposal.payment_decision and quote:
+            from app.services import customer_pilot_direct_close as direct_close
+            if direct_close.enabled(cfg, False) and (offered := await direct_close.context(db, cfg, conv, session, run)):
+                if promoted := direct_close.promote(proposal, quote, offered, False):
+                    proposal, promoted_close = promoted, True
+                    logger.info('direct_close_promoted', run_id=str(run.id))
         if proposal.payment_decision:
             if proposal.payment_decision.kind == 'direct_close':
                 from app.services.customer_pilot_direct_close import validate as validate_direct_close
@@ -1097,7 +1104,7 @@ async def complete(db, rid, token, raw, model, latency_ms, metrics=None):
             conv.needs_attention = True
     # On a direct close the customer has not seen the terms or why this service was chosen: her words go out
     # just before the QR, from the same run. Taken here, before body becomes the notice or the QR explanation.
-    own_words = (body if proposal.payment_decision and proposal.payment_decision.kind == 'direct_close'
+    own_words = (body if proposal.payment_decision and proposal.payment_decision.kind == 'direct_close' and not promoted_close
         else None)
     payment_payload = notice = None
     if proposal.payment_offer and not proposal.request_human:

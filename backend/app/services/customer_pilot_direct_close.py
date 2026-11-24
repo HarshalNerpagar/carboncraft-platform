@@ -50,6 +50,28 @@ async def burst_check(db, cfg, conv, session, run):
     return burst, None
 
 
+_OTHER_ACTIONS = ('request_human', 'design_request', 'design_ids', 'resource_ids', 'tasks', 'order_change',
+                  'shipping_address', 'button_ids')
+
+
+def promote(proposal, quote, offered, owner):
+    """C2b (24 Nov 2026): the base brain often answers a clear ask to pay with an offer turn instead of the direct close
+    its policy describes. When the gateway offered a direct close for this burst and the offer is a plain advance quote
+    with nothing else attached, return the proposal as a direct close (the server's QR text carries the terms); else None."""
+    from app.services.customer_pilot_policy import PaymentDecision
+    if owner or not offered or not offered.get('allowed') or not proposal.payment_offer or proposal.payment_decision or not quote:
+        return None
+    if quote.spec.payment_plan != 'advance' or quote.spec.discount or quote.spec.pickup:
+        return None
+    if getattr(proposal, 'payment_method', None) not in (None, 'direct_upi_qr'):
+        return None
+    if any(getattr(proposal, name, None) for name in _OTHER_ACTIONS):
+        return None
+    decision = PaymentDecision(kind='direct_close', quote_run_id=offered['run_id'], message_ids=list(offered['message_ids']),
+                               payment_question_message_id=None)
+    return proposal.model_copy(update={'payment_decision': decision})
+
+
 def enabled(cfg, owner):
     """Owner always; base unless customer_pilot.direct_close.base is false (C2 kill switch, 24 Nov 2026)."""
     return bool(owner) or (cfg.get('direct_close') or {}).get('base', True) is not False

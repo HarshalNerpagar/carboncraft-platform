@@ -615,6 +615,41 @@ async def test_base_direct_close_sends_the_qr_on_a_clear_ask(pilot, monkeypatch)
 
 @needs_db
 @pytest.mark.asyncio
+async def test_base_offer_on_a_clear_ask_is_promoted_to_a_direct_close(pilot, monkeypatch):
+    # C2b: base answers "QR bhejo" with an offer turn; the server sends the QR and its terms, not her offer words.
+    cid = await arrange(pilot, monkeypatch, owner=False)
+    await pilot.incoming(cid, 'Black card self transfer, QR bhejo')
+    job = await pilot.claim()
+    offer = proposal(reply='Total {{quote_total}}, abhi {{quote_upfront}}. QR bhej doon?', quote=SPEC, payment_offer=True)
+    assert (await pilot.complete(job, offer))['status'] == 'sent'
+    image, text = pilot.sent[-2:]
+    assert image['type'] == 'image' and 'Advance: ₹1,000' in text['text']['body']
+    assert not any('QR bhej doon' in str(m) for m in pilot.sent)
+    async with async_session_maker() as db:
+        run = await db.get(Run, UUID(job['id']))
+        assert run.proposal['_payment_consent']['kind'] == 'direct_close'
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_base_offer_with_a_discount_or_the_kill_switch_stays_an_offer(pilot, monkeypatch):
+    cid = await arrange(pilot, monkeypatch, owner=False)
+    await pilot.incoming(cid, 'Black card self transfer, QR bhejo')
+    job = await pilot.claim()
+    offer = proposal(reply='Aapke liye {{quote_discount}} kam, {{quote_total}}. QR bhej doon?',
+                     quote={**SPEC, 'discount': 300}, payment_offer=True)
+    await pilot.complete(job, offer)
+    assert not any(m.get('type') == 'image' for m in pilot.sent)
+    other = await pilot.conversation()
+    pilot.cfg['direct_close'] = {'base': False}
+    await pilot.incoming(other, 'Black card self transfer, QR bhejo')
+    job = await pilot.claim()
+    await pilot.complete(job, proposal(reply='Total {{quote_total}}. QR bhej doon?', quote=SPEC, payment_offer=True))
+    assert not any(m.get('type') == 'image' for m in pilot.sent)
+
+
+@needs_db
+@pytest.mark.asyncio
 async def test_base_kill_switch_hides_the_direct_close(pilot, monkeypatch):
     cid = await arrange(pilot, monkeypatch, owner=False)
     pilot.cfg['direct_close'] = {'base': False}
