@@ -10,14 +10,14 @@ from decimal import Decimal
 import re
 from uuid import UUID, uuid4
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from app.models import Brand, Channel, Customer
 from app.utils.phone import to_wa_send_number
 from app.models.order import Order, OrderStatus, PaymentStatus, CardType, ServiceType, OrderSource, OrderCreatedByType
 from app.models.payment import Payment, PaymentType, TransactionStatus
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
 from app.services.customer_pilot_policy import (QuoteSpec, compute_quote, _inr, same_quote_spec, product_name, order_card_design,
-    quote_card_lines, spec_cards, has_tapnpay, tap_tier)
+    quote_card_lines, spec_cards, tap_tier)
 from app.services.customer_pilot_payment_payload import ShippingAddress
 
 
@@ -606,45 +606,11 @@ async def payment_order_disposition(db, conv, quote):
     return order, None
 
 
-TAPNPAY_CHIP_NOTICE = ('TapNpay works only on some chips, so I need to check yours first. Please send a clear photo '
-    'of the chip on your current card here. Once it is cleared I will send the payment QR.')
-
-
-def chip_check_for_base(cfg):
-    """cfg chip_check.base_brain: the TapNpay chip gate also guards the base brain. Default on (a safety check);
-    an explicit false restores the owner-brain-only gate."""
-    setting = cfg.get('chip_check')
-    return not (isinstance(setting, dict) and setting.get('base_brain') is False)
-
-
-async def tapnpay_chip_checked(db, conv, session, run, *, model_statement=True):
-    """TapNpay only. The customer must have sent a picture after we first quoted them TapNpay in this chat. Owner
-    brain (model_statement): the model must also say in `chip_cleared` that this turn's chip is cleared. The base
-    brain's policy has no such field, so for it only an explicit chip_cleared=false blocks. Code cannot see the
-    chip, so this stops a TapNpay QR with no photo at all."""
-    cleared = (run.proposal or {}).get('chip_cleared')
-    if (model_statement and cleared is not True) or cleared is False:
-        return False
-    from app.models import Message, MessageType, SenderType
-    from app.services import customer_pilot as pilot
-    quoted_at = await db.scalar(select(Message.created_at).join(Outbound, Outbound.provider_id == Message.whatsapp_message_id)
-        .join(Run, Run.id == Outbound.run_id).where(Run.session_id == session.id, Run.status == 'sent',
-            or_(Run.quote['spec']['tier'].astext == 'tapnpay', Run.quote['spec']['extra_cards'].contains([{'tier': 'tapnpay'}])),
-            Outbound.status == 'sent', Outbound.payload['type'].astext == 'text',
-            Message.conversation_id == conv.id, Message.sender_type == SenderType.AI,
-            Message.created_at >= pilot.context_start(await pilot.config(db), session))
-        .order_by(Message.created_at).limit(1))
-    return bool(quoted_at and await db.scalar(select(Message.id).where(Message.conversation_id == conv.id,
-        Message.sender_type == SenderType.CUSTOMER, Message.message_type == MessageType.IMAGE,
-        Message.created_at > quoted_at).limit(1)))
-
-
 async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *, staff_approved=False):
     """Reserve one native/hosted request after caller-validated customer or staff consent.
 
     Caller holds Conversation -> Session locks. No provider call or source-Run
     mutation; both autonomous and reviewed staff paths use these same guards.
-    A teammate's reviewed request (staff_approved) is a person's decision and skips the owner brain's chip gate.
     """
     if not cfg.get('real_payments'):
         return None, 'The WhatsApp payment connection needs a setup check. No payable request was created.'
@@ -671,13 +637,6 @@ async def create_payment_request(db, cfg, conv, session, run, offer, prepared, *
             previous.gateway_response = {**meta, 'active_presentation': meta['mechanism']}
         return None, (verified_payment_notice(previous, await db.get(Order, previous.order_id))
             if previous.status == TransactionStatus.SUCCESS and previous.verified_at else existing_request_notice(previous))
-    if has_tapnpay(quote.spec) and not staff_approved:
-        from app.services.customer_pilot_brain import brain_for
-        # About 1 in 10 chips cannot carry TapNpay and there is no refund rule: no TapNpay money before the chip check.
-        # Both brains (cfg chip_check.base_brain, default on); the owner brain must also state chip_cleared.
-        owner = brain_for(cfg, conv.id, session) == 'owner'
-        if (owner or chip_check_for_base(cfg)) and not await tapnpay_chip_checked(db, conv, session, run, model_statement=owner):
-            return None, TAPNPAY_CHIP_NOTICE
     existing_order, conflict = await payment_order_disposition(db, conv, quote)
     if conflict:
         return None, conflict

@@ -463,8 +463,8 @@ class PilotProposal(_StrictModel):
     turn_completion: TurnCompletion | None = None
     payment_decision: PaymentDecision | None = None
     payment_method: Literal['direct_upi_qr', 'hosted_link', 'native'] | None = None
-    # Owner brain: true only in the turn that asks for a TapNpay QR, once the customer's chip photo has been
-    # checked. The gateway still needs a customer picture after the TapNpay quote. Not part of `thinking`.
+    # No longer read: the TapNpay chip check moved after the advance (founder, 24 Nov 2026). Kept nullable so the
+    # schema and in-flight runs stay valid; the owner policy asks for null. Not part of `thinking`.
     chip_cleared: bool | None = None
     thinking: Thinking | None = None
 

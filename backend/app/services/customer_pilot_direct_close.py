@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.models import Message, MessageType, SenderType
 from app.models.conversation import ConversationStatus
 from app.models.customer_pilot import PilotRun as Run, PilotOutbound as Outbound
-from app.services.customer_pilot_policy import has_tapnpay, same_quote_spec
+from app.services.customer_pilot_policy import same_quote_spec
 from app.services.customer_pilot_turns import direct_close_ready
 
 MAX_BURST = 10
@@ -101,10 +101,8 @@ async def validate(db, cfg, conv, session, run, proposal, quote):
                 Run.quote.is_not(None)).limit(1))
             if other and not same_quote_spec(other.quote.get('spec'), quote.spec):
                 return None, 'customer_quoted_other_offer'
-    if has_tapnpay(quote.spec):
-        # Last, so a real terms or consent problem keeps its own reason. About 1 in 10 chips cannot carry TapNpay
-        # and there is no refund rule, so the chip photo comes before any TapNpay money.
-        return None, 'tapnpay_chip_check_first'
+    # TapNpay closes like every card (founder, 24 Nov 2026): the team checks the chip after the advance and refunds
+    # it in full if the chip cannot carry TapNpay, so no chip photo is asked before the QR.
     deadline = conv.last_customer_message_at + timedelta(hours=23)
     return {'source': run, 'prepared': {'quote': quote.spec.model_dump(), 'address': None,
             'mechanism': 'direct_upi_qr', 'direct_close': True},

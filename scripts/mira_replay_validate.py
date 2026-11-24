@@ -9,7 +9,7 @@ For each result with a proposal it records:
   gateway_reason              the first rejection among the checks complete() makes that need no database,
                               in the same order, using the reasons complete() records as validation_reason.
 Also, offline: accept_offer and explicit_request are checked against the moment's own checkout_context (the
-shape customer_pilot_payment_intent builds), a TapNpay direct_close is refused as the gateway now refuses it,
+shape customer_pilot_payment_intent builds), a TapNpay direct_close goes like any card (no chip check first),
 the model's reply is rendered with render_reply (a rendering failure is a failure), the message a customer would
 actually get is assembled the way complete() and prepare_offer() do (terms block or terms-in-reply, tap line, QR
 explanation), and the sales checks in `checks()` run on the action and the text.
@@ -249,8 +249,6 @@ def validate(meta, brain, proposal):
                 return fail('checkout_no_clear_buy_request', 'direct_close_context was not offered for this moment')
             if set(d.message_ids) != set(direct['message_ids']) or len(d.message_ids) != len(set(d.message_ids)):
                 return fail('checkout_incomplete_customer_burst')
-            if quote.spec.tier == 'tapnpay':
-                return fail('checkout_tapnpay_chip_check_first', 'TapNpay money comes after the chip check')
         else:
             if checkout_gate(meta, p, quote, fail):
                 return result

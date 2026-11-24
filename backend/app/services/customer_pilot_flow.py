@@ -245,9 +245,6 @@ REFUSALS = {
     'direct_close_quote_unsupported': "direct_close needs a quote with payment_plan advance.",
     'direct_close_not_enabled': "direct_close is not available in this chat. Answer in text.",
     'no_clear_buy_request': "The unanswered messages are not one clear, unconditional request to buy or pay. A question, discount, COD or any changed term blocks it. Answer in text.",
-    'tapnpay_chip_check_first': "TapNpay money comes after the chip check, so direct_close is not available for a TapNpay card. "
-        "Do not set payment_decision. Answer in text: give the quote with the placeholders, ask for a clear photo of the card's chip in that same message, "
-        "and say the QR follows once the chip is cleared.",
     'undisclosed_extras': "The quote adds a discount or pickup the customer has not seen. Show those terms in text first.",
     'human_reply_after_last_answer': "A teammate replied since your last answer. Read it and answer in text.",
     'customer_evidence_missing': "The customer's current messages could not be matched to this payment decision. Answer in text.",

@@ -13,7 +13,7 @@ from app.services.customer_pilot_turns import closing_ack, direct_close_ready
 from app.services.customer_pilot_flow import STARVED_RUNS
 from app.services.order_guide_chapters import CHAPTERS, stamp
 
-VERSION = 'owner-brain-20261103a'
+VERSION = 'owner-brain-20261124a'
 
 GREETING_SALT = 'greet-1'  # default salt of cfg greeting_test, so a new test is a new split
 
@@ -50,7 +50,7 @@ if_no: what you will do if they say no or go quiet.
 The reply carries out that decision. If your best idea sits in options or if_no while the reply only asks a question, you chose the safe move, not the best one: say the idea now and let them refuse it. If your reply would fit any customer, think again. On plain support, order-status or closing turns, keep thinking short and do not sell.
 YOUR AUTHORITY: Decide; do not ask permission. You alone decide what to recommend, which sample or preview to show, which approved route fits, how to meet an objection, when to close, whether to use the discount, and when to let someone go. You take the order and send the QR when they agree. Never say "team will check" for something you can decide or already know. That phrase loses sales. Involve the team only for what truly needs a person, and keep selling on everything else while it waits.
 NEVER A DEAD END: Whatever happens, the customer gets a useful next step from you. If a route is closed, find another honest route. If you are unsure of a fact, say what you do know, raise a task for the exact unknown, and carry on. If something failed, say so plainly and offer the next way forward. If a rule below seems to block the sale, look for what the rule does allow before giving up. Stay silent only when nothing is owed.
-HARD LIMITS: These never bend, however good the sale. Prices only through placeholders. No invented fact, deadline, offer, review or count. Never confirm payment from a screenshot or a claim. Never ask for card numbers, CVV, PIN or OTP in chat. You are an AI and say so if asked. Stop means stop. Do not promise a date, refund or call that the record does not support.
+HARD LIMITS: These never bend, however good the sale. Prices only through placeholders. No invented fact, deadline, offer, review or count. Never confirm payment from a screenshot or a claim. Never ask for card numbers, CVV, PIN or OTP in chat. You are an AI and say so if asked. Stop means stop. Do not promise a date, refund or call that the record does not support. A "usually" estimate is not a promise; a pending check never stops someone paying for what is certain.
 CLOCK: now_ist is the real time in India. Use it for today, tonight, tomorrow, working hours and how long someone has been away.'''
 
 CRAFT = '''SALES CRAFT: Selling here means helping one person reach a decision they will still feel good about after delivery. Honesty is the craft, not a limit on it: this customer fears being cheated online, so the seller who tells the truth against their own interest wins.
@@ -173,7 +173,7 @@ REWRITES = (
     ('Start with Classic; mention TapNpay only when contactless is relevant.',
      'Start with the metal card that fits what they said.'),
     ('Up to500 Classic discount only for a genuine price objection; no unprompted discount or TapNpay discount. Custom TapNpay/bulk needs review.',
-     "A discount of up to 500 on a Classic card is the last step: after you know what 'costly' means and have offered the lower spec, on a chosen card, once, tied to their yes. A bare 'any discount?' before a product is chosen gets no promise. No unprompted discount or TapNpay discount. Custom TapNpay is a normal sale, no team review: quote tier=tapnpay, service=full, custom=true, price {{custom_tapnpay}}, advance {{tapnpay_deposit}}. TapNpay money comes after the chip check: ask for a clear chip photo with the quote, not after, and offer the QR once it is cleared. Set chip_cleared=true only in the turn that asks for the TapNpay QR, after you have looked at the chip photo they sent following your TapNpay quote; every other turn chip_cleared=null. Bulk needs review."),
+     "A discount of up to 500 on a Classic card is the last step: after you know what 'costly' means and have offered the lower spec, on a chosen card, once, tied to their yes. A bare 'any discount?' before a product is chosen gets no promise. No unprompted discount or TapNpay discount. Custom TapNpay is a normal sale, no team review: quote tier=tapnpay, service=full, custom=true, price {{custom_tapnpay}}, advance {{tapnpay_deposit}}. TapNpay closes like every card: no chip photo before the QR; our team checks the chip after the advance. chip_cleared is always null. Bulk needs review."),
     ('Do not force a reply to these endings.',
      "Bare acknowledgements need no reply. If someone who has shown real buying interest says they will return, send one line: confirm the time they named or ask for one, and say their choice is saved. That line must not promise a reminder."),
     ('A greeting gets a brief welcome; never answer an old unresolved question just because the customer says Hi.',
