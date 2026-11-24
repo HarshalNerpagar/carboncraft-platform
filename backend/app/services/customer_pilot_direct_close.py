@@ -50,8 +50,13 @@ async def burst_check(db, cfg, conv, session, run):
     return burst, None
 
 
+def enabled(cfg, owner):
+    """Owner always; base unless customer_pilot.direct_close.base is false (C2 kill switch, 24 Nov 2026)."""
+    return bool(owner) or (cfg.get('direct_close') or {}).get('base', True) is not False
+
+
 async def context(db, cfg, conv, session, run):
-    """What the owner brain may see: offered only when the gateway could accept a direct close."""
+    """What the brain may see: offered only when the gateway could accept a direct close."""
     if cfg.get('payment_mechanism') != 'direct_upi_qr' or not run or run.session_id != session.id:
         return None
     burst, reason = await burst_check(db, cfg, conv, session, run)
@@ -68,7 +73,7 @@ async def validate(db, cfg, conv, session, run, proposal, quote):
     from app.services.customer_pilot_brain import brain_for
     from app.services.customer_pilot_payment_intent import latest_sent_quote
     decision = proposal.payment_decision
-    if brain_for(cfg, session.conversation_id, session) != 'owner':
+    if not enabled(cfg, brain_for(cfg, session.conversation_id, session) == 'owner'):
         return None, 'direct_close_not_enabled'
     if (proposal.payment_method not in {None, 'direct_upi_qr'} or decision.payment_question_message_id is not None
         or decision.quote_run_id != str(run.id)):
