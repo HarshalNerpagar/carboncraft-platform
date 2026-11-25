@@ -44,7 +44,7 @@ def test_new_facts_reach_the_model_and_nothing_is_released(developer):
     for needle in ('personalisation at the normal price of our designs, not custom', "own design or photo",
                    'Each extra card costs the same as a single card of its type',
                    'a registered sole proprietorship and this is the owner\'s bank account',
-                   'only if design work has not started and the card is not engraved', 'no refund',
+                   'Cancelling after design work starts or engraving: no refund',
                    'Never promise a refund timeline', 'Never share the GST number',
                    'block it and get a replacement from their bank', 'Promise no compensation beyond that'):
         assert needle in text, needle
