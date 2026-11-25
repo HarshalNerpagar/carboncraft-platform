@@ -175,14 +175,14 @@ def test_private_real_photo_is_one_photo_and_nothing_else():
 # QuoteSpec.extra_cards schema; the studio flags still change nothing on top of it. Re-pinned for teaching step A1/A1b (24 Nov 2026): PENDING CHECKS,
 # the timeline lines, no chip photo before a TapNpay QR, and the founder facts. Re-pinned for A2: the discount ladder. Re-pinned for A3: the close (direct close in base, how-to-pay, COD only when asked, booking invite).
 ED80213 = {
-    'system_prompt': '01bfcf7c5755075164dfb2a8f6eda3c6edec8404832846264514ce60dcb7c712',
-    'owner_policy': 'e666f888ee9727a5cb4b8deeb44f7d0066f599adef5b31bce4980bcffb64a87b',
+    'system_prompt': '99245c23433852bbeedbd9685e01d6fb0b1a9ab601c7ccadb553849d1fd2c72e',
+    'owner_policy': '2a0c2e7e25de58519cddb78fbece45e02f102592fa5bf4480d180dc0e517fbec',
     'situational': 'e9a6f2718e6f0b8bf9b04742326cef35ffa72e01e5de50ba7fec0f1d1caf0330',
     'schema': '03a47a2e7713c3c2f279d30a4302a5bd698108468a9beb2a4c8229218a25a8ef',
     'owner_schema': '2628bd2cea2c09277de2cbbec99b3a06b60a66367ec074393143125193f7121b',
     'private_schema': '4117a74555d0199e9a796574c804a68916600a8f6554fb39e3342f7fbc717c0b',
-    'base_developer': '0ff33c64cf4d5a39ecd5646e97843f876093c4180bbb6ecfa48d2e9f61b0c593',
-    'owner_developer': '6a71c7be6f0ac43cf6c70845b102e47999eca0307ba54e3786ffe3160a6295d9'}
+    'base_developer': 'aaeaee5431b71e793916851778e7e796629bb59fc86f4c9164ad03ec3b2e59ed',
+    'owner_developer': 'aa717e5e373960dc8a0dfbc7b5cbc65dbf6dc369f32759b6006326be90477857'}
 
 
 def _hash(value):
