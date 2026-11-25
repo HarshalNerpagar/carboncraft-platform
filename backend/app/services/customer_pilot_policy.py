@@ -52,7 +52,10 @@ _SLOT = re.compile(r"\{\{([a-z_]+)\}\}")
 PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay", "custom_tapnpay",
     "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
     "quote_balance", "quote_discount", "quote_cod_fee", "quote_cod_total", "quote_lines", "mx_standard_self", "mx_standard_full",
-    "mx_premium_self", "mx_premium_full", "route_self", "route_full"})
+    "mx_premium_self", "mx_premium_full", "route_self", "route_full", "dummy_chip", "intl_shipping"})
+# Founder figures (25 Nov 2026): a dummy chip on a self-transfer card; the international shipping estimate (F14).
+DUMMY_CHIP_PAISE = 30_000
+INTL_SHIPPING_PAISE = (300_000, 500_000)
 LINK_SLOTS = {"website": "https://carboncraft.in", "order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
               "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
 LINK_SLOTS.update({key + '_link': 'https://metalexpress.in/?design=' + variant for key, variant in (
@@ -624,6 +627,8 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
             values["tapnpay_deposit"] = _inr(q.deposit_paise)
     pickup = compute_quote(QuoteSpec(tier="classic", service="full", custom=False, pickup=True, discount=0, payment_plan="advance"))
     values["pickup_fee"] = _inr(pickup.pickup_fee_paise)
+    values["dummy_chip"] = _inr(DUMMY_CHIP_PAISE)
+    values["intl_shipping"] = "–".join(_inr(p) for p in INTL_SHIPPING_PAISE)
     for group, variant in (('standard', 'amex-gold'), ('premium', 'black-centurion')):
         for service in ('self', 'full'):
             mx = compute_quote(QuoteSpec(tier='classic', service=service, custom=False, pickup=False,
