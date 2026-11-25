@@ -52,12 +52,14 @@ _SLOT = re.compile(r"\{\{([a-z_]+)\}\}")
 PRICE_SLOTS = frozenset({"classic_self", "classic_full", "custom_self", "custom_full", "tapnpay", "custom_tapnpay",
     "pickup_fee", "classic_deposit", "tapnpay_deposit", "quote_card", "quote_total", "quote_upfront",
     "quote_balance", "quote_discount", "quote_cod_fee", "quote_cod_total", "quote_lines", "mx_standard_self", "mx_standard_full",
-    "mx_premium_self", "mx_premium_full", "route_self", "route_full", "dummy_chip", "intl_shipping"})
+    "mx_premium_self", "mx_premium_full", "route_self", "route_full", "dummy_chip", "intl_shipping", "redo_fee"})
 # Founder figures (25 Nov 2026): a dummy chip on a self-transfer card; the international shipping estimate (F14).
 DUMMY_CHIP_PAISE = 30_000
 INTL_SHIPPING_PAISE = (300_000, 500_000)
+REDO_FEE_PAISE = 50_000  # our team transfers onto a new bank card after a failed self-transfer
 LINK_SLOTS = {"website": "https://carboncraft.in", "order_guide": "https://www.youtube.com/watch?v=742ZIBOSYqs", "transfer_guide": "https://media.carboncraft.in/videos/self-transfer-v1.mp4",
-              "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in"}
+              "design_catalogue": "https://carboncraft.in/designs", "amex_catalogue": "https://metalexpress.in",
+              "youtube_channel": "https://www.youtube.com/@CarbonCraft-in"}
 LINK_SLOTS.update({key + '_link': 'https://metalexpress.in/?design=' + variant for key, variant in (
     ('mx_gold', 'amex-gold'), ('mx_silver', 'amex-platinum'), ('mx_centurion', 'black-centurion'),
     ('mx_satellite', 'amex-satellite'), ('mx_forest', 'black-centurion-forest'))})
@@ -629,6 +631,7 @@ def render_reply(reply: str, quote: QuoteBreakdown | None, *, order_details_url:
     values["pickup_fee"] = _inr(pickup.pickup_fee_paise)
     values["dummy_chip"] = _inr(DUMMY_CHIP_PAISE)
     values["intl_shipping"] = "–".join(_inr(p) for p in INTL_SHIPPING_PAISE)
+    values["redo_fee"] = _inr(REDO_FEE_PAISE)
     for group, variant in (('standard', 'amex-gold'), ('premium', 'black-centurion')):
         for service in ('self', 'full'):
             mx = compute_quote(QuoteSpec(tier='classic', service=service, custom=False, pickup=False,
