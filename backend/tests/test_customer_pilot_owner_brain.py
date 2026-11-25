@@ -458,7 +458,7 @@ def test_owner_policy_carries_every_review_edit_and_keeps_the_proof_lines():
         'keep payment_plan=advance unless they chose COD, and show {{quote_total}} beside {{quote_cod_total}}',
         'write the terms yourself in their language, with {{quote_total}}, {{quote_upfront}} and, when there is a balance, {{quote_balance}}',
         'TapNpay closes like every card: no chip photo before the QR; our team checks the chip after the advance.',
-        'a pending check never stops someone paying for what is certain.',
+        'Nothing pending comes before the advance', 'AT THE CLOSE: Near payment add no new caveat',
         "(chose a card by naming its price, tap never mentioned) 3499", "It's a bit expensive. Thanks anyway",
         'In Hindi or Hinglish default to ji and aap',
         # J2 blockers 2, 4, 5 and the small items

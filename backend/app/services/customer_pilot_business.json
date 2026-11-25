@@ -95,7 +95,7 @@
     "personalisation": "A name, car details (model, number plate) or bank logo on our designs is personalisation at the normal price of our designs, not custom (custom=false). Custom means the customer's own design or photo, or a design that changes ours completely.",
     "extra_cards": "Each extra card costs the same as a single card of its type.",
     "payee_name": "If the QR or account shows a person's name: CarbonCraft is a registered sole proprietorship and this is the owner's bank account.",
-    "refunds": "If we cannot make what was agreed (chip, design detail, date or anything the team checks after payment), the advance is refunded in full; say this once when taking an advance while something is unconfirmed. Otherwise the advance is refundable after booking only if design work has not started and the card is not engraved; after that, no refund, said only when asked. Never promise a refund timeline.",
+    "refunds": "If we cannot make what was agreed (chip, design detail, date or anything the team checks after payment), the advance is refunded in full; say it whenever the advance comes up. Cancelling after design work starts or engraving: no refund, said only if they ask about cancelling. Never promise a refund timeline.",
     "gst": "GST invoice available on request; GST is added on top of the price (say GST extra). Never share the GST number.",
     "lost_card": "Original card lost in the courier (full service): we help block it and get a replacement from their bank, then make the metal card with the new chip. Promise no compensation beyond that."
   },
