@@ -61,6 +61,21 @@ class RuntimeHealthTests(unittest.TestCase):
             with patch.object(health.time, "time", return_value=1061):
                 self.assertTrue(circuit.ready())
 
+    def test_a_run_of_throttles_with_a_fresh_read_showing_room_stays_a_throttle(self):
+        # 2026-11-25 12:45-12:47: three 429s over two minutes while the account read 23% tripped usage_limit.
+        with tempfile.TemporaryDirectory() as directory:
+            circuit = health.Circuit(directory)
+            for at in (1000, 1063, 1127, 1190):
+                with patch.object(health.time, "time", return_value=at):
+                    circuit.update(quota={"primary": {"used_percent": 23, "window_minutes": 10080, "resets_at": 900000}})
+                    self.assertEqual(circuit.update(error="model_limit_suspect")["state"], "rate_limited")
+            # Without a fresh read (it failed or went stale) the same run is evidence again.
+            with patch.object(health.time, "time", return_value=1190 + health.QUOTA_FRESH_SECONDS + 1):
+                for step in (0, 61, 122):
+                    with patch.object(health.time, "time", return_value=1190 + health.QUOTA_FRESH_SECONDS + 1 + step):
+                        state = circuit.update(error="model_limit_suspect")["state"]
+            self.assertEqual(state, "usage_limit")
+
     def test_stale_account_read_cannot_confirm_a_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             circuit = health.Circuit(directory)

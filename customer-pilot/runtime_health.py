@@ -150,13 +150,18 @@ class Circuit:
 
         One 429 or "rate limit" string at 86% once moved 1,082 chats to the old bot (2026-11-23). Anything short of
         evidence is a throttle: a 60 s claim pause, never an outage. Mirrors the auth path's account re-read.
+        A fresh account read with every window below the limit outranks a run of limit errors: on 2026-11-24 and -25
+        a burst of 429s at 23% used tripped usage_limit and sent 24 chats to the old menu bot. The run of errors
+        counts only when no fresh read says the account has room (the read failed or is older than QUOTA_FRESH_SECONDS).
         """
         suspects = sorted(t for t in value.get("limit_suspects", []) if type(t) is int and current - SUSPECT_WINDOW < t <= current)
         if not suspects or current - suspects[-1] >= SUSPECT_SPACING:
             suspects.append(current)
         full = [w for w in windows(value.get("quota")) if w["used_percent"] >= CONFIRMED_PERCENT]
         fresh = current - (value.get("checked_at") or 0) <= QUOTA_FRESH_SECONDS
-        if (full and fresh) or (len(suspects) >= SUSPECT_TRIP_COUNT and suspects[-1] - suspects[0] >= SUSPECT_TRIP_SPAN):
+        has_room = fresh and bool(windows(value.get("quota"))) and not full
+        if (full and fresh) or (not has_room and len(suspects) >= SUSPECT_TRIP_COUNT
+                                and suspects[-1] - suspects[0] >= SUSPECT_TRIP_SPAN):
             reset = max([current+300] + [w["resets_at"] for w in full])
             if value.get("state") == "usage_limit":
                 reset = max(reset, value.get("cooldown_until") or 0)
